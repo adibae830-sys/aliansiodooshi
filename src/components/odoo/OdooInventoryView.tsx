@@ -23,6 +23,7 @@ import {
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
+import { OdooInventoryMfgOpsView } from './OdooInventoryMfgOpsView';
 
 export type InventorySubMenu =
   | 'overview'
@@ -129,7 +130,7 @@ export function OdooInventoryView({
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
   const factoryLots = data.stockLots.filter(
     (l) => l.warehouseLocation === 'WH/Stock/Factory'
@@ -272,10 +273,14 @@ export function OdooInventoryView({
     );
   }
 
+  if (subMenu === 'manufacturing_ops') {
+    return <OdooInventoryMfgOpsView data={data} onJumpToApp={onJumpToApp} />;
+  }
+
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Inventaris Screenshots */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           {(subMenu === 'products' || subMenu === 'lots' || subMenu === 'physical_inventory') && (
             <button
@@ -386,49 +391,6 @@ export function OdooInventoryView({
                 </div>
               </div>
             ))}
-          </div>
-        )}
-
-        {/* 4. MANUFAKTUR OPS */}
-        {subMenu === 'manufacturing_ops' && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-800">
-                Transfer Bahan Baku ke Lini Produksi
-              </span>
-              <button
-                onClick={() => onJumpToApp('manufacturing')}
-                className="text-[#017E84] font-medium hover:underline"
-              >
-                Buka Modul Manufaktur
-              </button>
-            </div>
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4">MO</th>
-                  <th className="py-2.5 px-4">Batch Lot</th>
-                  <th className="py-2.5 px-4">Produk Jadi</th>
-                  <th className="py-2.5 px-4">Klien</th>
-                  <th className="py-2.5 px-4">Tahap</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.manufacturingOrders.map((mo) => (
-                  <tr key={mo.id}>
-                    <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                      {mo.moNumber}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono">{mo.batchLotNumber}</td>
-                    <td className="py-2.5 px-4">{productMap.get(mo.productId)?.name}</td>
-                    <td className="py-2.5 px-4">{partnerMap.get(mo.clientId)?.name}</td>
-                    <td className="py-2.5 px-4 font-medium">
-                      {MO_STAGE_LABEL[mo.stage]?.label || mo.stage}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         )}
 

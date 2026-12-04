@@ -110,7 +110,7 @@ export function OdooProductFormSheet({
   onOpenAddLot,
   onJumpToApp,
 }: OdooProductFormSheetProps) {
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const userInitial = userName.charAt(0).toUpperCase();
 
@@ -618,9 +618,9 @@ export function OdooProductFormSheet({
   }
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Top Odoo Product Control Panel (Matches all 5 screenshots) */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"

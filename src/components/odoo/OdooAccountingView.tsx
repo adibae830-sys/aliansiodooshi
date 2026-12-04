@@ -293,7 +293,7 @@ export function OdooAccountingView({
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
   // Core Financial Computations from Live PostgreSQL Data
   const customerInvoices = data.invoices.filter((i) => i.moveType === 'out_invoice');
@@ -502,9 +502,9 @@ export function OdooAccountingView({
   }
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {isInvoiceListMenu && viewMode === 'list' && (
             <button
@@ -564,10 +564,10 @@ export function OdooAccountingView({
 
         {/* Centered Search Bar */}
         {viewMode === 'list' && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#714B67]">
+          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             {subMenu === 'dashboard' && chipActive && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#714B67]/10 text-[#714B67] rounded whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
                 Favorit
                 <button
                   onClick={() => setChipActive(false)}

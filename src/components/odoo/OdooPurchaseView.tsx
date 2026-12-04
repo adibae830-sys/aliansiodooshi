@@ -106,7 +106,7 @@ export function OdooPurchaseView({
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const buyerName = data.user.displayName || data.user.email || 'Pembeli';
   const buyerInitial = buyerName.charAt(0).toUpperCase();
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -254,9 +254,9 @@ export function OdooPurchaseView({
   }
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Purchase Screenshots */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
             <button
@@ -315,10 +315,10 @@ export function OdooPurchaseView({
 
         {/* Centered Search Bar */}
         {viewMode !== 'form' && subMenu !== 'reporting' && !subMenu.startsWith('config_') && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#714B67]">
+          <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             {kpiFilter !== 'all' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#714B67]/10 text-[#714B67] rounded whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
                 {kpiFilter === 'rfq'
                   ? 'Baru'
                   : kpiFilter === 'sent'
@@ -434,16 +434,16 @@ export function OdooPurchaseView({
         {isOrderMenu && (
           <>
             {viewMode === 'list' && (
-              <div className="bg-white min-h-[calc(100vh-96px)] flex flex-col">
+              <div className="bg-transparent min-h-[calc(100vh-96px)] flex flex-col">
                 {/* 5 Left KPI Cards + 2 Right KPI Cards matching exact Odoo Purchase screenshots */}
-                <div className="px-4 sm:px-5 py-3 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white">
+                <div className="px-4 sm:px-5 py-3 border-b border-[#2E7D32]/12 flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white/85 backdrop-blur-xs">
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 flex-1">
                     <button
                       onClick={() => setKpiFilter(kpiFilter === 'rfq' ? 'all' : 'rfq')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'rfq'
-                          ? 'bg-[#714B67]/15 border-[#714B67]'
-                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
                       }`}
                     >
                       <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
@@ -456,8 +456,8 @@ export function OdooPurchaseView({
                       onClick={() => setKpiFilter(kpiFilter === 'sent' ? 'all' : 'sent')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'sent'
-                          ? 'bg-[#714B67]/15 border-[#714B67]'
-                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
                       }`}
                     >
                       <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
@@ -475,7 +475,7 @@ export function OdooPurchaseView({
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'late_rfq'
                           ? 'bg-rose-100 border-rose-400'
-                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF]'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
                       }`}
                     >
                       <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
@@ -490,8 +490,8 @@ export function OdooPurchaseView({
                       onClick={() => setKpiFilter(kpiFilter === 'unacked' ? 'all' : 'unacked')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'unacked'
-                          ? 'bg-[#714B67]/15 border-[#714B67]'
-                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
                       }`}
                     >
                       <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
@@ -727,7 +727,7 @@ export function OdooPurchaseView({
                           <button
                             key={po.id}
                             onClick={() => openFormForPo(po)}
-                            className="w-full text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-3 transition-colors"
+                            className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
                           >
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-mono font-semibold text-[#017E84]">
@@ -803,7 +803,7 @@ export function OdooPurchaseView({
                   setSelectedProductId(p.id);
                   setProductFormMode('edit');
                 }}
-                className="text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-4 transition-colors"
+                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 transition-colors"
               >
                 <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
                 <h3 className="text-sm font-semibold text-slate-900 mt-1">{p.name}</h3>

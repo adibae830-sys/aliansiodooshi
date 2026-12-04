@@ -275,9 +275,9 @@ export function OdooChartOfAccountsView({
     formAccountId !== null ? accounts.find((a) => a.id === formAccountId) || null : null;
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-white flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Bagan Akun screenshot */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 relative">
           <button
             onClick={startCreateInline}
@@ -436,9 +436,9 @@ export function OdooChartOfAccountsView({
 
       {/* LIST VIEW WITH LEFT DIGIT FILTER SIDEBAR */}
       {viewMode === 'list' ? (
-        <div className="flex flex-1 min-h-0 bg-white">
+        <div className="flex flex-1 min-h-0 bg-transparent">
           {/* Left Narrow Prefix Sidebar matching Odoo Screenshot */}
-          <aside className="w-24 sm:w-28 shrink-0 border-r border-slate-200 bg-white py-2.5 px-1.5 select-none">
+          <aside className="w-24 sm:w-28 shrink-0 border-r border-[#2E7D32]/15 bg-white/88 backdrop-blur-xs py-2.5 px-1.5 select-none">
             <div className="flex justify-center mb-2 text-slate-500">
               <ListTree className="w-4 h-4" />
             </div>
@@ -513,10 +513,10 @@ export function OdooChartOfAccountsView({
           </aside>
 
           {/* Right Chart of Accounts Table */}
-          <div className="flex-1 overflow-x-auto bg-white relative">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="flex-1 overflow-x-auto bg-transparent relative">
+            <table className="w-full text-left border-collapse text-xs bg-white/92">
               <thead>
-                <tr className="border-b border-slate-200 bg-white text-[12px] font-semibold text-slate-800">
+                <tr className="border-b border-slate-200 bg-white/95 text-[12px] font-semibold text-slate-800">
                   <th className="w-10 py-2.5 px-3">
                     <input
                       type="checkbox"
@@ -525,7 +525,7 @@ export function OdooChartOfAccountsView({
                         pageAccounts.every((a) => selectedIds.includes(a.id))
                       }
                       onChange={toggleSelectAll}
-                      className="rounded border-slate-300 text-[#714B67] focus:ring-0"
+                      className="rounded border-slate-300 accent-[#2E7D32] focus:ring-0"
                     />
                   </th>
                   <th className="w-36 py-2.5 px-3">Kode</th>
@@ -841,7 +841,7 @@ export function OdooChartOfAccountsView({
         </div>
       ) : (
         /* FORM VIEW FOR EDITING SELECTED ACCOUNT */
-        <div className="p-5 bg-[#F8F9FA] flex-1">
+        <div className="p-5 bg-transparent flex-1">
           <div className="max-w-3xl mx-auto bg-white border border-slate-300 rounded p-6 shadow-xs space-y-5 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>

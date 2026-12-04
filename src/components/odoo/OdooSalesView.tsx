@@ -260,9 +260,9 @@ export function OdooSalesView({
   }
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Odoo Sales Control Panel */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {!isReportMenu && !isConfigMenu && (
             <button
@@ -270,7 +270,7 @@ export function OdooSalesView({
               className={`px-3.5 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 viewMode === 'form'
                   ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
-                  : 'bg-[#714B67] hover:bg-[#5d3d54] text-white'
+                  : 'bg-[#2E7D32] hover:bg-[#236327] text-white'
               }`}
             >
               {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
@@ -303,10 +303,10 @@ export function OdooSalesView({
 
         {/* Centered Search Bar with Filter Chip like Odoo Screenshot */}
         {viewMode !== 'form' && !isReportMenu && !isConfigMenu && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#714B67]">
+          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             {isOrderListMenu && chipActive && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#714B67]/10 text-[#714B67] rounded whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
                 {subMenu === 'quotations' ? 'Penawaran Saya' : 'Order Konfirmasi'}
                 <button
                   onClick={() => setChipActive(false)}
@@ -425,14 +425,14 @@ export function OdooSalesView({
                         }}
                         className={`px-5 py-2 rounded border text-center transition-colors ${
                           quickFilter === 'to_deliver'
-                            ? 'bg-purple-100 border-purple-400'
-                            : 'bg-[#EFE9F7] border-purple-200/80 hover:border-purple-300'
+                            ? 'bg-emerald-100 border-emerald-400'
+                            : 'bg-[#E9F5EC] border-emerald-200/80 hover:border-emerald-300'
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-[#714B67]">
+                        <div className="text-sm font-bold font-mono tabular-nums text-[#2E7D32]">
                           {countToDeliver}
                         </div>
-                        <div className="text-[11px] font-medium text-[#4e3247]">
+                        <div className="text-[11px] font-medium text-[#1D4722]">
                           Untuk Dikirim
                         </div>
                       </button>
@@ -520,7 +520,7 @@ export function OdooSalesView({
                             <tr
                               key={so.id}
                               onClick={() => openForm(so)}
-                              className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
+                              className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
                             >
                               <td className={`${rowPad} font-mono font-semibold text-slate-900`}>
                                 {so.orderNumber}
@@ -595,7 +595,7 @@ export function OdooSalesView({
                           <button
                             key={so.id}
                             onClick={() => openForm(so)}
-                            className="w-full text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-3 transition-colors"
+                            className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
                           >
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-mono font-semibold text-[#017E84]">
@@ -657,7 +657,7 @@ export function OdooSalesView({
                     setSelectedProductId(p.id);
                     setProductFormMode('edit');
                   }}
-                  className="text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-4 flex flex-col justify-between transition-colors"
+                  className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 flex flex-col justify-between transition-colors"
                 >
                   <div>
                     <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
@@ -668,7 +668,7 @@ export function OdooSalesView({
                   </div>
                   <div className="mt-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs w-full">
                     <span className="text-slate-500">Harga Jual</span>
-                    <span className="font-mono tabular-nums font-semibold text-[#714B67]">
+                    <span className="font-mono tabular-nums font-semibold text-[#2E7D32]">
                       {formatIDR(p.salePrice)} / {p.uom}
                     </span>
                   </div>

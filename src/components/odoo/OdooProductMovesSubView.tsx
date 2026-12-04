@@ -147,9 +147,9 @@ export function OdooProductMovesSubView({
   }, [data, product, onlyDoneFilter, search, userName]);
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching screenshot 5 (image_ba14b8e6.png) */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="leading-tight">
           <div className="flex items-center gap-1 text-[11px]">
             <button

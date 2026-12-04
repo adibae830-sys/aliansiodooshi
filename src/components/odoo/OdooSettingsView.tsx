@@ -52,9 +52,10 @@ interface OdooSettingsViewProps {
 }
 
 const THEME_PRESETS = [
-  { hex: '#714B67', name: 'Odoo Plum (Default)' },
+  { hex: '#2E7D32', name: 'SHI Botanical Green (Default)' },
+  { hex: '#66B82D', name: 'SHI Fresh Leaf' },
   { hex: '#017E84', name: 'Odoo Teal' },
-  { hex: '#15803D', name: 'Herbal Emerald' },
+  { hex: '#714B67', name: 'Odoo Plum' },
   { hex: '#1E293B', name: 'Slate Navy' },
   { hex: '#B45309', name: 'Amber Copper' },
 ];
@@ -119,7 +120,7 @@ export function OdooSettingsView({
   const [invoiceFooterNote, setInvoiceFooterNote] = useState(s.invoiceFooterNote || '');
 
   // Appearance & Module customization state
-  const [accentColor, setAccentColor] = useState(s.accentColor || '#714B67');
+  const [accentColor, setAccentColor] = useState(s.accentColor || '#2E7D32');
   const [uiDensity, setUiDensity] = useState<string>(s.uiDensity || 'compact');
   const [showSalesSummary, setShowSalesSummary] = useState(s.showSalesSummary ?? true);
   const [visibleApps, setVisibleApps] = useState<string[]>(() =>
@@ -150,7 +151,7 @@ export function OdooSettingsView({
   const [apiAuthType, setApiAuthType] = useState('none');
   const [apiEnvVar, setApiEnvVar] = useState('');
   const [apiHeaderName, setApiHeaderName] = useState('X-Webhook-Source');
-  const [apiHeaderValue, setApiHeaderValue] = useState('HerbaMaklon-ERP');
+  const [apiHeaderValue, setApiHeaderValue] = useState('SHI-Maklon-ERP');
   const [apiTrigger, setApiTrigger] = useState('so.confirmed');
   const [testResultMap, setTestResultMap] = useState<
     Record<number, { ok: boolean; statusText: string }>
@@ -168,7 +169,7 @@ export function OdooSettingsView({
     setDefaultLeadDays(s.defaultLeadDays ?? 14);
     setAutoTriggerMto(s.autoTriggerMto ?? true);
     setInvoiceFooterNote(s.invoiceFooterNote || '');
-    setAccentColor(s.accentColor || '#714B67');
+    setAccentColor(s.accentColor || '#2E7D32');
     setUiDensity(s.uiDensity || 'compact');
     setShowSalesSummary(s.showSalesSummary ?? true);
     setVisibleApps(parseVisibleApps(s.visibleAppsJson));
@@ -275,9 +276,9 @@ export function OdooSettingsView({
   const isSaving = busyId === 'save-settings';
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             onClick={handleSaveAllSettings}
@@ -301,7 +302,7 @@ export function OdooSettingsView({
       {/* Odoo Split Settings Body */}
       <div className="flex-1 flex flex-col md:flex-row">
         {/* Left Sidebar Navigation */}
-        <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-3 space-y-1 shrink-0">
+        <aside className="w-full md:w-64 bg-white/88 backdrop-blur-xs border-b md:border-b-0 md:border-r border-[#2E7D32]/15 p-3 space-y-1 shrink-0">
           {sidebarItems.map((item) => {
             const Icon = item.icon;
             const active = subMenu === item.key;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, FileText, LayoutGrid, LogOut, X } from 'lucide-react';
+import { ChevronRight, LayoutGrid, LogOut, X } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
+import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { apiRequest } from './lib/api';
 import { ErpWorkspace } from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
@@ -484,49 +485,20 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#F3F4F6] flex items-center justify-center">
-        <div className="text-xs font-medium text-slate-500">Memuat database...</div>
+      <div className="min-h-screen bg-[#E8F1EA] flex items-center justify-center">
+        <div className="text-xs font-medium text-[#2E7D32]">Memuat sistem ERP PT. Sentra Herbal Internasional...</div>
       </div>
     );
   }
 
   if (!user) {
-    return (
-      <div className="min-h-screen bg-[#F3F4F6] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100">
-            <div className="text-lg font-bold tracking-tight text-[#714B67]">HerbaMaklon</div>
-            <div className="text-xs text-slate-500 mt-0.5">
-              Sistem ERP Maklon Obat Herbal (Odoo-Style Make-to-Order)
-            </div>
-          </div>
-          <div className="p-6">
-            <h1 className="text-base font-semibold text-slate-900">Masuk ke Database</h1>
-            <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Gunakan akun Google untuk membuka Sales, Manufaktur, Shop Floor, Inventaris, Purchase, Akuntansi, dan Kontak.
-            </p>
-
-            {authError && (
-              <div className="mt-4 p-3 text-xs bg-rose-50 border border-rose-200 text-rose-800 rounded">
-                {authError}
-              </div>
-            )}
-
-            <button
-              onClick={signInWithGoogle}
-              className="mt-5 w-full px-4 py-2.5 bg-[#714B67] hover:bg-[#5d3d54] text-white text-xs font-semibold rounded transition-colors flex items-center justify-center gap-2"
-            >
-              <FileText className="w-4 h-4" />
-              Masuk dengan Google
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+    return <ShiLoginScreen />;
   }
 
   const effectiveDisplayName =
     workspace?.user?.displayName || user.displayName || user.email?.split('@')[0] || 'User';
+  const companyBrandName =
+    workspace?.user?.companyName || 'PT. Sentra Herbal Internasional';
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
   const currentMenuGroups = !isHome ? MODULE_DROPDOWNS[activeApp] : [];
@@ -542,29 +514,53 @@ export default function App() {
     !isHome && customLabels[activeApp]?.trim()
       ? customLabels[activeApp].trim()
       : APP_TITLES[activeApp];
-  const accentColor = workspace?.appSettings?.accentColor || '#714B67';
+  const accentColor = workspace?.appSettings?.accentColor || '#2E7D32';
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-hidden">
+      {/* Subtle fixed botanical accents shared across Home & all opened modules */}
+      <div
+        className="pointer-events-none fixed -bottom-28 -left-24 w-80 h-80 rounded-full bg-[#2E7D32]/10 z-0"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none fixed -top-20 -right-24 w-72 h-72 rounded-full bg-[#66B82D]/10 z-0"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none fixed -bottom-16 -right-14 w-48 h-48 rounded-full border border-[#54A823]/25 z-0"
+        aria-hidden="true"
+      />
+
       {/* Odoo Enterprise Top Navbar with Dropdowns scoped strictly to the active app */}
       <header
         ref={navRef}
         className={`h-[48px] px-4 flex items-center justify-between gap-6 sticky top-0 z-30 transition-colors ${
           isHome
-            ? 'bg-transparent text-slate-700'
-            : 'bg-white border-b border-slate-200 text-slate-800'
+            ? 'bg-white/75 backdrop-blur-sm border-b border-[#2E7D32]/12 text-slate-700'
+            : 'bg-white/90 backdrop-blur-md border-b border-[#2E7D32]/15 text-slate-800'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
           {isHome ? (
-            <button
-              onClick={() => selectApp(lastApp)}
-              title={`Kembali ke ${APP_TITLES[lastApp]}`}
-              className="p-1.5 hover:bg-slate-200/70 rounded transition-colors shrink-0"
-              style={{ color: accentColor }}
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/aistudio/Logo_SHI_png_2ef5be9e.png"
+                alt={companyBrandName}
+                className="h-6 w-auto object-contain"
+              />
+              <span className="text-xs font-semibold text-[#17331C] hidden sm:inline truncate max-w-[240px]">
+                {companyBrandName}
+              </span>
+              <button
+                onClick={() => selectApp(lastApp)}
+                title={`Kembali ke ${APP_TITLES[lastApp]}`}
+                className="p-1.5 hover:bg-[#2E7D32]/10 rounded transition-colors shrink-0"
+                style={{ color: accentColor }}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           ) : (
             <>
               <button
@@ -599,7 +595,7 @@ export default function App() {
                         }}
                         className={`px-2.5 py-1 rounded transition-colors whitespace-nowrap shrink-0 border ${
                           isOpen
-                            ? 'border-[#017E84] bg-white text-slate-900 font-medium'
+                            ? 'border-[#2E7D32] bg-white text-slate-900 font-medium'
                             : containsActive
                               ? 'border-transparent text-slate-900 font-semibold hover:bg-slate-100'
                               : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -627,9 +623,14 @@ export default function App() {
                                   onClick={() => setAppSubMenu(activeApp, item.key)}
                                   className={`w-full text-left px-3.5 py-1.5 text-xs transition-colors ${
                                     currentSubMenu === item.key
-                                      ? 'bg-[#714B67]/10 text-[#714B67] font-semibold'
+                                      ? 'font-semibold'
                                       : 'text-slate-700 hover:bg-slate-100'
                                   }`}
+                                  style={
+                                    currentSubMenu === item.key
+                                      ? { backgroundColor: `${accentColor}18`, color: accentColor }
+                                      : undefined
+                                  }
                                 >
                                   {item.label}
                                 </button>
@@ -647,10 +648,25 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0 text-xs">
-          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[180px]">
+          {!isHome && (
+            <div className="hidden lg:flex items-center gap-1.5 pr-2 mr-1 border-r border-slate-200">
+              <img
+                src="/assets/aistudio/Logo_SHI_png_2ef5be9e.png"
+                alt={companyBrandName}
+                className="h-5 w-auto object-contain"
+              />
+              <span className="text-[11px] font-semibold text-[#17331C] truncate max-w-[170px]">
+                {companyBrandName}
+              </span>
+            </div>
+          )}
+          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[160px]">
             {effectiveDisplayName}
           </span>
-          <div className="w-7 h-7 rounded bg-[#6B4423] text-white font-semibold flex items-center justify-center text-xs shrink-0">
+          <div
+            className="w-7 h-7 rounded text-white font-semibold flex items-center justify-center text-xs shrink-0"
+            style={{ backgroundColor: accentColor }}
+          >
             {userInitial}
           </div>
           <button
@@ -672,9 +688,14 @@ export default function App() {
               onClick={() => setAppSubMenu(activeApp, item.key)}
               className={`px-2.5 py-1 rounded whitespace-nowrap shrink-0 ${
                 currentSubMenu === item.key
-                  ? 'bg-[#714B67]/10 text-[#714B67] font-semibold'
+                  ? 'font-semibold'
                   : 'text-slate-600'
               }`}
+              style={
+                currentSubMenu === item.key
+                  ? { backgroundColor: `${accentColor}18`, color: accentColor }
+                  : undefined
+              }
             >
               {item.label}
             </button>
@@ -754,6 +775,25 @@ export default function App() {
                     body: JSON.stringify(payload),
                   }),
                 'Permintaan pengadaan stok (Isi Ulang) berhasil dibuat.'
+              ),
+            createManufacturingOrder: (payload) =>
+              runAction(
+                'create-mo-mto',
+                async () => {
+                  const created = await apiRequest<{ id: number }>(
+                    '/api/sales-orders',
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }
+                  );
+                  await apiRequest(`/api/sales-orders/${created.id}/confirm`, getToken, {
+                    method: 'POST',
+                    body: JSON.stringify({ dpPaid: true }),
+                  });
+                },
+                'Pesanan Manufaktur (MO) baru berhasil dibuat.'
               ),
           }}
         >

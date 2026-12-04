@@ -60,7 +60,7 @@ export function OdooShopFloorView({
   });
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F0F2F5] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeMos.map((mo) => {
           const prod = productMap.get(mo.productId);

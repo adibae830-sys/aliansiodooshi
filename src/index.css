@@ -9,7 +9,7 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
+    background-color: #e6f0e8;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
   }
@@ -17,6 +17,20 @@
   h1, h2, h3, h4 {
     font-family: var(--font-display);
   }
+}
+
+.shi-canvas-bg {
+  background-color: #e6f0e8;
+  background-image:
+    repeating-linear-gradient(
+      122deg,
+      transparent 0px,
+      transparent 180px,
+      rgba(255, 255, 255, 0.45) 180px,
+      rgba(255, 255, 255, 0.45) 181.5px
+    ),
+    radial-gradient(circle at 14% 12%, #f8fcf9 0%, #edf6ef 50%, #ddebe0 100%);
+  background-attachment: fixed;
 }
 
 .tabular-nums {

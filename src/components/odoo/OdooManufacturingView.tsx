@@ -155,14 +155,14 @@ export function OdooManufacturingView({
   }
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F0F2F5] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {subMenu === 'bom' && (
             <button
               onClick={onOpenNewBom}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#714B67] hover:bg-[#5d3d54] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -173,7 +173,7 @@ export function OdooManufacturingView({
                 setSelectedProductId(null);
                 setProductFormMode('new');
               }}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#714B67] hover:bg-[#5d3d54] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -284,7 +284,7 @@ export function OdooManufacturingView({
                           <tr
                             key={mo.id}
                             onClick={() => openMoForm(mo)}
-                            className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
+                            className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
                           >
                             <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
                               {mo.moNumber}
@@ -339,7 +339,7 @@ export function OdooManufacturingView({
                           <button
                             key={mo.id}
                             onClick={() => openMoForm(mo)}
-                            className="w-full text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-3 transition-colors"
+                            className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
                           >
                             <div className="text-xs font-mono font-semibold text-[#017E84]">
                               {mo.moNumber}
@@ -390,7 +390,7 @@ export function OdooManufacturingView({
                               qcInput || selectedMo.qcNotes || undefined
                             )
                           }
-                          className="px-3.5 py-1.5 text-xs font-semibold bg-[#714B67] hover:bg-[#5d3d54] text-white rounded disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                          className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
                         >
                           {isBusy ? 'Memproses...' : labelMap[next] || next}
                         </button>
@@ -418,7 +418,7 @@ export function OdooManufacturingView({
                             idx > 0 ? 'border-l border-slate-200' : ''
                           } ${
                             isCurrent
-                              ? 'bg-[#714B67] text-white font-semibold'
+                              ? 'bg-[#2E7D32] text-white font-semibold'
                               : 'text-slate-500 bg-white'
                           }`}
                         >
@@ -529,7 +529,7 @@ export function OdooManufacturingView({
                           onClick={() => setActiveTab('components')}
                           className={`pb-2 px-1 font-semibold border-b-2 transition-colors ${
                             activeTab === 'components'
-                              ? 'border-[#714B67] text-[#714B67]'
+                              ? 'border-[#2E7D32] text-[#2E7D32]'
                               : 'border-transparent text-slate-500 hover:text-slate-800'
                           }`}
                         >
@@ -539,7 +539,7 @@ export function OdooManufacturingView({
                           onClick={() => setActiveTab('qc')}
                           className={`pb-2 px-1 font-semibold border-b-2 transition-colors ${
                             activeTab === 'qc'
-                              ? 'border-[#714B67] text-[#714B67]'
+                              ? 'border-[#2E7D32] text-[#2E7D32]'
                               : 'border-transparent text-slate-500 hover:text-slate-800'
                           }`}
                         >

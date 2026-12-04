@@ -31,12 +31,12 @@ export function OdooContactsView({
   };
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F0F2F5] flex flex-col">
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex items-center justify-between">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
             onClick={onOpenNewPartner}
-            className="px-3.5 py-1.5 text-xs font-semibold bg-[#714B67] hover:bg-[#5d3d54] text-white rounded flex items-center gap-1.5"
+            className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" /> Baru
           </button>

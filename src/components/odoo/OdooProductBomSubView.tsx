@@ -39,7 +39,7 @@ export function OdooProductBomSubView({
   onBackToProduct,
 }: OdooProductBomSubViewProps) {
   const actions = useErpActions();
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const userInitial = userName.charAt(0).toUpperCase();
 
@@ -189,9 +189,9 @@ export function OdooProductBomSubView({
     const bomProd = productMap.get(bomProductId) || product;
 
     return (
-      <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+      <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
         {/* Top Control Panel matching screenshot 4 (image_a56329b3.png) */}
-        <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -779,9 +779,9 @@ export function OdooProductBomSubView({
 
   // BoM List View & Empty State matching screenshot 3 (image_e42658ee.png)
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching screenshot 3 */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"

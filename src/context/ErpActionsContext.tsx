@@ -32,11 +32,23 @@ export interface ReplenishPoPayload {
   state?: 'rfq' | 'ordered';
 }
 
+export interface MtoOrderPayload {
+  clientId: number;
+  productId: number;
+  bomId: number;
+  qtyOrdered: number;
+  unitPrice: number;
+  dpPercent: number;
+  commitmentDate: string;
+  notes?: string;
+}
+
 interface ErpActionsContextValue {
   createBom: (payload: BomCreatePayload) => Promise<void>;
   createStockLot: (payload: StockLotCreatePayload) => Promise<void>;
   adjustStockLot: (lotId: number, payload: { qtyOnHand: number }) => Promise<void>;
   createReplenishmentPo: (payload: ReplenishPoPayload) => Promise<void>;
+  createManufacturingOrder?: (payload: MtoOrderPayload) => Promise<void>;
 }
 
 const ErpActionsContext = createContext<ErpActionsContextValue | null>(null);

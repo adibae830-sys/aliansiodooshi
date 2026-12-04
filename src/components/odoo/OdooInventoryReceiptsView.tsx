@@ -188,7 +188,7 @@ export function OdooInventoryReceiptsView({
   const STORAGE_STARS_KEY = `${storagePrefix}_stars_v1`;
   const STORAGE_FAVS_KEY = `${storagePrefix}_favs_v1`;
 
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
 
   const productMap = useMemo(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
@@ -836,9 +836,9 @@ export function OdooInventoryReceiptsView({
   const selectedProductObj = productMap.get(newPoProductId) || data.products[0];
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-white flex flex-col">
+    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* TOP CONTROL PANEL (Matches image_1a1b3cfb.png & image_c1fb24a0.png) */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 relative">
           <button
             type="button"
@@ -1396,16 +1396,16 @@ export function OdooInventoryReceiptsView({
       <div className="flex-1 flex flex-col">
         {viewMode === 'list' && (
           <div className="flex-1 flex flex-col">
-            <div className="overflow-visible">
+            <div className="overflow-visible bg-white/92">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-white text-[12px] font-semibold text-slate-700">
+                  <tr className="border-b border-slate-200 bg-white/95 text-[12px] font-semibold text-slate-700">
                     <th className="py-2.5 px-3 w-8">
                       <input
                         type="checkbox"
                         checked={allChecked}
                         onChange={toggleAllRows}
-                        className="rounded border-slate-300 accent-[#714B67]"
+                        className="rounded border-slate-300 accent-[#2E7D32]"
                       />
                     </th>
                     {visibleCols.priority && <th className="py-2.5 px-2 w-8" title="Prioritas" />}
@@ -1673,7 +1673,7 @@ export function OdooInventoryReceiptsView({
 
         {/* KANBAN VIEW */}
         {viewMode === 'kanban' && (
-          <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#F8F9FA] flex-1">
+          <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-4 bg-transparent flex-1">
             {(
               [
                 { status: 'waiting', title: 'Menunggu' },
@@ -1742,7 +1742,7 @@ export function OdooInventoryReceiptsView({
 
         {/* CALENDAR / ACTIVITY VIEWS */}
         {(viewMode === 'calendar' || viewMode === 'activity') && (
-          <div className="p-4 sm:p-5 bg-[#F8F9FA] flex-1">
+          <div className="p-4 sm:p-5 bg-transparent flex-1">
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-800">
                 {viewMode === 'calendar'
@@ -1803,7 +1803,7 @@ export function OdooInventoryReceiptsView({
             {isDelivery ? (
               <div className="space-y-3">
                 <p className="text-slate-600 leading-relaxed">
-                  Order pengiriman di HerbaMaklon ERP terhubung otomatis dengan Pesanan
+                  Order pengiriman di PT. Sentra Herbal Internasional ERP terhubung otomatis dengan Pesanan
                   Penjualan (Sales Order) agar kuantitas produk jadi dan status QC batch
                   selalu sinkron.
                 </p>

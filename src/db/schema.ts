@@ -14,7 +14,7 @@ export const users = pgTable('users', {
   uid: text('uid').notNull().unique(),
   email: text('email').notNull(),
   displayName: text('display_name'),
-  companyName: text('company_name').notNull().default('PT Herba Nusantara Maklon'),
+  companyName: text('company_name').notNull().default('PT. Sentra Herbal Internasional'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -284,7 +284,7 @@ export const appSettings = pgTable('app_settings', {
   companyEmail: text('company_email'),
   companyAddress: text('company_address'),
   bpomFacilityCode: text('bpom_facility_code').default('CPOTB-ID-2026'),
-  accentColor: text('accent_color').notNull().default('#714B67'),
+  accentColor: text('accent_color').notNull().default('#2E7D32'),
   uiDensity: text('ui_density').notNull().default('compact'), // 'compact' | 'comfortable'
   showSalesSummary: boolean('show_sales_summary').notNull().default(true),
   visibleAppsJson: text('visible_apps_json')

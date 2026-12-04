@@ -129,7 +129,7 @@ export function OdooPurchaseFormSheet({
   const grandTotal = subtotal + taxAmount;
 
   const isLocked = !isNew && (selectedPo?.state === 'received' || selectedPo?.state === 'cancelled');
-  const accentColor = data.appSettings?.accentColor || '#714B67';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const buyerName = data.user.displayName || data.user.email || 'Pembeli';
 
   const handleProductChange = (newProdId: number) => {
