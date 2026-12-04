@@ -62,6 +62,8 @@ function translateFirebaseAuthError(error: unknown, fallback: string): string {
       return 'Terlalu banyak percobaan gagal. Silakan tunggu beberapa saat.';
     case 'auth/popup-closed-by-user':
       return 'Jendela masuk Google ditutup sebelum proses selesai.';
+    case 'auth/unauthorized-domain':
+      return 'Domain situs ini belum didaftarkan di Firebase Authentication. Tambahkan domain ini di Firebase Console -> Authentication -> Settings -> Authorized domains.';
     case 'auth/operation-not-allowed':
       return 'Metode masuk email/kata sandi belum diaktifkan di konsol autentikasi. Silakan gunakan Google atau aktifkan Email/Password provider.';
     default:
