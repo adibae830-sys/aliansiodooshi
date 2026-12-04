@@ -1,0 +1,267 @@
+export interface ErpUser {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string | null;
+  companyName: string;
+}
+
+export interface Partner {
+  id: number;
+  userId: number;
+  name: string;
+  partnerType: 'client' | 'supplier' | 'both' | string;
+  phone: string | null;
+  email: string | null;
+  city: string | null;
+  bpomRegPrefix: string | null;
+  notes: string | null;
+}
+
+export interface Product {
+  id: number;
+  userId: number;
+  sku: string;
+  name: string;
+  category: 'finished_good' | 'raw_material' | 'packaging' | string;
+  ownership: 'factory' | 'client_consigned' | string;
+  ownerPartnerId: number | null;
+  uom: string;
+  unitCost: number;
+  salePrice: number;
+  minStock: string;
+  requiresLot: boolean;
+  productType?: 'goods' | 'service' | 'combo' | string;
+  canSell?: boolean;
+  canPurchase?: boolean;
+  invoicePolicy?: 'ordered' | 'delivered' | string;
+  trackInventory?: boolean;
+  salesTaxRate?: number;
+  purchaseTaxRate?: number;
+  barcode?: string | null;
+  tags?: string | null;
+  internalNotes?: string | null;
+  salesNotes?: string | null;
+  purchaseNotes?: string | null;
+  purchaseControlPolicy?: 'ordered' | 'received' | string;
+  weight?: string;
+  volume?: string;
+  deliveryLeadDays?: number;
+  receiptDescription?: string | null;
+  deliveryDescription?: string | null;
+  incomeAccount?: string | null;
+  expenseAccount?: string | null;
+  efakturCode?: string;
+  isFavorite?: boolean;
+}
+
+export interface StockLot {
+  id: number;
+  userId: number;
+  productId: number;
+  lotNumber: string;
+  warehouseLocation: string;
+  ownerPartnerId: number | null;
+  qtyOnHand: string;
+  qtyReserved: string;
+  expiryDate: string | null;
+  qcStatus: string;
+}
+
+export interface Bom {
+  id: number;
+  userId: number;
+  code: string;
+  productId: number;
+  clientId: number | null;
+  batchSize: string;
+  dosageForm: string;
+  bpomStatus: string;
+  maklonFeePerUnit: number;
+  notes: string | null;
+}
+
+export interface BomLine {
+  id: number;
+  userId: number;
+  bomId: number;
+  componentId: number;
+  qtyPerBatch: string;
+  supplySource: 'factory_stock' | 'client_provided' | string;
+}
+
+export interface SalesOrder {
+  id: number;
+  userId: number;
+  orderNumber: string;
+  clientId: number;
+  productId: number;
+  bomId: number;
+  qtyOrdered: string;
+  unitPrice: number;
+  dpPercent: number;
+  dpPaid: boolean;
+  totalAmount: number;
+  state: 'draft' | 'confirmed' | 'in_production' | 'ready' | 'delivered' | 'invoiced' | string;
+  orderDate: string;
+  commitmentDate: string;
+  notes: string | null;
+}
+
+export interface ManufacturingOrder {
+  id: number;
+  userId: number;
+  moNumber: string;
+  salesOrderId: number | null;
+  productId: number;
+  bomId: number;
+  clientId: number;
+  qtyToProduce: string;
+  qtyProduced: string;
+  batchLotNumber: string;
+  stage: 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | string;
+  materialStatus: 'ready' | 'waiting_po' | 'waiting_client_material' | 'waiting_both' | string;
+  qcNotes: string | null;
+  scheduledDate: string;
+}
+
+export interface MoMaterialMove {
+  id: number;
+  userId: number;
+  moId: number;
+  componentId: number;
+  supplySource: 'factory_stock' | 'client_provided' | string;
+  qtyRequired: string;
+  qtyAvailable: string;
+  qtyConsumed: string;
+  lotId: number | null;
+  status: 'ready' | 'shortage_po' | 'shortage_client' | 'consumed' | string;
+}
+
+export interface PurchaseOrder {
+  id: number;
+  userId: number;
+  poNumber: string;
+  supplierId: number;
+  sourceMoId: number | null;
+  productId: number;
+  qty: string;
+  unitCost: number;
+  totalCost: number;
+  state: 'rfq' | 'ordered' | 'received' | string;
+  expectedDate: string;
+}
+
+export interface ClientMaterialReceipt {
+  id: number;
+  userId: number;
+  receiptNumber: string;
+  clientId: number;
+  sourceMoId: number | null;
+  productId: number;
+  qtyExpected: string;
+  qtyReceived: string;
+  lotNumber: string | null;
+  expiryDate: string | null;
+  state: 'waiting_client' | 'qc_checking' | 'received' | string;
+}
+
+export interface Invoice {
+  id: number;
+  userId: number;
+  invoiceNumber: string;
+  moveType: 'out_invoice' | 'in_bill' | string;
+  partnerId: number;
+  salesOrderId: number | null;
+  purchaseOrderId: number | null;
+  description: string;
+  amount: number;
+  state: 'draft' | 'posted' | 'paid' | string;
+  dueDate: string;
+}
+
+export interface AppSettings {
+  id: number;
+  userId: number;
+  companyPhone: string | null;
+  companyEmail: string | null;
+  companyAddress: string | null;
+  bpomFacilityCode: string | null;
+  accentColor: string;
+  uiDensity: 'compact' | 'comfortable' | string;
+  showSalesSummary: boolean;
+  visibleAppsJson: string;
+  appLabelsJson: string;
+  defaultTaxRate: number;
+  defaultDpPercent: number;
+  defaultLeadDays: number;
+  autoTriggerMto: boolean;
+  invoiceFooterNote: string | null;
+}
+
+export interface WorkspaceMember {
+  id: number;
+  userId: number;
+  fullName: string;
+  email: string;
+  role: 'admin' | 'sales' | 'manufacturing' | 'warehouse' | 'accounting' | string;
+  department: string;
+  isActive: boolean;
+  allowedModulesJson: string;
+}
+
+export interface ExternalIntegration {
+  id: number;
+  userId: number;
+  name: string;
+  category: 'webhook' | 'whatsapp' | 'bpom' | 'payment' | 'shipping' | 'custom_api' | string;
+  baseUrl: string;
+  httpMethod: 'GET' | 'POST' | 'PUT' | string;
+  authType: 'none' | 'bearer_env' | 'header_env' | string;
+  envVarName: string | null;
+  envConfigured?: boolean;
+  customHeaderName: string | null;
+  customHeaderValue: string | null;
+  triggerEvent: string;
+  isActive: boolean;
+  lastTestStatus: string | null;
+  lastTestedAt: string | null;
+}
+
+export interface ChartAccount {
+  id: number;
+  userId: number;
+  code: string;
+  name: string;
+  accountType: string;
+  allowReconcile: boolean;
+}
+
+export interface ErpWorkspace {
+  user: ErpUser;
+  partners: Partner[];
+  products: Product[];
+  stockLots: StockLot[];
+  boms: Bom[];
+  bomLines: BomLine[];
+  salesOrders: SalesOrder[];
+  manufacturingOrders: ManufacturingOrder[];
+  moMaterialMoves: MoMaterialMove[];
+  purchaseOrders: PurchaseOrder[];
+  clientMaterialReceipts: ClientMaterialReceipt[];
+  invoices: Invoice[];
+  accounts: ChartAccount[];
+  appSettings: AppSettings;
+  workspaceMembers: WorkspaceMember[];
+  externalIntegrations: ExternalIntegration[];
+}
+
+export type ModuleKey =
+  | 'overview'
+  | 'sales'
+  | 'manufacturing'
+  | 'bom'
+  | 'inventory'
+  | 'procurement'
+  | 'accounting'
+  | 'partners';

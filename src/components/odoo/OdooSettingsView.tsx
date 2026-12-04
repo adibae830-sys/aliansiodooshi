@@ -1,0 +1,1136 @@
+import { useEffect, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Globe,
+  Palette,
+  Play,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { ErpWorkspace } from '../../types/erp';
+
+export type SettingsSubMenu = 'general' | 'users' | 'appearance' | 'integrations';
+
+interface OdooSettingsViewProps {
+  data: ErpWorkspace;
+  subMenu: SettingsSubMenu;
+  busyId: string | null;
+  onChangeSubMenu: (sub: SettingsSubMenu) => void;
+  onSaveSettings: (payload: Record<string, unknown>) => Promise<void>;
+  onCreateMember: (payload: {
+    fullName: string;
+    email: string;
+    role: string;
+    department: string;
+    allowedModules: string[];
+  }) => Promise<void>;
+  onToggleMember: (memberId: number) => Promise<void>;
+  onDeleteMember: (memberId: number) => Promise<void>;
+  onCreateIntegration: (payload: {
+    name: string;
+    category: string;
+    baseUrl: string;
+    httpMethod: string;
+    authType: string;
+    envVarName?: string;
+    customHeaderName?: string;
+    customHeaderValue?: string;
+    triggerEvent: string;
+  }) => Promise<void>;
+  onToggleIntegration: (id: number) => Promise<void>;
+  onTestIntegration: (id: number) => Promise<{
+    ok: boolean;
+    statusCode: number;
+    statusText: string;
+  }>;
+  onDeleteIntegration: (id: number) => Promise<void>;
+}
+
+const THEME_PRESETS = [
+  { hex: '#714B67', name: 'Odoo Plum (Default)' },
+  { hex: '#017E84', name: 'Odoo Teal' },
+  { hex: '#15803D', name: 'Herbal Emerald' },
+  { hex: '#1E293B', name: 'Slate Navy' },
+  { hex: '#B45309', name: 'Amber Copper' },
+];
+
+const ALL_MODULES = [
+  { key: 'sales', defaultLabel: 'Sales' },
+  { key: 'invoicing', defaultLabel: 'Akuntansi' },
+  { key: 'purchase', defaultLabel: 'Purchase' },
+  { key: 'inventory', defaultLabel: 'Inventaris' },
+  { key: 'manufacturing', defaultLabel: 'Manufaktur' },
+  { key: 'shopfloor', defaultLabel: 'Shop Floor' },
+  { key: 'contacts', defaultLabel: 'Kontak' },
+];
+
+function parseVisibleApps(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : ALL_MODULES.map((m) => m.key).concat('settings');
+  } catch {
+    return ALL_MODULES.map((m) => m.key).concat('settings');
+  }
+}
+
+function parseAppLabels(raw: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function OdooSettingsView({
+  data,
+  subMenu,
+  busyId,
+  onChangeSubMenu,
+  onSaveSettings,
+  onCreateMember,
+  onToggleMember,
+  onDeleteMember,
+  onCreateIntegration,
+  onToggleIntegration,
+  onTestIntegration,
+  onDeleteIntegration,
+}: OdooSettingsViewProps) {
+  const s = data.appSettings;
+
+  // Profile & General Settings state
+  const [displayName, setDisplayName] = useState(data.user.displayName || '');
+  const [companyName, setCompanyName] = useState(data.user.companyName || '');
+  const [companyPhone, setCompanyPhone] = useState(s.companyPhone || '');
+  const [companyEmail, setCompanyEmail] = useState(s.companyEmail || '');
+  const [companyAddress, setCompanyAddress] = useState(s.companyAddress || '');
+  const [bpomFacilityCode, setBpomFacilityCode] = useState(
+    s.bpomFacilityCode || 'CPOTB-ID-2026'
+  );
+  const [defaultTaxRate, setDefaultTaxRate] = useState(s.defaultTaxRate ?? 11);
+  const [defaultDpPercent, setDefaultDpPercent] = useState(s.defaultDpPercent ?? 50);
+  const [defaultLeadDays, setDefaultLeadDays] = useState(s.defaultLeadDays ?? 14);
+  const [autoTriggerMto, setAutoTriggerMto] = useState(s.autoTriggerMto ?? true);
+  const [invoiceFooterNote, setInvoiceFooterNote] = useState(s.invoiceFooterNote || '');
+
+  // Appearance & Module customization state
+  const [accentColor, setAccentColor] = useState(s.accentColor || '#714B67');
+  const [uiDensity, setUiDensity] = useState<string>(s.uiDensity || 'compact');
+  const [showSalesSummary, setShowSalesSummary] = useState(s.showSalesSummary ?? true);
+  const [visibleApps, setVisibleApps] = useState<string[]>(() =>
+    parseVisibleApps(s.visibleAppsJson)
+  );
+  const [appLabels, setAppLabels] = useState<Record<string, string>>(() =>
+    parseAppLabels(s.appLabelsJson)
+  );
+
+  // Add Member Form state
+  const [showNewMember, setShowNewMember] = useState(false);
+  const [memberName, setMemberName] = useState('');
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberRole, setMemberRole] = useState('sales');
+  const [memberDept, setMemberDept] = useState('Sales Maklon');
+  const [memberModules, setMemberModules] = useState<string[]>([
+    'sales',
+    'contacts',
+    'invoicing',
+  ]);
+
+  // Add Integration Form state
+  const [showNewApi, setShowNewApi] = useState(false);
+  const [apiName, setApiName] = useState('');
+  const [apiCategory, setApiCategory] = useState('webhook');
+  const [apiUrl, setApiUrl] = useState('');
+  const [apiMethod, setApiMethod] = useState('POST');
+  const [apiAuthType, setApiAuthType] = useState('none');
+  const [apiEnvVar, setApiEnvVar] = useState('');
+  const [apiHeaderName, setApiHeaderName] = useState('X-Webhook-Source');
+  const [apiHeaderValue, setApiHeaderValue] = useState('HerbaMaklon-ERP');
+  const [apiTrigger, setApiTrigger] = useState('so.confirmed');
+  const [testResultMap, setTestResultMap] = useState<
+    Record<number, { ok: boolean; statusText: string }>
+  >({});
+
+  useEffect(() => {
+    setDisplayName(data.user.displayName || '');
+    setCompanyName(data.user.companyName || '');
+    setCompanyPhone(s.companyPhone || '');
+    setCompanyEmail(s.companyEmail || '');
+    setCompanyAddress(s.companyAddress || '');
+    setBpomFacilityCode(s.bpomFacilityCode || 'CPOTB-ID-2026');
+    setDefaultTaxRate(s.defaultTaxRate ?? 11);
+    setDefaultDpPercent(s.defaultDpPercent ?? 50);
+    setDefaultLeadDays(s.defaultLeadDays ?? 14);
+    setAutoTriggerMto(s.autoTriggerMto ?? true);
+    setInvoiceFooterNote(s.invoiceFooterNote || '');
+    setAccentColor(s.accentColor || '#714B67');
+    setUiDensity(s.uiDensity || 'compact');
+    setShowSalesSummary(s.showSalesSummary ?? true);
+    setVisibleApps(parseVisibleApps(s.visibleAppsJson));
+    setAppLabels(parseAppLabels(s.appLabelsJson));
+  }, [data.user.displayName, data.user.companyName, s]);
+
+  const handleSaveAllSettings = async () => {
+    await onSaveSettings({
+      displayName,
+      companyName,
+      companyPhone,
+      companyEmail,
+      companyAddress,
+      bpomFacilityCode,
+      defaultTaxRate,
+      defaultDpPercent,
+      defaultLeadDays,
+      autoTriggerMto,
+      invoiceFooterNote,
+      accentColor,
+      uiDensity,
+      showSalesSummary,
+      visibleApps,
+      appLabels,
+    });
+  };
+
+  const toggleModuleVisibility = (appKey: string) => {
+    setVisibleApps((prev) => {
+      if (prev.includes(appKey)) {
+        return prev.filter((k) => k !== appKey);
+      }
+      return [...prev, appKey];
+    });
+  };
+
+  const handleCreateMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberName.trim() || !memberEmail.trim()) return;
+    await onCreateMember({
+      fullName: memberName,
+      email: memberEmail,
+      role: memberRole,
+      department: memberDept,
+      allowedModules: memberModules,
+    });
+    setMemberName('');
+    setMemberEmail('');
+    setShowNewMember(false);
+  };
+
+  const handleCreateApiSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apiName.trim() || !apiUrl.trim()) return;
+    await onCreateIntegration({
+      name: apiName,
+      category: apiCategory,
+      baseUrl: apiUrl,
+      httpMethod: apiMethod,
+      authType: apiAuthType,
+      envVarName: apiAuthType !== 'none' ? apiEnvVar : undefined,
+      customHeaderName: apiHeaderName || undefined,
+      customHeaderValue: apiAuthType !== 'header_env' ? apiHeaderValue : undefined,
+      triggerEvent: apiTrigger,
+    });
+    setApiName('');
+    setApiUrl('');
+    setApiEnvVar('');
+    setShowNewApi(false);
+  };
+
+  const sidebarItems: Array<{
+    key: SettingsSubMenu;
+    label: string;
+    desc: string;
+    icon: typeof Building2;
+  }> = [
+    {
+      key: 'general',
+      label: 'Pengaturan Umum',
+      desc: 'Perusahaan, CPOTB, Pajak & DP',
+      icon: Building2,
+    },
+    {
+      key: 'users',
+      label: 'User & Akun Tim',
+      desc: 'Akun aktif & hak akses staff',
+      icon: Users,
+    },
+    {
+      key: 'appearance',
+      label: 'Tampilan & Modul',
+      desc: 'Warna tema, layout & menu aplikasi',
+      icon: Palette,
+    },
+    {
+      key: 'integrations',
+      label: 'API Eksternal & Webhook',
+      desc: 'WhatsApp, BPOM, Kurir & REST API',
+      icon: Globe,
+    },
+  ];
+
+  const isSaving = busyId === 'save-settings';
+
+  return (
+    <div className="min-h-[calc(100vh-48px)] bg-[#F8F9FA] flex flex-col">
+      {/* Control Panel */}
+      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleSaveAllSettings}
+            disabled={isSaving}
+            className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+            style={{ backgroundColor: accentColor }}
+          >
+            <Save className="w-3.5 h-3.5" />
+            {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+          </button>
+          <span className="text-sm font-semibold text-slate-900">
+            Pengaturan Aplikasi
+          </span>
+        </div>
+
+        <span className="text-xs text-slate-500 hidden sm:inline">
+          Semua perubahan tersimpan ke database akun Anda
+        </span>
+      </div>
+
+      {/* Odoo Split Settings Body */}
+      <div className="flex-1 flex flex-col md:flex-row">
+        {/* Left Sidebar Navigation */}
+        <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-3 space-y-1 shrink-0">
+          {sidebarItems.map((item) => {
+            const Icon = item.icon;
+            const active = subMenu === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => onChangeSubMenu(item.key)}
+                className={`w-full text-left px-3 py-2.5 rounded flex items-start gap-2.5 transition-colors ${
+                  active
+                    ? 'bg-slate-100 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Icon
+                  className="w-4 h-4 mt-0.5 shrink-0"
+                  style={active ? { color: accentColor } : undefined}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs leading-tight">{item.label}</div>
+                  <div className="text-[11px] text-slate-400 font-normal truncate mt-0.5">
+                    {item.desc}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Main Settings Content */}
+        <main className="flex-1 p-5 sm:p-7 max-w-5xl space-y-6">
+          {/* 1. GENERAL SETTINGS */}
+          {subMenu === 'general' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6">
+                <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                  Profil Perusahaan Maklon
+                </h2>
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Nama Perusahaan / Pabrik
+                    </label>
+                    <input
+                      type="text"
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Kode Fasilitas CPOTB / BPOM
+                    </label>
+                    <input
+                      type="text"
+                      value={bpomFacilityCode}
+                      onChange={(e) => setBpomFacilityCode(e.target.value)}
+                      placeholder="CPOTB-ID-2026"
+                      className="w-full px-3 py-2 border border-slate-300 rounded font-mono focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Nomor Telepon / WhatsApp Bisnis
+                    </label>
+                    <input
+                      type="text"
+                      value={companyPhone}
+                      onChange={(e) => setCompanyPhone(e.target.value)}
+                      placeholder="021-8900-1122"
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Email Resmi Perusahaan
+                    </label>
+                    <input
+                      type="email"
+                      value={companyEmail}
+                      onChange={(e) => setCompanyEmail(e.target.value)}
+                      placeholder="sales@herbamaklon.co.id"
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Alamat Pabrik & Gudang Konsinyasi
+                    </label>
+                    <input
+                      type="text"
+                      value={companyAddress}
+                      onChange={(e) => setCompanyAddress(e.target.value)}
+                      placeholder="Kawasan Industri Jababeka, Cikarang"
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded p-6">
+                <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                  Standar Operasional Order & Produksi (MTO)
+                </h2>
+                <div className="mt-4 space-y-4 text-xs">
+                  <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-3">
+                    <div>
+                      <div className="font-semibold text-slate-800">
+                        Otomatis Buat Manufacturing Order saat Sales Order Dikonfirmasi
+                      </div>
+                      <div className="text-slate-500 mt-0.5">
+                        Memicu pengecekan stok bahan pabrik & bahan titipan klien secara otomatis.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoTriggerMto}
+                      onChange={(e) => setAutoTriggerMto(e.target.checked)}
+                      className="w-4 h-4 accent-[#714B67]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Default Pajak PPN (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={defaultTaxRate}
+                        onChange={(e) => setDefaultTaxRate(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Default Uang Muka / DP (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={defaultDpPercent}
+                        onChange={(e) => setDefaultDpPercent(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Standar Lead Time (Hari)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={180}
+                        value={defaultLeadDays}
+                        onChange={(e) => setDefaultLeadDays(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded font-mono tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Catatan Bawah Penawaran & Faktur
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={invoiceFooterNote}
+                      onChange={(e) => setInvoiceFooterNote(e.target.value)}
+                      placeholder="Pembayaran ditransfer ke rekening resmi perusahaan..."
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2. USER ACCOUNT & WORKSPACE MEMBERS */}
+          {subMenu === 'users' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-[#017E84]" />
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Akun Utama Anda (Administrator)
+                    </h2>
+                  </div>
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    Login Google Terverifikasi
+                  </span>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Nama Tampilan User
+                    </label>
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Nama Administrator"
+                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Email Akun Google
+                    </label>
+                    <input
+                      type="text"
+                      disabled
+                      value={data.user.email}
+                      className="w-full px-3 py-2 border border-slate-200 bg-slate-50 text-slate-500 rounded font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Daftar Akun Pengguna & Hak Akses Modul
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Kelola tim Sales, Operator Produksi, Gudang, dan Keuangan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewMember((v) => !v)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 shrink-0"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah User
+                  </button>
+                </div>
+
+                {showNewMember && (
+                  <form
+                    onSubmit={handleCreateMemberSubmit}
+                    className="p-5 bg-slate-50 border-b border-slate-200 space-y-4 text-xs"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Nama Lengkap
+                        </label>
+                        <input
+                          required
+                          type="text"
+                          value={memberName}
+                          onChange={(e) => setMemberName(e.target.value)}
+                          placeholder="Budi Santoso"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Email User
+                        </label>
+                        <input
+                          required
+                          type="email"
+                          value={memberEmail}
+                          onChange={(e) => setMemberEmail(e.target.value)}
+                          placeholder="budi@perusahaan.co.id"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Role / Jabatan
+                        </label>
+                        <select
+                          value={memberRole}
+                          onChange={(e) => setMemberRole(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        >
+                          <option value="admin">Administrator</option>
+                          <option value="sales">Sales & Marketing</option>
+                          <option value="manufacturing">Produksi & QC</option>
+                          <option value="warehouse">Gudang & Purchasing</option>
+                          <option value="accounting">Akuntansi</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Departemen
+                        </label>
+                        <input
+                          type="text"
+                          value={memberDept}
+                          onChange={(e) => setMemberDept(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="font-semibold text-slate-700 mb-1.5">
+                        Akses Modul yang Diizinkan:
+                      </div>
+                      <div className="flex flex-wrap gap-3">
+                        {ALL_MODULES.map((m) => {
+                          const checked = memberModules.includes(m.key);
+                          return (
+                            <label
+                              key={m.key}
+                              className="inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setMemberModules((prev) =>
+                                    prev.includes(m.key)
+                                      ? prev.filter((k) => k !== m.key)
+                                      : [...prev, m.key]
+                                  )
+                                }
+                                className="accent-[#714B67]"
+                              />
+                              <span>{appLabels[m.key] || m.defaultLabel}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowNewMember(false)}
+                        className="px-3 py-1.5 border border-slate-300 bg-white rounded text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyId === 'create-member'}
+                        className="px-3.5 py-1.5 text-white font-semibold rounded"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        Simpan User
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Nama</th>
+                      <th className="py-2.5 px-4">Email</th>
+                      <th className="py-2.5 px-4">Role & Departemen</th>
+                      <th className="py-2.5 px-4">Modul Diizinkan</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.workspaceMembers.map((m) => {
+                      let mods: string[] = [];
+                      try {
+                        mods = JSON.parse(m.allowedModulesJson);
+                      } catch {
+                        mods = [];
+                      }
+                      return (
+                        <tr key={m.id}>
+                          <td className="py-3 px-4 font-semibold text-slate-900">
+                            {m.fullName}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
+                          <td className="py-3 px-4 text-slate-700">
+                            <span className="uppercase font-semibold">{m.role}</span> ·{' '}
+                            {m.department}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {mods.join(', ') || '-'}
+                          </td>
+                          <td className="py-3 px-4">
+                            <button
+                              type="button"
+                              onClick={() => onToggleMember(m.id)}
+                              className={`font-semibold ${
+                                m.isActive ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {m.isActive ? 'Aktif' : 'Nonaktif'}
+                            </button>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onDeleteMember(m.id)}
+                              className="text-slate-400 hover:text-rose-600"
+                              title="Hapus User"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {data.workspaceMembers.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500">
+                          Belum ada user tambahan. Klik &quot;Tambah User&quot; untuk mendaftarkan tim Anda.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 3. APPEARANCE & MODULE CUSTOMIZATION */}
+          {subMenu === 'appearance' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
+                <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                  Tema Warna & Tata Letak Antarmuka
+                </h2>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-2">
+                    Warna Aksen Utama Aplikasi
+                  </label>
+                  <div className="flex flex-wrap gap-3">
+                    {THEME_PRESETS.map((preset) => {
+                      const active = accentColor.toLowerCase() === preset.hex.toLowerCase();
+                      return (
+                        <button
+                          key={preset.hex}
+                          type="button"
+                          onClick={() => setAccentColor(preset.hex)}
+                          className={`px-3 py-2 rounded border flex items-center gap-2 transition-colors ${
+                            active
+                              ? 'border-slate-900 bg-slate-50 font-semibold'
+                              : 'border-slate-200 hover:border-slate-400'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-sm flex items-center justify-center text-white"
+                            style={{ backgroundColor: preset.hex }}
+                          >
+                            {active && <Check className="w-3 h-3 stroke-[3]" />}
+                          </span>
+                          <span>{preset.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      Kepadatan Baris Tabel
+                    </label>
+                    <select
+                      value={uiDensity}
+                      onChange={(e) => setUiDensity(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                    >
+                      <option value="compact">Compact (Odoo Enterprise Dense)</option>
+                      <option value="comfortable">Comfortable (Lebih Lega)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between border border-slate-200 rounded px-3.5 py-2.5">
+                    <div>
+                      <div className="font-semibold text-slate-800">
+                        Tampilkan Strip Ringkasan Sales
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Kartu Untuk Dikonfirmasi / Dikirim / Faktur & KPI 7 hari
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showSalesSummary}
+                      onChange={(e) => setShowSalesSummary(e.target.checked)}
+                      className="w-4 h-4 accent-[#714B67]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded p-6 text-xs">
+                <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                  Kustomisasi Modul di Menu Utama (Tampil / Sembunyikan & Ubah Nama)
+                </h2>
+                <p className="text-slate-500 mt-2">
+                  Centang modul yang ingin ditampilkan di layar utama Odoo, dan ubah nama label jika ingin disesuaikan dengan istilah pabrik Anda.
+                </p>
+
+                <div className="mt-4 divide-y divide-slate-100">
+                  {ALL_MODULES.map((m) => {
+                    const isVisible = visibleApps.includes(m.key);
+                    return (
+                      <div
+                        key={m.key}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isVisible}
+                            onChange={() => toggleModuleVisibility(m.key)}
+                            className="w-4 h-4 accent-[#714B67]"
+                          />
+                          <span className="font-semibold text-slate-800 w-32">
+                            {m.defaultLabel}
+                          </span>
+                        </label>
+
+                        <div className="flex items-center gap-2 flex-1 max-w-sm">
+                          <span className="text-slate-400 whitespace-nowrap">
+                            Label Tampil:
+                          </span>
+                          <input
+                            type="text"
+                            value={appLabels[m.key] ?? ''}
+                            placeholder={m.defaultLabel}
+                            onChange={(e) =>
+                              setAppLabels((prev) => ({
+                                ...prev,
+                                [m.key]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 4. EXTERNAL API & WEBHOOK INTEGRATIONS */}
+          {subMenu === 'integrations' && (
+            <div className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Integrasi API Eksternal & Webhook
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Hubungkan ke WhatsApp Gateway, e-Reg BPOM, Payment Gateway, Ekspedisi, atau REST API pihak ketiga via proxy server aman.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewApi((v) => !v)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 shrink-0"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah API Eksternal
+                  </button>
+                </div>
+
+                {showNewApi && (
+                  <form
+                    onSubmit={handleCreateApiSubmit}
+                    className="p-5 bg-slate-50 border-b border-slate-200 space-y-4 text-xs"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Nama Integrasi
+                        </label>
+                        <input
+                          required
+                          type="text"
+                          value={apiName}
+                          onChange={(e) => setApiName(e.target.value)}
+                          placeholder="Notifikasi WhatsApp Maklon"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Kategori Layanan
+                        </label>
+                        <select
+                          value={apiCategory}
+                          onChange={(e) => setApiCategory(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        >
+                          <option value="webhook">Webhook Outbound</option>
+                          <option value="whatsapp">WhatsApp Gateway</option>
+                          <option value="bpom">BPOM / Regulasi</option>
+                          <option value="payment">Payment Gateway</option>
+                          <option value="shipping">Ekspedisi / Kurir</option>
+                          <option value="custom_api">Custom REST API</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Event Pemicu Otomatis
+                        </label>
+                        <select
+                          value={apiTrigger}
+                          onChange={(e) => setApiTrigger(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        >
+                          <option value="so.confirmed">Sales Order Dikonfirmasi</option>
+                          <option value="mo.done">Batch Produksi Selesai (QC Pass)</option>
+                          <option value="cmr.received">Bahan Titipan Klien Diterima</option>
+                          <option value="invoice.posted">Faktur Penjualan Diterbitkan</option>
+                          <option value="manual">Manual / On-Demand</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="sm:col-span-3">
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Endpoint URL (HTTPS Publik)
+                        </label>
+                        <input
+                          required
+                          type="url"
+                          value={apiUrl}
+                          onChange={(e) => setApiUrl(e.target.value)}
+                          placeholder="https://api.layanan-anda.com/v1/webhook"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Metode HTTP
+                        </label>
+                        <select
+                          value={apiMethod}
+                          onChange={(e) => setApiMethod(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                        >
+                          <option value="POST">POST</option>
+                          <option value="GET">GET</option>
+                          <option value="PUT">PUT</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Autentikasi Server Proxy
+                        </label>
+                        <select
+                          value={apiAuthType}
+                          onChange={(e) => setApiAuthType(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                        >
+                          <option value="none">Tanpa Auth (Publik / Signature)</option>
+                          <option value="bearer_env">Bearer Token (dari Server Env)</option>
+                          <option value="header_env">Custom Header (dari Server Env)</option>
+                        </select>
+                      </div>
+
+                      {apiAuthType !== 'none' && (
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Nama Variabel Secret Server
+                          </label>
+                          <input
+                            required
+                            type="text"
+                            value={apiEnvVar}
+                            onChange={(e) => setApiEnvVar(e.target.value.toUpperCase())}
+                            placeholder="WA_GATEWAY_TOKEN"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          {apiAuthType === 'header_env'
+                            ? 'Nama Header Token'
+                            : 'Header Tambahan (Opsional)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={apiHeaderName}
+                          onChange={(e) => setApiHeaderName(e.target.value)}
+                          placeholder="X-Api-Key"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-3 py-2">
+                      <ShieldCheck className="w-4 h-4 text-[#017E84] shrink-0" />
+                      <span>
+                        Demi keamanan, token/kredensial rahasia tidak disimpan di form UI. Simpan nilainya pada panel Secrets aplikasi dengan nama variabel yang sama (misal <span className="font-mono font-semibold">WA_GATEWAY_TOKEN</span>), lalu server proxy akan menyisipkannya otomatis saat memanggil API eksternal.
+                      </span>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowNewApi(false)}
+                        className="px-3 py-1.5 border border-slate-300 bg-white rounded text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyId === 'create-integration'}
+                        className="px-3.5 py-1.5 text-white font-semibold rounded"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        Simpan Endpoint API
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Integrasi</th>
+                      <th className="py-2.5 px-4">Endpoint & Metode</th>
+                      <th className="py-2.5 px-4">Pemicu & Auth</th>
+                      <th className="py-2.5 px-4">Status Uji</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.externalIntegrations.map((item) => {
+                      const testInfo = testResultMap[item.id];
+                      const statusDisplay = testInfo?.statusText || item.lastTestStatus || '-';
+                      return (
+                        <tr key={item.id}>
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900">{item.name}</div>
+                            <div className="text-[11px] text-slate-500 uppercase">
+                              {item.category}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-[11px] text-slate-700 max-w-xs truncate">
+                            <span className="font-bold text-[#017E84] mr-1.5">
+                              {item.httpMethod}
+                            </span>
+                            {item.baseUrl}
+                          </td>
+                          <td className="py-3 px-4 text-[11px] text-slate-600">
+                            <div>Event: {item.triggerEvent}</div>
+                            <div>
+                              Auth:{' '}
+                              {item.authType === 'none'
+                                ? 'Tanpa Auth'
+                                : `${item.authType} (${item.envVarName}) ${
+                                    item.envConfigured ? '· Terpasang' : '· Belum diisi di Secrets'
+                                  }`}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => onToggleIntegration(item.id)}
+                              className={`block font-semibold ${
+                                item.isActive ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {item.isActive ? 'Aktif' : 'Nonaktif'}
+                            </button>
+                            <span className="text-slate-500">{statusDisplay}</span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                            <button
+                              type="button"
+                              disabled={busyId === `test-api-${item.id}`}
+                              onClick={async () => {
+                                const res = await onTestIntegration(item.id);
+                                setTestResultMap((prev) => ({
+                                  ...prev,
+                                  [item.id]: {
+                                    ok: res.ok,
+                                    statusText: res.statusText,
+                                  },
+                                }));
+                              }}
+                              className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-50 rounded text-[11px] font-medium inline-flex items-center gap-1"
+                            >
+                              <Play className="w-3 h-3 text-[#017E84]" />
+                              {busyId === `test-api-${item.id}` ? 'Menguji...' : 'Uji Koneksi'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteIntegration(item.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600 inline-flex"
+                              title="Hapus Integrasi"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {data.externalIntegrations.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-500">
+                          Belum ada integrasi API eksternal terdaftar. Klik &quot;Tambah API Eksternal&quot; untuk mulai menghubungkan layanan luar.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

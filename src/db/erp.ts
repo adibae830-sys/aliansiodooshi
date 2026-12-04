@@ -1,0 +1,1649 @@
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { db } from './index.ts';
+import {
+  bomLines,
+  boms,
+  clientMaterialReceipts,
+  invoices,
+  manufacturingOrders,
+  moMaterialMoves,
+  partners,
+  products,
+  purchaseOrders,
+  salesOrders,
+  stockLots,
+} from './schema.ts';
+import { ensureStarterData } from './seed.ts';
+import { getSettingsBundle } from './settings.ts';
+import { listChartOfAccounts } from './coa.ts';
+
+function addYearsDate(years: number): string {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() + years);
+  return d.toISOString().slice(0, 10);
+}
+
+function todayDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function addDaysDate(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export async function getErpWorkspace(userId: number) {
+  try {
+    await ensureStarterData(userId);
+
+    const [
+      partnerRows,
+      productRows,
+      lotRows,
+      bomRows,
+      bomLineRows,
+      soRows,
+      moRows,
+      moMoveRows,
+      poRows,
+      cmrRows,
+      invoiceRows,
+    ] = await Promise.all([
+      db.select().from(partners).where(eq(partners.userId, userId)).orderBy(desc(partners.id)),
+      db.select().from(products).where(eq(products.userId, userId)).orderBy(desc(products.id)),
+      db.select().from(stockLots).where(eq(stockLots.userId, userId)).orderBy(desc(stockLots.id)),
+      db.select().from(boms).where(eq(boms.userId, userId)).orderBy(desc(boms.id)),
+      db.select().from(bomLines).where(eq(bomLines.userId, userId)),
+      db.select().from(salesOrders).where(eq(salesOrders.userId, userId)).orderBy(desc(salesOrders.id)),
+      db
+        .select()
+        .from(manufacturingOrders)
+        .where(eq(manufacturingOrders.userId, userId))
+        .orderBy(desc(manufacturingOrders.id)),
+      db.select().from(moMaterialMoves).where(eq(moMaterialMoves.userId, userId)),
+      db.select().from(purchaseOrders).where(eq(purchaseOrders.userId, userId)).orderBy(desc(purchaseOrders.id)),
+      db
+        .select()
+        .from(clientMaterialReceipts)
+        .where(eq(clientMaterialReceipts.userId, userId))
+        .orderBy(desc(clientMaterialReceipts.id)),
+      db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
+    ]);
+
+    const [settingsBundle, accountRows] = await Promise.all([
+      getSettingsBundle(userId),
+      listChartOfAccounts(userId),
+    ]);
+
+    return {
+      partners: partnerRows,
+      products: productRows,
+      stockLots: lotRows,
+      boms: bomRows,
+      bomLines: bomLineRows,
+      salesOrders: soRows,
+      manufacturingOrders: moRows,
+      moMaterialMoves: moMoveRows,
+      purchaseOrders: poRows,
+      clientMaterialReceipts: cmrRows,
+      invoices: invoiceRows,
+      accounts: accountRows,
+      ...settingsBundle,
+    };
+  } catch (error) {
+    console.error('Database query failed in getErpWorkspace:', error);
+    throw new Error('Gagal memuat data workspace ERP.', { cause: error });
+  }
+}
+
+export async function createPartner(
+  userId: number,
+  input: {
+    name: string;
+    partnerType: string;
+    phone?: string;
+    email?: string;
+    city?: string;
+    bpomRegPrefix?: string;
+    notes?: string;
+  }
+) {
+  try {
+    const [row] = await db
+      .insert(partners)
+      .values({
+        userId,
+        name: input.name.trim(),
+        partnerType: input.partnerType,
+        phone: input.phone?.trim() || null,
+        email: input.email?.trim() || null,
+        city: input.city?.trim() || null,
+        bpomRegPrefix: input.bpomRegPrefix?.trim() || null,
+        notes: input.notes?.trim() || null,
+      })
+      .returning();
+    return row;
+  } catch (error) {
+    console.error('Database query failed in createPartner:', error);
+    throw new Error('Gagal menyimpan data mitra/klien.', { cause: error });
+  }
+}
+
+export interface ProductInput {
+  sku?: string;
+  name: string;
+  category?: string;
+  ownership?: string;
+  ownerPartnerId?: number | null;
+  uom?: string;
+  unitCost?: number;
+  salePrice?: number;
+  minStock?: number;
+  initialQty?: number;
+  initialLotNumber?: string;
+  initialExpiryDate?: string;
+  productType?: string;
+  canSell?: boolean;
+  canPurchase?: boolean;
+  invoicePolicy?: string;
+  trackInventory?: boolean;
+  salesTaxRate?: number;
+  purchaseTaxRate?: number;
+  barcode?: string | null;
+  tags?: string | null;
+  internalNotes?: string | null;
+  salesNotes?: string | null;
+  purchaseNotes?: string | null;
+  purchaseControlPolicy?: string;
+  weight?: number | string;
+  volume?: number | string;
+  deliveryLeadDays?: number;
+  receiptDescription?: string | null;
+  deliveryDescription?: string | null;
+  incomeAccount?: string | null;
+  expenseAccount?: string | null;
+  efakturCode?: string;
+  isFavorite?: boolean;
+}
+
+export async function createProduct(userId: number, input: ProductInput) {
+  try {
+    const cleanSku =
+      input.sku && input.sku.trim()
+        ? input.sku.trim().toUpperCase()
+        : `PRD-${Date.now().toString().slice(-6)}`;
+    const ownership = input.ownership || 'factory';
+    const category = input.category || 'finished_good';
+    const trackInventory = input.trackInventory !== undefined ? Boolean(input.trackInventory) : true;
+
+    return await db.transaction(async (tx) => {
+      const [product] = await tx
+        .insert(products)
+        .values({
+          userId,
+          sku: cleanSku,
+          name: input.name.trim(),
+          category,
+          ownership,
+          ownerPartnerId: ownership === 'client_consigned' ? input.ownerPartnerId || null : null,
+          uom: input.uom || 'Unit',
+          unitCost:
+            ownership === 'client_consigned'
+              ? 0
+              : Math.max(0, Math.round(Number(input.unitCost || 0))),
+          salePrice: Math.max(0, Math.round(Number(input.salePrice || 0))),
+          minStock: String(Math.max(0, Number(input.minStock || 0))),
+          requiresLot: trackInventory,
+          productType: input.productType || 'goods',
+          canSell: input.canSell !== undefined ? Boolean(input.canSell) : true,
+          canPurchase: input.canPurchase !== undefined ? Boolean(input.canPurchase) : true,
+          invoicePolicy: input.invoicePolicy || 'ordered',
+          trackInventory,
+          salesTaxRate:
+            input.salesTaxRate !== undefined ? Math.max(0, Math.round(Number(input.salesTaxRate))) : 12,
+          purchaseTaxRate:
+            input.purchaseTaxRate !== undefined
+              ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
+              : 12,
+          barcode: input.barcode?.trim() || null,
+          tags: input.tags?.trim() || null,
+          internalNotes: input.internalNotes?.trim() || null,
+          salesNotes: input.salesNotes?.trim() || null,
+          purchaseNotes: input.purchaseNotes?.trim() || null,
+          purchaseControlPolicy: input.purchaseControlPolicy || 'received',
+          weight: String(Math.max(0, Number(input.weight || 0)).toFixed(2)),
+          volume: String(Math.max(0, Number(input.volume || 0)).toFixed(2)),
+          deliveryLeadDays: Math.max(0, Math.round(Number(input.deliveryLeadDays || 0))),
+          receiptDescription: input.receiptDescription?.trim() || null,
+          deliveryDescription: input.deliveryDescription?.trim() || null,
+          incomeAccount: input.incomeAccount?.trim() || null,
+          expenseAccount: input.expenseAccount?.trim() || null,
+          efakturCode: input.efakturCode?.trim() || '000000 - Barang',
+          isFavorite: Boolean(input.isFavorite),
+        })
+        .returning();
+
+      if (input.initialQty && Number(input.initialQty) > 0) {
+        const location =
+          category === 'finished_good'
+            ? 'WH/Finished-Goods'
+            : ownership === 'client_consigned'
+              ? 'WH/Stock/Client-Consigned'
+              : 'WH/Stock/Factory';
+
+        await tx.insert(stockLots).values({
+          userId,
+          productId: product.id,
+          lotNumber:
+            input.initialLotNumber?.trim() ||
+            `LOT-${product.sku.slice(0, 4)}-${Date.now().toString().slice(-4)}`,
+          warehouseLocation: location,
+          ownerPartnerId: ownership === 'client_consigned' ? input.ownerPartnerId || null : null,
+          qtyOnHand: String(Number(input.initialQty)),
+          qtyReserved: '0.00',
+          expiryDate: input.initialExpiryDate || addYearsDate(2),
+          qcStatus: 'passed',
+        });
+      }
+
+      return product;
+    });
+  } catch (error) {
+    console.error('Database query failed in createProduct:', error);
+    throw new Error('Gagal menambahkan produk/bahan baru.', { cause: error });
+  }
+}
+
+export async function updateProduct(userId: number, productId: number, input: Partial<ProductInput>) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(products)
+      .where(and(eq(products.id, productId), eq(products.userId, userId)));
+
+    if (!existing) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+
+    const nextOwnership = input.ownership ?? existing.ownership;
+    const nextTrack =
+      input.trackInventory !== undefined ? Boolean(input.trackInventory) : existing.trackInventory;
+
+    const [updated] = await db
+      .update(products)
+      .set({
+        sku: input.sku !== undefined && input.sku.trim() ? input.sku.trim().toUpperCase() : existing.sku,
+        name: input.name !== undefined && input.name.trim() ? input.name.trim() : existing.name,
+        category: input.category ?? existing.category,
+        ownership: nextOwnership,
+        ownerPartnerId:
+          nextOwnership === 'client_consigned'
+            ? input.ownerPartnerId !== undefined
+              ? input.ownerPartnerId
+              : existing.ownerPartnerId
+            : null,
+        uom: input.uom ?? existing.uom,
+        unitCost:
+          nextOwnership === 'client_consigned'
+            ? 0
+            : input.unitCost !== undefined
+              ? Math.max(0, Math.round(Number(input.unitCost)))
+              : existing.unitCost,
+        salePrice:
+          input.salePrice !== undefined
+            ? Math.max(0, Math.round(Number(input.salePrice)))
+            : existing.salePrice,
+        minStock:
+          input.minStock !== undefined
+            ? String(Math.max(0, Number(input.minStock)))
+            : existing.minStock,
+        requiresLot: nextTrack,
+        productType: input.productType ?? existing.productType,
+        canSell: input.canSell !== undefined ? Boolean(input.canSell) : existing.canSell,
+        canPurchase:
+          input.canPurchase !== undefined ? Boolean(input.canPurchase) : existing.canPurchase,
+        invoicePolicy: input.invoicePolicy ?? existing.invoicePolicy,
+        trackInventory: nextTrack,
+        salesTaxRate:
+          input.salesTaxRate !== undefined
+            ? Math.max(0, Math.round(Number(input.salesTaxRate)))
+            : existing.salesTaxRate,
+        purchaseTaxRate:
+          input.purchaseTaxRate !== undefined
+            ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
+            : existing.purchaseTaxRate,
+        barcode: input.barcode !== undefined ? input.barcode?.trim() || null : existing.barcode,
+        tags: input.tags !== undefined ? input.tags?.trim() || null : existing.tags,
+        internalNotes:
+          input.internalNotes !== undefined
+            ? input.internalNotes?.trim() || null
+            : existing.internalNotes,
+        salesNotes:
+          input.salesNotes !== undefined ? input.salesNotes?.trim() || null : existing.salesNotes,
+        purchaseNotes:
+          input.purchaseNotes !== undefined
+            ? input.purchaseNotes?.trim() || null
+            : existing.purchaseNotes,
+        purchaseControlPolicy: input.purchaseControlPolicy ?? existing.purchaseControlPolicy,
+        weight:
+          input.weight !== undefined
+            ? String(Math.max(0, Number(input.weight)).toFixed(2))
+            : existing.weight,
+        volume:
+          input.volume !== undefined
+            ? String(Math.max(0, Number(input.volume)).toFixed(2))
+            : existing.volume,
+        deliveryLeadDays:
+          input.deliveryLeadDays !== undefined
+            ? Math.max(0, Math.round(Number(input.deliveryLeadDays)))
+            : existing.deliveryLeadDays,
+        receiptDescription:
+          input.receiptDescription !== undefined
+            ? input.receiptDescription?.trim() || null
+            : existing.receiptDescription,
+        deliveryDescription:
+          input.deliveryDescription !== undefined
+            ? input.deliveryDescription?.trim() || null
+            : existing.deliveryDescription,
+        incomeAccount:
+          input.incomeAccount !== undefined
+            ? input.incomeAccount?.trim() || null
+            : existing.incomeAccount,
+        expenseAccount:
+          input.expenseAccount !== undefined
+            ? input.expenseAccount?.trim() || null
+            : existing.expenseAccount,
+        efakturCode:
+          input.efakturCode !== undefined
+            ? input.efakturCode?.trim() || '000000 - Barang'
+            : existing.efakturCode,
+        isFavorite: input.isFavorite !== undefined ? Boolean(input.isFavorite) : existing.isFavorite,
+      })
+      .where(and(eq(products.id, productId), eq(products.userId, userId)))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed in updateProduct:', error);
+    throw new Error(error instanceof Error ? error.message : 'Gagal memperbarui produk.', {
+      cause: error,
+    });
+  }
+}
+
+export async function addStockLot(
+  userId: number,
+  input: {
+    productId: number;
+    lotNumber: string;
+    qtyOnHand: number;
+    expiryDate?: string;
+    ownerPartnerId?: number | null;
+    qcStatus?: string;
+  }
+) {
+  try {
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(and(eq(products.id, input.productId), eq(products.userId, userId)));
+
+    if (!product) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+
+    const warehouseLocation =
+      product.category === 'finished_good'
+        ? 'WH/Finished-Goods'
+        : product.ownership === 'client_consigned'
+          ? 'WH/Stock/Client-Consigned'
+          : 'WH/Stock/Factory';
+
+    const [lot] = await db
+      .insert(stockLots)
+      .values({
+        userId,
+        productId: product.id,
+        lotNumber: input.lotNumber.trim(),
+        warehouseLocation,
+        ownerPartnerId:
+          product.ownership === 'client_consigned'
+            ? input.ownerPartnerId || product.ownerPartnerId || null
+            : null,
+        qtyOnHand: String(Math.max(0, input.qtyOnHand)),
+        qtyReserved: '0.00',
+        expiryDate: input.expiryDate || addYearsDate(2),
+        qcStatus: input.qcStatus || 'passed',
+      })
+      .returning();
+
+    return lot;
+  } catch (error) {
+    console.error('Database query failed in addStockLot:', error);
+    throw new Error('Gagal mencatat lot stok gudang.', { cause: error });
+  }
+}
+
+export async function createBom(
+  userId: number,
+  input: {
+    code: string;
+    productId: number;
+    clientId?: number | null;
+    batchSize: number;
+    dosageForm: string;
+    bpomStatus: string;
+    maklonFeePerUnit: number;
+    notes?: string;
+    lines: Array<{
+      componentId: number;
+      qtyPerBatch: number;
+      supplySource: 'factory_stock' | 'client_provided';
+    }>;
+  }
+) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [bom] = await tx
+        .insert(boms)
+        .values({
+          userId,
+          code: input.code.trim().toUpperCase(),
+          productId: input.productId,
+          clientId: input.clientId || null,
+          batchSize: String(Math.max(1, input.batchSize)),
+          dosageForm: input.dosageForm,
+          bpomStatus: input.bpomStatus,
+          maklonFeePerUnit: Math.max(0, Math.round(input.maklonFeePerUnit || 0)),
+          notes: input.notes?.trim() || null,
+        })
+        .returning();
+
+      if (input.lines.length > 0) {
+        await tx.insert(bomLines).values(
+          input.lines.map((line) => ({
+            userId,
+            bomId: bom.id,
+            componentId: line.componentId,
+            qtyPerBatch: String(Math.max(0.001, line.qtyPerBatch)),
+            supplySource: line.supplySource,
+          }))
+        );
+      }
+
+      return bom;
+    });
+  } catch (error) {
+    console.error('Database query failed in createBom:', error);
+    throw new Error('Gagal menyimpan Bill of Materials (Formula).', { cause: error });
+  }
+}
+
+export async function createSalesOrder(
+  userId: number,
+  input: {
+    clientId: number;
+    bomId: number;
+    qtyOrdered: number;
+    unitPrice: number;
+    dpPercent: number;
+    commitmentDate: string;
+    notes?: string;
+  }
+) {
+  try {
+    const [bom] = await db
+      .select()
+      .from(boms)
+      .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)));
+
+    if (!bom) {
+      throw new Error('Formula BoM tidak ditemukan.');
+    }
+
+    const existingCount = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(salesOrders)
+      .where(eq(salesOrders.userId, userId));
+
+    const nextNum = (existingCount[0]?.count || 0) + 1;
+    const orderNumber = `SO-2026-${String(nextNum).padStart(3, '0')}`;
+    const qty = Math.max(1, Number(input.qtyOrdered));
+    const unitPrice = Math.max(0, Math.round(input.unitPrice));
+    const totalAmount = Math.round(qty * unitPrice);
+
+    const [so] = await db
+      .insert(salesOrders)
+      .values({
+        userId,
+        orderNumber,
+        clientId: input.clientId,
+        productId: bom.productId,
+        bomId: bom.id,
+        qtyOrdered: String(qty),
+        unitPrice,
+        dpPercent: Math.min(100, Math.max(0, Math.round(input.dpPercent))),
+        dpPaid: false,
+        totalAmount,
+        state: 'draft',
+        orderDate: todayDate(),
+        commitmentDate: input.commitmentDate || addDaysDate(14),
+        notes: input.notes?.trim() || null,
+      })
+      .returning();
+
+    return so;
+  } catch (error) {
+    console.error('Database query failed in createSalesOrder:', error);
+    throw new Error('Gagal membuat Sales Order maklon.', { cause: error });
+  }
+}
+
+export async function updateDraftSalesOrder(
+  userId: number,
+  soId: number,
+  input: {
+    clientId?: number;
+    bomId?: number;
+    qtyOrdered?: number;
+    unitPrice?: number;
+    dpPercent?: number;
+    commitmentDate?: string;
+    notes?: string;
+  }
+) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+    if (!existing) throw new Error('Sales Order tidak ditemukan.');
+    if (existing.state !== 'draft') {
+      throw new Error('Hanya penawaran berstatus Draft yang dapat diubah.');
+    }
+
+    let nextProductId = existing.productId;
+    let nextBomId = existing.bomId;
+    if (input.bomId && input.bomId !== existing.bomId) {
+      const [bom] = await db
+        .select()
+        .from(boms)
+        .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)));
+      if (!bom) throw new Error('Formula BoM tidak ditemukan.');
+      nextBomId = bom.id;
+      nextProductId = bom.productId;
+    }
+
+    const qty =
+      input.qtyOrdered !== undefined
+        ? Math.max(1, Number(input.qtyOrdered))
+        : Number(existing.qtyOrdered);
+    const unitPrice =
+      input.unitPrice !== undefined
+        ? Math.max(0, Math.round(input.unitPrice))
+        : existing.unitPrice;
+    const totalAmount = Math.round(qty * unitPrice);
+
+    const [updated] = await db
+      .update(salesOrders)
+      .set({
+        clientId: input.clientId ?? existing.clientId,
+        bomId: nextBomId,
+        productId: nextProductId,
+        qtyOrdered: String(qty),
+        unitPrice,
+        dpPercent:
+          input.dpPercent !== undefined
+            ? Math.min(100, Math.max(0, Math.round(input.dpPercent)))
+            : existing.dpPercent,
+        totalAmount,
+        commitmentDate: input.commitmentDate ?? existing.commitmentDate,
+        notes: input.notes !== undefined ? input.notes.trim() || null : existing.notes,
+      })
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed in updateDraftSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memperbarui penawaran.',
+      { cause: error }
+    );
+  }
+}
+
+export async function cancelSalesOrder(userId: number, soId: number) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+    if (!existing) throw new Error('Sales Order tidak ditemukan.');
+    if (existing.state !== 'draft') {
+      throw new Error('Hanya penawaran Draft yang bisa dibatalkan langsung.');
+    }
+
+    const [updated] = await db
+      .update(salesOrders)
+      .set({ state: 'cancelled' })
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed in cancelSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membatalkan penawaran.',
+      { cause: error }
+    );
+  }
+}
+
+async function getAvailableLotsForComponent(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: number,
+  componentId: number,
+  supplySource: string,
+  clientId: number
+) {
+  const lots = await tx
+    .select()
+    .from(stockLots)
+    .where(
+      and(
+        eq(stockLots.userId, userId),
+        eq(stockLots.productId, componentId),
+        eq(stockLots.qcStatus, 'passed')
+      )
+    );
+
+  return lots.filter((lot) => {
+    const avail = Number(lot.qtyOnHand) - Number(lot.qtyReserved);
+    if (avail <= 0) return false;
+    if (supplySource === 'client_provided') {
+      return (
+        lot.warehouseLocation === 'WH/Stock/Client-Consigned' &&
+        (lot.ownerPartnerId === clientId || lot.ownerPartnerId === null)
+      );
+    }
+    return lot.warehouseLocation === 'WH/Stock/Factory';
+  });
+}
+
+async function reserveFromLots(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  lots: Array<typeof stockLots.$inferSelect>,
+  qtyToReserve: number
+): Promise<{ reserved: number; primaryLotId: number | null }> {
+  let remaining = qtyToReserve;
+  let primaryLotId: number | null = null;
+  let totalReserved = 0;
+
+  for (const lot of lots) {
+    if (remaining <= 0) break;
+    const avail = Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved));
+    if (avail <= 0) continue;
+
+    const take = Math.min(avail, remaining);
+    const newReserved = Number(lot.qtyReserved) + take;
+    await tx
+      .update(stockLots)
+      .set({ qtyReserved: newReserved.toFixed(2) })
+      .where(eq(stockLots.id, lot.id));
+
+    if (primaryLotId === null) primaryLotId = lot.id;
+    totalReserved += take;
+    remaining -= take;
+  }
+
+  return { reserved: totalReserved, primaryLotId };
+}
+
+async function recalculateWaitingMosForProduct(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: number,
+  componentId: number
+) {
+  const shortageMoves = await tx
+    .select()
+    .from(moMaterialMoves)
+    .where(and(eq(moMaterialMoves.userId, userId), eq(moMaterialMoves.componentId, componentId)));
+
+  const affectedMoIds = new Set<number>();
+
+  for (const move of shortageMoves) {
+    if (move.status !== 'shortage_po' && move.status !== 'shortage_client') continue;
+
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, move.moId), eq(manufacturingOrders.userId, userId)));
+
+    if (!mo || mo.stage !== 'material_check') continue;
+
+    const lots = await getAvailableLotsForComponent(
+      tx,
+      userId,
+      componentId,
+      move.supplySource,
+      mo.clientId
+    );
+    const totalAvail = lots.reduce(
+      (sum, l) => sum + Math.max(0, Number(l.qtyOnHand) - Number(l.qtyReserved)),
+      0
+    );
+
+    const alreadyAvail = Number(move.qtyAvailable);
+    const required = Number(move.qtyRequired);
+    const neededNow = Math.max(0, required - alreadyAvail);
+
+    if (totalAvail >= neededNow && neededNow > 0) {
+      const { primaryLotId } = await reserveFromLots(tx, lots, neededNow);
+      await tx
+        .update(moMaterialMoves)
+        .set({
+          qtyAvailable: String(alreadyAvail + totalAvail),
+          lotId: move.lotId || primaryLotId,
+          status: 'ready',
+        })
+        .where(eq(moMaterialMoves.id, move.id));
+      affectedMoIds.add(mo.id);
+    } else if (neededNow === 0) {
+      await tx
+        .update(moMaterialMoves)
+        .set({ status: 'ready' })
+        .where(eq(moMaterialMoves.id, move.id));
+      affectedMoIds.add(mo.id);
+    }
+  }
+
+  for (const moId of affectedMoIds) {
+    const moves = await tx
+      .select()
+      .from(moMaterialMoves)
+      .where(eq(moMaterialMoves.moId, moId));
+
+    const hasPoShortage = moves.some((m) => m.status === 'shortage_po');
+    const hasClientShortage = moves.some((m) => m.status === 'shortage_client');
+
+    let materialStatus = 'ready';
+    if (hasPoShortage && hasClientShortage) materialStatus = 'waiting_both';
+    else if (hasPoShortage) materialStatus = 'waiting_po';
+    else if (hasClientShortage) materialStatus = 'waiting_client_material';
+
+    await tx
+      .update(manufacturingOrders)
+      .set({ materialStatus })
+      .where(eq(manufacturingOrders.id, moId));
+  }
+}
+
+export async function confirmSalesOrderAndTriggerMto(userId: number, soId: number) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [so] = await tx
+        .select()
+        .from(salesOrders)
+        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+      if (!so) throw new Error('Sales Order tidak ditemukan.');
+      if (so.state !== 'draft') {
+        throw new Error('Sales Order sudah dikonfirmasi sebelumnya.');
+      }
+
+      const [bom] = await tx
+        .select()
+        .from(boms)
+        .where(and(eq(boms.id, so.bomId), eq(boms.userId, userId)));
+      if (!bom) throw new Error('Formula BoM tidak ditemukan.');
+
+      const [fgProduct] = await tx
+        .select()
+        .from(products)
+        .where(and(eq(products.id, so.productId), eq(products.userId, userId)));
+
+      const lines = await tx
+        .select()
+        .from(bomLines)
+        .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
+
+      // 1. Update SO state
+      const [updatedSo] = await tx
+        .update(salesOrders)
+        .set({ state: 'in_production' })
+        .where(eq(salesOrders.id, so.id))
+        .returning();
+
+      // 2. Auto-create DP Invoice if dpPercent > 0
+      const invCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.userId, userId));
+      let invSeq = (invCountRow[0]?.count || 0) + 1;
+
+      if (so.dpPercent > 0) {
+        const dpAmount = Math.round((so.totalAmount * so.dpPercent) / 100);
+        await tx.insert(invoices).values({
+          userId,
+          invoiceNumber: `INV-2026-${String(invSeq++).padStart(3, '0')}`,
+          moveType: 'out_invoice',
+          partnerId: so.clientId,
+          salesOrderId: so.id,
+          purchaseOrderId: null,
+          description: `DP ${so.dpPercent}% Maklon ${fgProduct?.name || ''} (${so.orderNumber})`,
+          amount: dpAmount,
+          state: 'posted',
+          dueDate: addDaysDate(3),
+        });
+      }
+
+      // 3. Auto-create Manufacturing Order (MTO)
+      const moCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(manufacturingOrders)
+        .where(eq(manufacturingOrders.userId, userId));
+      const moSeq = (moCountRow[0]?.count || 0) + 1;
+      const moNumber = `MO-2026-${String(moSeq).padStart(3, '0')}`;
+      const skuSlug = (fgProduct?.sku || 'HRB').split('-')[1] || 'HRB';
+      const batchLotNumber = `BATCH-${skuSlug}-2612-${String(moSeq).padStart(2, '0')}`;
+
+      const [mo] = await tx
+        .insert(manufacturingOrders)
+        .values({
+          userId,
+          moNumber,
+          salesOrderId: so.id,
+          productId: so.productId,
+          bomId: so.bomId,
+          clientId: so.clientId,
+          qtyToProduce: so.qtyOrdered,
+          qtyProduced: '0.00',
+          batchLotNumber,
+          stage: 'material_check',
+          materialStatus: 'checking',
+          qcNotes: 'Pemeriksaan otomatis ketersediaan bahan baku pabrik & titipan klien.',
+          scheduledDate: addDaysDate(2),
+        })
+        .returning();
+
+      // 4. Explode BoM lines & check factory vs client-consigned stock
+      const scale = Number(so.qtyOrdered) / Math.max(1, Number(bom.batchSize));
+      const supplierRows = await tx
+        .select()
+        .from(partners)
+        .where(eq(partners.userId, userId));
+      const defaultSupplier =
+        supplierRows.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both') ||
+        supplierRows[0];
+
+      const poCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.userId, userId));
+      let poSeq = (poCountRow[0]?.count || 0) + 1;
+
+      const cmrCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(clientMaterialReceipts)
+        .where(eq(clientMaterialReceipts.userId, userId));
+      let cmrSeq = (cmrCountRow[0]?.count || 0) + 1;
+
+      let hasPoShortage = false;
+      let hasClientShortage = false;
+
+      for (const line of lines) {
+        const qtyRequired = Number((Number(line.qtyPerBatch) * scale).toFixed(3));
+        const [comp] = await tx
+          .select()
+          .from(products)
+          .where(eq(products.id, line.componentId));
+
+        const matchingLots = await getAvailableLotsForComponent(
+          tx,
+          userId,
+          line.componentId,
+          line.supplySource,
+          so.clientId
+        );
+
+        const totalAvailable = matchingLots.reduce(
+          (sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved)),
+          0
+        );
+
+        const toReserve = Math.min(totalAvailable, qtyRequired);
+        const { primaryLotId } =
+          toReserve > 0
+            ? await reserveFromLots(tx, matchingLots, toReserve)
+            : { primaryLotId: null };
+
+        const shortage = Number(Math.max(0, qtyRequired - totalAvailable).toFixed(3));
+
+        if (shortage <= 0.001) {
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            moId: mo.id,
+            componentId: line.componentId,
+            supplySource: line.supplySource,
+            qtyRequired: qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'ready',
+          });
+        } else if (line.supplySource === 'factory_stock') {
+          hasPoShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            moId: mo.id,
+            componentId: line.componentId,
+            supplySource: line.supplySource,
+            qtyRequired: qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'shortage_po',
+          });
+
+          if (defaultSupplier) {
+            const orderQty = Math.ceil(shortage * 100) / 100;
+            const unitCost = comp?.unitCost || 0;
+            await tx.insert(purchaseOrders).values({
+              userId,
+              poNumber: `PO-2026-${String(poSeq++).padStart(3, '0')}`,
+              supplierId: defaultSupplier.id,
+              sourceMoId: mo.id,
+              productId: line.componentId,
+              qty: orderQty.toFixed(2),
+              unitCost,
+              totalCost: Math.round(orderQty * unitCost),
+              state: 'rfq',
+              expectedDate: addDaysDate(4),
+            });
+          }
+        } else {
+          hasClientShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            moId: mo.id,
+            componentId: line.componentId,
+            supplySource: line.supplySource,
+            qtyRequired: qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'shortage_client',
+          });
+
+          await tx.insert(clientMaterialReceipts).values({
+            userId,
+            receiptNumber: `CMR-2026-${String(cmrSeq++).padStart(3, '0')}`,
+            clientId: so.clientId,
+            sourceMoId: mo.id,
+            productId: line.componentId,
+            qtyExpected: shortage.toFixed(2),
+            qtyReceived: '0.00',
+            lotNumber: null,
+            expiryDate: null,
+            state: 'waiting_client',
+          });
+        }
+      }
+
+      let materialStatus = 'ready';
+      if (hasPoShortage && hasClientShortage) materialStatus = 'waiting_both';
+      else if (hasPoShortage) materialStatus = 'waiting_po';
+      else if (hasClientShortage) materialStatus = 'waiting_client_material';
+
+      const [finalMo] = await tx
+        .update(manufacturingOrders)
+        .set({ materialStatus })
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+
+      return { salesOrder: updatedSo, manufacturingOrder: finalMo };
+    });
+  } catch (error) {
+    console.error('Database query failed in confirmSalesOrderAndTriggerMto:', error);
+    throw new Error('Gagal mengonfirmasi Sales Order & membuat Manufacturing Order.', {
+      cause: error,
+    });
+  }
+}
+
+export async function updatePurchaseOrderState(userId: number, poId: number, nextState: string) {
+  try {
+    const validStates = ['rfq', 'sent', 'ordered', 'received', 'cancelled'];
+    if (!validStates.includes(nextState)) {
+      throw new Error('Status Purchase Order tidak valid.');
+    }
+    if (nextState === 'received') {
+      return await receivePurchaseOrder(userId, poId);
+    }
+    const [po] = await db
+      .update(purchaseOrders)
+      .set({ state: nextState })
+      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)))
+      .returning();
+    if (!po) throw new Error('Purchase Order tidak ditemukan.');
+    return po;
+  } catch (error) {
+    console.error('Database query failed in updatePurchaseOrderState:', error);
+    throw new Error('Gagal memperbarui status Purchase Order.', { cause: error });
+  }
+}
+
+export async function receivePurchaseOrder(userId: number, poId: number) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [po] = await tx
+        .select()
+        .from(purchaseOrders)
+        .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)));
+
+      if (!po) throw new Error('Purchase Order tidak ditemukan.');
+      if (po.state === 'received') return po;
+
+      const [updatedPo] = await tx
+        .update(purchaseOrders)
+        .set({ state: 'received' })
+        .where(eq(purchaseOrders.id, po.id))
+        .returning();
+
+      const [prod] = await tx.select().from(products).where(eq(products.id, po.productId));
+      const lotCode = `LOT-${(prod?.sku || 'RM').slice(-3)}-${Date.now().toString().slice(-5)}`;
+
+      await tx.insert(stockLots).values({
+        userId,
+        productId: po.productId,
+        lotNumber: lotCode,
+        warehouseLocation: 'WH/Stock/Factory',
+        ownerPartnerId: null,
+        qtyOnHand: po.qty,
+        qtyReserved: '0.00',
+        expiryDate: addYearsDate(2),
+        qcStatus: 'passed',
+      });
+
+      // Create Vendor Bill in Accounting
+      if (po.totalCost > 0) {
+        const invCountRow = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(invoices)
+          .where(eq(invoices.userId, userId));
+        const invSeq = (invCountRow[0]?.count || 0) + 1;
+
+        await tx.insert(invoices).values({
+          userId,
+          invoiceNumber: `BILL-2026-${String(invSeq).padStart(3, '0')}`,
+          moveType: 'in_bill',
+          partnerId: po.supplierId,
+          salesOrderId: null,
+          purchaseOrderId: po.id,
+          description: `Tagihan Pembelian ${prod?.name || ''} (${po.poNumber})`,
+          amount: po.totalCost,
+          state: 'posted',
+          dueDate: addDaysDate(14),
+        });
+      }
+
+      await recalculateWaitingMosForProduct(tx, userId, po.productId);
+      return updatedPo;
+    });
+  } catch (error) {
+    console.error('Database query failed in receivePurchaseOrder:', error);
+    throw new Error('Gagal menerima barang Purchase Order ke gudang.', { cause: error });
+  }
+}
+
+export async function receiveClientMaterial(
+  userId: number,
+  receiptId: number,
+  input?: { lotNumber?: string; expiryDate?: string }
+) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [cmr] = await tx
+        .select()
+        .from(clientMaterialReceipts)
+        .where(
+          and(eq(clientMaterialReceipts.id, receiptId), eq(clientMaterialReceipts.userId, userId))
+        );
+
+      if (!cmr) throw new Error('Penerimaan bahan titipan klien tidak ditemukan.');
+      if (cmr.state === 'received') return cmr;
+
+      const lotNumber =
+        input?.lotNumber?.trim() || `CLI-${Date.now().toString().slice(-6)}`;
+      const expiryDate = input?.expiryDate || addYearsDate(2);
+
+      const [updatedCmr] = await tx
+        .update(clientMaterialReceipts)
+        .set({
+          state: 'received',
+          qtyReceived: cmr.qtyExpected,
+          lotNumber,
+          expiryDate,
+        })
+        .where(eq(clientMaterialReceipts.id, cmr.id))
+        .returning();
+
+      await tx.insert(stockLots).values({
+        userId,
+        productId: cmr.productId,
+        lotNumber,
+        warehouseLocation: 'WH/Stock/Client-Consigned',
+        ownerPartnerId: cmr.clientId,
+        qtyOnHand: cmr.qtyExpected,
+        qtyReserved: '0.00',
+        expiryDate,
+        qcStatus: 'passed',
+      });
+
+      await recalculateWaitingMosForProduct(tx, userId, cmr.productId);
+      return updatedCmr;
+    });
+  } catch (error) {
+    console.error('Database query failed in receiveClientMaterial:', error);
+    throw new Error('Gagal memproses penerimaan bahan titipan klien.', { cause: error });
+  }
+}
+
+export async function advanceManufacturingStage(
+  userId: number,
+  moId: number,
+  nextStage: string,
+  qcNotes?: string
+) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [mo] = await tx
+        .select()
+        .from(manufacturingOrders)
+        .where(
+          and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.userId, userId))
+        );
+
+      if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+
+      const moves = await tx
+        .select()
+        .from(moMaterialMoves)
+        .where(eq(moMaterialMoves.moId, mo.id));
+
+      // When entering weighing_mixing from material_check, verify readiness & consume materials
+      if (mo.stage === 'material_check' && nextStage !== 'material_check') {
+        const hasShortage = moves.some(
+          (m) => m.status === 'shortage_po' || m.status === 'shortage_client'
+        );
+        if (hasShortage) {
+          throw new Error(
+            'Bahan baku pabrik atau titipan klien masih kurang. Selesaikan PO / penerimaan bahan klien terlebih dahulu.'
+          );
+        }
+
+        for (const move of moves) {
+          if (move.status === 'consumed') continue;
+          const reqQty = Number(move.qtyRequired);
+
+          const candidateLots = await tx
+            .select()
+            .from(stockLots)
+            .where(
+              and(eq(stockLots.userId, userId), eq(stockLots.productId, move.componentId))
+            );
+
+          let toDeduct = reqQty;
+          for (const lot of candidateLots) {
+            if (toDeduct <= 0) break;
+            if (
+              move.supplySource === 'client_provided' &&
+              lot.warehouseLocation !== 'WH/Stock/Client-Consigned'
+            ) {
+              continue;
+            }
+            if (
+              move.supplySource === 'factory_stock' &&
+              lot.warehouseLocation !== 'WH/Stock/Factory'
+            ) {
+              continue;
+            }
+
+            const onHand = Number(lot.qtyOnHand);
+            if (onHand <= 0) continue;
+            const take = Math.min(onHand, toDeduct);
+            const newOnHand = Math.max(0, onHand - take);
+            const newReserved = Math.max(0, Number(lot.qtyReserved) - take);
+
+            await tx
+              .update(stockLots)
+              .set({
+                qtyOnHand: newOnHand.toFixed(2),
+                qtyReserved: newReserved.toFixed(2),
+              })
+              .where(eq(stockLots.id, lot.id));
+
+            toDeduct -= take;
+          }
+
+          await tx
+            .update(moMaterialMoves)
+            .set({
+              qtyConsumed: move.qtyRequired,
+              status: 'consumed',
+            })
+            .where(eq(moMaterialMoves.id, move.id));
+        }
+      }
+
+      const updateValues: Partial<typeof manufacturingOrders.$inferInsert> = {
+        stage: nextStage,
+        ...(qcNotes !== undefined ? { qcNotes } : {}),
+      };
+
+      if (nextStage === 'done') {
+        updateValues.qtyProduced = mo.qtyToProduce;
+        updateValues.completedAt = new Date();
+
+        await tx.insert(stockLots).values({
+          userId,
+          productId: mo.productId,
+          lotNumber: mo.batchLotNumber,
+          warehouseLocation: 'WH/Finished-Goods',
+          ownerPartnerId: mo.clientId,
+          qtyOnHand: mo.qtyToProduce,
+          qtyReserved: '0.00',
+          expiryDate: addYearsDate(2),
+          qcStatus: 'passed',
+        });
+
+        if (mo.salesOrderId) {
+          await tx
+            .update(salesOrders)
+            .set({ state: 'ready' })
+            .where(eq(salesOrders.id, mo.salesOrderId));
+        }
+      }
+
+      const [updatedMo] = await tx
+        .update(manufacturingOrders)
+        .set(updateValues)
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+
+      return updatedMo;
+    });
+  } catch (error) {
+    console.error('Database query failed in advanceManufacturingStage:', error);
+    const msg =
+      error instanceof Error && error.message.includes('Bahan baku')
+        ? error.message
+        : 'Gagal memperbarui tahap produksi.';
+    throw new Error(msg, { cause: error });
+  }
+}
+
+export async function deliverSalesOrder(userId: number, soId: number) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [so] = await tx
+        .select()
+        .from(salesOrders)
+        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+      if (!so) throw new Error('Sales Order tidak ditemukan.');
+
+      const fgLots = await tx
+        .select()
+        .from(stockLots)
+        .where(
+          and(
+            eq(stockLots.userId, userId),
+            eq(stockLots.productId, so.productId),
+            eq(stockLots.warehouseLocation, 'WH/Finished-Goods')
+          )
+        );
+
+      let remainingToShip = Number(so.qtyOrdered);
+      for (const lot of fgLots) {
+        if (remainingToShip <= 0) break;
+        const onHand = Number(lot.qtyOnHand);
+        if (onHand <= 0) continue;
+        const take = Math.min(onHand, remainingToShip);
+        await tx
+          .update(stockLots)
+          .set({ qtyOnHand: (onHand - take).toFixed(2) })
+          .where(eq(stockLots.id, lot.id));
+        remainingToShip -= take;
+      }
+
+      const existingInvoices = await tx
+        .select()
+        .from(invoices)
+        .where(and(eq(invoices.userId, userId), eq(invoices.salesOrderId, so.id)));
+
+      const alreadyBilled = existingInvoices.reduce((s, inv) => s + inv.amount, 0);
+      const remainingBill = Math.max(0, so.totalAmount - alreadyBilled);
+
+      if (remainingBill > 0) {
+        const invCountRow = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(invoices)
+          .where(eq(invoices.userId, userId));
+        const invSeq = (invCountRow[0]?.count || 0) + 1;
+        const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
+
+        await tx.insert(invoices).values({
+          userId,
+          invoiceNumber: `INV-2026-${String(invSeq).padStart(3, '0')}`,
+          moveType: 'out_invoice',
+          partnerId: so.clientId,
+          salesOrderId: so.id,
+          purchaseOrderId: null,
+          description: `Pelunasan Maklon ${prod?.name || ''} (${so.orderNumber})`,
+          amount: remainingBill,
+          state: 'posted',
+          dueDate: addDaysDate(7),
+        });
+      }
+
+      const [updatedSo] = await tx
+        .update(salesOrders)
+        .set({ state: 'delivered' })
+        .where(eq(salesOrders.id, so.id))
+        .returning();
+
+      return updatedSo;
+    });
+  } catch (error) {
+    console.error('Database query failed in deliverSalesOrder:', error);
+    throw new Error('Gagal memproses pengiriman barang jadi.', { cause: error });
+  }
+}
+
+export async function updateInvoiceState(userId: number, invoiceId: number, state: string) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [inv] = await tx
+        .update(invoices)
+        .set({ state })
+        .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId)))
+        .returning();
+
+      if (!inv) throw new Error('Invoice tidak ditemukan.');
+
+      if (state === 'paid' && inv.salesOrderId && inv.moveType === 'out_invoice') {
+        await tx
+          .update(salesOrders)
+          .set({ dpPaid: true })
+          .where(eq(salesOrders.id, inv.salesOrderId));
+      }
+
+      return inv;
+    });
+  } catch (error) {
+    console.error('Database query failed in updateInvoiceState:', error);
+    throw new Error('Gagal memperbarui status pembayaran invoice.', { cause: error });
+  }
+}
+
+export async function createManualInvoice(
+  userId: number,
+  input: {
+    moveType: 'out_invoice' | 'out_refund' | 'in_bill' | 'in_refund' | 'entry';
+    partnerId: number;
+    description: string;
+    amount: number;
+    dueDate?: string;
+    state?: 'draft' | 'posted';
+  }
+) {
+  try {
+    const validTypes = ['out_invoice', 'out_refund', 'in_bill', 'in_refund', 'entry'];
+    if (!validTypes.includes(input.moveType)) {
+      throw new Error('Tipe dokumen akuntansi tidak valid.');
+    }
+
+    const prefixMap: Record<string, string> = {
+      out_invoice: 'INV-2026',
+      out_refund: 'RINV-2026',
+      in_bill: 'BILL-2026',
+      in_refund: 'RBILL-2026',
+      entry: 'MISC-2026',
+    };
+
+    const countRow = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(invoices)
+      .where(eq(invoices.userId, userId));
+
+    const seq = (countRow[0]?.count || 0) + 1;
+    const invoiceNumber = `${prefixMap[input.moveType]}-${String(seq).padStart(3, '0')}`;
+
+    const [created] = await db
+      .insert(invoices)
+      .values({
+        userId,
+        invoiceNumber,
+        moveType: input.moveType,
+        partnerId: input.partnerId,
+        salesOrderId: null,
+        purchaseOrderId: null,
+        description: input.description.trim(),
+        amount: Math.max(0, Math.round(input.amount)),
+        state: input.state === 'posted' ? 'posted' : 'draft',
+        dueDate: input.dueDate || addDaysDate(14),
+      })
+      .returning();
+
+    return created;
+  } catch (error) {
+    console.error('Database query failed in createManualInvoice:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membuat dokumen akuntansi.',
+      { cause: error }
+    );
+  }
+}
+
+export async function createPurchaseOrder(
+  userId: number,
+  input: {
+    supplierId: number;
+    productId: number;
+    qty: number;
+    unitCost?: number;
+    expectedDate?: string;
+    sourceMoId?: number | null;
+    state?: 'rfq' | 'sent' | 'ordered';
+  }
+) {
+  try {
+    const [supplier] = await db
+      .select()
+      .from(partners)
+      .where(and(eq(partners.id, input.supplierId), eq(partners.userId, userId)));
+    if (!supplier) throw new Error('Vendor tidak ditemukan.');
+
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(and(eq(products.id, input.productId), eq(products.userId, userId)));
+    if (!product) throw new Error('Produk / bahan baku tidak ditemukan.');
+
+    let validMoId: number | null = null;
+    if (input.sourceMoId) {
+      const [mo] = await db
+        .select({ id: manufacturingOrders.id })
+        .from(manufacturingOrders)
+        .where(
+          and(
+            eq(manufacturingOrders.id, input.sourceMoId),
+            eq(manufacturingOrders.userId, userId)
+          )
+        );
+      if (mo) validMoId = mo.id;
+    }
+
+    const qtyNum = Math.max(0.01, Number(input.qty) || 1);
+    const unitCost =
+      input.unitCost !== undefined
+        ? Math.max(0, Math.round(Number(input.unitCost) || 0))
+        : product.unitCost || 0;
+    const totalCost = Math.round(qtyNum * unitCost);
+
+    const countRow = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(purchaseOrders)
+      .where(eq(purchaseOrders.userId, userId));
+    const seq = (countRow[0]?.count || 0) + 1;
+
+    const validInitialStates = ['rfq', 'sent', 'ordered'];
+    const initialState =
+      input.state && validInitialStates.includes(input.state) ? input.state : 'rfq';
+
+    const [created] = await db
+      .insert(purchaseOrders)
+      .values({
+        userId,
+        poNumber: `PO-2026-${String(seq).padStart(3, '0')}`,
+        supplierId: supplier.id,
+        sourceMoId: validMoId,
+        productId: product.id,
+        qty: qtyNum.toFixed(2),
+        unitCost,
+        totalCost,
+        state: initialState,
+        expectedDate: input.expectedDate || addDaysDate(5),
+      })
+      .returning();
+
+    return created;
+  } catch (error) {
+    console.error('Database query failed in createPurchaseOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membuat Permintaan Penawaran / PO.',
+      { cause: error }
+    );
+  }
+}
+
+export async function updatePurchaseOrder(
+  userId: number,
+  poId: number,
+  input: {
+    supplierId?: number;
+    productId?: number;
+    qty?: number;
+    unitCost?: number;
+    expectedDate?: string;
+    sourceMoId?: number | null;
+  }
+) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(purchaseOrders)
+      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)));
+    if (!existing) throw new Error('Purchase Order tidak ditemukan.');
+
+    const nextSupplierId = input.supplierId ?? existing.supplierId;
+    const nextProductId = input.productId ?? existing.productId;
+
+    if (input.supplierId !== undefined) {
+      const [sup] = await db
+        .select({ id: partners.id })
+        .from(partners)
+        .where(and(eq(partners.id, nextSupplierId), eq(partners.userId, userId)));
+      if (!sup) throw new Error('Vendor tidak ditemukan.');
+    }
+
+    if (input.productId !== undefined) {
+      const [prod] = await db
+        .select({ id: products.id })
+        .from(products)
+        .where(and(eq(products.id, nextProductId), eq(products.userId, userId)));
+      if (!prod) throw new Error('Produk tidak ditemukan.');
+    }
+
+    const nextQty =
+      input.qty !== undefined ? Math.max(0.01, Number(input.qty) || 1) : Number(existing.qty);
+    const nextUnitCost =
+      input.unitCost !== undefined
+        ? Math.max(0, Math.round(Number(input.unitCost) || 0))
+        : existing.unitCost;
+    const nextTotalCost = Math.round(nextQty * nextUnitCost);
+
+    const [updated] = await db
+      .update(purchaseOrders)
+      .set({
+        supplierId: nextSupplierId,
+        productId: nextProductId,
+        qty: nextQty.toFixed(2),
+        unitCost: nextUnitCost,
+        totalCost: nextTotalCost,
+        expectedDate: input.expectedDate ?? existing.expectedDate,
+        sourceMoId: input.sourceMoId !== undefined ? input.sourceMoId : existing.sourceMoId,
+      })
+      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed in updatePurchaseOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.',
+      { cause: error }
+    );
+  }
+}
+
+export async function updateStockLotAdjustment(
+  userId: number,
+  lotId: number,
+  input: {
+    qtyOnHand?: number;
+    qcStatus?: string;
+  }
+) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(stockLots)
+      .where(and(eq(stockLots.id, lotId), eq(stockLots.userId, userId)));
+    if (!existing) throw new Error('Lot stok tidak ditemukan.');
+
+    const patch: Partial<typeof stockLots.$inferInsert> = {};
+    if (input.qtyOnHand !== undefined) {
+      const nextQty = Math.max(0, Number(input.qtyOnHand) || 0);
+      patch.qtyOnHand = nextQty.toFixed(2);
+    }
+    if (input.qcStatus !== undefined) {
+      const validQc = ['pending', 'passed', 'rejected'];
+      if (!validQc.includes(input.qcStatus)) {
+        throw new Error('Status QC lot tidak valid.');
+      }
+      patch.qcStatus = input.qcStatus;
+    }
+
+    const [updated] = await db
+      .update(stockLots)
+      .set(patch)
+      .where(and(eq(stockLots.id, lotId), eq(stockLots.userId, userId)))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed in updateStockLotAdjustment:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal menyesuaikan stok lot.',
+      { cause: error }
+    );
+  }
+}
+
+

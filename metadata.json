@@ -1,0 +1,6 @@
+{
+  "name": "HerbaMaklon ERP",
+  "description": "Sistem ERP Manufaktur Maklon Obat Herbal berbasis alur Odoo Make-to-Order (Sales, Formula BoM, Produksi Batch, Stok Bahan Pabrik & Titipan Klien, Purchasing, dan Invoicing).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

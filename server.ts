@@ -1,0 +1,497 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
+import {
+  addStockLot,
+  advanceManufacturingStage,
+  confirmSalesOrderAndTriggerMto,
+  createBom,
+  createPartner,
+  createProduct,
+  updateProduct,
+  createSalesOrder,
+  deliverSalesOrder,
+  getErpWorkspace,
+  receiveClientMaterial,
+  receivePurchaseOrder,
+  updateDraftSalesOrder,
+  cancelSalesOrder,
+  createManualInvoice,
+  createPurchaseOrder,
+  updatePurchaseOrder,
+  updateStockLotAdjustment,
+  updateInvoiceState,
+  updatePurchaseOrderState,
+} from './src/db/erp.ts';
+import {
+  createExternalIntegration,
+  createWorkspaceMember,
+  deleteExternalIntegration,
+  deleteWorkspaceMember,
+  testExternalIntegration,
+  toggleExternalIntegration,
+  toggleWorkspaceMember,
+  updateUserAndSettings,
+} from './src/db/settings.ts';
+import {
+  createChartAccount,
+  deleteChartAccount,
+  importChartAccounts,
+  updateChartAccount,
+} from './src/db/coa.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function startServer() {
+  const app = express();
+  const port = Number(process.env.PORT) || 3000;
+
+  app.use(express.json({ limit: '2mb' }));
+
+  // Protected ERP API routes
+  app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const data = await getErpWorkspace(req.dbUser!.id);
+      res.json({ user: req.dbUser, ...data });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memuat data ERP.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/partners', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.name || !req.body?.partnerType) {
+        return res.status(400).json({ error: 'Nama dan tipe mitra wajib diisi.' });
+      }
+      const partner = await createPartner(req.dbUser!.id, req.body);
+      res.status(201).json(partner);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan mitra.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/products', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.name || !String(req.body.name).trim()) {
+        return res.status(400).json({ error: 'Nama produk wajib diisi.' });
+      }
+      const product = await createProduct(req.dbUser!.id, req.body);
+      res.status(201).json(product);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan produk.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const productId = Number(req.params.id);
+      if (!Number.isInteger(productId) || productId <= 0) {
+        return res.status(400).json({ error: 'ID produk tidak valid.' });
+      }
+      const updated = await updateProduct(req.dbUser!.id, productId, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui produk.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/stock-lots', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.productId || !req.body?.lotNumber) {
+        return res.status(400).json({ error: 'Produk dan nomor lot wajib diisi.' });
+      }
+      const lot = await addStockLot(req.dbUser!.id, req.body);
+      res.status(201).json(lot);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menambah stok lot.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/stock-lots/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const lotId = Number(req.params.id);
+      if (!Number.isInteger(lotId) || lotId <= 0) {
+        return res.status(400).json({ error: 'ID lot tidak valid.' });
+      }
+      const updated = await updateStockLotAdjustment(req.dbUser!.id, lotId, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyesuaikan stok lot.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/boms', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.code || !req.body?.productId || !Array.isArray(req.body?.lines)) {
+        return res.status(400).json({ error: 'Kode formula, produk jadi, dan komponen wajib diisi.' });
+      }
+      const bom = await createBom(req.dbUser!.id, req.body);
+      res.status(201).json(bom);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan formula BoM.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/sales-orders', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.clientId || !req.body?.bomId || !req.body?.qtyOrdered) {
+        return res.status(400).json({ error: 'Klien, formula BoM, dan jumlah order wajib diisi.' });
+      }
+      const so = await createSalesOrder(req.dbUser!.id, req.body);
+      res.status(201).json(so);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal membuat Sales Order.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/sales-orders/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const soId = Number(req.params.id);
+      const updated = await updateDraftSalesOrder(req.dbUser!.id, soId, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui penawaran.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/sales-orders/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const soId = Number(req.params.id);
+      const updated = await cancelSalesOrder(req.dbUser!.id, soId);
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal membatalkan penawaran.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/sales-orders/:id/confirm', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const soId = Number(req.params.id);
+      const result = await confirmSalesOrderAndTriggerMto(req.dbUser!.id, soId);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal mengonfirmasi Sales Order.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/sales-orders/:id/deliver', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const soId = Number(req.params.id);
+      const result = await deliverSalesOrder(req.dbUser!.id, soId);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal mengirim pesanan.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/manufacturing-orders/:id/stage', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const moId = Number(req.params.id);
+      const { nextStage, qcNotes } = req.body || {};
+      if (!nextStage) {
+        return res.status(400).json({ error: 'Tahap produksi berikutnya wajib ditentukan.' });
+      }
+      const result = await advanceManufacturingStage(req.dbUser!.id, moId, nextStage, qcNotes);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memajukan tahap produksi.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/purchase-orders', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { supplierId, productId, qty, unitCost, expectedDate, sourceMoId, state } =
+        req.body || {};
+      if (!supplierId || !productId || !qty) {
+        return res.status(400).json({ error: 'Vendor, bahan/produk, dan kuantitas wajib diisi.' });
+      }
+      const created = await createPurchaseOrder(req.dbUser!.id, {
+        supplierId: Number(supplierId),
+        productId: Number(productId),
+        qty: Number(qty),
+        unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
+        expectedDate: expectedDate ? String(expectedDate) : undefined,
+        sourceMoId: sourceMoId ? Number(sourceMoId) : null,
+        state,
+      });
+      res.status(201).json(created);
+    } catch (error: unknown) {
+      const msg =
+        error instanceof Error ? error.message : 'Gagal membuat Permintaan Penawaran / PO.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/purchase-orders/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const poId = Number(req.params.id);
+      if (!Number.isInteger(poId) || poId <= 0) {
+        return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
+      }
+      const updated = await updatePurchaseOrder(req.dbUser!.id, poId, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/purchase-orders/:id/state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const poId = Number(req.params.id);
+      const { state } = req.body || {};
+      if (!state) return res.status(400).json({ error: 'Status PO wajib diisi.' });
+      const result = await updatePurchaseOrderState(req.dbUser!.id, poId, state);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui PO.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/purchase-orders/:id/receive', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const poId = Number(req.params.id);
+      const result = await receivePurchaseOrder(req.dbUser!.id, poId);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menerima barang PO.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/client-receipts/:id/receive', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const receiptId = Number(req.params.id);
+      const result = await receiveClientMaterial(req.dbUser!.id, receiptId, req.body);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menerima bahan titipan klien.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/invoices', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { moveType, partnerId, description, amount, dueDate, state } = req.body || {};
+      if (!moveType || !partnerId || !description || amount === undefined) {
+        return res
+          .status(400)
+          .json({ error: 'Tipe dokumen, mitra, deskripsi, dan nominal wajib diisi.' });
+      }
+      const created = await createManualInvoice(req.dbUser!.id, {
+        moveType,
+        partnerId: Number(partnerId),
+        description,
+        amount: Number(amount),
+        dueDate,
+        state,
+      });
+      res.status(201).json(created);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal membuat dokumen akuntansi.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/invoices/:id/state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const invoiceId = Number(req.params.id);
+      const { state } = req.body || {};
+      if (!state) return res.status(400).json({ error: 'Status invoice wajib diisi.' });
+      const result = await updateInvoiceState(req.dbUser!.id, invoiceId, state);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui invoice.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Chart of Accounts (Bagan Akun) routes
+  app.post('/api/accounts', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { code, name, accountType, allowReconcile } = req.body || {};
+      if (!code || !name || !accountType) {
+        return res.status(400).json({ error: 'Kode, Nama Akun, dan Jenis wajib diisi.' });
+      }
+      const created = await createChartAccount(req.dbUser!.id, {
+        code: String(code),
+        name: String(name),
+        accountType: String(accountType),
+        allowReconcile: Boolean(allowReconcile),
+      });
+      res.status(201).json(created);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal membuat akun baru.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/accounts/import', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const rows = req.body?.rows;
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(400).json({ error: 'Daftar akun impor wajib diisi.' });
+      }
+      const result = await importChartAccounts(req.dbUser!.id, rows);
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal mengimpor bagan akun.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/accounts/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const accountId = Number(req.params.id);
+      if (!Number.isInteger(accountId) || accountId <= 0) {
+        return res.status(400).json({ error: 'ID akun tidak valid.' });
+      }
+      const updated = await updateChartAccount(req.dbUser!.id, accountId, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui akun.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/accounts/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const accountId = Number(req.params.id);
+      if (!Number.isInteger(accountId) || accountId <= 0) {
+        return res.status(400).json({ error: 'ID akun tidak valid.' });
+      }
+      const deleted = await deleteChartAccount(req.dbUser!.id, accountId);
+      res.json(deleted);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menghapus akun.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Settings, User Account & External Integrations routes
+  app.put('/api/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const updated = await updateUserAndSettings(req.dbUser!.id, req.body || {});
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan pengaturan.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/settings/members', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.fullName || !req.body?.email || !req.body?.role) {
+        return res.status(400).json({ error: 'Nama, email, dan role wajib diisi.' });
+      }
+      const member = await createWorkspaceMember(req.dbUser!.id, req.body);
+      res.status(201).json(member);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menambah pengguna.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/settings/members/:id/toggle', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const updated = await toggleWorkspaceMember(req.dbUser!.id, Number(req.params.id));
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal mengubah status pengguna.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/settings/members/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const deleted = await deleteWorkspaceMember(req.dbUser!.id, Number(req.params.id));
+      res.json(deleted);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menghapus pengguna.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/settings/integrations', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.body?.name || !req.body?.baseUrl) {
+        return res.status(400).json({ error: 'Nama integrasi dan Endpoint URL wajib diisi.' });
+      }
+      const created = await createExternalIntegration(req.dbUser!.id, req.body);
+      res.status(201).json(created);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menambah API eksternal.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/settings/integrations/:id/toggle', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const updated = await toggleExternalIntegration(req.dbUser!.id, Number(req.params.id));
+      res.json(updated);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal mengubah status API.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/settings/integrations/:id/test', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const result = await testExternalIntegration(req.dbUser!.id, Number(req.params.id));
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menguji koneksi API.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/settings/integrations/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const deleted = await deleteExternalIntegration(req.dbUser!.id, Number(req.params.id));
+      res.json(deleted);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menghapus API eksternal.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`HerbaMaklon ERP server listening on port ${port}`);
+  });
+}
+
+startServer();

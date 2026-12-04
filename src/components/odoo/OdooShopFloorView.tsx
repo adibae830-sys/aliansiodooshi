@@ -1,0 +1,154 @@
+import { ErpWorkspace } from '../../types/erp';
+import { formatQty, MO_MATERIAL_LABEL } from '../../lib/format';
+import { OdooAppKey } from './OdooAppSwitcher';
+
+export type ShopFloorSubMenu =
+  | 'all'
+  | 'weighing_mixing'
+  | 'filling_packaging'
+  | 'qc_passed';
+
+interface OdooShopFloorViewProps {
+  data: ErpWorkspace;
+  subMenu: ShopFloorSubMenu;
+  busyId: string | null;
+  onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
+  onJumpToApp: (app: OdooAppKey) => void;
+}
+
+const FLOOR_STAGES = [
+  {
+    key: 'material_check',
+    label: '1. Cek Bahan',
+    next: 'weighing_mixing',
+    btn: 'Mulai Timbang & Ekstraksi',
+  },
+  {
+    key: 'weighing_mixing',
+    label: '2. Timbang & Ekstraksi',
+    next: 'filling_packaging',
+    btn: 'Lanjut Filling & Kemas',
+  },
+  {
+    key: 'filling_packaging',
+    label: '3. Filling & Kemas',
+    next: 'qc_passed',
+    btn: 'Kirim ke Uji QC',
+  },
+  {
+    key: 'qc_passed',
+    label: '4. Lolos QC / CPOTB',
+    next: 'done',
+    btn: 'Selesaikan Batch',
+  },
+];
+
+export function OdooShopFloorView({
+  data,
+  subMenu,
+  busyId,
+  onAdvanceStage,
+  onJumpToApp,
+}: OdooShopFloorViewProps) {
+  const productMap = new Map(data.products.map((p) => [p.id, p]));
+  const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
+
+  const activeMos = data.manufacturingOrders.filter((m) => {
+    if (m.stage === 'done') return false;
+    if (subMenu !== 'all' && m.stage !== subMenu) return false;
+    return true;
+  });
+
+  return (
+    <div className="min-h-[calc(100vh-48px)] bg-[#F0F2F5] flex flex-col">
+      <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {activeMos.map((mo) => {
+          const prod = productMap.get(mo.productId);
+          const client = partnerMap.get(mo.clientId);
+          const floorInfo = FLOOR_STAGES.find((s) => s.key === mo.stage);
+          const blocked = mo.stage === 'material_check' && mo.materialStatus !== 'ready';
+          const matInfo = MO_MATERIAL_LABEL[mo.materialStatus] || {
+            label: mo.materialStatus,
+            tone: '',
+          };
+          const moves = data.moMaterialMoves.filter((mv) => mv.moId === mo.id);
+          const isBusy = busyId === `advance-mo-${mo.id}`;
+
+          return (
+            <div
+              key={mo.id}
+              className="bg-white border border-slate-200 rounded-md p-5 flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono font-semibold text-[#017E84]">{mo.moNumber}</span>
+                  <span className="font-mono text-slate-500">{mo.batchLotNumber}</span>
+                </div>
+
+                <h3 className="mt-2 text-base font-semibold text-slate-900">{prod?.name}</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {client?.name} ·{' '}
+                  <span className="font-mono tabular-nums font-medium text-slate-800">
+                    {formatQty(mo.qtyToProduce)} {prod?.uom}
+                  </span>
+                </p>
+
+                <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <span className="text-slate-600">{floorInfo?.label}</span>
+                  <span className={`font-medium ${matInfo.tone}`}>{matInfo.label}</span>
+                </div>
+
+                <div className="mt-3 space-y-1.5 text-xs">
+                  {moves.map((mv) => {
+                    const comp = productMap.get(mv.componentId);
+                    return (
+                      <div
+                        key={mv.id}
+                        className="flex items-center justify-between text-slate-700"
+                      >
+                        <span className="truncate pr-2">
+                          {comp?.name}{' '}
+                          <span className="text-[11px] text-slate-400">
+                            ({mv.supplySource === 'client_provided' ? 'Klien' : 'Pabrik'})
+                          </span>
+                        </span>
+                        <span className="font-mono tabular-nums shrink-0">
+                          {formatQty(mv.qtyRequired)} {comp?.uom}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-5 pt-3 border-t border-slate-100">
+                {blocked ? (
+                  <button
+                    onClick={() => onJumpToApp('purchase')}
+                    className="w-full py-2 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
+                  >
+                    Cek PO / Bahan Titipan Klien
+                  </button>
+                ) : floorInfo ? (
+                  <button
+                    disabled={isBusy}
+                    onClick={() => onAdvanceStage(mo.id, floorInfo.next)}
+                    className="w-full py-2 text-xs font-semibold bg-[#714B67] text-white rounded hover:bg-[#5d3d54] disabled:opacity-50"
+                  >
+                    {isBusy ? 'Memproses...' : floorInfo.btn}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+
+        {activeMos.length === 0 && (
+          <div className="col-span-full bg-white border border-slate-200 rounded p-10 text-center text-xs text-slate-500">
+            Tidak ada batch produksi aktif pada workcenter ini.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

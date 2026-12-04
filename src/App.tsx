@@ -1,0 +1,1285 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, FileText, LayoutGrid, LogOut, X } from 'lucide-react';
+import { useAuth } from './context/AuthContext';
+import { apiRequest } from './lib/api';
+import { ErpWorkspace } from './types/erp';
+import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
+import { OdooSalesView, SalesSubMenu } from './components/odoo/OdooSalesView';
+import {
+  ManufacturingSubMenu,
+  OdooManufacturingView,
+} from './components/odoo/OdooManufacturingView';
+import {
+  OdooShopFloorView,
+  ShopFloorSubMenu,
+} from './components/odoo/OdooShopFloorView';
+import {
+  InventorySubMenu,
+  OdooInventoryView,
+} from './components/odoo/OdooInventoryView';
+import {
+  OdooPurchaseView,
+  PurchaseSubMenu,
+} from './components/odoo/OdooPurchaseView';
+import {
+  AccountingSubMenu,
+  OdooAccountingView,
+} from './components/odoo/OdooAccountingView';
+import { ContactsSubMenu, OdooContactsView } from './components/odoo/OdooContactsView';
+import { OdooSettingsView, SettingsSubMenu } from './components/odoo/OdooSettingsView';
+import { ProductFormPayload } from './components/odoo/OdooProductFormSheet';
+import { ErpModals, ModalKind } from './components/ErpModals';
+import { ErpActionsProvider } from './context/ErpActionsContext';
+
+const APP_TITLES: Record<OdooAppKey, string> = {
+  home: 'Aplikasi',
+  sales: 'Sales',
+  manufacturing: 'Manufaktur',
+  shopfloor: 'Shop Floor',
+  inventory: 'Inventaris',
+  purchase: 'Purchase',
+  invoicing: 'Akuntansi',
+  contacts: 'Kontak',
+  settings: 'Pengaturan',
+};
+
+interface DropdownItem {
+  key: string;
+  label: string;
+  section?: string;
+}
+
+interface TopMenuGroup {
+  id: string;
+  label: string;
+  directKey?: string;
+  items: DropdownItem[];
+}
+
+const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
+  sales: [
+    {
+      id: 'sales_order',
+      label: 'Order',
+      items: [
+        { key: 'quotations', label: 'Penawaran' },
+        { key: 'orders', label: 'Order' },
+        { key: 'customers', label: 'Pelanggan' },
+      ],
+    },
+    {
+      id: 'sales_product',
+      label: 'Produk',
+      items: [{ key: 'products', label: 'Produk' }],
+    },
+    {
+      id: 'sales_report',
+      label: 'Laporan',
+      items: [
+        { key: 'report_sales', label: 'Sales' },
+        { key: 'report_salesperson', label: 'Salesperson' },
+        { key: 'report_product', label: 'Produk' },
+        { key: 'report_customer', label: 'Pelanggan' },
+      ],
+    },
+    {
+      id: 'sales_config',
+      label: 'Konfigurasi',
+      items: [
+        { key: 'config_settings', label: 'Pengaturan' },
+        { key: 'config_team', label: 'Tim' },
+        { key: 'config_payment', label: 'Pembayaran' },
+        { key: 'config_template', label: 'Template', section: 'Order Penjualan' },
+      ],
+    },
+  ],
+  manufacturing: [
+    {
+      id: 'mrp_ops',
+      label: 'Operasi',
+      items: [{ key: 'operations', label: 'Manufacturing Order' }],
+    },
+    {
+      id: 'mrp_prod',
+      label: 'Produk',
+      items: [
+        { key: 'products', label: 'Produk & Bahan Baku' },
+        { key: 'bom', label: 'Formula (BoM)' },
+      ],
+    },
+    {
+      id: 'mrp_rep',
+      label: 'Laporan',
+      items: [{ key: 'reporting', label: 'Laporan Produksi' }],
+    },
+  ],
+  shopfloor: [
+    {
+      id: 'sf_wc',
+      label: 'Workcenter',
+      items: [
+        { key: 'all', label: 'Semua Workcenter' },
+        { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
+        { key: 'filling_packaging', label: 'Filling & Kemas' },
+        { key: 'qc_passed', label: 'QC / CPOTB' },
+      ],
+    },
+  ],
+  inventory: [
+    {
+      id: 'inv_ov',
+      label: 'Overview',
+      directKey: 'overview',
+      items: [{ key: 'overview', label: 'Gambaran Umum Inventaris' }],
+    },
+    {
+      id: 'inv_ops',
+      label: 'Operasi',
+      items: [
+        { key: 'receipts', label: 'Penerimaan', section: 'Transfer' },
+        { key: 'deliveries', label: 'Pengiriman', section: 'Transfer' },
+        { key: 'manufacturing_ops', label: 'Manufaktur', section: 'Transfer' },
+        { key: 'physical_inventory', label: 'Inventaris Fisik', section: 'Penyesuaian' },
+        { key: 'scrap', label: 'Pembuangan', section: 'Penyesuaian' },
+        { key: 'replenishment', label: 'Replenishment', section: 'Pengadaan' },
+        { key: 'lots', label: 'Referensi', section: 'Pengadaan' },
+        { key: 'run_scheduler', label: 'Pengadaan: jalankan penjadwal', section: 'Pengadaan' },
+      ],
+    },
+    {
+      id: 'inv_prod',
+      label: 'Produk',
+      items: [{ key: 'products', label: 'Produk' }],
+    },
+    {
+      id: 'inv_rep',
+      label: 'Laporan',
+      items: [
+        { key: 'report_stock', label: 'Stok' },
+        { key: 'report_locations', label: 'Stok per Lokasi' },
+        { key: 'report_moves', label: 'Riwayat Pergerakan' },
+        { key: 'report_move_analysis', label: 'Analisis Pergerakan' },
+        { key: 'report_valuation', label: 'Penyesuaian Penilaian' },
+        { key: 'report_performance', label: 'Performa' },
+        { key: 'report_returns', label: 'Pengembalian' },
+      ],
+    },
+    {
+      id: 'inv_cfg',
+      label: 'Konfigurasi',
+      items: [
+        { key: 'config_settings', label: 'Pengaturan' },
+        { key: 'config_warehouses', label: 'Gudang', section: 'Manajemen Gudang' },
+        { key: 'config_operation_types', label: 'Tipe operasi', section: 'Manajemen Gudang' },
+        { key: 'config_categories', label: 'Kategori', section: 'Produk' },
+        { key: 'config_barcodes', label: 'Tatanama Barcode', section: 'Produk' },
+      ],
+    },
+  ],
+  purchase: [
+    {
+      id: 'po_ord',
+      label: 'Order',
+      items: [
+        { key: 'rfq', label: 'Permintaan Penawaran' },
+        { key: 'po', label: 'Order Pembelian' },
+        { key: 'vendors', label: 'Vendor' },
+        { key: 'cmr', label: 'Titipan Bahan Klien', section: 'Maklon' },
+      ],
+    },
+    {
+      id: 'po_prod',
+      label: 'Produk',
+      items: [{ key: 'products', label: 'Produk' }],
+    },
+    {
+      id: 'po_rep',
+      label: 'Laporan',
+      items: [{ key: 'reporting', label: 'Purchase' }],
+    },
+    {
+      id: 'po_cfg',
+      label: 'Konfigurasi',
+      items: [
+        { key: 'config_settings', label: 'Pengaturan' },
+        { key: 'config_pricelists', label: 'Daftar Harga Vendor' },
+        { key: 'config_categories', label: 'Kategori', section: 'Produk' },
+      ],
+    },
+  ],
+  invoicing: [
+    {
+      id: 'acc_dash',
+      label: 'Dashboard',
+      directKey: 'dashboard',
+      items: [{ key: 'dashboard', label: 'Dashboard' }],
+    },
+    {
+      id: 'acc_cust',
+      label: 'Pelanggan',
+      items: [
+        { key: 'customer_invoices', label: 'Faktur' },
+        { key: 'credit_notes', label: 'Nota Kredit' },
+        { key: 'customer_payments', label: 'Pembayaran' },
+        { key: 'customer_products', label: 'Produk' },
+        { key: 'customers', label: 'Pelanggan' },
+      ],
+    },
+    {
+      id: 'acc_vend',
+      label: 'Vendor',
+      items: [
+        { key: 'vendor_bills', label: 'Tagihan' },
+        { key: 'vendor_refunds', label: 'Pengembalian' },
+        { key: 'vendor_payments', label: 'Pembayaran' },
+        { key: 'vendor_products', label: 'Produk' },
+        { key: 'vendors', label: 'Vendor' },
+      ],
+    },
+    {
+      id: 'acc_acc',
+      label: 'Akuntansi',
+      items: [
+        { key: 'journal_entries', label: 'Entri Jurnal', section: 'Transaksi' },
+        { key: 'assets', label: 'Aktiva', section: 'Aset & Kewajiban' },
+        { key: 'loans', label: 'Pinjaman', section: 'Aset & Kewajiban' },
+        { key: 'reconciliation', label: 'Rekonsiliasi', section: 'Menutup' },
+        { key: 'tax_return', label: 'SPT', section: 'Menutup' },
+        { key: 'lock_dates', label: 'Kunci Tanggal...', section: 'Menutup' },
+        { key: 'lock_entries', label: 'Amankan Entri', section: 'Menutup' },
+      ],
+    },
+    {
+      id: 'acc_rev',
+      label: 'Tinjauan',
+      items: [
+        { key: 'journal_items', label: 'Item Jurnal', section: 'Kontrol' },
+        { key: 'audit_trail', label: 'Audit Trail', section: 'Kontrol' },
+        { key: 'audit_journals', label: 'Audit Jurnal', section: 'Kontrol' },
+        { key: 'workpapers', label: 'File Kerja', section: 'Audit' },
+        { key: 'inventory_valuation', label: 'Inventory Valuation', section: 'Stok Persediaan' },
+        { key: 'deferred_revenues', label: 'Deferred Revenues', section: 'Entri Regulasi' },
+        { key: 'deferred_expenses', label: 'Deferred Expenses', section: 'Entri Regulasi' },
+        { key: 'bills_to_receive', label: 'Bills To Receive', section: 'Pembelian' },
+        { key: 'billed_not_received', label: 'Ditagih Belum Diterima', section: 'Pembelian' },
+        { key: 'invoices_to_issue', label: 'Faktur Untuk Diterbitkan', section: 'Penjualan' },
+        { key: 'invoiced_not_delivered', label: 'Difaktur Belum Dikirim', section: 'Penjualan' },
+      ],
+    },
+    {
+      id: 'acc_rep',
+      label: 'Laporan',
+      items: [
+        { key: 'balance_sheet', label: 'Neraca Keuangan', section: 'Laporan Statement' },
+        { key: 'profit_loss', label: 'Laba dan Rugi', section: 'Laporan Statement' },
+        { key: 'cash_flow', label: 'Laporan Alur Kas', section: 'Laporan Statement' },
+        { key: 'depreciation', label: 'Jadwal Depresiasi', section: 'Laporan Statement' },
+        { key: 'trial_balance', label: 'Neraca Saldo', section: 'Buku Besar' },
+        { key: 'general_ledger', label: 'Buku Besar Umum', section: 'Buku Besar' },
+        { key: 'partner_ledger', label: 'Buku Besar Mitra', section: 'Laporan Partner' },
+        { key: 'aged_receivable_summary', label: 'Laporan Pelanggan', section: 'Laporan Partner' },
+        { key: 'aged_receivable', label: 'Umur Piutang', section: 'Laporan Partner' },
+        { key: 'aged_payable', label: 'Umur Utang Dagang', section: 'Laporan Partner' },
+        { key: 'tax_report', label: 'Laporan Pajak', section: 'Pajak & Fiskal' },
+        { key: 'fiscal_report', label: 'Laporan Fiskal', section: 'Pajak & Fiskal' },
+        { key: 'invoice_analysis', label: 'Analisis Faktur', section: 'Manajemen' },
+        { key: 'cash_flow_analysis', label: 'Analisis Arus Kas', section: 'Manajemen' },
+        { key: 'analytic_report', label: 'Laporan Analitik', section: 'Manajemen' },
+        { key: 'executive_summary', label: 'Ringkasan Eksekutif', section: 'Manajemen' },
+        { key: 'loan_analysis', label: 'Analisis Pinjaman', section: 'Manajemen' },
+      ],
+    },
+    {
+      id: 'acc_cfg',
+      label: 'Konfigurasi',
+      items: [
+        { key: 'config_settings', label: 'Pengaturan' },
+        { key: 'config_online_payments', label: 'Online Payments' },
+        { key: 'chart_of_accounts', label: 'Bagan Akun', section: 'Akuntansi' },
+        { key: 'taxes', label: 'Pajak', section: 'Akuntansi' },
+        { key: 'journals', label: 'Jurnal', section: 'Akuntansi' },
+        { key: 'currencies', label: 'Mata Uang', section: 'Akuntansi' },
+        { key: 'fiscal_positions', label: 'Posisi Fiskal', section: 'Akuntansi' },
+        { key: 'multi_ledger', label: 'Multi-Ledger', section: 'Akuntansi' },
+        { key: 'tax_groups', label: 'Tax Groups', section: 'Akuntansi' },
+        { key: 'tax_units', label: 'Unit-Unit Pajak', section: 'Akuntansi' },
+        { key: 'rounding', label: 'Metode Pembulatan', section: 'Akuntansi' },
+        { key: 'account_tags', label: 'Tanda Akun', section: 'Akuntansi' },
+        { key: 'accounting_reports', label: 'Laporan Akuntansi', section: 'Akuntansi' },
+        { key: 'horizontal_groups', label: 'Grup Horizontal', section: 'Akuntansi' },
+        { key: 'checks', label: 'Pemeriksaan', section: 'Akuntansi' },
+        { key: 'fiscal_categories', label: 'Kategori Fiskal', section: 'Akuntansi' },
+        { key: 'depreciation_models', label: 'Model Penyusutan', section: 'Akuntansi' },
+        { key: 'spt_types', label: 'Tipe SPT', section: 'Akuntansi' },
+        { key: 'invoice_followups', label: 'Pengingat Faktur', section: 'Akuntansi' },
+        { key: 'budgets', label: 'Budget Keuangan', section: 'Akuntansi' },
+        { key: 'online_sync', label: 'Sinkronisasi Online', section: 'Akuntansi' },
+        { key: 'payment_terms', label: 'Termin Pembayaran', section: 'Penagihan' },
+        { key: 'incoterms', label: 'Incoterm', section: 'Penagihan' },
+        { key: 'product_categories', label: 'Kategori Produk', section: 'Penagihan' },
+      ],
+    },
+  ],
+  contacts: [
+    {
+      id: 'ct_all',
+      label: 'Kontak',
+      items: [
+        { key: 'all', label: 'Semua Kontak' },
+        { key: 'clients', label: 'Klien Maklon' },
+        { key: 'suppliers', label: 'Supplier Bahan' },
+      ],
+    },
+  ],
+  settings: [
+    {
+      id: 'set_cfg',
+      label: 'Pengaturan',
+      items: [
+        { key: 'general', label: 'Pengaturan Umum' },
+        { key: 'appearance', label: 'Tampilan & Modul' },
+      ],
+    },
+    {
+      id: 'set_usr',
+      label: 'Pengguna & Perusahaan',
+      items: [{ key: 'users', label: 'User & Akun Tim' }],
+    },
+    {
+      id: 'set_api',
+      label: 'Integrasi',
+      items: [{ key: 'integrations', label: 'API Eksternal & Webhook' }],
+    },
+  ],
+};
+
+const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
+  sales: 'quotations',
+  manufacturing: 'operations',
+  shopfloor: 'all',
+  inventory: 'overview',
+  purchase: 'rfq',
+  invoicing: 'dashboard',
+  contacts: 'all',
+  settings: 'general',
+};
+
+export default function App() {
+  const { user, loading: authLoading, authError, signInWithGoogle, logout, getToken } = useAuth();
+  const [activeApp, setActiveApp] = useState<OdooAppKey>('home');
+  const [lastApp, setLastApp] = useState<OdooAppKey>('sales');
+  const [subMenuMap, setSubMenuMap] = useState<Record<Exclude<OdooAppKey, 'home'>, string>>(
+    DEFAULT_SUBMENU
+  );
+  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const [jumpMoId, setJumpMoId] = useState<number | null>(null);
+  const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [modal, setModal] = useState<ModalKind>(null);
+  const navRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenDropdownId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const selectApp = (app: OdooAppKey) => {
+    if (app !== 'home') {
+      setLastApp(app);
+    }
+    setActiveApp(app);
+    setOpenDropdownId(null);
+    setJumpMoId(null);
+  };
+
+  const setAppSubMenu = (app: Exclude<OdooAppKey, 'home'>, sub: string) => {
+    setSubMenuMap((prev) => ({ ...prev, [app]: sub }));
+    setOpenDropdownId(null);
+    setJumpMoId(null);
+  };
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 5000);
+  };
+
+  const loadWorkspace = useCallback(async () => {
+    if (!user) return;
+    setLoadingData(true);
+    setFetchError(null);
+    try {
+      const data = await apiRequest<ErpWorkspace>('/api/workspace', getToken);
+      setWorkspace(data);
+    } catch (err: unknown) {
+      setFetchError(err instanceof Error ? err.message : 'Gagal memuat data ERP.');
+    } finally {
+      setLoadingData(false);
+    }
+  }, [user, getToken]);
+
+  useEffect(() => {
+    if (user) {
+      loadWorkspace();
+    } else {
+      setWorkspace(null);
+    }
+  }, [user, loadWorkspace]);
+
+  const runAction = async (
+    busyKey: string,
+    fn: () => Promise<void>,
+    successMsg: string
+  ) => {
+    setBusyId(busyKey);
+    try {
+      await fn();
+      await loadWorkspace();
+      showToast('ok', successMsg);
+    } catch (err: unknown) {
+      showToast('err', err instanceof Error ? err.message : 'Terjadi kesalahan.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateProduct = async (payload: ProductFormPayload): Promise<number | void> => {
+    setBusyId('save-product');
+    try {
+      const created = await apiRequest<{ id: number }>('/api/products', getToken, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      await loadWorkspace();
+      showToast('ok', 'Produk baru berhasil disimpan.');
+      return created?.id;
+    } catch (err: unknown) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal menyimpan produk.');
+      return undefined;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUpdateProduct = async (productId: number, payload: ProductFormPayload) => {
+    await runAction(
+      'save-product',
+      () =>
+        apiRequest(`/api/products/${productId}`, getToken, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
+      'Perubahan produk berhasil disimpan.'
+    );
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F3F4F6] flex items-center justify-center">
+        <div className="text-xs font-medium text-slate-500">Memuat database...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#F3F4F6] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
+          <div className="px-6 py-5 border-b border-slate-100">
+            <div className="text-lg font-bold tracking-tight text-[#714B67]">HerbaMaklon</div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              Sistem ERP Maklon Obat Herbal (Odoo-Style Make-to-Order)
+            </div>
+          </div>
+          <div className="p-6">
+            <h1 className="text-base font-semibold text-slate-900">Masuk ke Database</h1>
+            <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+              Gunakan akun Google untuk membuka Sales, Manufaktur, Shop Floor, Inventaris, Purchase, Akuntansi, dan Kontak.
+            </p>
+
+            {authError && (
+              <div className="mt-4 p-3 text-xs bg-rose-50 border border-rose-200 text-rose-800 rounded">
+                {authError}
+              </div>
+            )}
+
+            <button
+              onClick={signInWithGoogle}
+              className="mt-5 w-full px-4 py-2.5 bg-[#714B67] hover:bg-[#5d3d54] text-white text-xs font-semibold rounded transition-colors flex items-center justify-center gap-2"
+            >
+              <FileText className="w-4 h-4" />
+              Masuk dengan Google
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const effectiveDisplayName =
+    workspace?.user?.displayName || user.displayName || user.email?.split('@')[0] || 'User';
+  const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
+  const isHome = activeApp === 'home';
+  const currentMenuGroups = !isHome ? MODULE_DROPDOWNS[activeApp] : [];
+  const currentSubMenu = !isHome ? subMenuMap[activeApp] : '';
+
+  let customLabels: Record<string, string> = {};
+  try {
+    customLabels = JSON.parse(workspace?.appSettings?.appLabelsJson || '{}') || {};
+  } catch {
+    customLabels = {};
+  }
+  const activeAppLabel =
+    !isHome && customLabels[activeApp]?.trim()
+      ? customLabels[activeApp].trim()
+      : APP_TITLES[activeApp];
+  const accentColor = workspace?.appSettings?.accentColor || '#714B67';
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] flex flex-col">
+      {/* Odoo Enterprise Top Navbar with Dropdowns scoped strictly to the active app */}
+      <header
+        ref={navRef}
+        className={`h-[48px] px-4 flex items-center justify-between gap-6 sticky top-0 z-30 transition-colors ${
+          isHome
+            ? 'bg-transparent text-slate-700'
+            : 'bg-white border-b border-slate-200 text-slate-800'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {isHome ? (
+            <button
+              onClick={() => selectApp(lastApp)}
+              title={`Kembali ke ${APP_TITLES[lastApp]}`}
+              className="p-1.5 hover:bg-slate-200/70 rounded transition-colors shrink-0"
+              style={{ color: accentColor }}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => selectApp('home')}
+                title="Menu Utama Aplikasi"
+                className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors shrink-0"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={() => setAppSubMenu(activeApp, DEFAULT_SUBMENU[activeApp])}
+                className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 mr-2"
+              >
+                {activeAppLabel}
+              </button>
+
+              <nav className="hidden md:flex items-center gap-1 text-xs">
+                {currentMenuGroups.map((group) => {
+                  const isOpen = openDropdownId === group.id;
+                  const containsActive = group.items.some((i) => i.key === currentSubMenu);
+
+                  return (
+                    <div key={group.id} className="relative">
+                      <button
+                        onClick={() => {
+                          if (group.directKey) {
+                            setAppSubMenu(activeApp, group.directKey);
+                          } else {
+                            setOpenDropdownId(isOpen ? null : group.id);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded transition-colors whitespace-nowrap shrink-0 border ${
+                          isOpen
+                            ? 'border-[#017E84] bg-white text-slate-900 font-medium'
+                            : containsActive
+                              ? 'border-transparent text-slate-900 font-semibold hover:bg-slate-100'
+                              : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        {group.label}
+                      </button>
+
+                      {isOpen && !group.directKey && (
+                        <div className="absolute left-0 top-full mt-1 w-56 max-h-[75vh] overflow-y-auto bg-white border border-slate-200 rounded-md shadow-lg py-1.5 z-50">
+                          {group.items.map((item, idx) => {
+                            const prevSection =
+                              idx > 0 ? group.items[idx - 1].section : undefined;
+                            const showSectionHeader =
+                              item.section && item.section !== prevSection;
+
+                            return (
+                              <div key={item.key}>
+                                {showSectionHeader && (
+                                  <div className="mt-1.5 pt-1.5 border-t border-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-400">
+                                    {item.section}
+                                  </div>
+                                )}
+                                <button
+                                  onClick={() => setAppSubMenu(activeApp, item.key)}
+                                  className={`w-full text-left px-3.5 py-1.5 text-xs transition-colors ${
+                                    currentSubMenu === item.key
+                                      ? 'bg-[#714B67]/10 text-[#714B67] font-semibold'
+                                      : 'text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {item.label}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </nav>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0 text-xs">
+          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[180px]">
+            {effectiveDisplayName}
+          </span>
+          <div className="w-7 h-7 rounded bg-[#6B4423] text-white font-semibold flex items-center justify-center text-xs shrink-0">
+            {userInitial}
+          </div>
+          <button
+            onClick={logout}
+            title="Keluar"
+            className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-slate-200/70 rounded transition-colors shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Submenu Bar when inside a module */}
+      {!isHome && (
+        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-1.5 flex items-center gap-1 overflow-x-auto text-xs">
+          {currentMenuGroups.flatMap((g) => g.items).map((item) => (
+            <button
+              key={item.key}
+              onClick={() => setAppSubMenu(activeApp, item.key)}
+              className={`px-2.5 py-1 rounded whitespace-nowrap shrink-0 ${
+                currentSubMenu === item.key
+                  ? 'bg-[#714B67]/10 text-[#714B67] font-semibold'
+                  : 'text-slate-600'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Toast & Error Alerts */}
+      {toast && (
+        <div
+          className={`px-5 py-2 text-xs font-medium flex items-center justify-between border-b ${
+            toast.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{toast.text}</span>
+          <button onClick={() => setToast(null)}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {fetchError && (
+        <div className="px-5 py-3 bg-rose-50 border-b border-rose-200 flex items-center justify-between text-xs text-rose-800">
+          <span>{fetchError}</span>
+          <button
+            onClick={loadWorkspace}
+            className="px-3 py-1 bg-rose-700 text-white rounded font-medium"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      )}
+
+      {loadingData && !workspace ? (
+        <div className="p-8 text-center text-xs text-slate-500">Memuat data...</div>
+      ) : workspace ? (
+        <ErpActionsProvider
+          value={{
+            createBom: (payload) =>
+              runAction(
+                'create-bom',
+                () =>
+                  apiRequest('/api/boms', getToken, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  }),
+                'Daftar Kebutuhan Material (BoM) berhasil disimpan.'
+              ),
+            createStockLot: (payload) =>
+              runAction(
+                'create-lot',
+                () =>
+                  apiRequest('/api/stock-lots', getToken, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  }),
+                'Kuantitas stok & nomor lot berhasil ditambahkan.'
+              ),
+            adjustStockLot: (lotId, payload) =>
+              runAction(
+                `adj-lot-${lotId}`,
+                () =>
+                  apiRequest(`/api/stock-lots/${lotId}`, getToken, {
+                    method: 'PATCH',
+                    body: JSON.stringify(payload),
+                  }),
+                'Kuantitas Di Tangan berhasil diperbarui.'
+              ),
+            createReplenishmentPo: (payload) =>
+              runAction(
+                'replenish-po',
+                () =>
+                  apiRequest('/api/purchase-orders', getToken, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  }),
+                'Permintaan pengadaan stok (Isi Ulang) berhasil dibuat.'
+              ),
+          }}
+        >
+          {activeApp === 'home' && (
+            <OdooAppSwitcher data={workspace} onSelectApp={selectApp} />
+          )}
+
+          {activeApp === 'sales' && (
+            <OdooSalesView
+              data={workspace}
+              subMenu={subMenuMap.sales as SalesSubMenu}
+              busyId={busyId}
+              onCreateSo={async (payload, confirmAfter) => {
+                setBusyId('save-so');
+                try {
+                  const created = await apiRequest<{ id: number }>(
+                    '/api/sales-orders',
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }
+                  );
+                  if (confirmAfter && created?.id) {
+                    await apiRequest(`/api/sales-orders/${created.id}/confirm`, getToken, {
+                      method: 'POST',
+                    });
+                    await loadWorkspace();
+                    showToast(
+                      'ok',
+                      'Penawaran disimpan & dikonfirmasi! Manufacturing Order & Invoice DP otomatis dibuat.'
+                    );
+                  } else {
+                    await loadWorkspace();
+                    showToast('ok', 'Penawaran Sales Order tersimpan.');
+                  }
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal menyimpan penawaran.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onUpdateDraftSo={(soId, payload) =>
+                runAction(
+                  'save-so',
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Perubahan penawaran tersimpan.'
+                )
+              }
+              onCancelSo={(soId) =>
+                runAction(
+                  `cancel-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/cancel`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Penawaran dibatalkan.'
+                )
+              }
+              onCreateProduct={handleCreateProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onConfirmSo={(soId) =>
+                runAction(
+                  `confirm-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/confirm`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Sales Order dikonfirmasi! Manufacturing Order & Invoice DP otomatis dibuat.'
+                )
+              }
+              onDeliverSo={(soId) =>
+                runAction(
+                  `deliver-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/deliver`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Barang dikirim ke klien dan invoice pelunasan diterbitkan.'
+                )
+              }
+              onJumpToMo={(moId) => {
+                setJumpMoId(moId);
+                setSubMenuMap((prev) => ({ ...prev, manufacturing: 'operations' }));
+                setActiveApp('manufacturing');
+                setLastApp('manufacturing');
+              }}
+              onJumpToApp={selectApp}
+            />
+          )}
+
+          {activeApp === 'manufacturing' && (
+            <OdooManufacturingView
+              data={workspace}
+              subMenu={subMenuMap.manufacturing as ManufacturingSubMenu}
+              busyId={busyId}
+              initialMoId={jumpMoId}
+              onOpenNewBom={() => setModal({ type: 'new_bom' })}
+              onCreateProduct={handleCreateProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onJumpToApp={selectApp}
+              onAdvanceStage={(moId, nextStage, qcNotes) =>
+                runAction(
+                  `advance-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/stage`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ nextStage, qcNotes }),
+                    }),
+                  'Tahap produksi batch diperbarui.'
+                )
+              }
+            />
+          )}
+
+          {activeApp === 'shopfloor' && (
+            <OdooShopFloorView
+              data={workspace}
+              subMenu={subMenuMap.shopfloor as ShopFloorSubMenu}
+              busyId={busyId}
+              onJumpToApp={selectApp}
+              onAdvanceStage={(moId, nextStage, qcNotes) =>
+                runAction(
+                  `advance-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/stage`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ nextStage, qcNotes }),
+                    }),
+                  'Tahap Shop Floor diperbarui.'
+                )
+              }
+            />
+          )}
+
+          {activeApp === 'inventory' && (
+            <OdooInventoryView
+              data={workspace}
+              subMenu={subMenuMap.inventory as InventorySubMenu}
+              busyId={busyId}
+              onChangeSubMenu={(sub) => setAppSubMenu('inventory', sub)}
+              onCreateProduct={handleCreateProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onOpenAddLot={(productId) => setModal({ type: 'add_lot', productId })}
+              onOpenReceiveCmr={(receiptId) => setModal({ type: 'receive_cmr', receiptId })}
+              onAdjustLot={(lotId, payload) =>
+                runAction(
+                  `adj-lot-${lotId}`,
+                  () =>
+                    apiRequest(`/api/stock-lots/${lotId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Penyesuaian stok lot berhasil disimpan.'
+                )
+              }
+              onReceivePo={(poId) =>
+                runAction(
+                  `receive-po-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/receive`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Bahan PO diterima ke gudang pabrik.'
+                )
+              }
+              onDeliverSo={(soId) =>
+                runAction(
+                  `deliver-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/deliver`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Order pengiriman diproses ke klien.'
+                )
+              }
+              onRunReplenishmentPo={(payload) =>
+                runAction(
+                  `replenish-${payload.productId}`,
+                  () =>
+                    apiRequest('/api/purchase-orders', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Penjadwal pengadaan membuat Permintaan Penawaran (RFQ) baru.'
+                )
+              }
+              onJumpToApp={selectApp}
+            />
+          )}
+
+          {activeApp === 'purchase' && (
+            <OdooPurchaseView
+              data={workspace}
+              subMenu={subMenuMap.purchase as PurchaseSubMenu}
+              busyId={busyId}
+              onChangeSubMenu={(sub) => setAppSubMenu('purchase', sub)}
+              onCreatePo={async (payload) => {
+                setBusyId('save-po');
+                try {
+                  const created = await apiRequest<{ id: number }>(
+                    '/api/purchase-orders',
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }
+                  );
+                  await loadWorkspace();
+                  showToast('ok', 'Permintaan Penawaran / Order Pembelian berhasil dibuat.');
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal membuat Order Pembelian.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onUpdatePo={(poId, payload) =>
+                runAction(
+                  'save-po',
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Perubahan Order Pembelian tersimpan.'
+                )
+              }
+              onUpdatePoState={(poId, state) =>
+                runAction(
+                  `order-po-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/state`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ state }),
+                    }),
+                  state === 'ordered'
+                    ? 'Order Pembelian (SPB) dikonfirmasi.'
+                    : state === 'sent'
+                      ? 'Permintaan Penawaran (PPw) dikirim ke vendor.'
+                      : state === 'cancelled'
+                        ? 'Dokumen pembelian dibatalkan.'
+                        : 'Status pembelian diperbarui.'
+                )
+              }
+              onReceivePo={(poId) =>
+                runAction(
+                  `receive-po-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/receive`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Bahan PO diterima ke gudang pabrik & kesiapan MO diperbarui.'
+                )
+              }
+              onOpenReceiveCmr={(receiptId) => setModal({ type: 'receive_cmr', receiptId })}
+              onCreateProduct={handleCreateProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onJumpToApp={selectApp}
+            />
+          )}
+
+          {activeApp === 'invoicing' && (
+            <OdooAccountingView
+              data={workspace}
+              subMenu={subMenuMap.invoicing as AccountingSubMenu}
+              busyId={busyId}
+              onChangeSubMenu={(sub) => setAppSubMenu('invoicing', sub)}
+              onCreateInvoice={(payload) =>
+                runAction(
+                  'create-invoice',
+                  () =>
+                    apiRequest('/api/invoices', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Dokumen akuntansi berhasil dibuat.'
+                )
+              }
+              onUpdateInvoiceState={(invoiceId, state) =>
+                runAction(
+                  `inv-${invoiceId}`,
+                  () =>
+                    apiRequest(`/api/invoices/${invoiceId}/state`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ state }),
+                    }),
+                  'Status pembayaran berhasil diperbarui.'
+                )
+              }
+              onCreateAccount={(payload) =>
+                runAction(
+                  'create-coa',
+                  () =>
+                    apiRequest('/api/accounts', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Akun baru berhasil ditambahkan ke Bagan Akun.'
+                )
+              }
+              onUpdateAccount={(accountId, payload) =>
+                runAction(
+                  `coa-${accountId}`,
+                  () =>
+                    apiRequest(`/api/accounts/${accountId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Bagan Akun diperbarui.'
+                )
+              }
+              onImportAccounts={(rows) =>
+                runAction(
+                  'import-coa',
+                  () =>
+                    apiRequest('/api/accounts/import', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ rows }),
+                    }),
+                  'Impor Bagan Akun berhasil diproses.'
+                )
+              }
+              onDeleteAccount={(accountId) =>
+                runAction(
+                  `del-coa-${accountId}`,
+                  () =>
+                    apiRequest(`/api/accounts/${accountId}`, getToken, {
+                      method: 'DELETE',
+                    }),
+                  'Akun berhasil dihapus.'
+                )
+              }
+              onCreateProduct={handleCreateProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onJumpToApp={selectApp}
+            />
+          )}
+
+          {activeApp === 'contacts' && (
+            <OdooContactsView
+              data={workspace}
+              subMenu={subMenuMap.contacts as ContactsSubMenu}
+              onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+            />
+          )}
+
+          {activeApp === 'settings' && (
+            <OdooSettingsView
+              data={workspace}
+              subMenu={subMenuMap.settings as SettingsSubMenu}
+              busyId={busyId}
+              onChangeSubMenu={(sub) => setAppSubMenu('settings', sub)}
+              onSaveSettings={(payload) =>
+                runAction(
+                  'save-settings',
+                  () =>
+                    apiRequest('/api/settings', getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pengaturan aplikasi & akun berhasil disimpan.'
+                )
+              }
+              onCreateMember={(payload) =>
+                runAction(
+                  'create-member',
+                  () =>
+                    apiRequest('/api/settings/members', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Akun pengguna tim berhasil ditambahkan.'
+                )
+              }
+              onToggleMember={(memberId) =>
+                runAction(
+                  `toggle-member-${memberId}`,
+                  () =>
+                    apiRequest(`/api/settings/members/${memberId}/toggle`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Status aktif pengguna diperbarui.'
+                )
+              }
+              onDeleteMember={(memberId) =>
+                runAction(
+                  `del-member-${memberId}`,
+                  () =>
+                    apiRequest(`/api/settings/members/${memberId}`, getToken, {
+                      method: 'DELETE',
+                    }),
+                  'Akun pengguna dihapus.'
+                )
+              }
+              onCreateIntegration={(payload) =>
+                runAction(
+                  'create-integration',
+                  () =>
+                    apiRequest('/api/settings/integrations', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Endpoint API eksternal berhasil didaftarkan.'
+                )
+              }
+              onToggleIntegration={(id) =>
+                runAction(
+                  `toggle-api-${id}`,
+                  () =>
+                    apiRequest(`/api/settings/integrations/${id}/toggle`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Status integrasi API diperbarui.'
+                )
+              }
+              onTestIntegration={async (id) => {
+                setBusyId(`test-api-${id}`);
+                try {
+                  const res = await apiRequest<{
+                    ok: boolean;
+                    statusCode: number;
+                    statusText: string;
+                  }>(`/api/settings/integrations/${id}/test`, getToken, {
+                    method: 'POST',
+                  });
+                  await loadWorkspace();
+                  showToast(res.ok ? 'ok' : 'err', `Hasil Uji API: ${res.statusText}`);
+                  return res;
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : 'Gagal menguji API.';
+                  showToast('err', msg);
+                  return { ok: false, statusCode: 0, statusText: msg };
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onDeleteIntegration={(id) =>
+                runAction(
+                  `del-api-${id}`,
+                  () =>
+                    apiRequest(`/api/settings/integrations/${id}`, getToken, {
+                      method: 'DELETE',
+                    }),
+                  'Integrasi API eksternal dihapus.'
+                )
+              }
+            />
+          )}
+
+          {modal && (
+            <ErpModals
+              modal={modal}
+              data={workspace}
+              onClose={() => setModal(null)}
+              onSubmitSo={async (payload) => {
+                await apiRequest('/api/sales-orders', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast('ok', 'Penawaran Sales Order tersimpan.');
+              }}
+              onSubmitBom={async (payload) => {
+                await apiRequest('/api/boms', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast('ok', 'Formula BoM tersimpan.');
+              }}
+              onSubmitProduct={async (payload) => {
+                await apiRequest('/api/products', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast('ok', 'Produk/bahan tersimpan.');
+              }}
+              onSubmitLot={async (payload) => {
+                await apiRequest('/api/stock-lots', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast('ok', 'Lot stok tercatat.');
+              }}
+              onSubmitReceiveCmr={async (receiptId, payload) => {
+                await apiRequest(`/api/client-receipts/${receiptId}/receive`, getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast(
+                  'ok',
+                  'Bahan titipan klien masuk gudang konsinyasi & kesiapan MO diperbarui.'
+                );
+              }}
+              onSubmitPartner={async (payload) => {
+                await apiRequest('/api/partners', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                await loadWorkspace();
+                showToast('ok', 'Kontak mitra tersimpan.');
+              }}
+            />
+          )}
+        </ErpActionsProvider>
+      ) : null}
+    </div>
+  );
+}

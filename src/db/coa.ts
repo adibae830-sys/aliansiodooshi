@@ -1,0 +1,336 @@
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { db } from './index.ts';
+import { chartOfAccounts } from './schema.ts';
+
+export const ACCOUNT_TYPES = [
+  'Bank dan Tunai',
+  'Aktiva Lancar',
+  'Piutang',
+  'Prabayar',
+  'Aktiva Tetap',
+  'Aset Tidak Lancar',
+  'Utang',
+  'Kartu Kredit',
+  'Kewajiban Lancar',
+  'Kewajiban Tidak Lancar',
+  'Ekuitas',
+  'Penghasilan Tahun Berjalan',
+  'Pendapatan',
+  'Pendapatan Lainnya',
+  'Harga Pokok Penjualan',
+  'Beban',
+  'Depresiasi',
+  'Pengeluaran Lainnya',
+] as const;
+
+const DEFAULT_INDONESIAN_COA: Array<{
+  code: string;
+  name: string;
+  accountType: string;
+  allowReconcile: boolean;
+}> = [
+  // Prefix 1 - Aset (matching Odoo l10n_id Bagan Akun screenshot)
+  { code: '11110001', name: 'Kas', accountType: 'Bank dan Tunai', allowReconcile: false },
+  { code: '11110010', name: 'Kas Kecil', accountType: 'Bank dan Tunai', allowReconcile: false },
+  { code: '11120001', name: 'Rekening Perantara Bank', accountType: 'Aktiva Lancar', allowReconcile: true },
+  { code: '11120002', name: 'Penerimaan Dalam Proses', accountType: 'Aktiva Lancar', allowReconcile: true },
+  { code: '11120003', name: 'Pembayaran Dalam Proses', accountType: 'Aktiva Lancar', allowReconcile: true },
+  { code: '11120004', name: 'Bank', accountType: 'Bank dan Tunai', allowReconcile: false },
+  { code: '11210010', name: 'Piutang Dagang', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210011', name: 'Piutang Dagang (PoS)', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210012', name: 'Piutang PPN', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210013', name: 'Piutang PPN Barang Mewah', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210014', name: 'PPh 28A', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210030', name: 'PPN Masukan', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11210040', name: 'Biaya Dibayar Dimuka', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11210050', name: 'Pendapatan yang Masih Harus Diterima', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11300180', name: 'Persediaan', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11300190', name: 'Persediaan Bahan Baku Herbal & Kemas', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11300200', name: 'Persediaan Barang Jadi Maklon', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11410010', name: 'Sewa Gedung', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11410020', name: 'Asuransi Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11410030', name: 'Iklan Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11510010', name: 'Pajak PPh 21 Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11510020', name: 'Pajak PPh 22 Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11510030', name: 'Pajak PPh 23 Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11510040', name: 'Pajak PPh 25 Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '11800000', name: 'Uang Muka', accountType: 'Prabayar', allowReconcile: false },
+  { code: '12210100', name: 'Tanah', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210200', name: 'Bangunan Permanen', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210210', name: 'Bangunan Non-Permanen', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210300', name: 'Sepeda Motor', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210310', name: 'Kendaraan Operasional & Box', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210400', name: 'Mesin Ekstraksi & Produksi CPOTB', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210410', name: 'Peralatan Laboratorium QC', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210500', name: 'Akumulasi Penyusutan Bangunan', accountType: 'Aktiva Tetap', allowReconcile: false },
+  { code: '12210600', name: 'Akumulasi Penyusutan Mesin & Peralatan', accountType: 'Aktiva Tetap', allowReconcile: false },
+
+  // Prefix 2 - Kewajiban
+  { code: '21110010', name: 'Utang Usaha', accountType: 'Utang', allowReconcile: true },
+  { code: '21110020', name: 'Utang Usaha Supplier Bahan Baku', accountType: 'Utang', allowReconcile: true },
+  { code: '21110030', name: 'Penerimaan Barang Belum Ditagih', accountType: 'Kewajiban Lancar', allowReconcile: true },
+  { code: '21210010', name: 'PPN Keluaran', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21210020', name: 'Utang Pajak PPh 21', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21210030', name: 'Utang Pajak PPh 23', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21210040', name: 'Utang Pajak PPh 25/29', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21210050', name: 'Utang Pajak PPh Final 4(2)', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21310010', name: 'Uang Muka Pelanggan (DP Maklon)', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21410010', name: 'Biaya yang Masih Harus Dibayar', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21410020', name: 'Utang Gaji & Tunjangan', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '22110010', name: 'Utang Bank Jangka Panjang', accountType: 'Kewajiban Tidak Lancar', allowReconcile: false },
+  { code: '22110020', name: 'Utang Leasing Mesin Pabrik', accountType: 'Kewajiban Tidak Lancar', allowReconcile: false },
+
+  // Prefix 3 - Ekuitas
+  { code: '31100010', name: 'Modal Saham Disetor', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '31200010', name: 'Tambahan Modal Disetor', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '32100010', name: 'Laba Ditahan', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '32200010', name: 'Dividen', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '39999999', name: 'Laba Tahun Berjalan (Otomatis)', accountType: 'Penghasilan Tahun Berjalan', allowReconcile: false },
+
+  // Prefix 4 - Pendapatan
+  { code: '41100010', name: 'Penjualan Jasa Maklon Herbal', accountType: 'Pendapatan', allowReconcile: false },
+  { code: '41100020', name: 'Penjualan Produk Jadi Herbal', accountType: 'Pendapatan', allowReconcile: false },
+  { code: '41100030', name: 'Pendapatan Jasa Uji Lab & Registrasi BPOM', accountType: 'Pendapatan', allowReconcile: false },
+  { code: '41100040', name: 'Pendapatan Desain & Kemasan', accountType: 'Pendapatan', allowReconcile: false },
+  { code: '41200010', name: 'Potongan Penjualan', accountType: 'Pendapatan', allowReconcile: false },
+  { code: '41200020', name: 'Retur Penjualan', accountType: 'Pendapatan', allowReconcile: false },
+
+  // Prefix 5 - HPP / Harga Pokok Penjualan
+  { code: '51100010', name: 'Harga Pokok Penjualan Bahan Baku', accountType: 'Harga Pokok Penjualan', allowReconcile: false },
+  { code: '51100020', name: 'Harga Pokok Kemasan & Labeling', accountType: 'Harga Pokok Penjualan', allowReconcile: false },
+  { code: '51200010', name: 'Biaya Tenaga Kerja Produksi Langsung', accountType: 'Harga Pokok Penjualan', allowReconcile: false },
+  { code: '51300010', name: 'Biaya Overhead Pabrik & Ekstraksi', accountType: 'Harga Pokok Penjualan', allowReconcile: false },
+  { code: '51400010', name: 'Selisih Penilaian Persediaan', accountType: 'Harga Pokok Penjualan', allowReconcile: false },
+
+  // Prefix 6 - Beban Operasional
+  { code: '61100010', name: 'Beban Gaji Karyawan & Staff', accountType: 'Beban', allowReconcile: false },
+  { code: '61100020', name: 'Beban BPJS & Kesejahteraan Karyawan', accountType: 'Beban', allowReconcile: false },
+  { code: '61200010', name: 'Beban Listrik, Air & Gas Pabrik', accountType: 'Beban', allowReconcile: false },
+  { code: '61200020', name: 'Beban Internet & Telekomunikasi', accountType: 'Beban', allowReconcile: false },
+  { code: '61300010', name: 'Beban Pemeliharaan Mesin & CPOTB', accountType: 'Beban', allowReconcile: false },
+  { code: '61300020', name: 'Beban Sertifikasi BPOM & Halal', accountType: 'Beban', allowReconcile: false },
+  { code: '61400010', name: 'Beban Pemasaran & Promosi', accountType: 'Beban', allowReconcile: false },
+  { code: '61500010', name: 'Beban Pengiriman & Ekspedisi', accountType: 'Beban', allowReconcile: false },
+  { code: '61600010', name: 'Beban Perlengkapan Kantor & ATK', accountType: 'Beban', allowReconcile: false },
+  { code: '62100010', name: 'Beban Penyusutan Bangunan', accountType: 'Depresiasi', allowReconcile: false },
+  { code: '62100020', name: 'Beban Penyusutan Mesin & Peralatan', accountType: 'Depresiasi', allowReconcile: false },
+  { code: '62100030', name: 'Beban Penyusutan Kendaraan', accountType: 'Depresiasi', allowReconcile: false },
+
+  // Prefix 8 - Pendapatan & Beban Lainnya
+  { code: '81100010', name: 'Pendapatan Bunga Bank & Jasa Giro', accountType: 'Pendapatan Lainnya', allowReconcile: false },
+  { code: '81100020', name: 'Keuntungan Selisih Kurs', accountType: 'Pendapatan Lainnya', allowReconcile: false },
+  { code: '82100010', name: 'Beban Administrasi Bank', accountType: 'Pengeluaran Lainnya', allowReconcile: false },
+  { code: '82100020', name: 'Beban Bunga Pinjaman', accountType: 'Pengeluaran Lainnya', allowReconcile: false },
+  { code: '82100030', name: 'Kerugian Selisih Kurs', accountType: 'Pengeluaran Lainnya', allowReconcile: false },
+
+  // Prefix 9 - Penutup & Off-Balance
+  { code: '91100010', name: 'Ikhtisar Laba Rugi (Penutup)', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '91200010', name: 'Akun Penyeimbang Saldo Awal', accountType: 'Ekuitas', allowReconcile: false },
+  { code: '99999999', name: 'Akun Transfer Likuiditas', accountType: 'Aktiva Lancar', allowReconcile: true },
+];
+
+export async function ensureDefaultChartOfAccounts(userId: number) {
+  const countRow = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(chartOfAccounts)
+    .where(eq(chartOfAccounts.userId, userId));
+
+  if ((countRow[0]?.count || 0) === 0) {
+    await db.insert(chartOfAccounts).values(
+      DEFAULT_INDONESIAN_COA.map((acc) => ({
+        userId,
+        code: acc.code,
+        name: acc.name,
+        accountType: acc.accountType,
+        allowReconcile: acc.allowReconcile,
+      }))
+    );
+  }
+}
+
+export async function listChartOfAccounts(userId: number) {
+  await ensureDefaultChartOfAccounts(userId);
+  return db
+    .select()
+    .from(chartOfAccounts)
+    .where(eq(chartOfAccounts.userId, userId))
+    .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
+}
+
+export async function createChartAccount(
+  userId: number,
+  input: {
+    code: string;
+    name: string;
+    accountType: string;
+    allowReconcile?: boolean;
+  }
+) {
+  const code = input.code.trim().slice(0, 24);
+  const name = input.name.trim().slice(0, 120);
+  const accountType = input.accountType.trim().slice(0, 60);
+
+  if (!code || !name || !accountType) {
+    throw new Error('Kode, Nama Akun, dan Jenis Akun wajib diisi.');
+  }
+
+  const [duplicate] = await db
+    .select({ id: chartOfAccounts.id })
+    .from(chartOfAccounts)
+    .where(and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.code, code)));
+
+  if (duplicate) {
+    throw new Error(`Kode akun ${code} sudah terdaftar.`);
+  }
+
+  const allowReconcile =
+    accountType === 'Bank dan Tunai' ? false : Boolean(input.allowReconcile);
+
+  const [created] = await db
+    .insert(chartOfAccounts)
+    .values({
+      userId,
+      code,
+      name,
+      accountType,
+      allowReconcile,
+    })
+    .returning();
+
+  return created;
+}
+
+export async function updateChartAccount(
+  userId: number,
+  accountId: number,
+  input: {
+    code?: string;
+    name?: string;
+    accountType?: string;
+    allowReconcile?: boolean;
+  }
+) {
+  const [existing] = await db
+    .select()
+    .from(chartOfAccounts)
+    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)));
+
+  if (!existing) {
+    throw new Error('Akun tidak ditemukan.');
+  }
+
+  const nextCode = input.code !== undefined ? input.code.trim().slice(0, 24) : existing.code;
+  const nextName = input.name !== undefined ? input.name.trim().slice(0, 120) : existing.name;
+  const nextType =
+    input.accountType !== undefined ? input.accountType.trim().slice(0, 60) : existing.accountType;
+
+  if (!nextCode || !nextName || !nextType) {
+    throw new Error('Kode, Nama Akun, dan Jenis Akun tidak boleh kosong.');
+  }
+
+  if (nextCode !== existing.code) {
+    const [duplicate] = await db
+      .select({ id: chartOfAccounts.id })
+      .from(chartOfAccounts)
+      .where(and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.code, nextCode)));
+    if (duplicate) {
+      throw new Error(`Kode akun ${nextCode} sudah digunakan akun lain.`);
+    }
+  }
+
+  const nextReconcile =
+    nextType === 'Bank dan Tunai'
+      ? false
+      : input.allowReconcile !== undefined
+        ? Boolean(input.allowReconcile)
+        : existing.allowReconcile;
+
+  const [updated] = await db
+    .update(chartOfAccounts)
+    .set({
+      code: nextCode,
+      name: nextName,
+      accountType: nextType,
+      allowReconcile: nextReconcile,
+    })
+    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)))
+    .returning();
+
+  return updated;
+}
+
+export async function importChartAccounts(
+  userId: number,
+  rows: Array<{
+    code: string;
+    name: string;
+    accountType?: string;
+    allowReconcile?: boolean;
+  }>
+) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('Tidak ada baris akun valid untuk diimpor.');
+  }
+
+  const existingRows = await db
+    .select()
+    .from(chartOfAccounts)
+    .where(eq(chartOfAccounts.userId, userId));
+  const byCode = new Map(existingRows.map((r) => [r.code, r]));
+
+  let inserted = 0;
+  let updated = 0;
+
+  await db.transaction(async (tx) => {
+    for (const row of rows.slice(0, 200)) {
+      const code = String(row.code || '').trim().slice(0, 24);
+      const name = String(row.name || '').trim().slice(0, 120);
+      const accountType = String(row.accountType || 'Aktiva Lancar').trim().slice(0, 60);
+      if (!code || !name) continue;
+      const allowReconcile =
+        accountType === 'Bank dan Tunai' ? false : Boolean(row.allowReconcile);
+
+      const match = byCode.get(code);
+      if (match) {
+        await tx
+          .update(chartOfAccounts)
+          .set({ name, accountType, allowReconcile })
+          .where(and(eq(chartOfAccounts.id, match.id), eq(chartOfAccounts.userId, userId)));
+        updated += 1;
+      } else {
+        await tx.insert(chartOfAccounts).values({
+          userId,
+          code,
+          name,
+          accountType,
+          allowReconcile,
+        });
+        byCode.set(code, {
+          id: -1,
+          userId,
+          code,
+          name,
+          accountType,
+          allowReconcile,
+          createdAt: new Date(),
+        });
+        inserted += 1;
+      }
+    }
+  });
+
+  return { inserted, updated };
+}
+
+export async function deleteChartAccount(userId: number, accountId: number) {
+  const [deleted] = await db
+    .delete(chartOfAccounts)
+    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)))
+    .returning();
+
+  if (!deleted) {
+    throw new Error('Akun tidak ditemukan.');
+  }
+
+  return deleted;
+}
