@@ -319,19 +319,32 @@ export async function ensureDatabaseTables(): Promise<void> {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
       }
-      const adminCheck = await pool.query<{ id: number }>(
-        `SELECT id FROM users WHERE role = 'admin' AND approval_status = 'approved' LIMIT 1`
+      const adminCheck = await pool.query<{ id: number; workspace_owner_id: number | null }>(
+        `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
       );
+      let rootAdminId: number | null =
+        adminCheck.rows.length > 0
+          ? adminCheck.rows[0].workspace_owner_id ?? adminCheck.rows[0].id
+          : null;
+
       if (adminCheck.rows.length === 0) {
         const firstUser = await pool.query<{ id: number }>(
           `SELECT id FROM users ORDER BY id ASC LIMIT 1`
         );
         if (firstUser.rows.length > 0) {
+          rootAdminId = firstUser.rows[0].id;
           await pool.query(
-            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]' WHERE id = $1`,
-            [firstUser.rows[0].id]
+            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
+            [rootAdminId]
           );
         }
+      }
+
+      if (rootAdminId !== null) {
+        await pool.query(
+          `UPDATE users SET workspace_owner_id = $1 WHERE id <> $1 AND workspace_owner_id IS NULL`,
+          [rootAdminId]
+        );
       }
       schemaReady = true;
     })().catch((err) => {

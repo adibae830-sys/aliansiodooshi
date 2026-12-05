@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, gt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { userSessions, users } from './schema.ts';
 
@@ -393,7 +393,13 @@ export async function listCompanyUsers(
   const rows = await db
     .select()
     .from(users)
-    .where(or(eq(users.id, workspaceOwnerId), eq(users.workspaceOwnerId, workspaceOwnerId)))
+    .where(
+      or(
+        eq(users.id, workspaceOwnerId),
+        eq(users.workspaceOwnerId, workspaceOwnerId),
+        isNull(users.workspaceOwnerId)
+      )
+    )
     .orderBy(asc(users.id));
 
   return rows.map((row) => ({
@@ -434,7 +440,11 @@ export async function updateUserAccess(
     .where(
       and(
         eq(users.id, targetUserId),
-        or(eq(users.id, workspaceId), eq(users.workspaceOwnerId, workspaceId))
+        or(
+          eq(users.id, workspaceId),
+          eq(users.workspaceOwnerId, workspaceId),
+          isNull(users.workspaceOwnerId)
+        )
       )
     )
     .limit(1);
@@ -521,7 +531,10 @@ export async function deleteCompanyUser(adminUser: PublicDbUser, targetUserId: n
   const [deleted] = await db
     .delete(users)
     .where(
-      and(eq(users.id, targetUserId), eq(users.workspaceOwnerId, workspaceId))
+      and(
+        eq(users.id, targetUserId),
+        or(eq(users.workspaceOwnerId, workspaceId), isNull(users.workspaceOwnerId))
+      )
     )
     .returning();
 
