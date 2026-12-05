@@ -1,16 +1,85 @@
 import { Request, Response, NextFunction } from 'express';
-import { VerifiedFirebaseToken, verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
-import { getOrCreateUser } from '../db/users.ts';
+import { getUserBySessionToken, PublicDbUser } from '../db/users.ts';
+
+export const SESSION_COOKIE_NAME = 'shi_session';
 
 export interface AuthRequest extends Request {
-  user?: VerifiedFirebaseToken;
-  dbUser?: {
-    id: number;
-    uid: string;
-    email: string;
-    displayName: string | null;
-    companyName: string;
-  };
+  dbUser?: PublicDbUser;
+  sessionToken?: string;
+}
+
+export function extractAuthToken(
+  req: Request
+): { token: string; source: 'bearer' | 'cookie' } | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice('Bearer '.length).trim();
+    if (bearer) {
+      return { token: bearer, source: 'bearer' };
+    }
+  }
+
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const parts = cookieHeader.split(';');
+    for (const part of parts) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const name = part.slice(0, idx).trim();
+      if (name === SESSION_COOKIE_NAME) {
+        const rawVal = part.slice(idx + 1).trim();
+        try {
+          const decoded = decodeURIComponent(rawVal);
+          if (decoded) return { token: decoded, source: 'cookie' };
+        } catch {
+          if (rawVal) return { token: rawVal, source: 'cookie' };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export function isTrustedSameOriginRequest(req: Request): boolean {
+  const customHeader = req.headers['x-requested-with'];
+  if (typeof customHeader === 'string' && customHeader.toLowerCase() === 'xmlhttprequest') {
+    return true;
+  }
+
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] || req.headers.host || '')
+    .toString()
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  if (typeof origin === 'string' && host) {
+    try {
+      const parsedOrigin = new URL(origin);
+      return parsedOrigin.host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+export function setSessionCookie(res: Response, token: string, maxAgeSec: number) {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+      token
+    )}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+export function clearSessionCookie(res: Response) {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
 }
 
 function formatDbAuthError(error: unknown): string {
@@ -33,14 +102,14 @@ function formatDbAuthError(error: unknown): string {
     return 'Tabel database belum dibuat (missing table). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts ke database PostgreSQL Anda.';
   }
   if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT') {
-    return 'Tidak dapat terhubung ke server PostgreSQL. Periksa DATABASE_URL di Environment Variables Vercel.';
+    return 'Tidak dapat terhubung ke server PostgreSQL. Periksa DATABASE_URL di Environment Variables.';
   }
   if (code === '28P01' || code === '28000') {
     return 'Autentikasi ke database PostgreSQL ditolak. Periksa username/password pada DATABASE_URL.';
   }
   return rootMsg
-    ? `Kesalahan database saat memuat akun: ${rootMsg}`
-    : 'Kesalahan koneksi database saat menyinkronkan akun.';
+    ? `Kesalahan database saat memverifikasi sesi: ${rootMsg}`
+    : 'Kesalahan koneksi database saat memverifikasi sesi.';
 }
 
 export const requireAuth = async (
@@ -48,31 +117,31 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction
 ) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Unauthorized: Token tidak ditemukan.' });
+  const extracted = extractAuthToken(req);
+  if (!extracted) {
+    return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
   }
 
-  const token = authHeader.split('Bearer ')[1];
-  let decodedToken: VerifiedFirebaseToken;
-  try {
-    decodedToken = await verifyFirebaseIdToken(token);
-    req.user = decodedToken;
-  } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    return res.status(401).json({ error: 'Unauthorized: Token tidak valid.' });
+  if (
+    extracted.source === 'cookie' &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
+    !isTrustedSameOriginRequest(req)
+  ) {
+    return res.status(403).json({ error: 'Forbidden: Validasi origin permintaan gagal.' });
   }
 
   try {
-    const dbUser = await getOrCreateUser(
-      decodedToken.uid,
-      decodedToken.email || 'user@shi-erp.local',
-      decodedToken.name
-    );
+    const dbUser = await getUserBySessionToken(extracted.token);
+    if (!dbUser) {
+      return res.status(401).json({
+        error: 'Unauthorized: Sesi tidak valid atau akun belum terdaftar. Silakan masuk kembali.',
+      });
+    }
     req.dbUser = dbUser;
+    req.sessionToken = extracted.token;
     next();
   } catch (error) {
-    console.error('Database error in requireAuth/getOrCreateUser:', error);
+    console.error('Database error in requireAuth:', error);
     return res.status(500).json({ error: formatDbAuthError(error) });
   }
 };

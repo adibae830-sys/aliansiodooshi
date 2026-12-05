@@ -9,7 +9,17 @@ CREATE TABLE IF NOT EXISTS users (
   uid TEXT NOT NULL UNIQUE,
   email TEXT NOT NULL,
   display_name TEXT,
+  password_hash TEXT,
   company_name TEXT NOT NULL DEFAULT 'PT. Sentra Herbal Internasional',
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  remember_device BOOLEAN NOT NULL DEFAULT true,
+  expires_at TIMESTAMP NOT NULL,
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -260,6 +270,7 @@ CREATE TABLE IF NOT EXISTS chart_of_accounts (
 
 const REQUIRED_TABLES = [
   'users',
+  'user_sessions',
   'partners',
   'products',
   'stock_lots',
@@ -289,6 +300,7 @@ export async function ensureDatabaseTables(): Promise<void> {
       if (hasMissing) {
         await pool.query(SCHEMA_DDL);
       }
+      await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
       schemaReady = true;
     })().catch((err) => {
       schemaPromise = null;

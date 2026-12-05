@@ -1,16 +1,23 @@
 export async function apiRequest<T>(
   path: string,
-  getToken: () => Promise<string>,
+  getToken: () => Promise<string | null>,
   options?: RequestInit
 ): Promise<T> {
   const token = await getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...((options?.headers as Record<string, string>) || {}),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const res = await fetch(path, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(options?.headers || {}),
-    },
+    credentials: 'include',
+    headers,
   });
 
   const data = await res.json().catch(() => ({}));

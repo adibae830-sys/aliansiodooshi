@@ -366,7 +366,7 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
 };
 
 export default function App() {
-  const { user, loading: authLoading, authError, signInWithGoogle, logout, getToken } = useAuth();
+  const { user, loading: authLoading, logout, getToken } = useAuth();
   const [activeApp, setActiveApp] = useState<OdooAppKey>('home');
   const [lastApp, setLastApp] = useState<OdooAppKey>('sales');
   const [subMenuMap, setSubMenuMap] = useState<Record<Exclude<OdooAppKey, 'home'>, string>>(

@@ -2,7 +2,24 @@ import express from 'express';
 import dotenv from 'dotenv';
 import { pool } from '../db/index.ts';
 import { ensureDatabaseTables } from '../db/bootstrap.ts';
-import { requireAuth, AuthRequest } from '../middleware/auth.ts';
+import {
+  AuthRequest,
+  clearSessionCookie,
+  extractAuthToken,
+  isTrustedSameOriginRequest,
+  requireAuth,
+  setSessionCookie,
+} from '../middleware/auth.ts';
+import {
+  AuthFlowError,
+  authenticateGoogleUser,
+  createUserSession,
+  deleteSessionByToken,
+  getUserBySessionToken,
+  loginLocalUser,
+  registerLocalUser,
+} from '../db/users.ts';
+import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
   addStockLot,
   advanceManufacturingStage,
@@ -46,6 +63,7 @@ dotenv.config();
 
 export function createApiApp(): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -74,6 +92,7 @@ export function createApiApp(): express.Express {
       await ensureDatabaseTables();
       const requiredTables = [
         'users',
+        'user_sessions',
         'partners',
         'products',
         'stock_lots',
@@ -135,6 +154,124 @@ export function createApiApp(): express.Express {
       if (code === 'ENETUNREACH' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT') {
         msg = `${msg} — Jika memakai Supabase di Vercel, gunakan URI Transaction/Session Pooler (*.pooler.supabase.com:6543 atau :5432), bukan Direct Connection (IPv6).`;
       }
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  // Auth endpoints backed by PostgreSQL users & sessions
+  app.get('/api/auth/me', async (req, res) => {
+    try {
+      const extracted = extractAuthToken(req);
+      if (!extracted) {
+        return res.json({ authenticated: false, user: null });
+      }
+      const user = await getUserBySessionToken(extracted.token);
+      if (!user) {
+        if (extracted.source === 'cookie') {
+          clearSessionCookie(res);
+        }
+        return res.json({ authenticated: false, user: null });
+      }
+      return res.json({ authenticated: true, user });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memeriksa sesi.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      const { fullName, email, password, rememberDevice = true } = req.body || {};
+      const user = await registerLocalUser({
+        displayName: typeof fullName === 'string' ? fullName : '',
+        email: typeof email === 'string' ? email : '',
+        password: typeof password === 'string' ? password : '',
+      });
+      const session = await createUserSession(user.id, Boolean(rememberDevice));
+      if (rememberDevice) {
+        setSessionCookie(res, session.token, session.maxAgeSec);
+      } else {
+        clearSessionCookie(res);
+      }
+      return res.status(201).json({ user, token: session.token });
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal mendaftarkan akun baru.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const { email, password, rememberDevice = true } = req.body || {};
+      const user = await loginLocalUser({
+        email: typeof email === 'string' ? email : '',
+        password: typeof password === 'string' ? password : '',
+      });
+      const session = await createUserSession(user.id, Boolean(rememberDevice));
+      if (rememberDevice) {
+        setSessionCookie(res, session.token, session.maxAgeSec);
+      } else {
+        clearSessionCookie(res);
+      }
+      return res.json({ user, token: session.token });
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal memproses login.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/google', async (req, res) => {
+    try {
+      const { idToken, mode, rememberDevice = true } = req.body || {};
+      if (!idToken || typeof idToken !== 'string') {
+        return res.status(400).json({ error: 'Token Google tidak ditemukan.' });
+      }
+      const decoded = await verifyFirebaseIdToken(idToken);
+      if (!decoded.email) {
+        return res.status(400).json({ error: 'Akun Google tidak menyertakan alamat email.' });
+      }
+      const authMode = mode === 'register' ? 'register' : 'login';
+      const user = await authenticateGoogleUser({
+        uid: decoded.uid,
+        email: decoded.email,
+        displayName: decoded.name,
+        mode: authMode,
+      });
+      const session = await createUserSession(user.id, Boolean(rememberDevice));
+      if (rememberDevice) {
+        setSessionCookie(res, session.token, session.maxAgeSec);
+      } else {
+        clearSessionCookie(res);
+      }
+      return res.json({ user, token: session.token });
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal memverifikasi akun Google.';
+      return res.status(401).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    try {
+      const extracted = extractAuthToken(req);
+      if (extracted?.source === 'cookie' && !isTrustedSameOriginRequest(req)) {
+        return res.status(403).json({ error: 'Forbidden: Validasi origin gagal.' });
+      }
+      if (extracted) {
+        await deleteSessionByToken(extracted.token);
+      }
+      clearSessionCookie(res);
+      return res.json({ ok: true });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal keluar dari sesi.';
       return res.status(500).json({ error: msg });
     }
   });

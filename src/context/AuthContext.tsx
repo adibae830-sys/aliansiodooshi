@@ -1,26 +1,26 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import {
-  User,
-  browserLocalPersistence,
-  browserSessionPersistence,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendPasswordResetEmail,
-  setPersistence,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-} from 'firebase/auth';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
 
+export interface AuthUser {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string | null;
+  companyName: string;
+}
+
 interface AuthContextValue {
-  user: User | null;
+  user: AuthUser | null;
   loading: boolean;
   authError: string | null;
+  authErrorCode: string | null;
   authNotice: string | null;
   clearAuthMessages: () => void;
-  signInWithGoogle: (rememberDevice?: boolean) => Promise<void>;
+  signInWithGoogle: (
+    mode?: 'login' | 'register',
+    rememberDevice?: boolean
+  ) => Promise<boolean>;
   signInWithEmail: (
     email: string,
     password: string,
@@ -34,77 +34,66 @@ interface AuthContextValue {
   ) => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
   logout: () => Promise<void>;
-  getToken: () => Promise<string>;
+  getToken: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function translateFirebaseAuthError(error: unknown, fallback: string): string {
+function translateFirebasePopupError(error: unknown, fallback: string): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
 
   switch (code) {
-    case 'auth/invalid-email':
-      return 'Format alamat email tidak valid.';
-    case 'auth/user-disabled':
-      return 'Akun ini telah dinonaktifkan oleh administrator.';
-    case 'auth/user-not-found':
-    case 'auth/wrong-password':
-    case 'auth/invalid-credential':
-      return 'Email atau kata sandi tidak sesuai. Silakan periksa kembali.';
-    case 'auth/email-already-in-use':
-      return 'Email sudah terdaftar. Silakan masuk menggunakan kata sandi atau Google.';
-    case 'auth/weak-password':
-      return 'Kata sandi terlalu pendek. Gunakan minimal 6 karakter.';
-    case 'auth/too-many-requests':
-      return 'Terlalu banyak percobaan gagal. Silakan tunggu beberapa saat.';
     case 'auth/popup-closed-by-user':
       return 'Jendela masuk Google ditutup sebelum proses selesai.';
+    case 'auth/popup-blocked':
+      return 'Pop-up Google diblokir oleh browser. Izinkan pop-up atau masuk menggunakan Email & Kata Sandi.';
     case 'auth/unauthorized-domain':
-      return 'Domain situs ini belum didaftarkan di Firebase Authentication. Tambahkan domain ini di Firebase Console -> Authentication -> Settings -> Authorized domains.';
-    case 'auth/operation-not-allowed':
-      return 'Metode masuk email/kata sandi belum diaktifkan di konsol autentikasi. Silakan gunakan Google atau aktifkan Email/Password provider.';
+      return 'Domain situs ini belum didaftarkan di Firebase Authorized domains. Anda tetap dapat masuk menggunakan Email & Kata Sandi.';
     default:
       return error instanceof Error && error.message ? error.message : fallback;
   }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setLoading(false);
-    });
-    return () => unsubscribe();
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', {
+          method: 'GET',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (active && res.ok && data?.authenticated && data?.user) {
+          setUser(data.user as AuthUser);
+        }
+      } catch {
+        // Keep unauthenticated state if session check fails
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const clearAuthMessages = () => {
     setAuthError(null);
+    setAuthErrorCode(null);
     setAuthNotice(null);
-  };
-
-  const applyPersistence = async (rememberDevice: boolean) => {
-    await setPersistence(
-      auth,
-      rememberDevice ? browserLocalPersistence : browserSessionPersistence
-    );
-  };
-
-  const signInWithGoogle = async (rememberDevice = true) => {
-    clearAuthMessages();
-    try {
-      await applyPersistence(rememberDevice);
-      await signInWithPopup(auth, googleAuthProvider);
-    } catch (error: unknown) {
-      setAuthError(translateFirebaseAuthError(error, 'Gagal masuk dengan akun Google.'));
-    }
   };
 
   const signInWithEmail = async (
@@ -114,12 +103,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<boolean> => {
     clearAuthMessages();
     try {
-      await applyPersistence(rememberDevice);
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          rememberDevice,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAuthError(data?.error || 'Gagal masuk menggunakan email dan kata sandi.');
+        setAuthErrorCode(data?.code || null);
+        return false;
+      }
+      tokenRef.current = typeof data?.token === 'string' ? data.token : null;
+      setUser(data.user as AuthUser);
       return true;
     } catch (error: unknown) {
       setAuthError(
-        translateFirebaseAuthError(error, 'Gagal masuk menggunakan email dan kata sandi.')
+        error instanceof Error && error.message
+          ? error.message
+          : 'Gagal terhubung ke server untuk masuk.'
       );
       return false;
     }
@@ -133,14 +143,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<boolean> => {
     clearAuthMessages();
     try {
-      await applyPersistence(rememberDevice);
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      if (displayName && displayName.trim()) {
-        await updateProfile(cred.user, { displayName: displayName.trim() });
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          fullName: displayName?.trim() || '',
+          email: email.trim(),
+          password,
+          rememberDevice,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAuthError(data?.error || 'Gagal mendaftarkan akun baru.');
+        setAuthErrorCode(data?.code || null);
+        return false;
       }
+      tokenRef.current = typeof data?.token === 'string' ? data.token : null;
+      setUser(data.user as AuthUser);
       return true;
     } catch (error: unknown) {
-      setAuthError(translateFirebaseAuthError(error, 'Gagal mendaftarkan akun baru.'));
+      setAuthError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Gagal terhubung ke server untuk mendaftar.'
+      );
+      return false;
+    }
+  };
+
+  const signInWithGoogle = async (
+    mode: 'login' | 'register' = 'login',
+    rememberDevice = true
+  ): Promise<boolean> => {
+    clearAuthMessages();
+    try {
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await cred.user.getIdToken();
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          idToken,
+          mode,
+          rememberDevice,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        await signOut(auth).catch(() => {});
+        setAuthError(data?.error || 'Gagal autentikasi dengan akun Google.');
+        setAuthErrorCode(data?.code || null);
+        return false;
+      }
+      tokenRef.current = typeof data?.token === 'string' ? data.token : null;
+      setUser(data.user as AuthUser);
+      return true;
+    } catch (error: unknown) {
+      await signOut(auth).catch(() => {});
+      setAuthError(translateFirebasePopupError(error, 'Gagal masuk dengan akun Google.'));
       return false;
     }
   };
@@ -149,33 +218,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearAuthMessages();
     const cleanEmail = email.trim();
     if (!cleanEmail) {
-      setAuthError('Masukkan alamat email terlebih dahulu untuk mengatur ulang kata sandi.');
+      setAuthError('Masukkan alamat email Anda terlebih dahulu.');
       return false;
     }
-    try {
-      await sendPasswordResetEmail(auth, cleanEmail);
-      setAuthNotice(
-        `Tautan atur ulang kata sandi telah dikirim ke ${cleanEmail}. Silakan periksa kotak masuk Anda.`
-      );
-      return true;
-    } catch (error: unknown) {
-      setAuthError(
-        translateFirebaseAuthError(error, 'Gagal mengirim email atur ulang kata sandi.')
-      );
-      return false;
-    }
+    setAuthNotice(
+      `Untuk mengatur ulang kata sandi akun (${cleanEmail}), silakan hubungi Administrator sistem di menu Pengaturan -> User & Akun Tim.`
+    );
+    return true;
   };
 
   const logout = async () => {
     clearAuthMessages();
-    await signOut(auth);
+    const token = tokenRef.current;
+    tokenRef.current = null;
+    setUser(null);
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+    } catch {
+      // Ignore network errors on logout cleanup
+    }
+    await signOut(auth).catch(() => {});
   };
 
-  const getToken = async (): Promise<string> => {
-    if (!auth.currentUser) {
-      throw new Error('Sesi belum aktif.');
-    }
-    return await auth.currentUser.getIdToken();
+  const getToken = async (): Promise<string | null> => {
+    return tokenRef.current;
   };
 
   return (
@@ -184,6 +257,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         authError,
+        authErrorCode,
         authNotice,
         clearAuthMessages,
         signInWithGoogle,
