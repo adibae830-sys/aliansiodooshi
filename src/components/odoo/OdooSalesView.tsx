@@ -1,13 +1,25 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart2,
   Calendar,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  CloudUpload,
   Columns3,
+  Filter,
+  Layers,
   List,
+  MapPin,
+  MoreVertical,
   Plus,
   Search,
+  SlidersHorizontal,
+  Star,
+  Table2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
@@ -46,12 +58,174 @@ interface OdooSalesViewProps {
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
+type SalesViewMode =
+  | 'list'
+  | 'kanban'
+  | 'map'
+  | 'calendar'
+  | 'pivot'
+  | 'chart'
+  | 'activity'
+  | 'form';
+
+type SalesColumnKey =
+  | 'orderDate'
+  | 'commitmentDate'
+  | 'client'
+  | 'product'
+  | 'salesperson'
+  | 'expiryDate'
+  | 'dpPercent'
+  | 'total'
+  | 'status'
+  | 'invoiceStatus'
+  | 'activity'
+  | `custom:${string}`;
+
+interface SalesColumnDef {
+  key: SalesColumnKey;
+  label: string;
+  defaultVisible: boolean;
+  alignRight?: boolean;
+  isCustom?: boolean;
+}
+
+const DEFAULT_SALES_COLUMNS: SalesColumnDef[] = [
+  { key: 'orderDate', label: 'Tanggal Order', defaultVisible: true },
+  { key: 'commitmentDate', label: 'Janji Pengiriman', defaultVisible: true },
+  { key: 'client', label: 'Pelanggan', defaultVisible: true },
+  { key: 'product', label: 'Produk Maklon', defaultVisible: false },
+  { key: 'salesperson', label: 'Penjual', defaultVisible: false },
+  { key: 'expiryDate', label: 'Kedaluwarsa', defaultVisible: false },
+  { key: 'dpPercent', label: 'Syarat DP', defaultVisible: false },
+  { key: 'total', label: 'Total', defaultVisible: true, alignRight: true },
+  { key: 'status', label: 'Status', defaultVisible: true },
+  { key: 'invoiceStatus', label: 'Status Faktur', defaultVisible: true },
+  { key: 'activity', label: 'Aktivitas', defaultVisible: true },
+];
+
+type SalesFilterKey =
+  | 'my_quotations'
+  | 'quotations_only'
+  | 'sales_orders'
+  | 'not_cancelled'
+  | 'to_confirm'
+  | 'to_deliver'
+  | 'to_invoice'
+  | 'to_upsell'
+  | 'created_today'
+  | 'created_7d'
+  | 'created_month'
+  | 'created_year'
+  | 'expired';
+
+const FILTER_LABELS: Record<SalesFilterKey, string> = {
+  my_quotations: 'Penawaran Saya',
+  quotations_only: 'Penawaran',
+  sales_orders: 'Order Penjualan',
+  not_cancelled: 'Tidak Dibatalkan',
+  to_confirm: 'Untuk Dikonfirmasi',
+  to_deliver: 'Untuk Dikirim',
+  to_invoice: 'Siap Difakturkan',
+  to_upsell: 'Untuk di-Upsell',
+  created_today: 'Dibuat: Hari Ini',
+  created_7d: 'Dibuat: 7 Hari Terakhir',
+  created_month: 'Dibuat: Bulan Ini',
+  created_year: 'Dibuat: Tahun Ini',
+  expired: 'Kedaluwarsa',
+};
+
+type SalesGroupByKey =
+  | ''
+  | 'salesperson'
+  | 'client'
+  | 'orderDate_year'
+  | 'orderDate_month'
+  | 'orderDate_day'
+  | 'paymentMethod'
+  | 'status'
+  | 'invoiceStatus'
+  | 'product'
+  | 'dpPercent'
+  | `custom:${string}`;
+
+const GROUP_LABELS: Record<string, string> = {
+  salesperson: 'Penjual',
+  client: 'Pelanggan',
+  orderDate_year: 'Tanggal Order: Tahun',
+  orderDate_month: 'Tanggal Order: Bulan',
+  orderDate_day: 'Tanggal Order: Hari',
+  paymentMethod: 'Metode Pembayaran',
+  status: 'Status',
+  invoiceStatus: 'Status Faktur',
+  product: 'Produk Maklon',
+  dpPercent: 'Termin DP',
+};
+
+interface CustomFilterRule {
+  id: string;
+  field: 'client' | 'orderNumber' | 'product' | 'status';
+  value: string;
+}
+
+interface SavedFavoriteSearch {
+  id: string;
+  name: string;
+  filters: SalesFilterKey[];
+  groupBy: SalesGroupByKey;
+  query: string;
+}
+
 const SO_STEPS = [
   { key: 'draft', label: 'Penawaran' },
   { key: 'in_production', label: 'Sedang Produksi' },
   { key: 'ready', label: 'Siap Kirim' },
   { key: 'delivered', label: 'Terkirim' },
 ];
+
+const AVATAR_TONES = [
+  'bg-indigo-600',
+  'bg-[#2E7D32]',
+  'bg-teal-600',
+  'bg-amber-600',
+  'bg-sky-600',
+  'bg-rose-600',
+];
+
+const STORAGE_COLS_KEY = 'herbamaklon_sales_cols_v2';
+const STORAGE_CUSTOM_FIELDS_KEY = 'herbamaklon_sales_custom_fields_v2';
+const STORAGE_FAVS_KEY = 'herbamaklon_sales_favs_v2';
+const STORAGE_CUSTOM_VALS_KEY = 'herbamaklon_sales_custom_vals_v2';
+const PAGE_SIZE = 20;
+
+function formatShortDate(iso: string): string {
+  if (!iso) return '-';
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function addDaysToIso(iso: string, days: number): string {
+  if (!iso) return '';
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function offsetIsoDate(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 export function OdooSalesView({
   data,
@@ -68,21 +242,159 @@ export function OdooSalesView({
   onJumpToMo,
   onJumpToApp,
 }: OdooSalesViewProps) {
-  const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'form'>('list');
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const salespersonName =
+    data.user.displayName || data.user.email.split('@')[0] || 'Sales Maklon';
+
+  const [viewMode, setViewMode] = useState<SalesViewMode>('list');
   const [selectedSoId, setSelectedSoId] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [saveSignal, setSaveSignal] = useState(0);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+
+  // Search, Filters, Grouping, Favorites
   const [search, setSearch] = useState('');
-  const [quickFilter, setQuickFilter] = useState<
-    'all' | 'to_confirm' | 'to_deliver' | 'to_invoice'
-  >('all');
-  const [chipActive, setChipActive] = useState(true);
+  const [activeFilters, setActiveFilters] = useState<SalesFilterKey[]>(['my_quotations']);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState<SalesGroupByKey>('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
+  const [page, setPage] = useState(0);
+
+  // KPI Date Period Selector
+  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
+
+  // Popover toggles
+  const [showSearchMenu, setShowSearchMenu] = useState(false);
+  const [showCreatedDateSub, setShowCreatedDateSub] = useState(false);
+  const [showOrderDateGroupSub, setShowOrderDateGroupSub] = useState(false);
+  const [showCustomGroupSub, setShowCustomGroupSub] = useState(true);
+  const [showCustomFilterForm, setShowCustomFilterForm] = useState(false);
+  const [customFilterField, setCustomFilterField] =
+    useState<CustomFilterRule['field']>('client');
+  const [customFilterVal, setCustomFilterVal] = useState('');
+  const [showSaveFavForm, setShowSaveFavForm] = useState(false);
+  const [favNameInput, setFavNameInput] = useState('');
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+
+  // Activity quick popover on row clock icon
+  const [activitySoId, setActivitySoId] = useState<number | null>(null);
+  const [activityNotes, setActivityNotes] = useState<Record<number, string>>({});
+  const [activityInput, setActivityInput] = useState('');
+
+  // Custom columns state persisted in localStorage
+  const [customFields, setCustomFields] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_FIELDS_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    DEFAULT_SALES_COLUMNS.forEach((c) => {
+      initial[c.key] = c.defaultVisible;
+    });
+    try {
+      const raw = localStorage.getItem(STORAGE_COLS_KEY);
+      if (raw) return { ...initial, ...(JSON.parse(raw) as Record<string, boolean>) };
+    } catch {
+      // ignore storage errors
+    }
+    return initial;
+  });
+
+  const [favorites, setFavorites] = useState<SavedFavoriteSearch[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_FAVS_KEY);
+      return raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [customValues, setCustomValues] = useState<Record<number, Record<string, string>>>(
+    () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_CUSTOM_VALS_KEY);
+        return raw ? (JSON.parse(raw) as Record<number, Record<string, string>>) : {};
+      } catch {
+        return {};
+      }
+    }
+  );
+
+  const [showColMenu, setShowColMenu] = useState(false);
+  const [addingCustomCol, setAddingCustomCol] = useState(false);
+  const [newCustomColName, setNewCustomColName] = useState('');
 
   // Config local preferences
   const [defaultDp, setDefaultDp] = useState(50);
   const [defaultLeadDays, setDefaultLeadDays] = useState(14);
   const [autoTriggerMto, setAutoTriggerMto] = useState(true);
+
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
+  const kpiMenuRef = useRef<HTMLDivElement | null>(null);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowSearchMenu(false);
+      }
+      if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+        setShowColMenu(false);
+      }
+      if (kpiMenuRef.current && !kpiMenuRef.current.contains(e.target as Node)) {
+        setShowKpiRangeMenu(false);
+      }
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setShowActionsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_COLS_KEY, JSON.stringify(visibleCols));
+    } catch {
+      // ignore
+    }
+  }, [visibleCols]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_FIELDS_KEY, JSON.stringify(customFields));
+    } catch {
+      // ignore
+    }
+  }, [customFields]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_FAVS_KEY, JSON.stringify(favorites));
+    } catch {
+      // ignore
+    }
+  }, [favorites]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_VALS_KEY, JSON.stringify(customValues));
+    } catch {
+      // ignore
+    }
+  }, [customValues]);
 
   useEffect(() => {
     setViewMode('list');
@@ -90,17 +402,88 @@ export function OdooSalesView({
     setIsCreatingNew(false);
     setProductFormMode('list');
     setSelectedProductId(null);
-    setQuickFilter('all');
-    setChipActive(true);
+    setActiveFilters(subMenu === 'orders' ? ['sales_orders'] : ['my_quotations']);
+    setCustomFilters([]);
+    setGroupBy('');
+    setPage(0);
   }, [subMenu]);
 
-  const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
-  const productMap = new Map(data.products.map((p) => [p.id, p]));
+  const partnerMap = useMemo(
+    () => new Map(data.partners.map((p) => [p.id, p])),
+    [data.partners]
+  );
+  const productMap = useMemo(
+    () => new Map(data.products.map((p) => [p.id, p])),
+    [data.products]
+  );
 
   const selectedSo: SalesOrder | null =
     selectedSoId !== null
       ? data.salesOrders.find((s) => s.id === selectedSoId) || null
       : null;
+
+  const todayIso = todayIsoDate();
+  const sevenDaysAgoIso = offsetIsoDate(-7);
+  const thirtyDaysAgoIso = offsetIsoDate(-30);
+  const monthPrefix = todayIso.slice(0, 7);
+  const yearPrefix = todayIso.slice(0, 4);
+
+  const getInvoiceStatus = (so: SalesOrder) => {
+    const invs = data.invoices.filter(
+      (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
+    );
+    if (invs.length === 0) {
+      return {
+        key: 'not_invoiced',
+        label: 'Belum Selesai',
+        pillClass: 'bg-slate-200/80 text-slate-700',
+      };
+    }
+    const allPaid = invs.every((i) => i.state === 'paid');
+    const billed = invs.reduce((s, i) => s + i.amount, 0);
+    if (allPaid && billed >= so.totalAmount) {
+      return {
+        key: 'invoiced',
+        label: 'Sudah Difakturkan',
+        pillClass: 'bg-emerald-100 text-emerald-800',
+      };
+    }
+    if (so.state === 'ready' || so.state === 'delivered') {
+      return {
+        key: 'to_invoice',
+        label: 'Siap Difakturkan',
+        pillClass: 'bg-cyan-100 text-cyan-800',
+      };
+    }
+    return {
+      key: 'dp_billed',
+      label: 'DP Ditagih',
+      pillClass: 'bg-amber-100 text-amber-800',
+    };
+  };
+
+  const getStatusBadge = (so: SalesOrder) => {
+    if (so.state === 'draft') {
+      return { label: 'Penawaran', pillClass: 'bg-sky-100 text-sky-800' };
+    }
+    if (so.state === 'in_production') {
+      return { label: 'Order Penjualan', pillClass: 'bg-[#E9F5EC] text-[#2E7D32]' };
+    }
+    if (so.state === 'ready') {
+      return { label: 'Siap Kirim', pillClass: 'bg-teal-100 text-teal-800' };
+    }
+    if (so.state === 'delivered' || so.state === 'invoiced') {
+      return { label: 'Terkirim', pillClass: 'bg-emerald-100 text-emerald-800' };
+    }
+    if (so.state === 'cancelled') {
+      return { label: 'Dibatalkan', pillClass: 'bg-rose-100 text-rose-700' };
+    }
+    const fallback = SO_STATE_LABEL[so.state];
+    return {
+      label: fallback?.label || so.state,
+      pillClass: 'bg-slate-100 text-slate-700',
+    };
+  };
 
   // Counters matching the 3 Odoo Sales KPI cards
   const countToConfirm = data.salesOrders.filter((s) => s.state === 'draft').length;
@@ -108,66 +491,272 @@ export function OdooSalesView({
     (s) => s.state === 'in_production' || s.state === 'ready'
   ).length;
   const countToInvoice = data.salesOrders.filter((so) => {
+    if (so.state === 'cancelled') return false;
     const invs = data.invoices.filter(
       (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
     );
     const paidSum = invs
       .filter((i) => i.state === 'paid')
       .reduce((acc, i) => acc + i.amount, 0);
-    return so.totalAmount > paidSum;
+    return so.state !== 'draft' && so.totalAmount > paidSum;
   }).length;
 
-  const totalSalesCount = data.salesOrders.length;
+  // Right KPI Box values filtered by kpiRange
+  const kpiConfirmedOrders = useMemo(() => {
+    return data.salesOrders.filter((so) => {
+      if (so.state === 'draft' || so.state === 'cancelled') return false;
+      if (kpiRange === '7d') return so.orderDate >= sevenDaysAgoIso;
+      if (kpiRange === '30d') return so.orderDate >= thirtyDaysAgoIso;
+      if (kpiRange === 'month') return so.orderDate.startsWith(monthPrefix);
+      return true;
+    });
+  }, [data.salesOrders, kpiRange, sevenDaysAgoIso, thirtyDaysAgoIso, monthPrefix]);
+
+  const kpiSalesCount = kpiConfirmedOrders.length;
+  const kpiSalesRevenue = kpiConfirmedOrders.reduce((s, o) => s + o.totalAmount, 0);
   const totalSalesRevenue = data.salesOrders.reduce((s, o) => s + o.totalAmount, 0);
 
-  const getInvoiceStatus = (so: SalesOrder) => {
-    const invs = data.invoices.filter(
-      (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
+  const toggleFilter = (fk: SalesFilterKey) => {
+    setPage(0);
+    setActiveFilters((prev) =>
+      prev.includes(fk) ? prev.filter((x) => x !== fk) : [...prev, fk]
     );
-    if (invs.length === 0) return { label: 'Belum Difakturkan', tone: 'text-slate-500' };
-    const allPaid = invs.every((i) => i.state === 'paid');
-    const billed = invs.reduce((s, i) => s + i.amount, 0);
-    if (allPaid && billed >= so.totalAmount) {
-      return { label: 'Sudah Difakturkan', tone: 'text-emerald-700' };
-    }
-    if (so.state === 'ready' || so.state === 'delivered') {
-      return { label: 'Siap Difakturkan', tone: 'text-[#017E84]' };
-    }
-    return { label: 'DP Ditagih', tone: 'text-amber-700' };
   };
 
-  const filteredOrders = data.salesOrders.filter((so) => {
-    if (subMenu === 'quotations' && chipActive && so.state !== 'draft') return false;
-    if (subMenu === 'orders' && chipActive && so.state === 'draft') return false;
-
-    if (quickFilter === 'to_confirm' && so.state !== 'draft') return false;
-    if (
-      quickFilter === 'to_deliver' &&
-      so.state !== 'in_production' &&
-      so.state !== 'ready'
-    ) {
-      return false;
-    }
-    if (quickFilter === 'to_invoice') {
-      const invs = data.invoices.filter(
-        (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
+  const toggleQuickKpiCard = (fk: 'to_confirm' | 'to_deliver' | 'to_invoice') => {
+    setPage(0);
+    setActiveFilters((prev) => {
+      const exists = prev.includes(fk);
+      const cleaned = prev.filter(
+        (x) =>
+          x !== 'to_confirm' &&
+          x !== 'to_deliver' &&
+          x !== 'to_invoice' &&
+          x !== 'my_quotations' &&
+          x !== 'sales_orders'
       );
-      const paidSum = invs
-        .filter((i) => i.state === 'paid')
-        .reduce((acc, i) => acc + i.amount, 0);
-      if (so.totalAmount <= paidSum) return false;
-    }
+      return exists ? cleaned : [...cleaned, fk];
+    });
+  };
 
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const client = partnerMap.get(so.clientId)?.name.toLowerCase() || '';
-    const prod = productMap.get(so.productId)?.name.toLowerCase() || '';
-    return (
-      so.orderNumber.toLowerCase().includes(q) ||
-      client.includes(q) ||
-      prod.includes(q)
-    );
-  });
+  const filteredOrders = useMemo(() => {
+    return data.salesOrders.filter((so) => {
+      const clientName = partnerMap.get(so.clientId)?.name || '';
+      const prodName = productMap.get(so.productId)?.name || '';
+      const stLabel = getStatusBadge(so).label;
+
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay = `${so.orderNumber} ${clientName} ${prodName} ${stLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      for (const fk of activeFilters) {
+        if (fk === 'my_quotations' && so.state === 'cancelled') return false;
+        if (fk === 'quotations_only' && so.state !== 'draft') return false;
+        if (
+          fk === 'sales_orders' &&
+          (so.state === 'draft' || so.state === 'cancelled')
+        ) {
+          return false;
+        }
+        if (fk === 'not_cancelled' && so.state === 'cancelled') return false;
+        if (fk === 'to_confirm' && so.state !== 'draft') return false;
+        if (
+          fk === 'to_deliver' &&
+          so.state !== 'in_production' &&
+          so.state !== 'ready'
+        ) {
+          return false;
+        }
+        if (fk === 'to_invoice') {
+          if (so.state === 'cancelled' || so.state === 'draft') return false;
+          const invs = data.invoices.filter(
+            (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
+          );
+          const paidSum = invs
+            .filter((i) => i.state === 'paid')
+            .reduce((acc, i) => acc + i.amount, 0);
+          if (so.totalAmount <= paidSum) return false;
+        }
+        if (fk === 'to_upsell' && !(so.state === 'ready' && so.dpPercent < 100)) {
+          return false;
+        }
+        if (fk === 'created_today' && so.orderDate !== todayIso) return false;
+        if (fk === 'created_7d' && so.orderDate < sevenDaysAgoIso) return false;
+        if (fk === 'created_month' && !so.orderDate.startsWith(monthPrefix)) return false;
+        if (fk === 'created_year' && !so.orderDate.startsWith(yearPrefix)) return false;
+        if (
+          fk === 'expired' &&
+          !(so.state === 'draft' && addDaysToIso(so.orderDate, 30) < todayIso)
+        ) {
+          return false;
+        }
+      }
+
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target =
+          cf.field === 'client'
+            ? clientName
+            : cf.field === 'orderNumber'
+              ? so.orderNumber
+              : cf.field === 'product'
+                ? prodName
+                : stLabel;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
+
+      return true;
+    });
+  }, [
+    data.salesOrders,
+    data.invoices,
+    partnerMap,
+    productMap,
+    search,
+    activeFilters,
+    customFilters,
+    todayIso,
+    sevenDaysAgoIso,
+    monthPrefix,
+    yearPrefix,
+  ]);
+
+  // Pagination calculations
+  const totalFiltered = filteredOrders.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedOrders = useMemo(() => {
+    const start = safePage * PAGE_SIZE;
+    return filteredOrders.slice(start, start + PAGE_SIZE);
+  }, [filteredOrders, safePage]);
+
+  const rangeStart = totalFiltered === 0 ? 0 : safePage * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(totalFiltered, (safePage + 1) * PAGE_SIZE);
+
+  // Grouped rows for table
+  const groupedOrders = useMemo(() => {
+    if (!groupBy) return [{ groupLabel: '', rows: pagedOrders }];
+    const map = new Map<string, SalesOrder[]>();
+    pagedOrders.forEach((so) => {
+      const clientName = partnerMap.get(so.clientId)?.name || 'Tanpa Pelanggan';
+      const prodName = productMap.get(so.productId)?.name || 'Produk Herbal';
+      let label = 'Lainnya';
+      if (groupBy === 'salesperson') label = salespersonName;
+      else if (groupBy === 'client') label = clientName;
+      else if (groupBy === 'orderDate_year') label = so.orderDate.slice(0, 4);
+      else if (groupBy === 'orderDate_month') label = so.orderDate.slice(0, 7);
+      else if (groupBy === 'orderDate_day') label = so.orderDate;
+      else if (groupBy === 'paymentMethod') {
+        label = so.dpPercent > 0 ? `DP ${so.dpPercent}% + Pelunasan` : 'Langsung';
+      } else if (groupBy === 'status') label = getStatusBadge(so).label;
+      else if (groupBy === 'invoiceStatus') label = getInvoiceStatus(so).label;
+      else if (groupBy === 'product') label = prodName;
+      else if (groupBy === 'dpPercent') label = `DP ${so.dpPercent}%`;
+      else if (groupBy.startsWith('custom:')) {
+        const fname = groupBy.replace('custom:', '');
+        label = customValues[so.id]?.[fname] || '(Kosong)';
+      }
+      const list = map.get(label) || [];
+      list.push(so);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([groupLabel, rows]) => ({ groupLabel, rows }));
+  }, [pagedOrders, groupBy, partnerMap, productMap, salespersonName, customValues]);
+
+  const filteredTotalSum = useMemo(
+    () => filteredOrders.reduce((acc, s) => acc + s.totalAmount, 0),
+    [filteredOrders]
+  );
+
+  const allColumnDefs: SalesColumnDef[] = useMemo(() => {
+    const extras: SalesColumnDef[] = customFields.map((name) => ({
+      key: `custom:${name}` as SalesColumnKey,
+      label: name,
+      defaultVisible: true,
+      isCustom: true,
+    }));
+    return [...DEFAULT_SALES_COLUMNS, ...extras];
+  }, [customFields]);
+
+  const toggleColumn = (key: SalesColumnKey) => {
+    setVisibleCols((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleAddCustomField = () => {
+    const clean = newCustomColName.trim();
+    if (!clean) return;
+    if (!customFields.includes(clean)) {
+      setCustomFields((prev) => [...prev, clean]);
+    }
+    setVisibleCols((prev) => ({ ...prev, [`custom:${clean}`]: true }));
+    setNewCustomColName('');
+    setAddingCustomCol(false);
+  };
+
+  const handleRemoveCustomField = (fieldName: string) => {
+    setCustomFields((prev) => prev.filter((f) => f !== fieldName));
+    setVisibleCols((prev) => {
+      const next = { ...prev };
+      delete next[`custom:${fieldName}`];
+      return next;
+    });
+  };
+
+  const addCustomFilter = () => {
+    if (!customFilterVal.trim()) return;
+    setCustomFilters((prev) => [
+      ...prev,
+      {
+        id: `cf-${Date.now()}`,
+        field: customFilterField,
+        value: customFilterVal.trim(),
+      },
+    ]);
+    setCustomFilterVal('');
+    setShowCustomFilterForm(false);
+  };
+
+  const saveFavoriteSearch = () => {
+    const name = favNameInput.trim();
+    if (!name) return;
+    setFavorites((prev) => [
+      ...prev,
+      {
+        id: `fav-${Date.now()}`,
+        name,
+        filters: [...activeFilters],
+        groupBy,
+        query: search,
+      },
+    ]);
+    setFavNameInput('');
+    setShowSaveFavForm(false);
+  };
+
+  const applyFavorite = (fav: SavedFavoriteSearch) => {
+    setActiveFilters(fav.filters);
+    setGroupBy(fav.groupBy);
+    setSearch(fav.query);
+    setShowSearchMenu(false);
+  };
+
+  const allChecked =
+    pagedOrders.length > 0 && pagedOrders.every((r) => selectedIds[r.id]);
+
+  const toggleAllRows = () => {
+    if (allChecked) {
+      setSelectedIds({});
+    } else {
+      const next: Record<number, boolean> = {};
+      pagedOrders.forEach((r) => {
+        next[r.id] = true;
+      });
+      setSelectedIds(next);
+    }
+  };
 
   const finishedProducts = data.products.filter((p) => {
     if (p.category !== 'finished_good') return false;
@@ -259,19 +848,212 @@ export function OdooSalesView({
     );
   }
 
+  const visibleColCount =
+    1 +
+    allColumnDefs.filter((c) => visibleCols[c.key]).length;
+
+  const renderOrderRowCells = (so: SalesOrder) => {
+    const client = partnerMap.get(so.clientId);
+    const prod = productMap.get(so.productId);
+    const st = getStatusBadge(so);
+    const inv = getInvoiceStatus(so);
+    const avatarColor = AVATAR_TONES[so.clientId % AVATAR_TONES.length];
+    const rowPad =
+      data.appSettings?.uiDensity === 'comfortable' ? 'py-3 px-3.5' : 'py-2 px-3.5';
+
+    return (
+      <>
+        <td className={`${rowPad} w-8`} onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={Boolean(selectedIds[so.id])}
+            onChange={() =>
+              setSelectedIds((prev) => ({ ...prev, [so.id]: !prev[so.id] }))
+            }
+            className="rounded border-slate-300 accent-[#2E7D32]"
+          />
+        </td>
+        <td className={`${rowPad} font-mono font-semibold text-slate-900 whitespace-nowrap`}>
+          {so.orderNumber}
+        </td>
+        {visibleCols.orderDate && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {formatShortDate(so.orderDate)}
+          </td>
+        )}
+        {visibleCols.commitmentDate && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {so.commitmentDate ? formatShortDate(so.commitmentDate) : ''}
+          </td>
+        )}
+        {visibleCols.client && (
+          <td className={`${rowPad} font-medium text-slate-900 whitespace-nowrap`}>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className={`w-5 h-5 rounded-xs text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0 ${avatarColor}`}
+              >
+                {(client?.name || 'K').charAt(0).toUpperCase()}
+              </span>
+              <span>{client?.name || '-'}</span>
+            </span>
+          </td>
+        )}
+        {visibleCols.product && (
+          <td className={`${rowPad} text-slate-700 whitespace-nowrap`}>
+            {prod?.name} ({formatQty(so.qtyOrdered)} {prod?.uom})
+          </td>
+        )}
+        {visibleCols.salesperson && (
+          <td className={`${rowPad} text-slate-700 whitespace-nowrap`}>
+            {salespersonName}
+          </td>
+        )}
+        {visibleCols.expiryDate && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {formatShortDate(addDaysToIso(so.orderDate, 30))}
+          </td>
+        )}
+        {visibleCols.dpPercent && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {so.dpPercent > 0 ? `DP ${so.dpPercent}%` : 'Langsung'}
+          </td>
+        )}
+        {visibleCols.total && (
+          <td
+            className={`${rowPad} text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap`}
+          >
+            {formatIDR(so.totalAmount)}
+          </td>
+        )}
+        {visibleCols.status && (
+          <td className={`${rowPad} whitespace-nowrap`}>
+            <span
+              className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${st.pillClass}`}
+            >
+              {st.label}
+            </span>
+          </td>
+        )}
+        {visibleCols.invoiceStatus && (
+          <td className={`${rowPad} whitespace-nowrap`}>
+            <span
+              className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${inv.pillClass}`}
+            >
+              {inv.label}
+            </span>
+          </td>
+        )}
+        {visibleCols.activity && (
+          <td
+            className={`${rowPad} whitespace-nowrap relative`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActivitySoId(activitySoId === so.id ? null : so.id);
+                setActivityInput(activityNotes[so.id] || '');
+              }}
+              title={activityNotes[so.id] || 'Jadwalkan Aktivitas'}
+              className={`p-1 rounded-full transition-colors ${
+                activityNotes[so.id]
+                  ? 'text-[#2E7D32] bg-[#E9F5EC]'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+            </button>
+            {activitySoId === so.id && (
+              <div className="absolute right-0 top-full mt-1 w-64 bg-white border border-slate-200 rounded shadow-xl p-3 z-40 text-xs">
+                <div className="font-semibold text-slate-800 mb-1.5">
+                  Aktivitas — {so.orderNumber}
+                </div>
+                <input
+                  type="text"
+                  value={activityInput}
+                  onChange={(e) => setActivityInput(e.target.value)}
+                  placeholder="Misal: Follow up approval PO..."
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-[#2E7D32]"
+                />
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActivitySoId(null)}
+                    className="px-2 py-1 text-[11px] border border-slate-300 rounded text-slate-600"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivityNotes((prev) => ({
+                        ...prev,
+                        [so.id]: activityInput.trim(),
+                      }));
+                      setActivitySoId(null);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-white rounded"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    Jadwalkan
+                  </button>
+                </div>
+              </div>
+            )}
+          </td>
+        )}
+        {customFields.map((cf) =>
+          visibleCols[`custom:${cf}`] ? (
+            <td
+              key={cf}
+              className={`${rowPad} whitespace-nowrap`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                type="text"
+                value={customValues[so.id]?.[cf] || ''}
+                onChange={(e) =>
+                  setCustomValues((prev) => ({
+                    ...prev,
+                    [so.id]: { ...(prev[so.id] || {}), [cf]: e.target.value },
+                  }))
+                }
+                placeholder="Isi..."
+                className="w-28 text-xs border-b border-transparent hover:border-slate-200 focus:border-[#017E84] bg-transparent focus:outline-none py-0.5"
+              />
+            </td>
+          ) : null
+        )}
+        <td className="py-2 px-2 w-8" />
+      </>
+    );
+  };
+
+  const kpiRangeLabel =
+    kpiRange === '7d'
+      ? '7 hari terakhir'
+      : kpiRange === '30d'
+        ? '30 hari terakhir'
+        : kpiRange === 'month'
+          ? 'Bulan ini'
+          : 'Semua waktu';
+
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Odoo Sales Control Panel */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Baru + Title / Form Breadcrumb + Save/Discard */}
+        <div className="flex items-center gap-2.5">
           {!isReportMenu && !isConfigMenu && (
             <button
+              type="button"
               onClick={handleNewAction}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 viewMode === 'form'
                   ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
-                  : 'bg-[#2E7D32] hover:bg-[#236327] text-white'
+                  : 'text-white'
               }`}
+              style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
             >
               {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
               Baru
@@ -279,78 +1061,650 @@ export function OdooSalesView({
           )}
 
           {viewMode === 'form' ? (
-            <div className="leading-tight">
-              <button
-                onClick={() => {
-                  setViewMode('list');
-                  setSelectedSoId(null);
-                  setIsCreatingNew(false);
-                }}
-                className="text-[11px] font-medium text-[#017E84] hover:underline block"
-              >
-                {subTitleMap[subMenu]}
-              </button>
-              <div className="text-xs font-semibold text-slate-900 font-mono">
-                {isCreatingNew ? 'Baru' : selectedSo?.orderNumber}
+            <div className="flex items-center gap-2">
+              <div className="leading-tight">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('list');
+                    setSelectedSoId(null);
+                    setIsCreatingNew(false);
+                  }}
+                  className="text-[11px] font-medium text-[#017E84] hover:underline block"
+                >
+                  {subTitleMap[subMenu]}
+                </button>
+                <div className="flex items-center gap-1 text-xs font-semibold text-slate-900 font-mono">
+                  <span>{isCreatingNew ? 'Baru' : selectedSo?.orderNumber}</span>
+                  <div ref={actionsMenuRef} className="relative inline-block">
+                    <button
+                      type="button"
+                      onClick={() => setShowActionsMenu((p) => !p)}
+                      className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
+                      title="Aksi Dokumen"
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+                    {showActionsMenu && (
+                      <div className="absolute left-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 text-xs font-sans font-normal">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            openNewForm();
+                          }}
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                        >
+                          Buat Penawaran Baru
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            setViewMode('list');
+                            setSelectedSoId(null);
+                            setIsCreatingNew(false);
+                          }}
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                        >
+                          Kembali ke Daftar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
+
+              {(isCreatingNew || selectedSo?.state === 'draft') && (
+                <div className="flex items-center gap-1 ml-1">
+                  <button
+                    type="button"
+                    onClick={() => setSaveSignal((s) => s + 1)}
+                    title="Simpan Penawaran"
+                    className="p-1.5 text-slate-600 hover:text-[#2E7D32] hover:bg-[#E9F5EC] rounded transition-colors"
+                  >
+                    <CloudUpload className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('list');
+                      setSelectedSoId(null);
+                      setIsCreatingNew(false);
+                    }}
+                    title="Buang Perubahan & Kembali"
+                    className="p-1.5 text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="text-sm font-semibold text-slate-900">
-              {subTitleMap[subMenu]}
+            <div ref={actionsMenuRef} className="flex items-center gap-1 relative">
+              <div className="text-sm font-semibold text-slate-900">
+                {subTitleMap[subMenu]}
+              </div>
+              {isOrderListMenu && (
+                <button
+                  type="button"
+                  onClick={() => setShowActionsMenu((p) => !p)}
+                  className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
+                  title="Aksi Penawaran"
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {showActionsMenu && (
+                <div className="absolute left-0 top-full mt-1 w-48 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      openNewForm();
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                  >
+                    Buat Penawaran Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setActiveFilters([]);
+                      setCustomFilters([]);
+                      setGroupBy('');
+                      setSearch('');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                  >
+                    Reset Filter &amp; Pencarian
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Centered Search Bar with Filter Chip like Odoo Screenshot */}
+        {/* Center Search Bar with Double-Click 3-Column Odoo Search Menu */}
         {viewMode !== 'form' && !isReportMenu && !isConfigMenu && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            {isOrderListMenu && chipActive && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
-                {subMenu === 'quotations' ? 'Penawaran Saya' : 'Order Konfirmasi'}
+          <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
+            <div
+              onDoubleClick={() => setShowSearchMenu(true)}
+              title="Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit"
+              className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
+                showSearchMenu
+                  ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
+                  : 'border-[#017E84]/45 hover:border-[#017E84]'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+
+              {isOrderListMenu &&
+                activeFilters.map((fk) => (
+                  <span
+                    key={fk}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
+                  >
+                    <Filter className="w-2.5 h-2.5" />
+                    {FILTER_LABELS[fk]}
+                    <button
+                      type="button"
+                      onClick={() => toggleFilter(fk)}
+                      className="hover:text-rose-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+
+              {isOrderListMenu &&
+                customFilters.map((cf) => (
+                  <span
+                    key={cf.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
+                  >
+                    <Filter className="w-2.5 h-2.5" />
+                    {cf.field}: &quot;{cf.value}&quot;
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomFilters((prev) => prev.filter((item) => item.id !== cf.id))
+                      }
+                      className="hover:text-rose-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+
+              {isOrderListMenu && groupBy && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium whitespace-nowrap">
+                  <Layers className="w-2.5 h-2.5" />
+                  {GROUP_LABELS[groupBy] || groupBy.replace('custom:', '')}
+                  <button
+                    type="button"
+                    onClick={() => setGroupBy('')}
+                    className="hover:text-rose-700"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(0);
+                }}
+                onDoubleClick={() => setShowSearchMenu(true)}
+                placeholder="Cari ..."
+                className="flex-1 min-w-[100px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+              />
+
+              {isOrderListMenu && (
                 <button
-                  onClick={() => setChipActive(false)}
-                  className="hover:text-slate-900"
+                  type="button"
+                  onClick={() => setShowSearchMenu((o) => !o)}
+                  title="Buka Filter, Pengelompokan & Favorit (atau klik 2x kotak pencarian)"
+                  className="p-0.5 text-slate-400 hover:text-[#017E84] rounded"
                 >
-                  <X className="w-3 h-3" />
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
-              </span>
+              )}
+            </div>
+
+            {/* 3-COLUMN ODOO SEARCH PANEL (Matches image_3c47c250.png) */}
+            {isOrderListMenu && showSearchMenu && (
+              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(95vw,690px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
+                {/* COLUMN 1: FILTER */}
+                <div className="py-2.5">
+                  <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-[#714B67]" />
+                    <span>Filter</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleFilter('my_quotations')}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Penawaran Saya</span>
+                    {activeFilters.includes('my_quotations') && (
+                      <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
+                    )}
+                  </button>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <div className="space-y-0.5">
+                    {(
+                      ['quotations_only', 'sales_orders', 'not_cancelled'] as SalesFilterKey[]
+                    ).map((fk) => (
+                      <button
+                        key={fk}
+                        type="button"
+                        onClick={() => toggleFilter(fk)}
+                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                      >
+                        <span>{FILTER_LABELS[fk]}</span>
+                        {activeFilters.includes(fk) && (
+                          <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <div className="space-y-0.5">
+                    {(
+                      ['to_confirm', 'to_deliver', 'to_invoice', 'to_upsell'] as SalesFilterKey[]
+                    ).map((fk) => (
+                      <button
+                        key={fk}
+                        type="button"
+                        onClick={() => toggleFilter(fk)}
+                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                      >
+                        <span>{FILTER_LABELS[fk]}</span>
+                        {activeFilters.includes(fk) && (
+                          <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatedDateSub((s) => !s)}
+                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    >
+                      <span>Tanggal dibuat</span>
+                      <span className="text-[10px] text-slate-500">
+                        {showCreatedDateSub ? '▾' : '▸'}
+                      </span>
+                    </button>
+                    {showCreatedDateSub && (
+                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                        {(
+                          [
+                            { k: 'created_today', label: 'Hari Ini' },
+                            { k: 'created_7d', label: '7 Hari Terakhir' },
+                            { k: 'created_month', label: 'Bulan Ini' },
+                            { k: 'created_year', label: 'Tahun Ini' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.k}
+                            type="button"
+                            onClick={() => toggleFilter(opt.k)}
+                            className="w-full py-0.5 text-left hover:text-[#2E7D32] flex items-center justify-between text-slate-600"
+                          >
+                            <span>{opt.label}</span>
+                            {activeFilters.includes(opt.k) && (
+                              <Check className="w-3 h-3 text-[#2E7D32]" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    onClick={() => toggleFilter('expired')}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Kedaluwarsa</span>
+                    {activeFilters.includes('expired') && (
+                      <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
+                    )}
+                  </button>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomFilterForm((v) => !v)}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
+                  >
+                    Filter Kustom...
+                  </button>
+
+                  {showCustomFilterForm && (
+                    <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
+                      <select
+                        value={customFilterField}
+                        onChange={(e) =>
+                          setCustomFilterField(e.target.value as CustomFilterRule['field'])
+                        }
+                        className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      >
+                        <option value="client">Pelanggan</option>
+                        <option value="orderNumber">Nomor</option>
+                        <option value="product">Produk</option>
+                        <option value="status">Status</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={customFilterVal}
+                        onChange={(e) => setCustomFilterVal(e.target.value)}
+                        placeholder="Mengandung teks..."
+                        className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={addCustomFilter}
+                        className="w-full py-1 rounded text-[11px] font-semibold text-white"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        Terapkan Filter
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
+                <div className="py-2.5">
+                  <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-[#017E84]" />
+                    <span>Dikelompokkan berdasarkan</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGroupBy((g) => (g === 'salesperson' ? '' : 'salesperson'))
+                    }
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Penjual</span>
+                    {groupBy === 'salesperson' && (
+                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGroupBy((g) => (g === 'client' ? '' : 'client'))}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Pelanggan</span>
+                    {groupBy === 'client' && (
+                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
+                    )}
+                  </button>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowOrderDateGroupSub((s) => !s)}
+                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    >
+                      <span>Tanggal Order</span>
+                      <span className="text-[10px] text-slate-500">
+                        {showOrderDateGroupSub ? '▾' : '▸'}
+                      </span>
+                    </button>
+                    {showOrderDateGroupSub && (
+                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                        {(
+                          [
+                            { k: 'orderDate_year', label: 'Tahun' },
+                            { k: 'orderDate_month', label: 'Bulan' },
+                            { k: 'orderDate_day', label: 'Hari' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.k}
+                            type="button"
+                            onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
+                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                          >
+                            <span>{opt.label}</span>
+                            {groupBy === opt.k && (
+                              <Check className="w-3 h-3 text-[#017E84]" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGroupBy((g) => (g === 'paymentMethod' ? '' : 'paymentMethod'))
+                    }
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Metode Pembayaran</span>
+                    {groupBy === 'paymentMethod' && (
+                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
+                    )}
+                  </button>
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomGroupSub((s) => !s)}
+                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    >
+                      <span>Kelompok Kustom</span>
+                      <span className="text-[10px] text-slate-500">
+                        {showCustomGroupSub ? '▾' : '▸'}
+                      </span>
+                    </button>
+                    {showCustomGroupSub && (
+                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                        {(
+                          [
+                            { k: 'status', label: 'Status' },
+                            { k: 'invoiceStatus', label: 'Status Faktur' },
+                            { k: 'product', label: 'Produk Maklon' },
+                            { k: 'dpPercent', label: 'Termin DP' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.k}
+                            type="button"
+                            onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
+                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                          >
+                            <span>{opt.label}</span>
+                            {groupBy === opt.k && (
+                              <Check className="w-3 h-3 text-[#017E84]" />
+                            )}
+                          </button>
+                        ))}
+                        {customFields.map((cf) => (
+                          <button
+                            key={cf}
+                            type="button"
+                            onClick={() =>
+                              setGroupBy((g) =>
+                                g === `custom:${cf}` ? '' : (`custom:${cf}` as SalesGroupByKey)
+                              )
+                            }
+                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                          >
+                            <span>{cf}</span>
+                            {groupBy === `custom:${cf}` && (
+                              <Check className="w-3 h-3 text-[#017E84]" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* COLUMN 3: FAVORIT */}
+                <div className="py-2.5 flex flex-col justify-between">
+                  <div>
+                    <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                      <span>Favorit</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowSaveFavForm((s) => !s)}
+                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    >
+                      <span>Save search</span>
+                      <span className="text-[10px] text-slate-500">▾</span>
+                    </button>
+
+                    {showSaveFavForm && (
+                      <div className="px-3.5 py-2 bg-slate-50 border-y border-slate-100 space-y-1.5 mt-1">
+                        <input
+                          type="text"
+                          value={favNameInput}
+                          onChange={(e) => setFavNameInput(e.target.value)}
+                          placeholder="Nama pencarian favorit..."
+                          className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={saveFavoriteSearch}
+                          className="w-full py-1 rounded text-[11px] font-semibold text-white"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          Simpan
+                        </button>
+                      </div>
+                    )}
+
+                    {favorites.length > 0 && (
+                      <div className="mt-1.5 divide-y divide-slate-100">
+                        {favorites.map((fav) => (
+                          <div
+                            key={fav.id}
+                            className="px-3.5 py-1 flex items-center justify-between hover:bg-slate-50"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => applyFavorite(fav)}
+                              className="text-left text-slate-700 hover:text-[#2E7D32] truncate flex-1"
+                            >
+                              {fav.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFavorites((prev) => prev.filter((f) => f.id !== fav.id))
+                              }
+                              className="text-slate-400 hover:text-rose-600 ml-2"
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-3.5 pt-3 border-t border-slate-100 mt-3 text-[11px] text-slate-400">
+                    Tips: Klik 2x bilah pencarian kapan saja untuk membuka menu ini.
+                  </div>
+                </div>
+              </div>
             )}
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ..."
-              className="w-full text-xs bg-transparent focus:outline-none"
-            />
           </div>
         )}
 
-        {/* Right: View Switcher OR Pager 1/N < > in Form View */}
+        {/* Right: Pager + Multi-View Switcher (matching image_f51d7ab5.png) OR Form Pager */}
         {isOrderListMenu && viewMode !== 'form' && (
-          <div className="flex items-center border border-slate-300 rounded overflow-hidden shrink-0">
-            <button
-              onClick={() => setViewMode('list')}
-              title="Daftar"
-              className={`p-1.5 ${
-                viewMode === 'list'
-                  ? 'bg-slate-200 text-slate-900'
-                  : 'bg-white text-slate-500 hover:bg-slate-50'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode('kanban')}
-              title="Kanban"
-              className={`p-1.5 border-l border-slate-300 ${
-                viewMode === 'kanban'
-                  ? 'bg-slate-200 text-slate-900'
-                  : 'bg-white text-slate-500 hover:bg-slate-50'
-              }`}
-            >
-              <Columns3 className="w-3.5 h-3.5" />
-            </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span className="font-mono tabular-nums">
+                {rangeStart}-{rangeEnd} / {totalFiltered}
+              </span>
+              <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
+                <button
+                  type="button"
+                  disabled={safePage <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="p-1.5 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages - 1}
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  className="p-1.5 border-l border-slate-300 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
+              {(
+                [
+                  { id: 'list', title: 'Daftar', icon: List },
+                  { id: 'kanban', title: 'Kanban', icon: Columns3 },
+                  { id: 'map', title: 'Sebaran Wilayah', icon: MapPin },
+                  { id: 'calendar', title: 'Kalender Pengiriman', icon: Calendar },
+                  { id: 'pivot', title: 'Tabel Pivot', icon: Table2 },
+                  { id: 'chart', title: 'Grafik Penjualan', icon: BarChart2 },
+                  { id: 'activity', title: 'Jadwal Aktivitas', icon: Clock },
+                ] as const
+              ).map((v, idx) => {
+                const Icon = v.icon;
+                const active = viewMode === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    title={v.title}
+                    onClick={() => setViewMode(v.id)}
+                    className={`p-1.5 transition-colors ${
+                      idx > 0 ? 'border-l border-slate-300' : ''
+                    } ${
+                      active
+                        ? 'bg-slate-200 text-slate-900'
+                        : 'bg-white text-slate-500 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -361,6 +1715,7 @@ export function OdooSalesView({
             </span>
             <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
               <button
+                type="button"
                 disabled={currentIdx <= 0}
                 onClick={() => {
                   if (currentIdx > 0) setSelectedSoId(data.salesOrders[currentIdx - 1].id);
@@ -370,6 +1725,7 @@ export function OdooSalesView({
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 disabled={currentIdx < 0 || currentIdx >= data.salesOrders.length - 1}
                 onClick={() => {
                   if (currentIdx < data.salesOrders.length - 1) {
@@ -390,20 +1746,16 @@ export function OdooSalesView({
         {isOrderListMenu && (
           <>
             {viewMode === 'list' && (
-              <div className="space-y-4">
-                {/* Odoo Sales Summary Strip matching screenshot (toggled via Pengaturan) */}
+              <div className="space-y-3.5">
+                {/* Odoo Sales Summary Strip matching image_f51d7ab5.png */}
                 {(data.appSettings?.showSalesSummary ?? true) && (
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
-                        onClick={() => {
-                          setChipActive(false);
-                          setQuickFilter(
-                            quickFilter === 'to_confirm' ? 'all' : 'to_confirm'
-                          );
-                        }}
-                        className={`px-5 py-2 rounded border text-center transition-colors ${
-                          quickFilter === 'to_confirm'
+                        type="button"
+                        onClick={() => toggleQuickKpiCard('to_confirm')}
+                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                          activeFilters.includes('to_confirm')
                             ? 'bg-orange-100 border-orange-400'
                             : 'bg-[#FDECE2] border-orange-200/80 hover:border-orange-300'
                         }`}
@@ -417,37 +1769,29 @@ export function OdooSalesView({
                       </button>
 
                       <button
-                        onClick={() => {
-                          setChipActive(false);
-                          setQuickFilter(
-                            quickFilter === 'to_deliver' ? 'all' : 'to_deliver'
-                          );
-                        }}
-                        className={`px-5 py-2 rounded border text-center transition-colors ${
-                          quickFilter === 'to_deliver'
-                            ? 'bg-emerald-100 border-emerald-400'
-                            : 'bg-[#E9F5EC] border-emerald-200/80 hover:border-emerald-300'
+                        type="button"
+                        onClick={() => toggleQuickKpiCard('to_deliver')}
+                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                          activeFilters.includes('to_deliver')
+                            ? 'bg-violet-100 border-violet-400'
+                            : 'bg-[#EFEAFB] border-violet-200/80 hover:border-violet-300'
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-[#2E7D32]">
+                        <div className="text-sm font-bold font-mono tabular-nums text-violet-900">
                           {countToDeliver}
                         </div>
-                        <div className="text-[11px] font-medium text-[#1D4722]">
+                        <div className="text-[11px] font-medium text-violet-950">
                           Untuk Dikirim
                         </div>
                       </button>
 
                       <button
-                        onClick={() => {
-                          setChipActive(false);
-                          setQuickFilter(
-                            quickFilter === 'to_invoice' ? 'all' : 'to_invoice'
-                          );
-                        }}
-                        className={`px-5 py-2 rounded border text-center transition-colors ${
-                          quickFilter === 'to_invoice'
-                            ? 'bg-sky-100 border-sky-400'
-                            : 'bg-[#E1F3F5] border-teal-200/80 hover:border-teal-300'
+                        type="button"
+                        onClick={() => toggleQuickKpiCard('to_invoice')}
+                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                          activeFilters.includes('to_invoice')
+                            ? 'bg-cyan-100 border-cyan-400'
+                            : 'bg-[#DDF2F5] border-cyan-200/80 hover:border-cyan-300'
                         }`}
                       >
                         <div className="text-sm font-bold font-mono tabular-nums text-[#017E84]">
@@ -459,19 +1803,61 @@ export function OdooSalesView({
                       </button>
                     </div>
 
-                    {/* Right KPI Box matching screenshot */}
+                    {/* Right KPI Box matching image_f51d7ab5.png */}
                     <div className="bg-white border border-slate-200 rounded px-4 py-2 flex items-center gap-5 text-xs">
-                      <div className="flex items-center gap-1.5 text-slate-700 font-medium border-r border-slate-200 pr-4">
-                        <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                        <span>7 hari terakhir</span>
-                        <ChevronDown className="w-3 h-3 text-slate-400" />
+                      <div
+                        ref={kpiMenuRef}
+                        className="relative border-r border-slate-200 pr-4"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setShowKpiRangeMenu((o) => !o)}
+                          className="flex items-center gap-1.5 text-slate-700 font-medium hover:text-[#2E7D32]"
+                        >
+                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          <span>{kpiRangeLabel}</span>
+                          <ChevronDown className="w-3 h-3 text-slate-400" />
+                        </button>
+                        {showKpiRangeMenu && (
+                          <div className="absolute left-0 top-full mt-2 w-40 bg-white border border-slate-200 rounded shadow-lg py-1 z-40">
+                            {(
+                              [
+                                { id: '7d', label: '7 hari terakhir' },
+                                { id: '30d', label: '30 hari terakhir' },
+                                { id: 'month', label: 'Bulan ini' },
+                                { id: 'all', label: 'Semua waktu' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setKpiRange(opt.id);
+                                  setShowKpiRangeMenu(false);
+                                }}
+                                className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center justify-between ${
+                                  kpiRange === opt.id
+                                    ? 'text-[#2E7D32] font-semibold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                <span>{opt.label}</span>
+                                {kpiRange === opt.id && <Check className="w-3 h-3" />}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
+
                       <div>
                         <div className="text-[11px] text-slate-500 font-medium">
                           Order Penjualan
                         </div>
                         <div className="font-mono tabular-nums font-bold text-slate-900">
-                          {totalSalesCount}
+                          {kpiSalesCount}{' '}
+                          <span className="text-[10px] font-normal text-slate-400">
+                            {kpiSalesCount === 0 ? 'N/A' : 'order'}
+                          </span>
                         </div>
                       </div>
                       <div>
@@ -479,86 +1865,222 @@ export function OdooSalesView({
                           Pendapatan Penjualan
                         </div>
                         <div className="font-mono tabular-nums font-bold text-slate-900">
-                          {formatIDR(totalSalesRevenue)}
+                          {formatIDR(kpiSalesRevenue)}{' '}
+                          <span className="text-[10px] font-normal text-slate-400">
+                            {kpiSalesRevenue === 0 ? 'N/A' : ''}
+                          </span>
                         </div>
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* Sales Table matching exact screenshot columns */}
-                <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                {/* Sales Table matching image_f51d7ab5.png + custom columns toggle */}
+                <div className="bg-white border border-slate-200 rounded overflow-visible">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 bg-white text-[11px] font-semibold text-slate-700">
-                          <th className="py-2.5 px-4">Nomor</th>
-                          <th className="py-2.5 px-4">Tanggal Order</th>
-                          <th className="py-2.5 px-4">Janji Pengiriman</th>
-                          <th className="py-2.5 px-4">Pelanggan</th>
-                          <th className="py-2.5 px-4">Produk Maklon</th>
-                          <th className="py-2.5 px-4 text-right">Total</th>
-                          <th className="py-2.5 px-4">Status</th>
-                          <th className="py-2.5 px-4">Status Faktur</th>
+                          <th className="py-2.5 px-3.5 w-8">
+                            <input
+                              type="checkbox"
+                              checked={allChecked}
+                              onChange={toggleAllRows}
+                              className="rounded border-slate-300 accent-[#2E7D32]"
+                            />
+                          </th>
+                          <th className="py-2.5 px-3.5 whitespace-nowrap">Nomor</th>
+                          {allColumnDefs.map((col) =>
+                            visibleCols[col.key] ? (
+                              <th
+                                key={col.key}
+                                className={`py-2.5 px-3.5 whitespace-nowrap ${
+                                  col.alignRight ? 'text-right' : ''
+                                }`}
+                              >
+                                {col.label}
+                              </th>
+                            ) : null
+                          )}
+                          <th
+                            ref={colMenuRef}
+                            className="py-2.5 px-2 w-8 text-right relative"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setShowColMenu((o) => !o)}
+                              title="Atur & Tambah Kolom Kustom"
+                              className={`p-1 rounded transition-colors ${
+                                showColMenu
+                                  ? 'bg-[#E9F5EC] text-[#2E7D32]'
+                                  : 'text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                            </button>
+
+                            {showColMenu && (
+                              <div className="absolute right-0 top-full mt-1 w-64 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
+                                <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                                  Kolom Tabel Penawaran
+                                </div>
+                                <div className="max-h-72 overflow-y-auto">
+                                  {allColumnDefs.map((col) => {
+                                    const checked = Boolean(visibleCols[col.key]);
+                                    return (
+                                      <div
+                                        key={col.key}
+                                        className="px-3 py-1.5 flex items-center justify-between hover:bg-slate-50 text-xs text-slate-700"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleColumn(col.key)}
+                                          className="flex items-center gap-2.5 flex-1 text-left"
+                                        >
+                                          <span
+                                            className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center ${
+                                              checked
+                                                ? 'bg-[#2E7D32] border-[#2E7D32] text-white'
+                                                : 'border-slate-300 bg-white'
+                                            }`}
+                                          >
+                                            {checked && <Check className="w-2.5 h-2.5" />}
+                                          </span>
+                                          <span>{col.label}</span>
+                                        </button>
+                                        {col.isCustom && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleRemoveCustomField(col.label)
+                                            }
+                                            className="text-slate-400 hover:text-rose-600 p-0.5"
+                                            title="Hapus kolom kustom"
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="border-t border-slate-100 mt-1.5 pt-1.5 px-3">
+                                  {addingCustomCol ? (
+                                    <div className="space-y-1.5">
+                                      <input
+                                        type="text"
+                                        value={newCustomColName}
+                                        onChange={(e) => setNewCustomColName(e.target.value)}
+                                        placeholder="Nama kolom baru..."
+                                        className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
+                                      />
+                                      <div className="flex gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={handleAddCustomField}
+                                          className="flex-1 py-1 text-[11px] font-semibold text-white rounded"
+                                          style={{ backgroundColor: accentColor }}
+                                        >
+                                          Tambah
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setAddingCustomCol(false)}
+                                          className="px-2 py-1 text-[11px] border border-slate-300 rounded text-slate-600"
+                                        >
+                                          Batal
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAddingCustomCol(true)}
+                                      className="text-xs font-medium text-[#017E84] hover:underline flex items-center gap-1"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      Tambahkan kolom kustom
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs">
-                        {filteredOrders.map((so) => {
-                          const client = partnerMap.get(so.clientId);
-                          const prod = productMap.get(so.productId);
-                          const st = SO_STATE_LABEL[so.state] || {
-                            label: so.state,
-                            tone: '',
-                          };
-                          const invStatus = getInvoiceStatus(so);
-                          const rowPad =
-                            data.appSettings?.uiDensity === 'comfortable'
-                              ? 'py-3.5 px-4'
-                              : 'py-2.5 px-4';
 
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {groupedOrders.map((grp) => {
+                          const isCollapsed = Boolean(collapsedGroups[grp.groupLabel]);
+                          const grpSum = grp.rows.reduce((acc, s) => acc + s.totalAmount, 0);
                           return (
-                            <tr
-                              key={so.id}
-                              onClick={() => openForm(so)}
-                              className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
-                            >
-                              <td className={`${rowPad} font-mono font-semibold text-slate-900`}>
-                                {so.orderNumber}
-                              </td>
-                              <td className={`${rowPad} font-mono text-slate-600`}>
-                                {so.orderDate}
-                              </td>
-                              <td className={`${rowPad} font-mono text-slate-600`}>
-                                {so.commitmentDate}
-                              </td>
-                              <td className={`${rowPad} font-medium text-slate-900`}>
-                                {client?.name}
-                              </td>
-                              <td className={`${rowPad} text-slate-700`}>
-                                {prod?.name} ({formatQty(so.qtyOrdered)} {prod?.uom})
-                              </td>
-                              <td className={`${rowPad} text-right font-mono tabular-nums font-semibold text-slate-900`}>
-                                {formatIDR(so.totalAmount)}
-                              </td>
-                              <td className={`${rowPad} font-medium ${st.tone}`}>
-                                {st.label}
-                              </td>
-                              <td className={`${rowPad} font-medium ${invStatus.tone}`}>
-                                {invStatus.label}
-                              </td>
-                            </tr>
+                            <FragmentGroup key={grp.groupLabel || 'all'}>
+                              {groupBy && (
+                                <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                                  <td
+                                    colSpan={visibleColCount + 1}
+                                    className="py-2 px-3.5"
+                                  >
+                                    <div className="flex items-center justify-between">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCollapsedGroups((prev) => ({
+                                            ...prev,
+                                            [grp.groupLabel]: !prev[grp.groupLabel],
+                                          }))
+                                        }
+                                        className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                      >
+                                        <ChevronDown
+                                          className={`w-3.5 h-3.5 transition-transform ${
+                                            isCollapsed ? '-rotate-90' : ''
+                                          }`}
+                                        />
+                                        <span>
+                                          {grp.groupLabel} ({grp.rows.length})
+                                        </span>
+                                      </button>
+                                      <span className="font-mono tabular-nums text-slate-700">
+                                        {formatIDR(grpSum)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+
+                              {!isCollapsed &&
+                                grp.rows.map((so) => (
+                                  <tr
+                                    key={so.id}
+                                    onClick={() => openForm(so)}
+                                    className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
+                                  >
+                                    {renderOrderRowCells(so)}
+                                  </tr>
+                                ))}
+                            </FragmentGroup>
                           );
                         })}
+
                         {filteredOrders.length === 0 && (
                           <tr>
                             <td
-                              colSpan={8}
+                              colSpan={visibleColCount + 1}
                               className="py-10 text-center text-xs text-slate-500"
                             >
                               Tidak ada penawaran atau order yang sesuai filter.{' '}
-                              {chipActive && (
+                              {(activeFilters.length > 0 ||
+                                customFilters.length > 0 ||
+                                search) && (
                                 <button
-                                  onClick={() => setChipActive(false)}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveFilters([]);
+                                    setCustomFilters([]);
+                                    setSearch('');
+                                  }}
                                   className="text-[#017E84] font-medium hover:underline ml-1"
                                 >
                                   Tampilkan semua order
@@ -568,6 +2090,31 @@ export function OdooSalesView({
                           </tr>
                         )}
                       </tbody>
+
+                      {/* Bottom Total Sum Footer Row matching image_f51d7ab5.png */}
+                      {filteredOrders.length > 0 && visibleCols.total && (
+                        <tfoot>
+                          <tr className="border-t border-slate-200 bg-slate-50/40 text-xs">
+                            <td className="py-2.5 px-3.5" />
+                            <td className="py-2.5 px-3.5" />
+                            {allColumnDefs.map((col) => {
+                              if (!visibleCols[col.key]) return null;
+                              if (col.key === 'total') {
+                                return (
+                                  <td
+                                    key={col.key}
+                                    className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap"
+                                  >
+                                    {formatIDR(filteredTotalSum)}
+                                  </td>
+                                );
+                              }
+                              return <td key={col.key} className="py-2.5 px-3.5" />;
+                            })}
+                            <td className="py-2.5 px-2" />
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                   </div>
                 </div>
@@ -593,6 +2140,7 @@ export function OdooSalesView({
                         const prod = productMap.get(so.productId);
                         return (
                           <button
+                            type="button"
                             key={so.id}
                             onClick={() => openForm(so)}
                             className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
@@ -620,12 +2168,191 @@ export function OdooSalesView({
               </div>
             )}
 
+            {viewMode === 'map' && (
+              <div className="bg-white border border-slate-200 rounded p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-800">
+                  Sebaran Wilayah Pelanggan Maklon
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {filteredOrders.map((so) => {
+                    const client = partnerMap.get(so.clientId);
+                    return (
+                      <button
+                        type="button"
+                        key={so.id}
+                        onClick={() => openForm(so)}
+                        className="text-left p-3 border border-slate-200 rounded hover:border-[#2E7D32] transition-colors flex items-start justify-between gap-2"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            {client?.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {client?.city || 'Indonesia'} · {so.orderNumber}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-[#2E7D32]">
+                          {formatIDR(so.totalAmount)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'calendar' && (
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-800">
+                  Jadwal Janji Pengiriman &amp; Tanggal Order
+                </div>
+                <div className="divide-y divide-slate-100 text-xs">
+                  {filteredOrders.map((so) => (
+                    <button
+                      type="button"
+                      key={so.id}
+                      onClick={() => openForm(so)}
+                      className="w-full px-4 py-2.5 hover:bg-slate-50 flex items-center justify-between text-left"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono font-semibold text-[#017E84]">
+                          {so.commitmentDate || so.orderDate}
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          {so.orderNumber}
+                        </span>
+                        <span className="text-slate-600">
+                          {partnerMap.get(so.clientId)?.name}
+                        </span>
+                      </div>
+                      <span className="font-mono font-semibold text-slate-800">
+                        {formatIDR(so.totalAmount)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'pivot' && (
+              <div className="bg-white border border-slate-200 rounded overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                      <th className="py-2.5 px-4">Pelanggan</th>
+                      <th className="py-2.5 px-4 text-right">Penawaran</th>
+                      <th className="py-2.5 px-4 text-right">Order Berjalan</th>
+                      <th className="py-2.5 px-4 text-right">Total Nilai</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Array.from(
+                      filteredOrders
+                        .reduce((map, so) => {
+                          const prev = map.get(so.clientId) || {
+                            draft: 0,
+                            active: 0,
+                            total: 0,
+                          };
+                          if (so.state === 'draft') prev.draft += so.totalAmount;
+                          else if (so.state !== 'cancelled') prev.active += so.totalAmount;
+                          prev.total += so.totalAmount;
+                          map.set(so.clientId, prev);
+                          return map;
+                        }, new Map<number, { draft: number; active: number; total: number }>())
+                        .entries()
+                    ).map(([cid, stats]) => (
+                      <tr key={cid}>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">
+                          {partnerMap.get(cid)?.name}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(stats.draft)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(stats.active)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                          {formatIDR(stats.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {viewMode === 'chart' && (
+              <div className="bg-white border border-slate-200 rounded p-5 space-y-3">
+                <div className="text-xs font-semibold text-slate-800">
+                  Grafik Nilai Penjualan per Nomor Order
+                </div>
+                <div className="space-y-2.5">
+                  {filteredOrders.map((so) => {
+                    const maxVal = Math.max(
+                      1,
+                      ...filteredOrders.map((x) => x.totalAmount)
+                    );
+                    const pct = Math.max(4, Math.round((so.totalAmount / maxVal) * 100));
+                    return (
+                      <div key={so.id} className="space-y-1 text-xs">
+                        <div className="flex justify-between">
+                          <span className="font-mono font-medium text-slate-800">
+                            {so.orderNumber} — {partnerMap.get(so.clientId)?.name}
+                          </span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {formatIDR(so.totalAmount)}
+                          </span>
+                        </div>
+                        <div className="h-2.5 bg-slate-100 rounded overflow-hidden">
+                          <div
+                            className="h-full rounded"
+                            style={{ width: `${pct}%`, backgroundColor: accentColor }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'activity' && (
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-800">
+                  Daftar Aktivitas Penawaran
+                </div>
+                <div className="divide-y divide-slate-100 text-xs">
+                  {filteredOrders.map((so) => (
+                    <div
+                      key={so.id}
+                      onClick={() => openForm(so)}
+                      className="px-4 py-2.5 hover:bg-slate-50 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <span className="font-mono font-semibold text-[#017E84]">
+                          {so.orderNumber}
+                        </span>
+                        <span className="ml-2 text-slate-700">
+                          {partnerMap.get(so.clientId)?.name}
+                        </span>
+                      </div>
+                      <span className="text-slate-500">
+                        {activityNotes[so.id] || 'Belum ada aktivitas terjadwal'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {viewMode === 'form' && (isCreatingNew || selectedSo) && (
               <OdooSalesFormSheet
                 data={data}
                 selectedSo={isCreatingNew ? null : selectedSo}
                 isNew={isCreatingNew}
                 busyId={busyId}
+                saveSignal={saveSignal}
                 onSaveNewSo={async (payload, confirmAfter) => {
                   const newId = await onCreateSo(payload, confirmAfter);
                   if (newId) {
@@ -638,6 +2365,7 @@ export function OdooSalesView({
                 onConfirmSo={onConfirmSo}
                 onCancelSo={onCancelSo}
                 onDeliverSo={onDeliverSo}
+                onOpenNewPartner={onOpenNewPartner}
                 onJumpToMo={onJumpToMo}
                 onJumpToApp={onJumpToApp}
               />
@@ -781,14 +2509,15 @@ export function OdooSalesView({
                       Otomatis Buat Manufacturing Order (Make-to-Order)
                     </div>
                     <div className="text-slate-500 mt-0.5">
-                      Langsung buat MO & cek stok bahan pabrik/klien saat Sales Order dikonfirmasi.
+                      Langsung buat MO &amp; cek stok bahan pabrik/klien saat Sales Order
+                      dikonfirmasi.
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={autoTriggerMto}
                     onChange={(e) => setAutoTriggerMto(e.target.checked)}
-                    className="w-4 h-4 accent-[#714B67]"
+                    className="w-4 h-4 accent-[#2E7D32]"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -822,9 +2551,9 @@ export function OdooSalesView({
               <div className="divide-y divide-slate-100">
                 <div className="py-3 flex justify-between">
                   <div>
-                    <div className="font-semibold text-slate-900">Tim Maklon B2B & OEM</div>
+                    <div className="font-semibold text-slate-900">Tim Maklon B2B &amp; OEM</div>
                     <div className="text-slate-500">
-                      Penanganan penawaran MOQ, formulasi R&D, dan kontrak BPOM.
+                      Penanganan penawaran MOQ, formulasi R&amp;D, dan kontrak BPOM.
                     </div>
                   </div>
                   <span className="font-mono text-[#017E84]">
@@ -838,7 +2567,7 @@ export function OdooSalesView({
               <div className="space-y-2 text-slate-700">
                 <p>
                   <span className="font-semibold">Termin Standar Maklon:</span> DP 50%
-                  sebelum produksi, Pelunasan 50% saat batch lolos QC & siap kirim.
+                  sebelum produksi, Pelunasan 50% saat batch lolos QC &amp; siap kirim.
                 </p>
                 <p>
                   <span className="font-semibold">Metode Pembayaran:</span> Transfer Bank
@@ -869,4 +2598,8 @@ export function OdooSalesView({
       </div>
     </div>
   );
+}
+
+function FragmentGroup({ children }: { children: ReactNode }) {
+  return <>{children}</>;
 }
