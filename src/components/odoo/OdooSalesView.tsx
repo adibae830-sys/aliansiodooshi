@@ -9,17 +9,23 @@ import {
   Clock,
   CloudUpload,
   Columns3,
+  Copy,
   Filter,
   Layers,
   List,
+  Mail,
   MapPin,
   MoreVertical,
   Plus,
+  Printer,
   Search,
+  Settings,
   SlidersHorizontal,
   Star,
   Table2,
   Trash2,
+  Upload,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
@@ -27,6 +33,8 @@ import { formatIDR, formatQty, SO_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { OdooExportModal } from './OdooExportModal';
+import { OdooSalesSubViews } from './OdooSalesSubViews';
 import {
   CustomFilterRule as SharedCustomFilterRule,
   OdooSearchBar,
@@ -35,16 +43,28 @@ import {
 export type SalesSubMenu =
   | 'quotations'
   | 'orders'
+  | 'sales_teams'
   | 'customers'
+  | 'to_invoice_orders'
+  | 'to_upsell_orders'
   | 'products'
+  | 'product_variants'
+  | 'pricelists'
+  | 'loyalty'
   | 'report_sales'
   | 'report_salesperson'
   | 'report_product'
   | 'report_customer'
   | 'config_settings'
   | 'config_team'
+  | 'config_tags'
+  | 'config_template'
+  | 'config_categories'
+  | 'config_attributes'
+  | 'config_uom'
   | 'config_payment'
-  | 'config_template';
+  | 'config_activity_types'
+  | 'config_shipping';
 
 interface OdooSalesViewProps {
   data: ErpWorkspace;
@@ -60,6 +80,19 @@ interface OdooSalesViewProps {
   onDeliverSo: (soId: number) => Promise<void>;
   onJumpToMo: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
+  onDuplicateSo: (soIds: number[]) => Promise<void>;
+  onDeleteSo: (soIds: number[]) => Promise<void>;
+  onCreateInvoiceForSo: (soIds: number[]) => Promise<void>;
+  onBulkConfirmSo: (soIds: number[]) => Promise<void>;
+  onBulkCancelSo: (soIds: number[]) => Promise<void>;
+  onBulkDeliverSo: (soIds: number[]) => Promise<void>;
+  onSaveSalesConfig: (payload: {
+    defaultDpPercent: number;
+    defaultLeadDays: number;
+    autoTriggerMto: boolean;
+  }) => Promise<void>;
+  onSelectSubMenu?: (sub: SalesSubMenu) => void;
+  onNotify: (type: 'ok' | 'err', text: string) => void;
 }
 
 type SalesViewMode =
@@ -256,6 +289,15 @@ export function OdooSalesView({
   onDeliverSo,
   onJumpToMo,
   onJumpToApp,
+  onDuplicateSo,
+  onDeleteSo,
+  onCreateInvoiceForSo,
+  onBulkConfirmSo,
+  onBulkCancelSo,
+  onBulkDeliverSo,
+  onSaveSalesConfig,
+  onSelectSubMenu,
+  onNotify,
 }: OdooSalesViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const salespersonName =
@@ -296,6 +338,20 @@ export function OdooSalesView({
   const [showSaveFavForm, setShowSaveFavForm] = useState(false);
   const [favNameInput, setFavNameInput] = useState('');
   const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const [showTindakanMenu, setShowTindakanMenu] = useState(false);
+
+  // Bulk Action Modals & Row Action Flags
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [showFollowersModal, setShowFollowersModal] = useState(false);
+  const [followerInput, setFollowerInput] = useState('');
+  const [followersBySoId, setFollowersBySoId] = useState<Record<number, string[]>>({});
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [quotationSentIds, setQuotationSentIds] = useState<Record<number, boolean>>({});
+  const [closedInvoicingIds, setClosedInvoicingIds] = useState<Record<number, boolean>>({});
 
   // Activity quick popover on row clock icon
   const [activitySoId, setActivitySoId] = useState<number | null>(null);
@@ -350,15 +406,28 @@ export function OdooSalesView({
   const [addingCustomCol, setAddingCustomCol] = useState(false);
   const [newCustomColName, setNewCustomColName] = useState('');
 
-  // Config local preferences
-  const [defaultDp, setDefaultDp] = useState(50);
-  const [defaultLeadDays, setDefaultLeadDays] = useState(14);
-  const [autoTriggerMto, setAutoTriggerMto] = useState(true);
+  // Config preferences synced with appSettings
+  const [defaultDp, setDefaultDp] = useState(data.appSettings?.defaultDpPercent ?? 50);
+  const [defaultLeadDays, setDefaultLeadDays] = useState(
+    data.appSettings?.defaultLeadDays ?? 14
+  );
+  const [autoTriggerMto, setAutoTriggerMto] = useState(
+    data.appSettings?.autoTriggerMto ?? true
+  );
+
+  useEffect(() => {
+    if (data.appSettings) {
+      setDefaultDp(data.appSettings.defaultDpPercent);
+      setDefaultLeadDays(data.appSettings.defaultLeadDays);
+      setAutoTriggerMto(data.appSettings.autoTriggerMto);
+    }
+  }, [data.appSettings]);
 
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
   const kpiMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const tindakanMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -376,6 +445,9 @@ export function OdooSalesView({
       }
       if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
         setShowActionsMenu(false);
+      }
+      if (tindakanMenuRef.current && !tindakanMenuRef.current.contains(e.target as Node)) {
+        setShowTindakanMenu(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -420,7 +492,17 @@ export function OdooSalesView({
     setIsCreatingNew(false);
     setProductFormMode('list');
     setSelectedProductId(null);
-    setActiveFilters(subMenu === 'orders' ? ['sales_orders'] : ['my_quotations']);
+    setSelectedIds({});
+    setShowTindakanMenu(false);
+    setActiveFilters(
+      subMenu === 'orders'
+        ? ['sales_orders']
+        : subMenu === 'to_invoice_orders'
+          ? ['to_invoice']
+          : subMenu === 'to_upsell_orders'
+            ? ['to_upsell']
+            : ['my_quotations']
+    );
     setCustomFilters([]);
     setGroupBy('');
     setSubFilters([]);
@@ -450,6 +532,13 @@ export function OdooSalesView({
   const yearPrefix = todayIso.slice(0, 4);
 
   const getInvoiceStatus = (so: SalesOrder) => {
+    if (closedInvoicingIds[so.id]) {
+      return {
+        key: 'closed',
+        label: 'Pemfakturan Ditutup',
+        pillClass: 'bg-slate-200 text-slate-700',
+      };
+    }
     const invs = data.invoices.filter(
       (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
     );
@@ -485,6 +574,9 @@ export function OdooSalesView({
 
   const getStatusBadge = (so: SalesOrder) => {
     if (so.state === 'draft') {
+      if (quotationSentIds[so.id]) {
+        return { label: 'Penawaran Terkirim', pillClass: 'bg-indigo-100 text-indigo-800' };
+      }
       return { label: 'Penawaran', pillClass: 'bg-sky-100 text-sky-800' };
     }
     if (so.state === 'in_production') {
@@ -844,27 +936,87 @@ export function OdooSalesView({
     setViewMode('form');
   };
 
+  const selectedOrderList = useMemo(
+    () => filteredOrders.filter((o) => Boolean(selectedIds[o.id])),
+    [filteredOrders, selectedIds]
+  );
+
+  const exportQuickSpreadsheetCsv = () => {
+    if (selectedOrderList.length === 0) return;
+    const headers = ['Nomor', 'Tanggal Order', 'Pelanggan', 'Produk', 'Qty', 'Total', 'Status'];
+    const escapeCsv = (v: string) =>
+      /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    const lines = [
+      headers,
+      ...selectedOrderList.map((so) => [
+        so.orderNumber,
+        so.orderDate,
+        partnerMap.get(so.clientId)?.name || '-',
+        productMap.get(so.productId)?.name || '-',
+        String(so.qtyOrdered),
+        String(so.totalAmount),
+        getStatusBadge(so).label,
+      ]),
+    ].map((r) => r.map(escapeCsv).join(','));
+
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `spreadsheet_sales_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onNotify('ok', `${selectedOrderList.length} baris order dimasukkan ke spreadsheet CSV.`);
+  };
+
   const subTitleMap: Record<SalesSubMenu, string> = {
     quotations: 'Penawaran',
     orders: 'Order',
+    sales_teams: 'Tim Penjualan',
     customers: 'Pelanggan',
+    to_invoice_orders: 'Order untuk Difakturkan',
+    to_upsell_orders: 'Order untuk di-Upsell',
     products: 'Produk',
+    product_variants: 'Varian Produk',
+    pricelists: 'Daftar Harga',
+    loyalty: 'Program Diskon & Loyalitas',
     report_sales: 'Analisis Penjualan',
     report_salesperson: 'Laporan per Salesperson',
     report_product: 'Laporan per Produk',
     report_customer: 'Laporan per Pelanggan',
     config_settings: 'Pengaturan Sales',
     config_team: 'Tim Penjualan',
-    config_payment: 'Metode Pembayaran & DP',
-    config_template: 'Template Penawaran Maklon',
+    config_tags: 'Tag',
+    config_template: 'Template Penawaran',
+    config_categories: 'Kategori Produk',
+    config_attributes: 'Atribut',
+    config_uom: 'Satuan Ukuran',
+    config_payment: 'Termin Pembayaran',
+    config_activity_types: 'Tipe Aktivitas',
+    config_shipping: 'Metode Pengiriman',
   };
 
-  const isOrderListMenu = subMenu === 'quotations' || subMenu === 'orders';
+  const isOrderListMenu =
+    subMenu === 'quotations' ||
+    subMenu === 'orders' ||
+    subMenu === 'to_invoice_orders' ||
+    subMenu === 'to_upsell_orders';
+  const isSubViewMenu =
+    subMenu === 'sales_teams' ||
+    subMenu === 'product_variants' ||
+    subMenu === 'pricelists' ||
+    subMenu === 'loyalty';
   const isReportMenu = subMenu.startsWith('report_');
   const isConfigMenu = subMenu.startsWith('config_');
+  const showNewButton =
+    isOrderListMenu || subMenu === 'products' || subMenu === 'customers';
 
   const handleNewAction = () => {
-    if (subMenu === 'products') {
+    if (subMenu === 'products' || subMenu === 'product_variants') {
       setSelectedProductId(null);
       setProductFormMode('new');
     } else if (subMenu === 'customers') onOpenNewPartner();
@@ -875,7 +1027,7 @@ export function OdooSalesView({
     ? data.salesOrders.findIndex((s) => s.id === selectedSo.id)
     : -1;
 
-  if (subMenu === 'products' && productFormMode !== 'list') {
+  if ((subMenu === 'products' || subMenu === 'product_variants') && productFormMode !== 'list') {
     const selectedProduct =
       selectedProductId !== null ? productMap.get(selectedProductId) || null : null;
     return (
@@ -1127,7 +1279,7 @@ export function OdooSalesView({
       <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         {/* Left: Baru + Title / Form Breadcrumb + Save/Discard */}
         <div className="flex items-center gap-2.5">
-          {!isReportMenu && !isConfigMenu && (
+          {showNewButton && (
             <button
               type="button"
               onClick={handleNewAction}
@@ -1270,7 +1422,11 @@ export function OdooSalesView({
         </div>
 
         {/* Center Search Bar with Double-Click 3-Column Odoo Search Menu */}
-        {viewMode !== 'form' && !isReportMenu && !isConfigMenu && !isOrderListMenu && (
+        {viewMode !== 'form' &&
+          !isReportMenu &&
+          !isConfigMenu &&
+          !isOrderListMenu &&
+          !isSubViewMenu && (
           <OdooSearchBar
             storageKey={`herbamaklon_sales_${subMenu}`}
             accentColor={accentColor}
@@ -1340,7 +1496,252 @@ export function OdooSalesView({
           />
         )}
 
-        {viewMode !== 'form' && !isReportMenu && !isConfigMenu && isOrderListMenu && (
+        {viewMode !== 'form' &&
+          !isReportMenu &&
+          !isConfigMenu &&
+          isOrderListMenu &&
+          selectedOrderList.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 flex-1">
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] text-xs font-semibold">
+                <span>{selectedOrderList.length} dipilih</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds({});
+                    setShowTindakanMenu(false);
+                  }}
+                  title="Batalkan pilihan"
+                  className="hover:text-slate-900"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </span>
+
+              <button
+                type="button"
+                disabled={busyId === 'bulk-inv-so'}
+                onClick={async () => {
+                  await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
+                  setSelectedIds({});
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded disabled:opacity-50"
+              >
+                Buat Faktur
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(true)}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5 text-slate-600" />
+                <span>Cetak</span>
+              </button>
+
+              <div ref={tindakanMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowTindakanMenu((o) => !o)}
+                  className={`px-3 py-1.5 text-xs font-medium border rounded inline-flex items-center gap-1.5 transition-colors ${
+                    showTindakanMenu
+                      ? 'bg-slate-200/80 border-slate-400 text-slate-900'
+                      : 'bg-white border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <Settings className="w-3.5 h-3.5 text-slate-700" />
+                  <span>Tindakan</span>
+                </button>
+
+                {showTindakanMenu && (
+                  <div className="absolute left-0 top-full mt-1 w-56 bg-white border border-slate-200 rounded-md shadow-xl py-1.5 z-50 text-xs text-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        setShowExportModal(true);
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Ekspor</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        exportQuickSpreadsheetCsv();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
+                    >
+                      <Table2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Masukkan di spreadsheet</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowTindakanMenu(false);
+                        await onDuplicateSo(selectedOrderList.map((o) => o.id));
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Gandakan</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        setShowDeleteModal(true);
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-rose-50 flex items-center gap-2.5 text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Hapus</span>
+                    </button>
+
+                    <div className="my-1 border-t border-slate-200" />
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowTindakanMenu(false);
+                        await onBulkCancelSo(selectedOrderList.map((o) => o.id));
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Batal
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowTindakanMenu(false);
+                        await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Buat faktur
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        setFollowerInput('');
+                        setShowFollowersModal(true);
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Tambahkan/Hapus Pengikut
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        const orderNums = selectedOrderList.map((o) => o.orderNumber).join(', ');
+                        setEmailSubject(`Penawaran & Order Maklon (${orderNums})`);
+                        setEmailBody(
+                          `Yth. Bapak/Ibu Pelanggan PT. Sentra Herbal Internasional,\n\nBerikut kami sampaikan rincian dokumen penjualan: ${orderNums}.\nSilakan tinjau dan konfirmasikan agar dapat segera kami jadwalkan.\n\nHormat kami,\n${salespersonName}`
+                        );
+                        setShowEmailModal(true);
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Kirim email
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowTindakanMenu(false);
+                        const readyIds = selectedOrderList
+                          .filter((o) => o.state === 'ready' || o.state === 'in_production')
+                          .map((o) => o.id);
+                        const draftIds = selectedOrderList
+                          .filter((o) => o.state === 'draft')
+                          .map((o) => o.id);
+                        if (draftIds.length > 0) {
+                          setQuotationSentIds((prev) => {
+                            const next = { ...prev };
+                            draftIds.forEach((id) => {
+                              next[id] = true;
+                            });
+                            return next;
+                          });
+                        }
+                        if (readyIds.length > 0) {
+                          await onBulkDeliverSo(readyIds);
+                        } else if (draftIds.length > 0) {
+                          onNotify(
+                            'ok',
+                            `${draftIds.length} penawaran ditandai sebagai Terkirim ke pelanggan.`
+                          );
+                        }
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Tandai sebagai Terkirim
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowTindakanMenu(false);
+                        const draftIds = selectedOrderList
+                          .filter((o) => o.state === 'draft')
+                          .map((o) => o.id);
+                        if (draftIds.length === 0) {
+                          onNotify('err', 'Pilih minimal satu Penawaran berstatus Draft untuk dikonfirmasi.');
+                          return;
+                        }
+                        await onBulkConfirmSo(draftIds);
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Konfirmasi Pesanan
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTindakanMenu(false);
+                        setClosedInvoicingIds((prev) => {
+                          const next = { ...prev };
+                          selectedOrderList.forEach((o) => {
+                            next[o.id] = true;
+                          });
+                          return next;
+                        });
+                        onNotify(
+                          'ok',
+                          `Pemfakturan untuk ${selectedOrderList.length} order telah ditutup.`
+                        );
+                        setSelectedIds({});
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
+                    >
+                      Tutup Pemfakturan
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+        {viewMode !== 'form' &&
+          !isReportMenu &&
+          !isConfigMenu &&
+          isOrderListMenu &&
+          selectedOrderList.length === 0 && (
           <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
             <div
               onDoubleClick={() => setShowSearchMenu(true)}
@@ -2234,7 +2635,11 @@ export function OdooSalesView({
                                   <tr
                                     key={so.id}
                                     onClick={() => openForm(so)}
-                                    className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
+                                    className={`cursor-pointer transition-colors ${
+                                      selectedIds[so.id]
+                                        ? 'bg-[#E6F4F5]/80 hover:bg-[#DDF0F2]'
+                                        : 'hover:bg-[#2E7D32]/5'
+                                    }`}
                                   >
                                     {renderOrderRowCells(so)}
                                   </tr>
@@ -2740,107 +3145,402 @@ export function OdooSalesView({
           </div>
         )}
 
-        {isConfigMenu && (
-          <div className="max-w-3xl bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
-            <h2 className="text-base font-semibold text-slate-900">
-              {subTitleMap[subMenu]}
-            </h2>
-
-            {subMenu === 'config_settings' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div>
-                    <div className="font-semibold text-slate-800">
-                      Otomatis Buat Manufacturing Order (Make-to-Order)
-                    </div>
-                    <div className="text-slate-500 mt-0.5">
-                      Langsung buat MO &amp; cek stok bahan pabrik/klien saat Sales Order
-                      dikonfirmasi.
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={autoTriggerMto}
-                    onChange={(e) => setAutoTriggerMto(e.target.checked)}
-                    className="w-4 h-4 accent-[#2E7D32]"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Default Syarat DP (%)
-                    </label>
-                    <input
-                      type="number"
-                      value={defaultDp}
-                      onChange={(e) => setDefaultDp(Number(e.target.value))}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Standar Lead Time Produksi (Hari)
-                    </label>
-                    <input
-                      type="number"
-                      value={defaultLeadDays}
-                      onChange={(e) => setDefaultLeadDays(Number(e.target.value))}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {subMenu === 'config_team' && (
-              <div className="divide-y divide-slate-100">
-                <div className="py-3 flex justify-between">
-                  <div>
-                    <div className="font-semibold text-slate-900">Tim Maklon B2B &amp; OEM</div>
-                    <div className="text-slate-500">
-                      Penanganan penawaran MOQ, formulasi R&amp;D, dan kontrak BPOM.
-                    </div>
-                  </div>
-                  <span className="font-mono text-[#017E84]">
-                    {data.salesOrders.length} Order
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {subMenu === 'config_payment' && (
-              <div className="space-y-2 text-slate-700">
-                <p>
-                  <span className="font-semibold">Termin Standar Maklon:</span> DP 50%
-                  sebelum produksi, Pelunasan 50% saat batch lolos QC &amp; siap kirim.
-                </p>
-                <p>
-                  <span className="font-semibold">Metode Pembayaran:</span> Transfer Bank
-                  Virtual Account / Giro Perusahaan.
-                </p>
-              </div>
-            )}
-
-            {subMenu === 'config_template' && (
-              <div className="divide-y divide-slate-100">
-                {data.boms.map((b) => (
-                  <div key={b.id} className="py-3 flex items-center justify-between">
-                    <div>
-                      <div className="font-semibold text-slate-900">
-                        Template Penawaran — {productMap.get(b.productId)?.name}
-                      </div>
-                      <div className="text-slate-500">
-                        {b.dosageForm} · Basis {formatQty(b.batchSize)} unit · {b.bpomStatus}
-                      </div>
-                    </div>
-                    <span className="font-mono text-slate-700">{b.code}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        {(isSubViewMenu || isConfigMenu) && (
+          <OdooSalesSubViews
+            subMenu={subMenu}
+            data={data}
+            accentColor={accentColor}
+            busyId={busyId}
+            defaultDp={defaultDp}
+            defaultLeadDays={defaultLeadDays}
+            autoTriggerMto={autoTriggerMto}
+            onChangeDefaultDp={setDefaultDp}
+            onChangeDefaultLeadDays={setDefaultLeadDays}
+            onChangeAutoTriggerMto={setAutoTriggerMto}
+            onSaveSalesConfig={() =>
+              onSaveSalesConfig({
+                defaultDpPercent: defaultDp,
+                defaultLeadDays,
+                autoTriggerMto,
+              })
+            }
+            onOpenProduct={(pid) => {
+              setSelectedProductId(pid);
+              setProductFormMode('edit');
+            }}
+            onOpenQuotationList={() => {
+              setViewMode('list');
+              onSelectSubMenu?.('quotations');
+            }}
+            onNotify={onNotify}
+          />
         )}
       </div>
+
+      {/* Odoo Ekspor Data Modal */}
+      <OdooExportModal
+        isOpen={showExportModal}
+        orders={selectedOrderList}
+        data={data}
+        accentColor={accentColor}
+        activityNotes={activityNotes}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => onNotify('ok', msg)}
+      />
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
+          onClick={() => setShowDeleteModal(false)}
+        >
+          <div
+            className="bg-white rounded-md shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-sm font-semibold text-slate-900">Konfirmasi Hapus</h3>
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 leading-relaxed">
+              Apakah Anda yakin ingin menghapus{' '}
+              <span className="font-semibold text-slate-900">
+                {selectedOrderList.length} penawaran/order
+              </span>{' '}
+              yang dipilih? Tindakan ini tidak dapat dibatalkan.
+            </p>
+            {selectedOrderList.some(
+              (o) => o.state !== 'draft' && o.state !== 'cancelled'
+            ) && (
+              <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+                Catatan: Order yang sudah dikonfirmasi tidak dapat langsung dihapus sebelum
+                dibatalkan terlebih dahulu.
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyId === 'bulk-del-so'}
+                onClick={async () => {
+                  const deletable = selectedOrderList
+                    .filter((o) => o.state === 'draft' || o.state === 'cancelled')
+                    .map((o) => o.id);
+                  setShowDeleteModal(false);
+                  if (deletable.length === 0) {
+                    onNotify(
+                      'err',
+                      'Order yang sudah dikonfirmasi harus dibatalkan terlebih dahulu sebelum dihapus.'
+                    );
+                    return;
+                  }
+                  await onDeleteSo(deletable);
+                  setSelectedIds({});
+                }}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded disabled:opacity-50"
+              >
+                Hapus Permanen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Send Email Modal */}
+      {showEmailModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
+          onClick={() => setShowEmailModal(false)}
+        >
+          <div
+            className="bg-white rounded-md shadow-2xl border border-slate-200 w-full max-w-lg p-5 space-y-3.5 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#017E84]" /> Kirim Email Penawaran / Order
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <div className="text-[11px] font-semibold text-slate-600 mb-1">Penerima:</div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedOrderList.map((o) => {
+                  const partner = partnerMap.get(o.clientId);
+                  return (
+                    <span
+                      key={o.id}
+                      className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]"
+                    >
+                      {partner?.name} {partner?.email ? `<${partner.email}>` : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Subjek Email
+              </label>
+              <input
+                type="text"
+                value={emailSubject}
+                onChange={(e) => setEmailSubject(e.target.value)}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Pesan
+              </label>
+              <textarea
+                rows={5}
+                value={emailBody}
+                onChange={(e) => setEmailBody(e.target.value)}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuotationSentIds((prev) => {
+                    const next = { ...prev };
+                    selectedOrderList.forEach((o) => {
+                      next[o.id] = true;
+                    });
+                    return next;
+                  });
+                  setShowEmailModal(false);
+                  onNotify(
+                    'ok',
+                    `Email penawaran untuk ${selectedOrderList.length} order dikirim & status diperbarui.`
+                  );
+                  setSelectedIds({});
+                }}
+                className="px-4 py-1.5 text-white font-semibold rounded"
+                style={{ backgroundColor: accentColor }}
+              >
+                Kirim Email
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Followers Modal */}
+      {showFollowersModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
+          onClick={() => setShowFollowersModal(false)}
+        >
+          <div
+            className="bg-white rounded-md shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#017E84]" /> Tambahkan / Hapus Pengikut
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowFollowersModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={followerInput}
+                onChange={(e) => setFollowerInput(e.target.value)}
+                placeholder="Nama / Email pengikut tim..."
+                className="flex-1 px-3 py-1.5 border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const val = followerInput.trim();
+                  if (!val) return;
+                  setFollowersBySoId((prev) => {
+                    const next = { ...prev };
+                    selectedOrderList.forEach((o) => {
+                      const curr = next[o.id] || [];
+                      if (!curr.includes(val)) next[o.id] = [...curr, val];
+                    });
+                    return next;
+                  });
+                  setFollowerInput('');
+                }}
+                className="px-3 py-1.5 text-white font-semibold rounded"
+                style={{ backgroundColor: accentColor }}
+              >
+                Tambahkan
+              </button>
+            </div>
+            <div className="border border-slate-200 rounded divide-y divide-slate-100 max-h-44 overflow-y-auto">
+              {selectedOrderList.map((o) => {
+                const list = followersBySoId[o.id] || [salespersonName];
+                return (
+                  <div key={o.id} className="p-2.5 space-y-1">
+                    <div className="font-mono font-semibold text-slate-800">{o.orderNumber}</div>
+                    <div className="flex flex-wrap gap-1">
+                      {list.map((f) => (
+                        <span
+                          key={f}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px]"
+                        >
+                          {f}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFollowersBySoId((prev) => ({
+                                ...prev,
+                                [o.id]: (prev[o.id] || [salespersonName]).filter((x) => x !== f),
+                              }))
+                            }
+                            className="hover:text-rose-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFollowersModal(false);
+                  onNotify(
+                    'ok',
+                    `Daftar pengikut untuk ${selectedOrderList.length} order berhasil diperbarui.`
+                  );
+                }}
+                className="px-4 py-1.5 text-white font-semibold rounded"
+                style={{ backgroundColor: accentColor }}
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Preview Modal */}
+      {showPrintModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
+          onClick={() => setShowPrintModal(false)}
+        >
+          <div
+            className="bg-white rounded-md shadow-2xl border border-slate-200 w-full max-w-2xl p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Cetak Ringkasan Penawaran &amp; Order Maklon
+                </h3>
+                <p className="text-slate-500 text-[11px]">
+                  {data.user.companyName || 'PT. Sentra Herbal Internasional'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <table className="w-full text-left border-collapse border border-slate-200">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-700">
+                  <th className="py-2 px-3">Nomor</th>
+                  <th className="py-2 px-3">Tanggal</th>
+                  <th className="py-2 px-3">Pelanggan</th>
+                  <th className="py-2 px-3">Produk</th>
+                  <th className="py-2 px-3 text-right">Qty</th>
+                  <th className="py-2 px-3 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {selectedOrderList.map((o) => (
+                  <tr key={o.id}>
+                    <td className="py-2 px-3 font-mono font-semibold">{o.orderNumber}</td>
+                    <td className="py-2 px-3">{formatShortDate(o.orderDate)}</td>
+                    <td className="py-2 px-3">{partnerMap.get(o.clientId)?.name || '-'}</td>
+                    <td className="py-2 px-3">{productMap.get(o.productId)?.name || '-'}</td>
+                    <td className="py-2 px-3 text-right font-mono">{formatQty(o.qtyOrdered)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-semibold">
+                      {formatIDR(o.totalAmount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-slate-300 bg-slate-50 font-bold">
+                  <td colSpan={5} className="py-2 px-3 text-right">
+                    Total Keseluruhan
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono">
+                    {formatIDR(selectedOrderList.reduce((s, o) => s + o.totalAmount, 0))}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Printer className="w-3.5 h-3.5" /> Cetak Dokumen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

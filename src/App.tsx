@@ -66,13 +66,27 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       items: [
         { key: 'quotations', label: 'Penawaran' },
         { key: 'orders', label: 'Order' },
+        { key: 'sales_teams', label: 'Tim Penjualan' },
         { key: 'customers', label: 'Pelanggan' },
+      ],
+    },
+    {
+      id: 'sales_to_invoice',
+      label: 'Untuk Difakturkan',
+      items: [
+        { key: 'to_invoice_orders', label: 'Order untuk Difakturkan' },
+        { key: 'to_upsell_orders', label: 'Order untuk di-Upsell' },
       ],
     },
     {
       id: 'sales_product',
       label: 'Produk',
-      items: [{ key: 'products', label: 'Produk' }],
+      items: [
+        { key: 'products', label: 'Produk' },
+        { key: 'product_variants', label: 'Varian Produk' },
+        { key: 'pricelists', label: 'Daftar Harga' },
+        { key: 'loyalty', label: 'Program Diskon & Loyalitas' },
+      ],
     },
     {
       id: 'sales_report',
@@ -89,9 +103,15 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       label: 'Konfigurasi',
       items: [
         { key: 'config_settings', label: 'Pengaturan' },
-        { key: 'config_team', label: 'Tim' },
-        { key: 'config_payment', label: 'Pembayaran' },
-        { key: 'config_template', label: 'Template', section: 'Order Penjualan' },
+        { key: 'config_team', label: 'Tim Penjualan', section: 'Order Penjualan' },
+        { key: 'config_tags', label: 'Tag', section: 'Order Penjualan' },
+        { key: 'config_template', label: 'Template Penawaran', section: 'Order Penjualan' },
+        { key: 'config_categories', label: 'Kategori Produk', section: 'Produk' },
+        { key: 'config_attributes', label: 'Atribut', section: 'Produk' },
+        { key: 'config_uom', label: 'Satuan Ukuran', section: 'Produk' },
+        { key: 'config_payment', label: 'Termin Pembayaran', section: 'Penagihan' },
+        { key: 'config_activity_types', label: 'Tipe Aktivitas', section: 'Aktivitas & Pengiriman' },
+        { key: 'config_shipping', label: 'Metode Pengiriman', section: 'Aktivitas & Pengiriman' },
       ],
     },
   ],
@@ -961,6 +981,97 @@ export default function App() {
                 setLastApp('manufacturing');
               }}
               onJumpToApp={selectApp}
+              onDuplicateSo={(soIds) =>
+                runAction(
+                  'bulk-dup-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}/duplicate`, getToken, {
+                        method: 'POST',
+                      });
+                    }
+                  },
+                  `${soIds.length} penawaran berhasil digandakan.`
+                )
+              }
+              onDeleteSo={(soIds) =>
+                runAction(
+                  'bulk-del-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}`, getToken, {
+                        method: 'DELETE',
+                      });
+                    }
+                  },
+                  `${soIds.length} penawaran berhasil dihapus.`
+                )
+              }
+              onCreateInvoiceForSo={(soIds) =>
+                runAction(
+                  'bulk-inv-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}/create-invoice`, getToken, {
+                        method: 'POST',
+                      });
+                    }
+                  },
+                  `Faktur untuk ${soIds.length} order berhasil diproses.`
+                )
+              }
+              onBulkConfirmSo={(soIds) =>
+                runAction(
+                  'bulk-conf-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}/confirm`, getToken, {
+                        method: 'POST',
+                      });
+                    }
+                  },
+                  `${soIds.length} penawaran dikonfirmasi menjadi Sales Order.`
+                )
+              }
+              onBulkCancelSo={(soIds) =>
+                runAction(
+                  'bulk-cancel-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}/cancel`, getToken, {
+                        method: 'POST',
+                      });
+                    }
+                  },
+                  `${soIds.length} penawaran dibatalkan.`
+                )
+              }
+              onBulkDeliverSo={(soIds) =>
+                runAction(
+                  'bulk-deliv-so',
+                  async () => {
+                    for (const id of soIds) {
+                      await apiRequest(`/api/sales-orders/${id}/deliver`, getToken, {
+                        method: 'POST',
+                      });
+                    }
+                  },
+                  `${soIds.length} order ditandai terkirim.`
+                )
+              }
+              onSaveSalesConfig={(payload) =>
+                runAction(
+                  'save-settings',
+                  () =>
+                    apiRequest('/api/settings', getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pengaturan Sales berhasil disimpan.'
+                )
+              }
+              onSelectSubMenu={(next) => setAppSubMenu('sales', next)}
+              onNotify={showToast}
             />
           )}
 

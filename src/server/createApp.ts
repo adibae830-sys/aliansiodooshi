@@ -31,11 +31,14 @@ import {
   advanceManufacturingStage,
   confirmSalesOrderAndTriggerMto,
   createBom,
+  createInvoiceForSalesOrder,
   createPartner,
   createProduct,
   updateProduct,
   createSalesOrder,
+  deleteSalesOrder,
   deliverSalesOrder,
+  duplicateSalesOrder,
   getErpWorkspace,
   receiveClientMaterial,
   receivePurchaseOrder,
@@ -495,6 +498,54 @@ export function createApiApp(): express.Express {
   );
 
   app.post(
+    '/api/sales-orders/:id/duplicate',
+    requireAuth,
+    requireModule('sales'),
+    async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        const created = await duplicateSalesOrder(req.workspaceUserId!, soId);
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menggandakan penawaran.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/sales-orders/:id/create-invoice',
+    requireAuth,
+    requireModule('sales', 'invoicing'),
+    async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        const result = await createInvoiceForSalesOrder(req.workspaceUserId!, soId);
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat faktur penjualan.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/sales-orders/:id',
+    requireAuth,
+    requireModule('sales'),
+    async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        const deleted = await deleteSalesOrder(req.workspaceUserId!, soId);
+        res.json(deleted);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menghapus penawaran.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
     '/api/manufacturing-orders/:id/stage',
     requireAuth,
     requireModule('manufacturing', 'shopfloor'),
@@ -806,10 +857,21 @@ export function createApiApp(): express.Express {
   app.put(
     '/api/settings',
     requireAuth,
-    requireModule('settings'),
+    requireModule('settings', 'sales'),
     async (req: AuthRequest, res) => {
       try {
-        const updated = await updateUserAndSettings(req.workspaceUserId!, req.body || {});
+        const user = req.dbUser!;
+        const hasFullSettingsAccess =
+          user.role === 'admin' || (user.allowedModules || []).includes('settings');
+        const body = req.body || {};
+        const safePayload = hasFullSettingsAccess
+          ? body
+          : {
+              defaultDpPercent: body.defaultDpPercent,
+              defaultLeadDays: body.defaultLeadDays,
+              autoTriggerMto: body.autoTriggerMto,
+            };
+        const updated = await updateUserAndSettings(req.workspaceUserId!, safePayload);
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan pengaturan.';

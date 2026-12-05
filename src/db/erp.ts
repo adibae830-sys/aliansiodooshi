@@ -1673,4 +1673,157 @@ export async function updateStockLotAdjustment(
   }
 }
 
+export async function duplicateSalesOrder(userId: number, soId: number) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
 
+    if (!existing) {
+      throw new Error('Penawaran / Sales Order tidak ditemukan.');
+    }
+
+    const allOrders = await db
+      .select({ orderNumber: salesOrders.orderNumber })
+      .from(salesOrders)
+      .where(eq(salesOrders.userId, userId));
+
+    let maxSeq = allOrders.length;
+    for (const row of allOrders) {
+      const m = row.orderNumber.match(/(\d+)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    }
+    const orderNumber = `SO-2026-${String(maxSeq + 1).padStart(3, '0')}`;
+
+    const [created] = await db
+      .insert(salesOrders)
+      .values({
+        userId,
+        orderNumber,
+        clientId: existing.clientId,
+        productId: existing.productId,
+        bomId: existing.bomId,
+        qtyOrdered: existing.qtyOrdered,
+        unitPrice: existing.unitPrice,
+        dpPercent: existing.dpPercent,
+        dpPaid: false,
+        totalAmount: existing.totalAmount,
+        state: 'draft',
+        orderDate: todayDate(),
+        commitmentDate: existing.commitmentDate || addDaysDate(14),
+        notes: existing.notes,
+      })
+      .returning();
+
+    return created;
+  } catch (error) {
+    console.error('Database query failed in duplicateSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal menggandakan penawaran.',
+      { cause: error }
+    );
+  }
+}
+
+export async function deleteSalesOrder(userId: number, soId: number) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+    if (!existing) {
+      throw new Error('Penawaran / Sales Order tidak ditemukan.');
+    }
+    if (existing.state !== 'draft' && existing.state !== 'cancelled') {
+      throw new Error(
+        `Order ${existing.orderNumber} sudah dikonfirmasi/berjalan. Batalkan terlebih dahulu sebelum menghapus.`
+      );
+    }
+
+    const [deleted] = await db
+      .delete(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .returning();
+
+    return deleted;
+  } catch (error) {
+    console.error('Database query failed in deleteSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal menghapus penawaran.',
+      { cause: error }
+    );
+  }
+}
+
+export async function createInvoiceForSalesOrder(userId: number, soId: number) {
+  try {
+    return await db.transaction(async (tx) => {
+      const [so] = await tx
+        .select()
+        .from(salesOrders)
+        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+      if (!so) throw new Error('Sales Order tidak ditemukan.');
+      if (so.state === 'cancelled') {
+        throw new Error(`Order ${so.orderNumber} berstatus Dibatalkan dan tidak dapat difakturkan.`);
+      }
+
+      const existingInvoices = await tx
+        .select()
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.userId, userId),
+            eq(invoices.salesOrderId, so.id),
+            eq(invoices.moveType, 'out_invoice')
+          )
+        );
+
+      const alreadyBilled = existingInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+      const remainingBill = Math.max(0, so.totalAmount - alreadyBilled);
+
+      if (remainingBill <= 0) {
+        return {
+          invoice: existingInvoices[0] || null,
+          alreadyBilled: true,
+        };
+      }
+
+      const invCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.userId, userId));
+      const invSeq = (invCountRow[0]?.count || 0) + 1;
+      const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
+
+      const [created] = await tx
+        .insert(invoices)
+        .values({
+          userId,
+          invoiceNumber: `INV-2026-${String(invSeq).padStart(3, '0')}`,
+          moveType: 'out_invoice',
+          partnerId: so.clientId,
+          salesOrderId: so.id,
+          purchaseOrderId: null,
+          description: `Faktur Penjualan ${prod?.name || ''} (${so.orderNumber})`,
+          amount: remainingBill,
+          state: 'posted',
+          dueDate: addDaysDate(7),
+        })
+        .returning();
+
+      return { invoice: created, alreadyBilled: false };
+    });
+  } catch (error) {
+    console.error('Database query failed in createInvoiceForSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membuat faktur untuk Sales Order.',
+      { cause: error }
+    );
+  }
+}
