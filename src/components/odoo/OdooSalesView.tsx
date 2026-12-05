@@ -70,16 +70,19 @@ type SalesViewMode =
 
 type SalesColumnKey =
   | 'orderDate'
+  | 'shippingDate'
   | 'commitmentDate'
-  | 'client'
-  | 'product'
   | 'salesperson'
-  | 'expiryDate'
-  | 'dpPercent'
+  | 'salesTeam'
+  | 'untaxedAmount'
+  | 'taxAmount'
   | 'total'
+  | 'tags'
   | 'status'
   | 'invoiceStatus'
   | 'activity'
+  | 'clientRef'
+  | 'expiryDate'
   | `custom:${string}`;
 
 interface SalesColumnDef {
@@ -92,16 +95,24 @@ interface SalesColumnDef {
 
 const DEFAULT_SALES_COLUMNS: SalesColumnDef[] = [
   { key: 'orderDate', label: 'Tanggal Order', defaultVisible: true },
+  { key: 'shippingDate', label: 'Tanggal Pengiriman', defaultVisible: false },
   { key: 'commitmentDate', label: 'Janji Pengiriman', defaultVisible: true },
-  { key: 'client', label: 'Pelanggan', defaultVisible: true },
-  { key: 'product', label: 'Produk Maklon', defaultVisible: false },
   { key: 'salesperson', label: 'Penjual', defaultVisible: false },
-  { key: 'expiryDate', label: 'Kedaluwarsa', defaultVisible: false },
-  { key: 'dpPercent', label: 'Syarat DP', defaultVisible: false },
+  { key: 'salesTeam', label: 'Tim Penjualan', defaultVisible: false },
+  {
+    key: 'untaxedAmount',
+    label: 'Jumlah Sebelum Pajak',
+    defaultVisible: false,
+    alignRight: true,
+  },
+  { key: 'taxAmount', label: 'Pajak', defaultVisible: false, alignRight: true },
   { key: 'total', label: 'Total', defaultVisible: true, alignRight: true },
+  { key: 'tags', label: 'Label', defaultVisible: false },
   { key: 'status', label: 'Status', defaultVisible: true },
   { key: 'invoiceStatus', label: 'Status Faktur', defaultVisible: true },
   { key: 'activity', label: 'Aktivitas', defaultVisible: true },
+  { key: 'clientRef', label: 'Referensi Pelanggan', defaultVisible: false },
+  { key: 'expiryDate', label: 'Kedaluwarsa', defaultVisible: false },
 ];
 
 type SalesFilterKey =
@@ -192,7 +203,7 @@ const AVATAR_TONES = [
   'bg-rose-600',
 ];
 
-const STORAGE_COLS_KEY = 'herbamaklon_sales_cols_v2';
+const STORAGE_COLS_KEY = 'herbamaklon_sales_cols_v3';
 const STORAGE_CUSTOM_FIELDS_KEY = 'herbamaklon_sales_custom_fields_v2';
 const STORAGE_FAVS_KEY = 'herbamaklon_sales_favs_v2';
 const STORAGE_CUSTOM_VALS_KEY = 'herbamaklon_sales_custom_vals_v2';
@@ -849,12 +860,10 @@ export function OdooSalesView({
   }
 
   const visibleColCount =
-    1 +
-    allColumnDefs.filter((c) => visibleCols[c.key]).length;
+    3 + allColumnDefs.filter((c) => visibleCols[c.key]).length;
 
   const renderOrderRowCells = (so: SalesOrder) => {
     const client = partnerMap.get(so.clientId);
-    const prod = productMap.get(so.productId);
     const st = getStatusBadge(so);
     const inv = getInvoiceStatus(so);
     const avatarColor = AVATAR_TONES[so.clientId % AVATAR_TONES.length];
@@ -881,41 +890,48 @@ export function OdooSalesView({
             {formatShortDate(so.orderDate)}
           </td>
         )}
+        {visibleCols.shippingDate && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {so.commitmentDate ? formatShortDate(so.commitmentDate) : ''}
+          </td>
+        )}
         {visibleCols.commitmentDate && (
           <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
             {so.commitmentDate ? formatShortDate(so.commitmentDate) : ''}
           </td>
         )}
-        {visibleCols.client && (
-          <td className={`${rowPad} font-medium text-slate-900 whitespace-nowrap`}>
-            <span className="inline-flex items-center gap-2">
-              <span
-                className={`w-5 h-5 rounded-xs text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0 ${avatarColor}`}
-              >
-                {(client?.name || 'K').charAt(0).toUpperCase()}
-              </span>
-              <span>{client?.name || '-'}</span>
+        <td className={`${rowPad} font-medium text-slate-900 whitespace-nowrap`}>
+          <span className="inline-flex items-center gap-2">
+            <span
+              className={`w-5 h-5 rounded-xs text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0 ${avatarColor}`}
+            >
+              {(client?.name || 'K').charAt(0).toUpperCase()}
             </span>
-          </td>
-        )}
-        {visibleCols.product && (
-          <td className={`${rowPad} text-slate-700 whitespace-nowrap`}>
-            {prod?.name} ({formatQty(so.qtyOrdered)} {prod?.uom})
-          </td>
-        )}
+            <span>{client?.name || '-'}</span>
+          </span>
+        </td>
         {visibleCols.salesperson && (
           <td className={`${rowPad} text-slate-700 whitespace-nowrap`}>
             {salespersonName}
           </td>
         )}
-        {visibleCols.expiryDate && (
-          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
-            {formatShortDate(addDaysToIso(so.orderDate, 30))}
+        {visibleCols.salesTeam && (
+          <td className={`${rowPad} text-slate-700 whitespace-nowrap`}>
+            Penjualan
           </td>
         )}
-        {visibleCols.dpPercent && (
-          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
-            {so.dpPercent > 0 ? `DP ${so.dpPercent}%` : 'Langsung'}
+        {visibleCols.untaxedAmount && (
+          <td
+            className={`${rowPad} text-right font-mono tabular-nums text-slate-700 whitespace-nowrap`}
+          >
+            {formatIDR(so.totalAmount)}
+          </td>
+        )}
+        {visibleCols.taxAmount && (
+          <td
+            className={`${rowPad} text-right font-mono tabular-nums text-slate-600 whitespace-nowrap`}
+          >
+            {formatIDR(0)}
           </td>
         )}
         {visibleCols.total && (
@@ -923,6 +939,13 @@ export function OdooSalesView({
             className={`${rowPad} text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap`}
           >
             {formatIDR(so.totalAmount)}
+          </td>
+        )}
+        {visibleCols.tags && (
+          <td className={`${rowPad} whitespace-nowrap`}>
+            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-700">
+              Maklon Herbal
+            </span>
           </td>
         )}
         {visibleCols.status && (
@@ -1000,6 +1023,16 @@ export function OdooSalesView({
                 </div>
               </div>
             )}
+          </td>
+        )}
+        {visibleCols.clientRef && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {client?.bpomRegPrefix || '-'}
+          </td>
+        )}
+        {visibleCols.expiryDate && (
+          <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
+            {formatShortDate(addDaysToIso(so.orderDate, 30))}
           </td>
         )}
         {customFields.map((cf) =>
@@ -1742,14 +1775,22 @@ export function OdooSalesView({
       </div>
 
       {/* Body */}
-      <div className="p-4 sm:p-5 flex-1">
+      <div
+        className={
+          isOrderListMenu && viewMode === 'list'
+            ? 'flex-1 flex flex-col w-full bg-white'
+            : isOrderListMenu && viewMode === 'form'
+              ? 'px-3 sm:px-4 py-3 flex-1 w-full'
+              : 'p-4 sm:p-5 flex-1'
+        }
+      >
         {isOrderListMenu && (
           <>
             {viewMode === 'list' && (
-              <div className="space-y-3.5">
-                {/* Odoo Sales Summary Strip matching image_f51d7ab5.png */}
+              <div className="flex-1 flex flex-col w-full">
+                {/* Odoo Sales Summary Strip matching image_a5a229b2.png */}
                 {(data.appSettings?.showSalesSummary ?? true) && (
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="px-4 py-2.5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
@@ -1875,9 +1916,9 @@ export function OdooSalesView({
                   </div>
                 )}
 
-                {/* Sales Table matching image_f51d7ab5.png + custom columns toggle */}
-                <div className="bg-white border border-slate-200 rounded overflow-visible">
-                  <div className="overflow-x-auto">
+                {/* Full-Width Edge-to-Edge Sales Table matching image_a5a229b2.png */}
+                <div className="flex-1 w-full bg-white border-t border-slate-200 overflow-visible">
+                  <div className="overflow-x-auto w-full">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 bg-white text-[11px] font-semibold text-slate-700">
@@ -1890,18 +1931,39 @@ export function OdooSalesView({
                             />
                           </th>
                           <th className="py-2.5 px-3.5 whitespace-nowrap">Nomor</th>
-                          {allColumnDefs.map((col) =>
-                            visibleCols[col.key] ? (
-                              <th
-                                key={col.key}
-                                className={`py-2.5 px-3.5 whitespace-nowrap ${
-                                  col.alignRight ? 'text-right' : ''
-                                }`}
-                              >
-                                {col.label}
-                              </th>
-                            ) : null
+                          {visibleCols.orderDate && (
+                            <th className="py-2.5 px-3.5 whitespace-nowrap">Tanggal Order</th>
                           )}
+                          {visibleCols.shippingDate && (
+                            <th className="py-2.5 px-3.5 whitespace-nowrap">
+                              Tanggal Pengiriman
+                            </th>
+                          )}
+                          {visibleCols.commitmentDate && (
+                            <th className="py-2.5 px-3.5 whitespace-nowrap">
+                              Janji Pengiriman
+                            </th>
+                          )}
+                          <th className="py-2.5 px-3.5 whitespace-nowrap">Pelanggan</th>
+                          {allColumnDefs
+                            .filter(
+                              (col) =>
+                                col.key !== 'orderDate' &&
+                                col.key !== 'shippingDate' &&
+                                col.key !== 'commitmentDate'
+                            )
+                            .map((col) =>
+                              visibleCols[col.key] ? (
+                                <th
+                                  key={col.key}
+                                  className={`py-2.5 px-3.5 whitespace-nowrap ${
+                                    col.alignRight ? 'text-right' : ''
+                                  }`}
+                                >
+                                  {col.label}
+                                </th>
+                              ) : null
+                            )}
                           <th
                             ref={colMenuRef}
                             className="py-2.5 px-2 w-8 text-right relative"
@@ -1909,7 +1971,7 @@ export function OdooSalesView({
                             <button
                               type="button"
                               onClick={() => setShowColMenu((o) => !o)}
-                              title="Atur & Tambah Kolom Kustom"
+                              title="Atur & Tambah Field Kustom"
                               className={`p-1 rounded transition-colors ${
                                 showColMenu
                                   ? 'bg-[#E9F5EC] text-[#2E7D32]'
@@ -1921,10 +1983,7 @@ export function OdooSalesView({
 
                             {showColMenu && (
                               <div className="absolute right-0 top-full mt-1 w-64 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
-                                <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
-                                  Kolom Tabel Penawaran
-                                </div>
-                                <div className="max-h-72 overflow-y-auto">
+                                <div className="max-h-[420px] overflow-y-auto">
                                   {allColumnDefs.map((col) => {
                                     const checked = Boolean(visibleCols[col.key]);
                                     return (
@@ -1940,7 +1999,7 @@ export function OdooSalesView({
                                           <span
                                             className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center ${
                                               checked
-                                                ? 'bg-[#2E7D32] border-[#2E7D32] text-white'
+                                                ? 'bg-[#017E84] border-[#017E84] text-white'
                                                 : 'border-slate-300 bg-white'
                                             }`}
                                           >
@@ -1955,7 +2014,7 @@ export function OdooSalesView({
                                               handleRemoveCustomField(col.label)
                                             }
                                             className="text-slate-400 hover:text-rose-600 p-0.5"
-                                            title="Hapus kolom kustom"
+                                            title="Hapus field kustom"
                                           >
                                             <Trash2 className="w-3 h-3" />
                                           </button>
@@ -1965,14 +2024,14 @@ export function OdooSalesView({
                                   })}
                                 </div>
 
-                                <div className="border-t border-slate-100 mt-1.5 pt-1.5 px-3">
+                                <div className="border-t border-slate-100 mt-1.5 pt-2 px-3">
                                   {addingCustomCol ? (
                                     <div className="space-y-1.5">
                                       <input
                                         type="text"
                                         value={newCustomColName}
                                         onChange={(e) => setNewCustomColName(e.target.value)}
-                                        placeholder="Nama kolom baru..."
+                                        placeholder="Nama field kustom..."
                                         className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
                                       />
                                       <div className="flex gap-1.5">
@@ -1997,10 +2056,10 @@ export function OdooSalesView({
                                     <button
                                       type="button"
                                       onClick={() => setAddingCustomCol(true)}
-                                      className="text-xs font-medium text-[#017E84] hover:underline flex items-center gap-1"
+                                      className="text-xs font-medium text-slate-700 hover:text-[#2E7D32] flex items-center gap-1.5"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
-                                      Tambahkan kolom kustom
+                                      Tambahkan Field Kustom
                                     </button>
                                   )}
                                 </div>
@@ -2091,26 +2150,37 @@ export function OdooSalesView({
                         )}
                       </tbody>
 
-                      {/* Bottom Total Sum Footer Row matching image_f51d7ab5.png */}
+                      {/* Bottom Total Sum Footer Row matching image_a5a229b2.png */}
                       {filteredOrders.length > 0 && visibleCols.total && (
                         <tfoot>
-                          <tr className="border-t border-slate-200 bg-slate-50/40 text-xs">
+                          <tr className="border-t border-slate-200 bg-white text-xs">
                             <td className="py-2.5 px-3.5" />
                             <td className="py-2.5 px-3.5" />
-                            {allColumnDefs.map((col) => {
-                              if (!visibleCols[col.key]) return null;
-                              if (col.key === 'total') {
-                                return (
-                                  <td
-                                    key={col.key}
-                                    className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap"
-                                  >
-                                    {formatIDR(filteredTotalSum)}
-                                  </td>
-                                );
-                              }
-                              return <td key={col.key} className="py-2.5 px-3.5" />;
-                            })}
+                            {visibleCols.orderDate && <td className="py-2.5 px-3.5" />}
+                            {visibleCols.shippingDate && <td className="py-2.5 px-3.5" />}
+                            {visibleCols.commitmentDate && <td className="py-2.5 px-3.5" />}
+                            <td className="py-2.5 px-3.5" />
+                            {allColumnDefs
+                              .filter(
+                                (col) =>
+                                  col.key !== 'orderDate' &&
+                                  col.key !== 'shippingDate' &&
+                                  col.key !== 'commitmentDate'
+                              )
+                              .map((col) => {
+                                if (!visibleCols[col.key]) return null;
+                                if (col.key === 'total') {
+                                  return (
+                                    <td
+                                      key={col.key}
+                                      className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap"
+                                    >
+                                      {formatIDR(filteredTotalSum)}
+                                    </td>
+                                  );
+                                }
+                                return <td key={col.key} className="py-2.5 px-3.5" />;
+                              })}
                             <td className="py-2.5 px-2" />
                           </tr>
                         </tfoot>

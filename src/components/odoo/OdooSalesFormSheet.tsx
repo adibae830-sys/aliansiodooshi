@@ -833,7 +833,7 @@ export function OdooSalesFormSheet({
       )}
 
       {/* Split Layout: Form Sheet Left + Chatter Right (matching Odoo Screenshots 3, 4, 5) */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-5 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_400px] 2xl:grid-cols-[1fr_460px] gap-4 items-start">
         {/* Main White Odoo Form Sheet */}
         <div className="bg-white border border-slate-300 rounded shadow-xs">
           {/* Smart Buttons Bar */}
