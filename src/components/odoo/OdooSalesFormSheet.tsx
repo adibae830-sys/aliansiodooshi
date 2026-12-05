@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Calendar,
@@ -35,6 +36,9 @@ export interface SalesOrderPayload {
 interface ColumnVisibility {
   product: boolean;
   variant: boolean;
+  route: boolean;
+  delivered: boolean;
+  invoiced: boolean;
   leadTime: boolean;
   margin: boolean;
   marginPct: boolean;
@@ -80,11 +84,14 @@ interface OdooSalesFormSheetProps {
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
-const COLUMN_STORAGE_KEY = 'herbamaklon_so_detail_columns_v2';
+const COLUMN_STORAGE_KEY = 'herbamaklon_so_detail_columns_v3';
 
 const DEFAULT_COLUMNS: ColumnVisibility = {
   product: false,
   variant: false,
+  route: false,
+  delivered: true,
+  invoiced: true,
   leadTime: false,
   margin: false,
   marginPct: false,
@@ -194,6 +201,7 @@ export function OdooSalesFormSheet({
   const [activeTab, setActiveTab] = useState<'order_lines' | 'other_info'>('order_lines');
   const [cols, setCols] = useState<ColumnVisibility>(loadSavedColumns);
   const [colMenuOpen, setColMenuOpen] = useState(false);
+  const [colMenuPos, setColMenuPos] = useState<{ top: number; right: number } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -229,11 +237,26 @@ export function OdooSalesFormSheet({
   const [customLogs, setCustomLogs] = useState<ChatterEntry[]>([]);
 
   const colMenuRef = useRef<HTMLDivElement | null>(null);
+  const colMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const colMenuPopoverRef = useRef<HTMLDivElement | null>(null);
   const clientBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const updateColMenuPosition = () => {
+    const rect = colMenuBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setColMenuPos({
+      top: rect.bottom + 6,
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+      if (
+        colMenuRef.current &&
+        !colMenuRef.current.contains(e.target as Node) &&
+        (!colMenuPopoverRef.current || !colMenuPopoverRef.current.contains(e.target as Node))
+      ) {
         setColMenuOpen(false);
       }
       if (clientBoxRef.current && !clientBoxRef.current.contains(e.target as Node)) {
@@ -243,6 +266,18 @@ export function OdooSalesFormSheet({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!colMenuOpen) return;
+    updateColMenuPosition();
+    const handleReposition = () => updateColMenuPosition();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [colMenuOpen]);
 
   // Re-sync state when selectedSo or isNew changes
   useEffect(() => {
@@ -649,17 +684,28 @@ export function OdooSalesFormSheet({
   }, [clients, clientQuery, activeClient]);
 
   const columnToggleOptions: Array<{ key: keyof ColumnVisibility; label: string }> = [
-    { key: 'product', label: 'Produk' },
+    { key: 'product', label: 'SKU Produk' },
     { key: 'variant', label: 'Varian Produk' },
-    { key: 'unit', label: 'Unit' },
-    { key: 'leadTime', label: 'Lama Waktu' },
-    { key: 'unitCost', label: 'Biaya Satuan' },
+    { key: 'route', label: 'Rute' },
+    { key: 'delivered', label: 'Delivered (Terkirim)' },
+    { key: 'invoiced', label: 'Invoiced (Difakturkan)' },
+    { key: 'unit', label: 'Unit (UoM)' },
+    { key: 'leadTime', label: 'Lead Time (Lama Waktu)' },
     { key: 'tax', label: 'Pajak' },
+    { key: 'unitCost', label: 'Biaya Satuan' },
     { key: 'margin', label: 'Margin' },
     { key: 'marginPct', label: 'Margin (%)' },
     { key: 'subtotalExcl', label: 'Tidak Termasuk Pajak' },
     { key: 'subtotalIncl', label: 'Termasuk Pajak' },
   ];
+
+  const outInvoices = linkedInvs.filter((inv) => inv.moveType === 'out_invoice');
+  const totalInvoicedAmount = outInvoices.reduce((s, inv) => s + inv.amount, 0);
+  const formatLineQtyDecimal = (val: number) =>
+    new Intl.NumberFormat('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(val || 0);
 
   return (
     <div className="w-full space-y-3">
@@ -1118,35 +1164,46 @@ export function OdooSalesFormSheet({
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-700 font-semibold">
                         <th className="py-2.5 w-6" />
-                        {cols.product && <th className="py-2.5 pr-3">Produk</th>}
-                        <th className="py-2.5 pr-3">Deskripsi</th>
-                        {cols.variant && <th className="py-2.5 px-3">Varian Produk</th>}
+                        {cols.product && <th className="py-2.5 pr-3 whitespace-nowrap">SKU Produk</th>}
+                        <th className="py-2.5 pr-3 whitespace-nowrap">Produk</th>
+                        {cols.variant && <th className="py-2.5 px-3 whitespace-nowrap">Varian Produk</th>}
+                        {cols.route && <th className="py-2.5 px-3 whitespace-nowrap">Rute</th>}
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Kuantitas</th>
+                        {cols.delivered && (
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Delivered</th>
+                        )}
+                        {cols.invoiced && (
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Invoiced</th>
+                        )}
                         {cols.leadTime && (
-                          <th className="py-2.5 px-3 text-right">Lama Waktu</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Lead Time</th>
                         )}
-                        <th className="py-2.5 px-3 text-right">Kuantitas</th>
-                        {cols.unit && <th className="py-2.5 px-3">Unit</th>}
-                        <th className="py-2.5 px-3 text-right">Harga Satuan</th>
+                        {cols.unit && <th className="py-2.5 px-3 whitespace-nowrap">Unit</th>}
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Harga Satuan</th>
                         {cols.unitCost && (
-                          <th className="py-2.5 px-3 text-right">Biaya Satuan</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Biaya Satuan</th>
                         )}
-                        {cols.tax && <th className="py-2.5 px-3">Pajak</th>}
-                        {cols.margin && <th className="py-2.5 px-3 text-right">Margin</th>}
+                        {cols.tax && <th className="py-2.5 px-3 whitespace-nowrap">Pajak</th>}
+                        {cols.margin && <th className="py-2.5 px-3 text-right whitespace-nowrap">Margin</th>}
                         {cols.marginPct && (
-                          <th className="py-2.5 px-3 text-right">Margin (%)</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Margin (%)</th>
                         )}
                         {cols.subtotalExcl && (
-                          <th className="py-2.5 px-3 text-right">Tdk Termasuk Pajak</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Tdk Termasuk Pajak</th>
                         )}
                         {cols.subtotalIncl && (
-                          <th className="py-2.5 px-3 text-right">Termasuk Pajak</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Termasuk Pajak</th>
                         )}
-                        <th className="py-2.5 px-3 text-right">Jumlah</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Subtotal</th>
                         <th className="py-2.5 pl-2 w-8 text-right">
                           <div ref={colMenuRef} className="relative inline-block">
                             <button
+                              ref={colMenuBtnRef}
                               type="button"
-                              onClick={() => setColMenuOpen((o) => !o)}
+                              onClick={() => {
+                                if (!colMenuOpen) updateColMenuPosition();
+                                setColMenuOpen((o) => !o);
+                              }}
                               title="Atur Kolom Tabel Detail Order"
                               className={`p-1 rounded border transition-colors ${
                                 colMenuOpen
@@ -1157,37 +1214,48 @@ export function OdooSalesFormSheet({
                               <SlidersHorizontal className="w-3.5 h-3.5" />
                             </button>
 
-                            {colMenuOpen && (
-                              <div className="absolute right-0 top-full mt-1 w-56 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
-                                <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
-                                  Tampilkan Kolom Detail Order
-                                </div>
-                                {columnToggleOptions.map((opt) => {
-                                  const checked = cols[opt.key];
-                                  return (
-                                    <button
-                                      key={opt.key}
-                                      type="button"
-                                      onClick={() => toggleCol(opt.key)}
-                                      className="w-full px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 hover:bg-slate-50"
-                                    >
-                                      <span
-                                        className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center shrink-0 ${
-                                          checked
-                                            ? 'bg-[#017E84] border-[#017E84] text-white'
-                                            : 'bg-white border-slate-300'
-                                        }`}
+                            {colMenuOpen &&
+                              colMenuPos &&
+                              createPortal(
+                                <div
+                                  ref={colMenuPopoverRef}
+                                  style={{
+                                    top: colMenuPos.top,
+                                    right: colMenuPos.right,
+                                    maxHeight: Math.max(240, window.innerHeight - colMenuPos.top - 16),
+                                  }}
+                                  className="fixed w-56 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-[80] text-left font-normal overflow-y-auto"
+                                >
+                                  <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                                    Tampilkan Kolom Detail Order
+                                  </div>
+                                  {columnToggleOptions.map((opt) => {
+                                    const checked = cols[opt.key];
+                                    return (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => toggleCol(opt.key)}
+                                        className="w-full px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 hover:bg-slate-50"
                                       >
-                                        {checked && (
-                                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                                        )}
-                                      </span>
-                                      <span>{opt.label}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
+                                        <span
+                                          className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center shrink-0 ${
+                                            checked
+                                              ? 'bg-[#017E84] border-[#017E84] text-white'
+                                              : 'bg-white border-slate-300'
+                                          }`}
+                                        >
+                                          {checked && (
+                                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                          )}
+                                        </span>
+                                        <span>{opt.label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>,
+                                document.body
+                              )}
                           </div>
                         </th>
                       </tr>
@@ -1204,7 +1272,7 @@ export function OdooSalesFormSheet({
                               <td className="py-2 text-slate-300">
                                 <GripVertical className="w-3.5 h-3.5" />
                               </td>
-                              <td colSpan={12} className="py-2 pr-3">
+                              <td colSpan={16} className="py-2 pr-3">
                                 <input
                                   type="text"
                                   disabled={!isEditable}
@@ -1249,6 +1317,24 @@ export function OdooSalesFormSheet({
                           taxMode === 'incl' && line.taxRate > 0
                             ? Math.round(rowGross / (1 + line.taxRate / 100))
                             : rowGross;
+                        const deliveredQty =
+                          !isNew &&
+                          selectedSo &&
+                          (selectedSo.state === 'delivered' || selectedSo.state === 'invoiced')
+                            ? line.qty
+                            : 0;
+                        const invoicedQty =
+                          !isNew &&
+                          selectedSo &&
+                          selectedSo.totalAmount > 0 &&
+                          totalInvoicedAmount > 0
+                            ? Math.min(
+                                line.qty,
+                                Math.round(
+                                  (totalInvoicedAmount / selectedSo.totalAmount) * line.qty * 100
+                                ) / 100
+                              )
+                            : 0;
 
                         return (
                           <tr key={line.id} className="hover:bg-slate-50/70">
@@ -1303,9 +1389,9 @@ export function OdooSalesFormSheet({
                               </td>
                             )}
 
-                            {cols.leadTime && (
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                                14 Hari
+                            {cols.route && (
+                              <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                Manufacture (MTO)
                               </td>
                             )}
 
@@ -1328,10 +1414,28 @@ export function OdooSalesFormSheet({
                                 />
                               ) : (
                                 <span className="font-mono tabular-nums">
-                                  {formatQty(line.qty)}
+                                  {formatLineQtyDecimal(line.qty)}
                                 </span>
                               )}
                             </td>
+
+                            {cols.delivered && (
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                {formatLineQtyDecimal(deliveredQty)}
+                              </td>
+                            )}
+
+                            {cols.invoiced && (
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                {formatLineQtyDecimal(invoicedQty)}
+                              </td>
+                            )}
+
+                            {cols.leadTime && (
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                                {data.appSettings?.defaultLeadDays ?? 14},00
+                              </td>
+                            )}
 
                             {cols.unit && (
                               <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart2,
   Calendar,
@@ -403,6 +404,7 @@ export function OdooSalesView({
   );
 
   const [showColMenu, setShowColMenu] = useState(false);
+  const [colMenuPos, setColMenuPos] = useState<{ top: number; right: number } | null>(null);
   const [addingCustomCol, setAddingCustomCol] = useState(false);
   const [newCustomColName, setNewCustomColName] = useState('');
 
@@ -425,9 +427,20 @@ export function OdooSalesView({
 
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
+  const colMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const colMenuPopoverRef = useRef<HTMLDivElement | null>(null);
   const kpiMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const tindakanMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const updateColMenuPosition = () => {
+    const rect = colMenuBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setColMenuPos({
+      top: rect.bottom + 6,
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+  };
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -437,7 +450,11 @@ export function OdooSalesView({
       ) {
         setShowSearchMenu(false);
       }
-      if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+      if (
+        colMenuRef.current &&
+        !colMenuRef.current.contains(e.target as Node) &&
+        (!colMenuPopoverRef.current || !colMenuPopoverRef.current.contains(e.target as Node))
+      ) {
         setShowColMenu(false);
       }
       if (kpiMenuRef.current && !kpiMenuRef.current.contains(e.target as Node)) {
@@ -453,6 +470,18 @@ export function OdooSalesView({
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
+
+  useEffect(() => {
+    if (!showColMenu) return;
+    updateColMenuPosition();
+    const handleReposition = () => updateColMenuPosition();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [showColMenu]);
 
   useEffect(() => {
     try {
@@ -2490,8 +2519,12 @@ export function OdooSalesView({
                             className="py-2.5 px-2 w-8 text-right relative"
                           >
                             <button
+                              ref={colMenuBtnRef}
                               type="button"
-                              onClick={() => setShowColMenu((o) => !o)}
+                              onClick={() => {
+                                if (!showColMenu) updateColMenuPosition();
+                                setShowColMenu((o) => !o);
+                              }}
                               title="Atur & Tambah Field Kustom"
                               className={`p-1 rounded transition-colors ${
                                 showColMenu
@@ -2502,90 +2535,101 @@ export function OdooSalesView({
                               <SlidersHorizontal className="w-3.5 h-3.5" />
                             </button>
 
-                            {showColMenu && (
-                              <div className="absolute right-0 top-full mt-1 w-64 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
-                                <div className="max-h-[420px] overflow-y-auto">
-                                  {allColumnDefs.map((col) => {
-                                    const checked = Boolean(visibleCols[col.key]);
-                                    return (
-                                      <div
-                                        key={col.key}
-                                        className="px-3 py-1.5 flex items-center justify-between hover:bg-slate-50 text-xs text-slate-700"
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => toggleColumn(col.key)}
-                                          className="flex items-center gap-2.5 flex-1 text-left"
+                            {showColMenu &&
+                              colMenuPos &&
+                              createPortal(
+                                <div
+                                  ref={colMenuPopoverRef}
+                                  style={{
+                                    top: colMenuPos.top,
+                                    right: colMenuPos.right,
+                                    maxHeight: Math.max(240, window.innerHeight - colMenuPos.top - 16),
+                                  }}
+                                  className="fixed w-64 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-[80] text-left font-normal flex flex-col"
+                                >
+                                  <div className="overflow-y-auto flex-1">
+                                    {allColumnDefs.map((col) => {
+                                      const checked = Boolean(visibleCols[col.key]);
+                                      return (
+                                        <div
+                                          key={col.key}
+                                          className="px-3 py-1.5 flex items-center justify-between hover:bg-slate-50 text-xs text-slate-700"
                                         >
-                                          <span
-                                            className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center ${
-                                              checked
-                                                ? 'bg-[#017E84] border-[#017E84] text-white'
-                                                : 'border-slate-300 bg-white'
-                                            }`}
-                                          >
-                                            {checked && <Check className="w-2.5 h-2.5" />}
-                                          </span>
-                                          <span>{col.label}</span>
-                                        </button>
-                                        {col.isCustom && (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              handleRemoveCustomField(col.label)
-                                            }
-                                            className="text-slate-400 hover:text-rose-600 p-0.5"
-                                            title="Hapus field kustom"
+                                            onClick={() => toggleColumn(col.key)}
+                                            className="flex items-center gap-2.5 flex-1 text-left"
                                           >
-                                            <Trash2 className="w-3 h-3" />
+                                            <span
+                                              className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center shrink-0 ${
+                                                checked
+                                                  ? 'bg-[#017E84] border-[#017E84] text-white'
+                                                  : 'border-slate-300 bg-white'
+                                              }`}
+                                            >
+                                              {checked && <Check className="w-2.5 h-2.5" />}
+                                            </span>
+                                            <span>{col.label}</span>
                                           </button>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
+                                          {col.isCustom && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleRemoveCustomField(col.label)
+                                              }
+                                              className="text-slate-400 hover:text-rose-600 p-0.5"
+                                              title="Hapus field kustom"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
 
-                                <div className="border-t border-slate-100 mt-1.5 pt-2 px-3">
-                                  {addingCustomCol ? (
-                                    <div className="space-y-1.5">
-                                      <input
-                                        type="text"
-                                        value={newCustomColName}
-                                        onChange={(e) => setNewCustomColName(e.target.value)}
-                                        placeholder="Nama field kustom..."
-                                        className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
-                                      />
-                                      <div className="flex gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={handleAddCustomField}
-                                          className="flex-1 py-1 text-[11px] font-semibold text-white rounded"
-                                          style={{ backgroundColor: accentColor }}
-                                        >
-                                          Tambah
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setAddingCustomCol(false)}
-                                          className="px-2 py-1 text-[11px] border border-slate-300 rounded text-slate-600"
-                                        >
-                                          Batal
-                                        </button>
+                                  <div className="border-t border-slate-100 mt-1.5 pt-2 px-3 shrink-0">
+                                    {addingCustomCol ? (
+                                      <div className="space-y-1.5">
+                                        <input
+                                          type="text"
+                                          value={newCustomColName}
+                                          onChange={(e) => setNewCustomColName(e.target.value)}
+                                          placeholder="Nama field kustom..."
+                                          className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
+                                        />
+                                        <div className="flex gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={handleAddCustomField}
+                                            className="flex-1 py-1 text-[11px] font-semibold text-white rounded"
+                                            style={{ backgroundColor: accentColor }}
+                                          >
+                                            Tambah
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setAddingCustomCol(false)}
+                                            className="px-2 py-1 text-[11px] border border-slate-300 rounded text-slate-600"
+                                          >
+                                            Batal
+                                          </button>
+                                        </div>
                                       </div>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setAddingCustomCol(true)}
-                                      className="text-xs font-medium text-slate-700 hover:text-[#2E7D32] flex items-center gap-1.5"
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                      Tambahkan Field Kustom
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            )}
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setAddingCustomCol(true)}
+                                        className="text-xs font-medium text-slate-700 hover:text-[#2E7D32] flex items-center gap-1.5"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        Tambahkan Field Kustom
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>,
+                                document.body
+                              )}
                           </th>
                         </tr>
                       </thead>
