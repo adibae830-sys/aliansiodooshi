@@ -1,7 +1,20 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { userSessions, users } from './schema.ts';
+
+export const ALL_ERP_MODULES = [
+  'sales',
+  'invoicing',
+  'purchase',
+  'inventory',
+  'manufacturing',
+  'shopfloor',
+  'contacts',
+  'settings',
+] as const;
+
+export type ErpModuleKey = (typeof ALL_ERP_MODULES)[number];
 
 export interface PublicDbUser {
   id: number;
@@ -9,6 +22,15 @@ export interface PublicDbUser {
   email: string;
   displayName: string | null;
   companyName: string;
+  role: string;
+  department: string;
+  approvalStatus: 'approved' | 'pending' | 'rejected' | string;
+  allowedModules: string[];
+  workspaceOwnerId: number | null;
+}
+
+export interface RegisteredCompanyUser extends PublicDbUser {
+  createdAt: Date | null;
 }
 
 export class AuthFlowError extends Error {
@@ -22,6 +44,23 @@ export class AuthFlowError extends Error {
   }
 }
 
+export function parseAllowedModules(rawJson: string | null | undefined, role?: string): string[] {
+  if (role === 'admin') {
+    return [...ALL_ERP_MODULES];
+  }
+  if (!rawJson) return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    const allowedSet = new Set<string>(ALL_ERP_MODULES);
+    return Array.from(
+      new Set(parsed.filter((item): item is string => typeof item === 'string' && allowedSet.has(item)))
+    );
+  } catch {
+    return [];
+  }
+}
+
 function toPublicUser(row: typeof users.$inferSelect): PublicDbUser {
   return {
     id: row.id,
@@ -29,6 +68,14 @@ function toPublicUser(row: typeof users.$inferSelect): PublicDbUser {
     email: row.email,
     displayName: row.displayName,
     companyName: row.companyName,
+    role: row.role || 'staff',
+    department: row.department || 'Menunggu Penempatan',
+    approvalStatus: row.approvalStatus || 'pending',
+    allowedModules:
+      row.approvalStatus === 'approved'
+        ? parseAllowedModules(row.allowedModulesJson, row.role)
+        : [],
+    workspaceOwnerId: row.workspaceOwnerId ?? null,
   };
 }
 
@@ -85,6 +132,48 @@ export async function findUserByUidOrEmail(uid: string, email?: string) {
   return rows[0] ?? null;
 }
 
+async function resolveNewAccountPlacement(): Promise<{
+  role: string;
+  department: string;
+  approvalStatus: 'approved' | 'pending';
+  allowedModulesJson: string;
+  workspaceOwnerId: number | null;
+}> {
+  const existingUsers = await db
+    .select({
+      id: users.id,
+      role: users.role,
+      approvalStatus: users.approvalStatus,
+      workspaceOwnerId: users.workspaceOwnerId,
+    })
+    .from(users)
+    .orderBy(asc(users.id))
+    .limit(50);
+
+  if (existingUsers.length === 0) {
+    return {
+      role: 'admin',
+      department: 'Administrator',
+      approvalStatus: 'approved',
+      allowedModulesJson: JSON.stringify(ALL_ERP_MODULES),
+      workspaceOwnerId: null,
+    };
+  }
+
+  const primaryAdmin =
+    existingUsers.find((u) => u.role === 'admin' && u.approvalStatus === 'approved') ||
+    existingUsers[0];
+  const rootWorkspaceId = primaryAdmin.workspaceOwnerId ?? primaryAdmin.id;
+
+  return {
+    role: 'staff',
+    department: 'Menunggu Penempatan',
+    approvalStatus: 'pending',
+    allowedModulesJson: '[]',
+    workspaceOwnerId: rootWorkspaceId,
+  };
+}
+
 export async function registerLocalUser(input: {
   email: string;
   password: string;
@@ -118,6 +207,8 @@ export async function registerLocalUser(input: {
     );
   }
 
+  const placement = await resolveNewAccountPlacement();
+
   const [created] = await db
     .insert(users)
     .values({
@@ -125,6 +216,11 @@ export async function registerLocalUser(input: {
       email: cleanEmail,
       displayName: cleanName,
       passwordHash: hashPassword(password),
+      role: placement.role,
+      department: placement.department,
+      approvalStatus: placement.approvalStatus,
+      allowedModulesJson: placement.allowedModulesJson,
+      workspaceOwnerId: placement.workspaceOwnerId,
     })
     .returning();
 
@@ -197,7 +293,6 @@ export async function authenticateGoogleUser(input: {
     return toPublicUser(existing);
   }
 
-  // mode === 'register'
   if (existing) {
     throw new AuthFlowError(
       'EMAIL_ALREADY_EXISTS',
@@ -207,6 +302,8 @@ export async function authenticateGoogleUser(input: {
   }
 
   const cleanName = (input.displayName || cleanEmail.split('@')[0]).trim().slice(0, 80);
+  const placement = await resolveNewAccountPlacement();
+
   const [created] = await db
     .insert(users)
     .values({
@@ -214,6 +311,11 @@ export async function authenticateGoogleUser(input: {
       email: cleanEmail,
       displayName: cleanName,
       passwordHash: null,
+      role: placement.role,
+      department: placement.department,
+      approvalStatus: placement.approvalStatus,
+      allowedModulesJson: placement.allowedModulesJson,
+      workspaceOwnerId: placement.workspaceOwnerId,
     })
     .returning();
 
@@ -249,17 +351,183 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
       email: users.email,
       displayName: users.displayName,
       companyName: users.companyName,
+      role: users.role,
+      department: users.department,
+      approvalStatus: users.approvalStatus,
+      allowedModulesJson: users.allowedModulesJson,
+      workspaceOwnerId: users.workspaceOwnerId,
     })
     .from(userSessions)
     .innerJoin(users, eq(userSessions.userId, users.id))
     .where(and(eq(userSessions.tokenHash, tokenHash), gt(userSessions.expiresAt, new Date())))
     .limit(1);
 
-  return rows[0] ?? null;
+  if (!rows[0]) return null;
+  const row = rows[0];
+  return {
+    id: row.id,
+    uid: row.uid,
+    email: row.email,
+    displayName: row.displayName,
+    companyName: row.companyName,
+    role: row.role || 'staff',
+    department: row.department || 'Menunggu Penempatan',
+    approvalStatus: row.approvalStatus || 'pending',
+    allowedModules:
+      row.approvalStatus === 'approved'
+        ? parseAllowedModules(row.allowedModulesJson, row.role)
+        : [],
+    workspaceOwnerId: row.workspaceOwnerId ?? null,
+  };
 }
 
 export async function deleteSessionByToken(token: string): Promise<void> {
   if (!token) return;
   const tokenHash = hashSessionToken(token);
   await db.delete(userSessions).where(eq(userSessions.tokenHash, tokenHash));
+}
+
+export async function listCompanyUsers(
+  workspaceOwnerId: number
+): Promise<RegisteredCompanyUser[]> {
+  const rows = await db
+    .select()
+    .from(users)
+    .where(or(eq(users.id, workspaceOwnerId), eq(users.workspaceOwnerId, workspaceOwnerId)))
+    .orderBy(asc(users.id));
+
+  return rows.map((row) => ({
+    ...toPublicUser(row),
+    createdAt: row.createdAt ?? null,
+  }));
+}
+
+export async function updateUserAccess(
+  adminUser: PublicDbUser,
+  targetUserId: number,
+  input: {
+    approvalStatus: string;
+    role: string;
+    department: string;
+    allowedModules: string[];
+  }
+): Promise<RegisteredCompanyUser> {
+  if (adminUser.role !== 'admin' || adminUser.approvalStatus !== 'approved') {
+    throw new AuthFlowError(
+      'ADMIN_REQUIRED',
+      403,
+      'Hanya Administrator yang dapat mengatur hak akses pengguna.'
+    );
+  }
+  if (targetUserId === adminUser.id) {
+    throw new AuthFlowError(
+      'CANNOT_MODIFY_SELF',
+      400,
+      'Anda tidak dapat mengubah status persetujuan akun Administrator Anda sendiri.'
+    );
+  }
+
+  const workspaceId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const [target] = await db
+    .select()
+    .from(users)
+    .where(
+      and(
+        eq(users.id, targetUserId),
+        or(eq(users.id, workspaceId), eq(users.workspaceOwnerId, workspaceId))
+      )
+    )
+    .limit(1);
+
+  if (!target) {
+    throw new AuthFlowError('USER_NOT_FOUND', 404, 'Akun pengguna tidak ditemukan.');
+  }
+
+  const validStatuses = ['approved', 'pending', 'rejected'];
+  if (!validStatuses.includes(input.approvalStatus)) {
+    throw new AuthFlowError('INVALID_STATUS', 400, 'Status persetujuan tidak valid.');
+  }
+
+  const validRoles = ['admin', 'sales', 'manufacturing', 'warehouse', 'accounting', 'staff'];
+  if (!validRoles.includes(input.role)) {
+    throw new AuthFlowError('INVALID_ROLE', 400, 'Role / jabatan tidak valid.');
+  }
+
+  const allowedSet = new Set<string>(ALL_ERP_MODULES);
+  const filteredModules = Array.isArray(input.allowedModules)
+    ? Array.from(
+        new Set(
+          input.allowedModules.filter(
+            (m): m is string => typeof m === 'string' && allowedSet.has(m)
+          )
+        )
+      )
+    : [];
+
+  const effectiveModules =
+    input.approvalStatus !== 'approved'
+      ? []
+      : input.role === 'admin'
+        ? [...ALL_ERP_MODULES]
+        : filteredModules;
+
+  if (input.approvalStatus === 'approved' && effectiveModules.length === 0) {
+    throw new AuthFlowError(
+      'MODULES_REQUIRED',
+      400,
+      'Pilih minimal satu modul sesuai job desk sebelum menyetujui akun ini.'
+    );
+  }
+
+  const cleanDept =
+    (input.department || '').trim().slice(0, 60) ||
+    (input.approvalStatus === 'approved' ? 'Operasional' : 'Menunggu Penempatan');
+
+  const [updated] = await db
+    .update(users)
+    .set({
+      approvalStatus: input.approvalStatus,
+      role: input.role,
+      department: cleanDept,
+      allowedModulesJson: JSON.stringify(effectiveModules),
+      workspaceOwnerId: target.id === workspaceId ? null : workspaceId,
+    })
+    .where(eq(users.id, targetUserId))
+    .returning();
+
+  return {
+    ...toPublicUser(updated),
+    createdAt: updated.createdAt ?? null,
+  };
+}
+
+export async function deleteCompanyUser(adminUser: PublicDbUser, targetUserId: number) {
+  if (adminUser.role !== 'admin' || adminUser.approvalStatus !== 'approved') {
+    throw new AuthFlowError(
+      'ADMIN_REQUIRED',
+      403,
+      'Hanya Administrator yang dapat menghapus akun pengguna.'
+    );
+  }
+  const workspaceId = adminUser.workspaceOwnerId ?? adminUser.id;
+  if (targetUserId === adminUser.id || targetUserId === workspaceId) {
+    throw new AuthFlowError(
+      'CANNOT_DELETE_ADMIN',
+      400,
+      'Akun Administrator utama atau akun sendiri tidak dapat dihapus.'
+    );
+  }
+
+  const [deleted] = await db
+    .delete(users)
+    .where(
+      and(eq(users.id, targetUserId), eq(users.workspaceOwnerId, workspaceId))
+    )
+    .returning();
+
+  if (!deleted) {
+    throw new AuthFlowError('USER_NOT_FOUND', 404, 'Akun pengguna tidak ditemukan.');
+  }
+
+  return toPublicUser(deleted);
 }

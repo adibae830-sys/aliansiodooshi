@@ -4,6 +4,15 @@ export interface ErpUser {
   email: string;
   displayName: string | null;
   companyName: string;
+  role: string;
+  department: string;
+  approvalStatus: 'approved' | 'pending' | 'rejected' | string;
+  allowedModules: string[];
+  workspaceOwnerId: number | null;
+}
+
+export interface RegisteredCompanyUser extends ErpUser {
+  createdAt: string | null;
 }
 
 export interface Partner {
@@ -253,6 +262,7 @@ export interface ErpWorkspace {
   accounts: ChartAccount[];
   appSettings: AppSettings;
   workspaceMembers: WorkspaceMember[];
+  registeredUsers: RegisteredCompanyUser[];
   externalIntegrations: ExternalIntegration[];
 }
 

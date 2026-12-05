@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   Building2,
   Check,
+  CheckCircle2,
+  Clock,
   Globe,
+  Lock,
   Palette,
   Play,
   Plus,
@@ -12,7 +15,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { ErpWorkspace } from '../../types/erp';
+import { ErpWorkspace, RegisteredCompanyUser } from '../../types/erp';
 
 export type SettingsSubMenu = 'general' | 'users' | 'appearance' | 'integrations';
 
@@ -31,6 +34,16 @@ interface OdooSettingsViewProps {
   }) => Promise<void>;
   onToggleMember: (memberId: number) => Promise<void>;
   onDeleteMember: (memberId: number) => Promise<void>;
+  onUpdateUserAccess: (
+    userId: number,
+    payload: {
+      approvalStatus: 'approved' | 'pending' | 'rejected';
+      role: string;
+      department: string;
+      allowedModules: string[];
+    }
+  ) => Promise<void>;
+  onDeleteCompanyUser: (userId: number) => Promise<void>;
   onCreateIntegration: (payload: {
     name: string;
     category: string;
@@ -70,6 +83,47 @@ const ALL_MODULES = [
   { key: 'contacts', defaultLabel: 'Kontak' },
 ];
 
+const ACCESSIBLE_MODULES = [
+  ...ALL_MODULES,
+  { key: 'settings', defaultLabel: 'Pengaturan' },
+];
+
+const JOB_DESK_PRESETS: Record<
+  string,
+  { label: string; department: string; modules: string[] }
+> = {
+  sales: {
+    label: 'Sales & Marketing',
+    department: 'Sales & Maklon',
+    modules: ['sales', 'contacts'],
+  },
+  manufacturing: {
+    label: 'Produksi & QC CPOBAB',
+    department: 'Produksi & QC',
+    modules: ['manufacturing', 'shopfloor'],
+  },
+  warehouse: {
+    label: 'Gudang & Purchasing',
+    department: 'Gudang & Pengadaan',
+    modules: ['inventory', 'purchase', 'contacts'],
+  },
+  accounting: {
+    label: 'Akuntansi & Keuangan',
+    department: 'Keuangan & Pajak',
+    modules: ['invoicing', 'contacts'],
+  },
+  staff: {
+    label: 'Custom / Pilih Modul Manual',
+    department: 'Operasional',
+    modules: [],
+  },
+  admin: {
+    label: 'Administrator (Akses Penuh)',
+    department: 'Administrator',
+    modules: ACCESSIBLE_MODULES.map((m) => m.key),
+  },
+};
+
 function parseVisibleApps(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
@@ -97,12 +151,15 @@ export function OdooSettingsView({
   onCreateMember,
   onToggleMember,
   onDeleteMember,
+  onUpdateUserAccess,
+  onDeleteCompanyUser,
   onCreateIntegration,
   onToggleIntegration,
   onTestIntegration,
   onDeleteIntegration,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
+  const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
 
   // Profile & General Settings state
   const [displayName, setDisplayName] = useState(data.user.displayName || '');
@@ -157,6 +214,12 @@ export function OdooSettingsView({
     Record<number, { ok: boolean; statusText: string }>
   >({});
 
+  // Registered Company Users approval & RBAC draft state
+  const [userDrafts, setUserDrafts] = useState<
+    Record<number, { role: string; department: string; allowedModules: string[] }>
+  >({});
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<number | null>(null);
+
   useEffect(() => {
     setDisplayName(data.user.displayName || '');
     setCompanyName(data.user.companyName || '');
@@ -175,6 +238,55 @@ export function OdooSettingsView({
     setVisibleApps(parseVisibleApps(s.visibleAppsJson));
     setAppLabels(parseAppLabels(s.appLabelsJson));
   }, [data.user.displayName, data.user.companyName, s]);
+
+  useEffect(() => {
+    const nextDrafts: Record<
+      number,
+      { role: string; department: string; allowedModules: string[] }
+    > = {};
+    for (const u of data.registeredUsers || []) {
+      nextDrafts[u.id] = {
+        role: u.role || 'staff',
+        department: u.department || 'Menunggu Penempatan',
+        allowedModules: Array.isArray(u.allowedModules) ? [...u.allowedModules] : [],
+      };
+    }
+    setUserDrafts(nextDrafts);
+  }, [data.registeredUsers]);
+
+  const getDraftForUser = (u: RegisteredCompanyUser) =>
+    userDrafts[u.id] || {
+      role: u.role || 'staff',
+      department: u.department || 'Menunggu Penempatan',
+      allowedModules: u.allowedModules || [],
+    };
+
+  const handleUserRolePresetChange = (u: RegisteredCompanyUser, nextRole: string) => {
+    const preset = JOB_DESK_PRESETS[nextRole];
+    setUserDrafts((prev) => ({
+      ...prev,
+      [u.id]: {
+        role: nextRole,
+        department: preset ? preset.department : getDraftForUser(u).department,
+        allowedModules: preset ? [...preset.modules] : getDraftForUser(u).allowedModules,
+      },
+    }));
+  };
+
+  const handleToggleUserModule = (u: RegisteredCompanyUser, moduleKey: string) => {
+    const current = getDraftForUser(u);
+    const exists = current.allowedModules.includes(moduleKey);
+    const nextMods = exists
+      ? current.allowedModules.filter((k) => k !== moduleKey)
+      : [...current.allowedModules, moduleKey];
+    setUserDrafts((prev) => ({
+      ...prev,
+      [u.id]: {
+        ...current,
+        allowedModules: nextMods,
+      },
+    }));
+  };
 
   const handleSaveAllSettings = async () => {
     await onSaveSettings({
@@ -241,11 +353,16 @@ export function OdooSettingsView({
     setShowNewApi(false);
   };
 
+  const pendingRegistrationsCount = (data.registeredUsers || []).filter(
+    (u) => u.approvalStatus === 'pending'
+  ).length;
+
   const sidebarItems: Array<{
     key: SettingsSubMenu;
     label: string;
     desc: string;
     icon: typeof Building2;
+    badgeCount?: number;
   }> = [
     {
       key: 'general',
@@ -253,24 +370,33 @@ export function OdooSettingsView({
       desc: 'Perusahaan, CPOBAB, Pajak & DP',
       icon: Building2,
     },
-    {
-      key: 'users',
-      label: 'User & Akun Tim',
-      desc: 'Akun aktif & hak akses staff',
-      icon: Users,
-    },
+    ...(isAdmin
+      ? [
+          {
+            key: 'users' as SettingsSubMenu,
+            label: 'User & Akun Tim',
+            desc: 'Persetujuan akun & hak akses job desk',
+            icon: Users,
+            badgeCount: pendingRegistrationsCount,
+          },
+        ]
+      : []),
     {
       key: 'appearance',
       label: 'Tampilan & Modul',
       desc: 'Warna tema, layout & menu aplikasi',
       icon: Palette,
     },
-    {
-      key: 'integrations',
-      label: 'API Eksternal & Webhook',
-      desc: 'WhatsApp, BPOM, Kurir & REST API',
-      icon: Globe,
-    },
+    ...(isAdmin
+      ? [
+          {
+            key: 'integrations' as SettingsSubMenu,
+            label: 'API Eksternal & Webhook',
+            desc: 'WhatsApp, BPOM, Kurir & REST API',
+            icon: Globe,
+          },
+        ]
+      : []),
   ];
 
   const isSaving = busyId === 'save-settings';
@@ -320,8 +446,15 @@ export function OdooSettingsView({
                   className="w-4 h-4 mt-0.5 shrink-0"
                   style={active ? { color: accentColor } : undefined}
                 />
-                <div className="min-w-0">
-                  <div className="text-xs leading-tight">{item.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs leading-tight">{item.label}</span>
+                    {item.badgeCount && item.badgeCount > 0 ? (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded">
+                        {item.badgeCount}
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="text-[11px] text-slate-400 font-normal truncate mt-0.5">
                     {item.desc}
                   </div>
@@ -484,8 +617,8 @@ export function OdooSettingsView({
             </div>
           )}
 
-          {/* 2. USER ACCOUNT & WORKSPACE MEMBERS */}
-          {subMenu === 'users' && (
+          {/* 2. USER ACCOUNT, APPROVALS & WORKSPACE MEMBERS */}
+          {subMenu === 'users' && isAdmin && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -496,7 +629,9 @@ export function OdooSettingsView({
                     </h2>
                   </div>
                   <span className="text-[11px] font-medium text-emerald-700">
-                    Login Google Terverifikasi
+                    {data.user.uid.startsWith('local:')
+                      ? 'Akun Email Terverifikasi'
+                      : 'Login Google Terverifikasi'}
                   </span>
                 </div>
 
@@ -515,7 +650,7 @@ export function OdooSettingsView({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Email Akun Google
+                      Email Akun
                     </label>
                     <input
                       type="text"
@@ -524,6 +659,276 @@ export function OdooSettingsView({
                       className="w-full px-3 py-2 border border-slate-200 bg-slate-50 text-slate-500 rounded font-mono"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Persetujuan & Hak Akses Akun Terdaftar */}
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#2E7D32]" />
+                      Persetujuan &amp; Hak Akses Akun Karyawan Terdaftar
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Setiap akun baru yang mendaftar masuk dalam keadaan terkunci. Pilih job desk &amp; modul yang diizinkan lalu klik Setujui &amp; Buka Akses.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-semibold">
+                    {pendingRegistrationsCount > 0 && (
+                      <span className="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded">
+                        {pendingRegistrationsCount} Menunggu Persetujuan
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded">
+                      Total {(data.registeredUsers || []).length} Akun
+                    </span>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-200">
+                  {[...(data.registeredUsers || [])]
+                    .sort((a, b) => {
+                      const rank = (u: RegisteredCompanyUser) =>
+                        u.approvalStatus === 'pending'
+                          ? 0
+                          : u.id === data.user.id
+                            ? 1
+                            : u.approvalStatus === 'approved'
+                              ? 2
+                              : 3;
+                      return rank(a) - rank(b) || a.id - b.id;
+                    })
+                    .map((u) => {
+                      const isSelf = u.id === data.user.id;
+                      const draft = getDraftForUser(u);
+                      const isRowBusy =
+                        busyId === `user-access-${u.id}` || busyId === `del-user-${u.id}`;
+                      const isPending = u.approvalStatus === 'pending';
+                      const isApproved = u.approvalStatus === 'approved';
+                      const canApproveOrSave =
+                        draft.role === 'admin' || draft.allowedModules.length > 0;
+
+                      return (
+                        <div
+                          key={u.id}
+                          className={`p-5 text-xs space-y-3.5 ${
+                            isPending ? 'bg-amber-50/35' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-slate-900 text-[13px]">
+                                  {u.displayName || u.email.split('@')[0]}
+                                </span>
+                                {isSelf && (
+                                  <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                                    Akun Anda · Administrator Utama
+                                  </span>
+                                )}
+                                {!isSelf && isPending && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300 rounded">
+                                    <Clock className="w-3 h-3" />
+                                    Menunggu Persetujuan (Terkunci)
+                                  </span>
+                                )}
+                                {!isSelf && isApproved && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Aktif · {u.allowedModules.length} Modul Terbuka
+                                  </span>
+                                )}
+                                {!isSelf && u.approvalStatus === 'rejected' && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-rose-50 text-rose-800 border border-rose-200 rounded">
+                                    <Lock className="w-3 h-3" />
+                                    Akses Dikunci
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                <span className="font-mono">{u.email}</span>
+                                <span>·</span>
+                                <span>
+                                  {u.uid.startsWith('local:') ? 'Daftar Email & Sandi' : 'Akun Google'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {!isSelf && (
+                              <div className="flex items-center gap-2 shrink-0">
+                                {confirmDeleteUserId === u.id ? (
+                                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded px-2 py-1">
+                                    <span className="text-[11px] text-rose-800 font-medium">
+                                      Hapus akun?
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isRowBusy}
+                                      onClick={async () => {
+                                        await onDeleteCompanyUser(u.id);
+                                        setConfirmDeleteUserId(null);
+                                      }}
+                                      className="px-2 py-0.5 bg-rose-700 text-white rounded text-[11px] font-semibold"
+                                    >
+                                      Ya
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteUserId(null)}
+                                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 rounded text-[11px]"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteUserId(u.id)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
+                                    title="Hapus akun pengguna"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {!isSelf && (
+                            <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Job Desk / Role
+                                  </label>
+                                  <select
+                                    value={draft.role}
+                                    onChange={(e) => handleUserRolePresetChange(u, e.target.value)}
+                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
+                                  >
+                                    {Object.entries(JOB_DESK_PRESETS).map(([roleKey, info]) => (
+                                      <option key={roleKey} value={roleKey}>
+                                        {info.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Departemen
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={draft.department}
+                                    onChange={(e) =>
+                                      setUserDrafts((prev) => ({
+                                        ...prev,
+                                        [u.id]: {
+                                          ...getDraftForUser(u),
+                                          department: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    placeholder="Contoh: Produksi / Sales / Gudang"
+                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                                  Modul yang Diizinkan Sesuai Job Desk:
+                                </div>
+                                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                  {ACCESSIBLE_MODULES.map((m) => {
+                                    const checked =
+                                      draft.role === 'admin' ||
+                                      draft.allowedModules.includes(m.key);
+                                    return (
+                                      <label
+                                        key={m.key}
+                                        className={`inline-flex items-center gap-1.5 select-none ${
+                                          draft.role === 'admin'
+                                            ? 'opacity-70 cursor-not-allowed'
+                                            : 'cursor-pointer'
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          disabled={draft.role === 'admin'}
+                                          checked={checked}
+                                          onChange={() => handleToggleUserModule(u, m.key)}
+                                          className="accent-[#2E7D32]"
+                                        />
+                                        <span className="text-slate-700">
+                                          {appLabels[m.key] || m.defaultLabel}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                                {!canApproveOrSave && (
+                                  <p className="mt-1.5 text-[11px] text-amber-700">
+                                    Pilih minimal satu modul sesuai job desk untuk membuka akses akun ini.
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                {isApproved && (
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      onUpdateUserAccess(u.id, {
+                                        approvalStatus: 'rejected',
+                                        role: draft.role,
+                                        department: draft.department,
+                                        allowedModules: [],
+                                      })
+                                    }
+                                    className="px-3 py-1.5 border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 rounded font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <Lock className="w-3.5 h-3.5" />
+                                    Kunci Akses
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy || !canApproveOrSave}
+                                  onClick={() =>
+                                    onUpdateUserAccess(u.id, {
+                                      approvalStatus: 'approved',
+                                      role: draft.role,
+                                      department: draft.department,
+                                      allowedModules:
+                                        draft.role === 'admin'
+                                          ? ACCESSIBLE_MODULES.map((m) => m.key)
+                                          : draft.allowedModules,
+                                    })
+                                  }
+                                  className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  {isRowBusy
+                                    ? 'Menyimpan...'
+                                    : isApproved
+                                      ? 'Simpan Perubahan Akses'
+                                      : 'Setujui & Buka Akses'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  {(data.registeredUsers || []).length === 0 && (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Belum ada akun karyawan yang terdaftar.
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -855,7 +1260,7 @@ export function OdooSettingsView({
           )}
 
           {/* 4. EXTERNAL API & WEBHOOK INTEGRATIONS */}
-          {subMenu === 'integrations' && (
+          {subMenu === 'integrations' && isAdmin && (
             <div className="space-y-5">
               <div className="bg-white border border-slate-200 rounded overflow-hidden">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">

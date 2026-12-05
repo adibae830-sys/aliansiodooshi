@@ -16,6 +16,7 @@ import {
 import { ensureStarterData } from './seed.ts';
 import { getSettingsBundle } from './settings.ts';
 import { listChartOfAccounts } from './coa.ts';
+import { listCompanyUsers } from './users.ts';
 
 function addYearsDate(years: number): string {
   const d = new Date();
@@ -33,7 +34,7 @@ function addDaysDate(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function getErpWorkspace(userId: number) {
+export async function getErpWorkspace(userId: number, includeRegisteredUsers = false) {
   try {
     await ensureStarterData(userId);
 
@@ -71,9 +72,10 @@ export async function getErpWorkspace(userId: number) {
       db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
     ]);
 
-    const [settingsBundle, accountRows] = await Promise.all([
+    const [settingsBundle, accountRows, registeredUsers] = await Promise.all([
       getSettingsBundle(userId),
       listChartOfAccounts(userId),
+      includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
     ]);
 
     return {
@@ -89,6 +91,7 @@ export async function getErpWorkspace(userId: number) {
       clientMaterialReceipts: cmrRows,
       invoices: invoiceRows,
       accounts: accountRows,
+      registeredUsers,
       ...settingsBundle,
     };
   } catch (error) {

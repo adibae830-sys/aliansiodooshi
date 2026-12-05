@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, LayoutGrid, LogOut, X } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
+import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
 import { apiRequest } from './lib/api';
 import { ErpWorkspace } from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
@@ -392,7 +393,32 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const effectiveUser = workspace?.user || user;
+  const isAdminUser =
+    effectiveUser?.role === 'admin' && effectiveUser?.approvalStatus === 'approved';
+  const isAccountApproved =
+    Boolean(user) &&
+    user!.approvalStatus === 'approved' &&
+    (user!.role === 'admin' || (user!.allowedModules?.length ?? 0) > 0);
+
+  const canAccessApp = useCallback(
+    (app: OdooAppKey): boolean => {
+      if (app === 'home') return true;
+      if (!effectiveUser || effectiveUser.approvalStatus !== 'approved') return false;
+      if (effectiveUser.role === 'admin') return true;
+      return (effectiveUser.allowedModules || []).includes(app);
+    },
+    [effectiveUser]
+  );
+
   const selectApp = (app: OdooAppKey) => {
+    if (!canAccessApp(app)) {
+      showToast(
+        'err',
+        'Akses ke modul ini ditutup. Hubungi Administrator untuk membuka akses sesuai job desk Anda.'
+      );
+      return;
+    }
     if (app !== 'home') {
       setLastApp(app);
     }
@@ -415,7 +441,7 @@ export default function App() {
   };
 
   const loadWorkspace = useCallback(async () => {
-    if (!user) return;
+    if (!user || !isAccountApproved) return;
     setLoadingData(true);
     setFetchError(null);
     try {
@@ -426,15 +452,22 @@ export default function App() {
     } finally {
       setLoadingData(false);
     }
-  }, [user, getToken]);
+  }, [user, isAccountApproved, getToken]);
 
   useEffect(() => {
-    if (user) {
+    if (user && isAccountApproved) {
       loadWorkspace();
     } else {
       setWorkspace(null);
+      setActiveApp('home');
     }
-  }, [user, loadWorkspace]);
+  }, [user, isAccountApproved, loadWorkspace]);
+
+  useEffect(() => {
+    if (activeApp !== 'home' && !canAccessApp(activeApp)) {
+      setActiveApp('home');
+    }
+  }, [activeApp, canAccessApp]);
 
   const runAction = async (
     busyKey: string,
@@ -495,13 +528,29 @@ export default function App() {
     return <ShiLoginScreen />;
   }
 
+  if (!isAccountApproved) {
+    return <ShiPendingApprovalScreen />;
+  }
+
+  const firstAllowedApp = (
+    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'shopfloor', 'contacts', 'settings'] as OdooAppKey[]
+  ).find((appKey) => canAccessApp(appKey));
+  const fallbackReturnApp = canAccessApp(lastApp) ? lastApp : firstAllowedApp;
+
   const effectiveDisplayName =
     workspace?.user?.displayName || user.displayName || user.email?.split('@')[0] || 'User';
   const companyBrandName =
     workspace?.user?.companyName || 'PT. Sentra Herbal Internasional';
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
-  const currentMenuGroups = !isHome ? MODULE_DROPDOWNS[activeApp] : [];
+  const currentMenuGroups = !isHome
+    ? MODULE_DROPDOWNS[activeApp].filter(
+        (group) =>
+          activeApp !== 'settings' ||
+          isAdminUser ||
+          (group.id !== 'set_usr' && group.id !== 'set_api')
+      )
+    : [];
   const currentSubMenu = !isHome ? subMenuMap[activeApp] : '';
 
   let customLabels: Record<string, string> = {};
@@ -552,14 +601,16 @@ export default function App() {
               <span className="text-xs font-semibold text-[#17331C] hidden sm:inline truncate max-w-[240px]">
                 {companyBrandName}
               </span>
-              <button
-                onClick={() => selectApp(lastApp)}
-                title={`Kembali ke ${APP_TITLES[lastApp]}`}
-                className="p-1.5 hover:bg-[#2E7D32]/10 rounded transition-colors shrink-0"
-                style={{ color: accentColor }}
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              {fallbackReturnApp && (
+                <button
+                  onClick={() => selectApp(fallbackReturnApp)}
+                  title={`Kembali ke ${APP_TITLES[fallbackReturnApp]}`}
+                  className="p-1.5 hover:bg-[#2E7D32]/10 rounded transition-colors shrink-0"
+                  style={{ color: accentColor }}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -798,7 +849,18 @@ export default function App() {
           }}
         >
           {activeApp === 'home' && (
-            <OdooAppSwitcher data={workspace} onSelectApp={selectApp} />
+            <OdooAppSwitcher
+              data={workspace}
+              onSelectApp={selectApp}
+              onOpenUserApprovals={
+                isAdminUser
+                  ? () => {
+                      setAppSubMenu('settings', 'users');
+                      selectApp('settings');
+                    }
+                  : undefined
+              }
+            />
           )}
 
           {activeApp === 'sales' && (
@@ -886,6 +948,13 @@ export default function App() {
                 )
               }
               onJumpToMo={(moId) => {
+                if (!canAccessApp('manufacturing')) {
+                  showToast(
+                    'err',
+                    'Akses ke modul Manufaktur ditutup untuk akun Anda.'
+                  );
+                  return;
+                }
                 setJumpMoId(moId);
                 setSubMenuMap((prev) => ({ ...prev, manufacturing: 'operations' }));
                 setActiveApp('manufacturing');
@@ -1203,6 +1272,29 @@ export default function App() {
                       method: 'DELETE',
                     }),
                   'Akun pengguna dihapus.'
+                )
+              }
+              onUpdateUserAccess={(targetUserId, payload) =>
+                runAction(
+                  `user-access-${targetUserId}`,
+                  () =>
+                    apiRequest(`/api/admin/users/${targetUserId}/access`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.approvalStatus === 'approved'
+                    ? 'Akses akun karyawan berhasil disetujui & dibuka sesuai job desk.'
+                    : 'Akses akun karyawan berhasil dikunci.'
+                )
+              }
+              onDeleteCompanyUser={(targetUserId) =>
+                runAction(
+                  `del-user-${targetUserId}`,
+                  () =>
+                    apiRequest(`/api/admin/users/${targetUserId}`, getToken, {
+                      method: 'DELETE',
+                    }),
+                  'Akun karyawan berhasil dihapus dari daftar akses.'
                 )
               }
               onCreateIntegration={(payload) =>

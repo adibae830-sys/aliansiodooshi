@@ -8,6 +8,11 @@ export interface AuthUser {
   email: string;
   displayName: string | null;
   companyName: string;
+  role: string;
+  department: string;
+  approvalStatus: 'approved' | 'pending' | 'rejected' | string;
+  allowedModules: string[];
+  workspaceOwnerId: number | null;
 }
 
 interface AuthContextValue {
@@ -17,6 +22,7 @@ interface AuthContextValue {
   authErrorCode: string | null;
   authNotice: string | null;
   clearAuthMessages: () => void;
+  refreshSession: () => Promise<AuthUser | null>;
   signInWithGoogle: (
     mode?: 'login' | 'register',
     rememberDevice?: boolean
@@ -89,6 +95,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, []);
+
+  const refreshSession = async (): Promise<AuthUser | null> => {
+    try {
+      const token = tokenRef.current;
+      const res = await fetch('/api/auth/me', {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.authenticated && data?.user) {
+        const nextUser = data.user as AuthUser;
+        setUser(nextUser);
+        return nextUser;
+      }
+      if (res.ok && data?.authenticated === false) {
+        setUser(null);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
 
   const clearAuthMessages = () => {
     setAuthError(null);
@@ -262,6 +294,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authErrorCode,
         authNotice,
         clearAuthMessages,
+        refreshSession,
         signInWithGoogle,
         signInWithEmail,
         registerWithEmail,

@@ -15,6 +15,7 @@ export type OdooAppKey =
 interface OdooAppSwitcherProps {
   data: ErpWorkspace;
   onSelectApp: (app: OdooAppKey) => void;
+  onOpenUserApprovals?: () => void;
 }
 
 const SHI_LOGO_PATH = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
@@ -100,7 +101,11 @@ function AppIconSvg({ appKey }: { appKey: OdooAppKey }) {
   }
 }
 
-export function OdooAppSwitcher({ data, onSelectApp }: OdooAppSwitcherProps) {
+export function OdooAppSwitcher({
+  data,
+  onSelectApp,
+  onOpenUserApprovals,
+}: OdooAppSwitcherProps) {
   const [logoFailed, setLogoFailed] = useState(false);
 
   const baseApps: Array<{ key: OdooAppKey; label: string }> = [
@@ -133,8 +138,19 @@ export function OdooAppSwitcher({ data, onSelectApp }: OdooAppSwitcherProps) {
     // fallback to defaults
   }
 
+  const isAdmin =
+    data.user?.role === 'admin' && data.user?.approvalStatus === 'approved';
+  const userAllowedSet = new Set<string>(data.user?.allowedModules || []);
+  const pendingUsersCount = isAdmin
+    ? (data.registeredUsers || []).filter((u) => u.approvalStatus === 'pending').length
+    : 0;
+
   const apps = baseApps
-    .filter((a) => a.key === 'settings' || visibleKeys.includes(a.key))
+    .filter((a) => {
+      const hasUserPermission = isAdmin || userAllowedSet.has(a.key);
+      if (!hasUserPermission) return false;
+      return a.key === 'settings' || visibleKeys.includes(a.key);
+    })
     .map((a) => ({
       ...a,
       label: customLabels[a.key]?.trim() || a.label,
@@ -163,6 +179,24 @@ export function OdooAppSwitcher({ data, onSelectApp }: OdooAppSwitcherProps) {
             Sistem Enterprise Resource Planning — Manufaktur &amp; Maklon Herbal
           </p>
         </div>
+
+        {/* Admin notification when new staff registrations await approval */}
+        {isAdmin && pendingUsersCount > 0 && (
+          <div className="mb-7 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+            <div className="text-xs text-amber-950 leading-snug">
+              <span className="font-bold">{pendingUsersCount} akun karyawan baru</span> menunggu persetujuan &amp; pembukaan akses job desk.
+            </div>
+            {onOpenUserApprovals && (
+              <button
+                type="button"
+                onClick={onOpenUserApprovals}
+                className="px-3 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white text-[11px] font-semibold rounded-md shrink-0 transition-colors"
+              >
+                Atur Akses &rarr;
+              </button>
+            )}
+          </div>
+        )}
 
         {/* App Launcher Grid */}
         <div className="w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-x-6 gap-y-8 justify-items-center">

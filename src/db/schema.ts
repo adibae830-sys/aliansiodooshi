@@ -16,6 +16,11 @@ export const users = pgTable('users', {
   displayName: text('display_name'),
   passwordHash: text('password_hash'),
   companyName: text('company_name').notNull().default('PT. Sentra Herbal Internasional'),
+  role: text('role').notNull().default('staff'),
+  department: text('department').notNull().default('Menunggu Penempatan'),
+  approvalStatus: text('approval_status').notNull().default('pending'),
+  allowedModulesJson: text('allowed_modules_json').notNull().default('[]'),
+  workspaceOwnerId: integer('workspace_owner_id'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

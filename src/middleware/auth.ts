@@ -5,6 +5,7 @@ export const SESSION_COOKIE_NAME = 'shi_session';
 
 export interface AuthRequest extends Request {
   dbUser?: PublicDbUser;
+  workspaceUserId?: number;
   sessionToken?: string;
 }
 
@@ -138,10 +139,77 @@ export const requireAuth = async (
       });
     }
     req.dbUser = dbUser;
+    req.workspaceUserId = dbUser.workspaceOwnerId ?? dbUser.id;
     req.sessionToken = extracted.token;
     next();
   } catch (error) {
     console.error('Database error in requireAuth:', error);
     return res.status(500).json({ error: formatDbAuthError(error) });
   }
+};
+
+export const requireApproved = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  const user = req.dbUser;
+  if (!user) {
+    return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
+  }
+  if (user.approvalStatus !== 'approved') {
+    return res.status(403).json({
+      code: 'ACCOUNT_PENDING_APPROVAL',
+      error:
+        user.approvalStatus === 'rejected'
+          ? 'Akses akun Anda telah dinonaktifkan oleh Administrator.'
+          : 'Akun Anda masih menunggu persetujuan Administrator untuk membuka akses modul.',
+    });
+  }
+  next();
+};
+
+export function requireModule(...allowedModules: string[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const user = req.dbUser;
+    if (!user) {
+      return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
+    }
+    if (user.approvalStatus !== 'approved') {
+      return res.status(403).json({
+        code: 'ACCOUNT_PENDING_APPROVAL',
+        error: 'Akun Anda belum disetujui Administrator.',
+      });
+    }
+    if (user.role === 'admin') {
+      return next();
+    }
+    const userModules = new Set(user.allowedModules || []);
+    const hasAccess = allowedModules.some((m) => userModules.has(m));
+    if (!hasAccess) {
+      return res.status(403).json({
+        code: 'MODULE_FORBIDDEN',
+        error: 'Anda tidak memiliki hak akses modul sesuai job desk untuk melakukan aksi ini.',
+      });
+    }
+    next();
+  };
+}
+
+export const requireAdmin = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  const user = req.dbUser;
+  if (!user) {
+    return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
+  }
+  if (user.approvalStatus !== 'approved' || user.role !== 'admin') {
+    return res.status(403).json({
+      code: 'ADMIN_REQUIRED',
+      error: 'Akses ditolak: Hanya Administrator yang dapat melakukan tindakan ini.',
+    });
+  }
+  next();
 };

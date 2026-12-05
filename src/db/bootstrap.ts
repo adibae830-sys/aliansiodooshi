@@ -11,6 +11,11 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT,
   password_hash TEXT,
   company_name TEXT NOT NULL DEFAULT 'PT. Sentra Herbal Internasional',
+  role TEXT NOT NULL DEFAULT 'staff',
+  department TEXT NOT NULL DEFAULT 'Menunggu Penempatan',
+  approval_status TEXT NOT NULL DEFAULT 'pending',
+  allowed_modules_json TEXT NOT NULL DEFAULT '[]',
+  workspace_owner_id INTEGER,
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -303,9 +308,30 @@ export async function ensureDatabaseTables(): Promise<void> {
       const colRes = await pool.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'`
       );
-      const hasPasswordHash = colRes.rows.some((r) => r.column_name === 'password_hash');
-      if (!hasPasswordHash) {
+      const colNames = new Set(colRes.rows.map((r) => r.column_name));
+      if (!colNames.has('password_hash')) {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+      }
+      if (!colNames.has('approval_status')) {
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Menunggu Penempatan'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
+      }
+      const adminCheck = await pool.query<{ id: number }>(
+        `SELECT id FROM users WHERE role = 'admin' AND approval_status = 'approved' LIMIT 1`
+      );
+      if (adminCheck.rows.length === 0) {
+        const firstUser = await pool.query<{ id: number }>(
+          `SELECT id FROM users ORDER BY id ASC LIMIT 1`
+        );
+        if (firstUser.rows.length > 0) {
+          await pool.query(
+            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]' WHERE id = $1`,
+            [firstUser.rows[0].id]
+          );
+        }
       }
       schemaReady = true;
     })().catch((err) => {
