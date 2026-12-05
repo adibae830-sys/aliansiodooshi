@@ -1,7 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type express from 'express';
 import { createApiApp } from './server/createApp.ts';
 
-const app = createApiApp();
+let cachedApp: express.Express | null = null;
+
+function getApp(): express.Express {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
 
 type VercelReq = IncomingMessage & {
   url?: string;
@@ -23,6 +31,7 @@ export default function handler(req: VercelReq, res: ServerResponse) {
         req.url = req.originalUrl;
       }
     }
+    const app = getApp();
     return app(req as never, res as never);
   } catch (error) {
     console.error('Unhandled error in Vercel serverless handler:', error);
@@ -30,6 +39,8 @@ export default function handler(req: VercelReq, res: ServerResponse) {
     res.setHeader('Content-Type', 'application/json');
     res.end(
       JSON.stringify({
+        ok: false,
+        stage: 'express_handler',
         error: error instanceof Error ? error.message : 'Internal server error',
       })
     );

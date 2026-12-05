@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { initializeApp, getApps } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getAuth, Auth } from 'firebase-admin/auth';
 
 function resolveFirebaseProjectId(): string {
   const envId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
@@ -26,10 +26,11 @@ function resolveFirebaseProjectId(): string {
   return 'circular-torus-z4dh4';
 }
 
-if (!getApps().length) {
-  initializeApp({
-    projectId: resolveFirebaseProjectId(),
-  });
+export function getAdminAuth(): Auth {
+  if (!getApps().length) {
+    initializeApp({
+      projectId: resolveFirebaseProjectId(),
+    });
+  }
+  return getAuth();
 }
-
-export const adminAuth = getAuth();
