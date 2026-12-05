@@ -1,10 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { DecodedIdToken } from 'firebase-admin/auth';
-import { getAdminAuth } from '../lib/firebase-admin.ts';
+import { VerifiedFirebaseToken, verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedFirebaseToken;
   dbUser?: {
     id: number;
     uid: string;
@@ -55,9 +54,9 @@ export const requireAuth = async (
   }
 
   const token = authHeader.split('Bearer ')[1];
-  let decodedToken: DecodedIdToken;
+  let decodedToken: VerifiedFirebaseToken;
   try {
-    decodedToken = await getAdminAuth().verifyIdToken(token);
+    decodedToken = await verifyFirebaseIdToken(token);
     req.user = decodedToken;
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
