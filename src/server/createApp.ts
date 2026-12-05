@@ -1,5 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import { pool } from '../db/index.ts';
 import { requireAuth, AuthRequest } from '../middleware/auth.ts';
 import {
   addStockLot,
@@ -47,16 +48,79 @@ export function createApiApp(): express.Express {
 
   app.use(express.json({ limit: '2mb' }));
 
-  app.use('/api', (_req, res, next) => {
-    const hasDbConfig = Boolean(
+  const hasConfiguredDb = () =>
+    Boolean(
       process.env.DATABASE_URL ||
         process.env.POSTGRES_URL ||
+        process.env.POSTGRES_PRISMA_URL ||
+        process.env.SUPABASE_DB_URL ||
+        (process.env.POSTGRES_HOST && process.env.POSTGRES_DATABASE) ||
         (process.env.SQL_HOST && process.env.SQL_DB_NAME)
     );
+
+  app.get('/api/health', async (_req, res) => {
+    const hasDbConfig = hasConfiguredDb();
     if (!hasDbConfig) {
       return res.status(503).json({
+        ok: false,
+        dbConfigured: false,
+        dbConnected: false,
+        error: 'DATABASE_URL atau POSTGRES_URL belum dikonfigurasi di Vercel.',
+      });
+    }
+    try {
+      await pool.query('SELECT 1');
+      const requiredTables = [
+        'users',
+        'partners',
+        'products',
+        'stock_lots',
+        'boms',
+        'bom_lines',
+        'sales_orders',
+        'manufacturing_orders',
+        'mo_material_moves',
+        'purchase_orders',
+        'client_material_receipts',
+        'invoices',
+        'app_settings',
+        'workspace_members',
+        'external_integrations',
+        'chart_of_accounts',
+      ];
+      const tblRes = await pool.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+      );
+      const existingSet = new Set(tblRes.rows.map((r) => r.table_name));
+      const missingTables = requiredTables.filter((t) => !existingSet.has(t));
+      return res.status(missingTables.length === 0 ? 200 : 500).json({
+        ok: missingTables.length === 0,
+        dbConfigured: true,
+        dbConnected: true,
+        missingTables,
+      });
+    } catch (error: unknown) {
+      const errObj = error as { code?: string; message?: string };
+      const code = errObj?.code;
+      let msg = errObj?.message || 'Koneksi database gagal.';
+      if (code === 'ENETUNREACH' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT') {
+        msg = `${msg} — Jika memakai Supabase di Vercel, gunakan URI Transaction/Session Pooler (*.pooler.supabase.com:6543 atau :5432), bukan Direct Connection (IPv6).`;
+      }
+      return res.status(500).json({
+        ok: false,
+        dbConfigured: true,
+        dbConnected: false,
+        code,
+        error: msg,
+      });
+    }
+  });
+
+  app.use('/api', (_req, res, next) => {
+    if (!hasConfiguredDb()) {
+      return res.status(503).json({
         error:
-          'Database PostgreSQL belum terhubung. Tambahkan Environment Variable DATABASE_URL (atau SQL_HOST, SQL_USER, SQL_PASSWORD, SQL_DB_NAME) pada pengaturan server/Vercel.',
+          'Database PostgreSQL belum terhubung. Tambahkan Environment Variable DATABASE_URL (atau POSTGRES_URL dari Supabase) pada pengaturan Vercel.',
       });
     }
     next();

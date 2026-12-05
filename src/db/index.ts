@@ -6,19 +6,70 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
+function cleanEnvUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed || undefined;
+}
+
+function normalizePgConnection(rawUrl: string): {
+  connectionString: string;
+  ssl: false | { rejectUnauthorized: boolean };
+} {
+  const disableSsl =
+    rawUrl.includes('sslmode=disable') ||
+    rawUrl.includes('localhost') ||
+    rawUrl.includes('127.0.0.1');
+
+  if (disableSsl) {
+    return { connectionString: rawUrl, ssl: false };
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('sslmode');
+    return {
+      connectionString: parsed.toString(),
+      ssl: { rejectUnauthorized: false },
+    };
+  } catch {
+    return {
+      connectionString: rawUrl,
+      ssl: { rejectUnauthorized: false },
+    };
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    const rawConnectionString =
+      cleanEnvUrl(process.env.DATABASE_URL) ||
+      cleanEnvUrl(process.env.POSTGRES_URL) ||
+      cleanEnvUrl(process.env.POSTGRES_PRISMA_URL) ||
+      cleanEnvUrl(process.env.SUPABASE_DB_URL);
 
-    if (connectionString) {
-      const disableSsl =
-        connectionString.includes('sslmode=disable') ||
-        connectionString.includes('localhost') ||
-        connectionString.includes('127.0.0.1');
+    if (rawConnectionString) {
+      const { connectionString, ssl } = normalizePgConnection(rawConnectionString);
 
       global._postgresPool = new Pool({
         connectionString,
-        ssl: disableSsl ? false : { rejectUnauthorized: false },
+        ssl,
+        max: 10,
+        connectionTimeoutMillis: 15000,
+      });
+    } else if (process.env.POSTGRES_HOST && process.env.POSTGRES_DATABASE) {
+      global._postgresPool = new Pool({
+        host: process.env.POSTGRES_HOST,
+        user: process.env.POSTGRES_USER,
+        password: process.env.POSTGRES_PASSWORD,
+        database: process.env.POSTGRES_DATABASE,
+        ssl: { rejectUnauthorized: false },
         max: 10,
         connectionTimeoutMillis: 15000,
       });
@@ -40,6 +91,6 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
+export const pool = createPool();
 
 export const db = drizzle(pool, { schema });

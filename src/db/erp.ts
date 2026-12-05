@@ -93,7 +93,31 @@ export async function getErpWorkspace(userId: number) {
     };
   } catch (error) {
     console.error('Database query failed in getErpWorkspace:', error);
-    throw new Error('Gagal memuat data workspace ERP.', { cause: error });
+    const errObj = error as {
+      code?: string;
+      message?: string;
+      cause?: { code?: string; message?: string };
+    };
+    const code = errObj?.code || errObj?.cause?.code;
+    const causeMsg = errObj?.cause?.message || errObj?.message || '';
+    if (code === '42P01') {
+      throw new Error(
+        `Tabel database belum lengkap (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
+        { cause: error }
+      );
+    }
+    if (code === '42703') {
+      throw new Error(
+        `Skema kolom database belum diperbarui (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
+        { cause: error }
+      );
+    }
+    throw new Error(
+      causeMsg
+        ? `Gagal memuat data workspace ERP: ${causeMsg}`
+        : 'Gagal memuat data workspace ERP.',
+      { cause: error }
+    );
   }
 }
 
