@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,13 +8,13 @@ import {
   ListTree,
   MoreVertical,
   Pencil,
-  Search,
   SlidersHorizontal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { ChartAccount } from '../../types/erp';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 const ACCOUNT_TYPES = [
   'Bank dan Tunai',
@@ -122,6 +122,9 @@ export function OdooChartOfAccountsView({
   const [search, setSearch] = useState('');
   const [selectedPrefix, setSelectedPrefix] = useState<string>('all');
   const [expandedPrefix, setExpandedPrefix] = useState<string | null>(null);
+  const [coaFilters, setCoaFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
   const [page, setPage] = useState(1);
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
 
@@ -181,6 +184,29 @@ export function OdooChartOfAccountsView({
       if (selectedPrefix !== 'all' && !acc.code.startsWith(selectedPrefix)) {
         return false;
       }
+      for (const fk of coaFilters) {
+        if (fk === 'reconcile_yes' && !acc.allowReconcile) return false;
+        if (fk === 'reconcile_no' && acc.allowReconcile) return false;
+        if (fk === 'bank_cash' && acc.accountType !== 'Bank dan Tunai') return false;
+        if (
+          fk === 'receivable_payable' &&
+          acc.accountType !== 'Piutang' &&
+          acc.accountType !== 'Utang'
+        ) {
+          return false;
+        }
+      }
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target =
+          cf.field === 'code'
+            ? acc.code
+            : cf.field === 'accountType'
+              ? acc.accountType
+              : acc.name;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
       if (!q) return true;
       return (
         acc.code.toLowerCase().includes(q) ||
@@ -188,7 +214,7 @@ export function OdooChartOfAccountsView({
         acc.accountType.toLowerCase().includes(q)
       );
     });
-  }, [accounts, selectedPrefix, search]);
+  }, [accounts, selectedPrefix, coaFilters, customFilters, search]);
 
   const totalCount = filteredAccounts.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -197,6 +223,25 @@ export function OdooChartOfAccountsView({
   const pageAccounts = filteredAccounts.slice(startIdx, startIdx + PAGE_SIZE);
   const displayFrom = totalCount === 0 ? 0 : startIdx + 1;
   const displayTo = Math.min(totalCount, startIdx + pageAccounts.length);
+
+  const groupedPageAccounts = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: pageAccounts }];
+    const map = new Map<string, ChartAccount[]>();
+    pageAccounts.forEach((acc) => {
+      const label =
+        groupBy === 'accountType'
+          ? acc.accountType
+          : groupBy === 'prefix'
+            ? `Golongan ${acc.code.trim().charAt(0) || '-'}`
+            : acc.allowReconcile
+              ? 'Izinkan Rekonsiliasi'
+              : 'Tanpa Rekonsiliasi';
+      const list = map.get(label) || [];
+      list.push(acc);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [pageAccounts, groupBy]);
 
   const startCreateInline = () => {
     const prefix = selectedPrefix !== 'all' ? selectedPrefix.charAt(0) : '1';
@@ -344,36 +389,86 @@ export function OdooChartOfAccountsView({
           )}
         </div>
 
-        {/* Centered Search Pill */}
+        {/* Centered 3-Column Odoo Search Bar synced with left prefix sidebar */}
         {viewMode === 'list' && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-[#017E84]/45 rounded-full bg-white focus-within:border-[#017E84]">
-            <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            {selectedPrefix !== 'all' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#714B67]/10 text-[#714B67] rounded whitespace-nowrap shrink-0">
-                Awalan {selectedPrefix}
-                <button
-                  onClick={() => {
-                    setSelectedPrefix('all');
-                    setExpandedPrefix(null);
-                    setPage(1);
-                  }}
-                  className="hover:text-slate-900"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Cari ..."
-              className="w-full text-xs bg-transparent focus:outline-none text-slate-800"
-            />
-          </div>
+          <OdooSearchBar
+            storageKey="herbamaklon_coa"
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            filterSections={[
+              [
+                ...(selectedPrefix !== 'all' &&
+                !['1', '2', '3', '4', '5', '6'].includes(selectedPrefix)
+                  ? [{ key: `prefix:${selectedPrefix}`, label: `Awalan ${selectedPrefix}` }]
+                  : []),
+                { key: 'prefix:1', label: 'Aktiva (Awalan 1)' },
+                { key: 'prefix:2', label: 'Kewajiban (Awalan 2)' },
+                { key: 'prefix:3', label: 'Ekuitas (Awalan 3)' },
+                { key: 'prefix:4', label: 'Pendapatan (Awalan 4)' },
+                { key: 'prefix:5', label: 'HPP (Awalan 5)' },
+                { key: 'prefix:6', label: 'Beban (Awalan 6)' },
+              ],
+              [
+                { key: 'reconcile_yes', label: 'Izinkan Rekonsiliasi' },
+                { key: 'reconcile_no', label: 'Tanpa Rekonsiliasi' },
+                { key: 'bank_cash', label: 'Bank dan Tunai' },
+                { key: 'receivable_payable', label: 'Piutang & Utang' },
+              ],
+            ]}
+            activeFilters={
+              selectedPrefix !== 'all' ? [`prefix:${selectedPrefix}`, ...coaFilters] : coaFilters
+            }
+            onToggleFilter={(k) => {
+              setPage(1);
+              if (k.startsWith('prefix:')) {
+                const px = k.slice('prefix:'.length);
+                if (selectedPrefix === px) {
+                  setSelectedPrefix('all');
+                  setExpandedPrefix(null);
+                } else {
+                  setSelectedPrefix(px);
+                  setExpandedPrefix(px.charAt(0));
+                }
+                return;
+              }
+              setCoaFilters((prev) =>
+                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+              );
+            }}
+            customFilterFields={[
+              { key: 'code', label: 'Kode Akun' },
+              { key: 'name', label: 'Nama Akun' },
+              { key: 'accountType', label: 'Jenis Akun' },
+            ]}
+            customFilters={customFilters}
+            onAddCustomFilter={(rule) => {
+              setPage(1);
+              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }]);
+            }}
+            onRemoveCustomFilter={(id) => {
+              setPage(1);
+              setCustomFilters((prev) => prev.filter((item) => item.id !== id));
+            }}
+            groupOptions={[
+              { key: 'accountType', label: 'Jenis Akun' },
+              { key: 'prefix', label: 'Golongan Kode (1 Digit)' },
+              { key: 'allowReconcile', label: 'Rekonsiliasi Pembayaran' },
+            ]}
+            groupBy={groupBy}
+            onChangeGroupBy={setGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              const pxFilter = filters.find((f) => f.startsWith('prefix:'));
+              setSelectedPrefix(pxFilter ? pxFilter.slice('prefix:'.length) : 'all');
+              setCoaFilters(filters.filter((f) => !f.startsWith('prefix:')));
+              setGroupBy(g);
+              setSearch(query);
+              setPage(1);
+            }}
+          />
         )}
 
         {/* Right Pagination + View Switcher */}
@@ -659,171 +754,182 @@ export function OdooChartOfAccountsView({
                   </tr>
                 )}
 
-                {pageAccounts.map((acc) => {
-                  const isEditing = editingId === acc.id;
-                  const isChecked = selectedIds.includes(acc.id);
-                  const isBankOrCash =
-                    (isEditing ? editType : acc.accountType) === 'Bank dan Tunai';
-
-                  return (
-                    <tr
-                      key={acc.id}
-                      className={`group transition-colors ${
-                        isChecked || isEditing
-                          ? 'bg-[#E6F2F3]/70'
-                          : 'hover:bg-[#E6F2F3]/40'
-                      }`}
-                    >
-                      <td className="py-2 px-3">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleRowCheck(acc.id)}
-                          className="rounded border-slate-300 text-[#714B67] focus:ring-0"
-                        />
-                      </td>
-
-                      <td
-                        className="py-2 px-3 font-mono tabular-nums text-slate-800 cursor-pointer"
-                        onDoubleClick={() => beginEditRow(acc)}
-                      >
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editCode}
-                            onChange={(e) => setEditCode(e.target.value)}
-                            className="w-28 px-2 py-0.5 text-xs font-mono border border-[#017E84] rounded bg-white focus:outline-none"
-                          />
-                        ) : (
-                          acc.code
-                        )}
-                      </td>
-
-                      <td
-                        className="py-2 px-3 text-slate-900 cursor-pointer"
-                        onDoubleClick={() => beginEditRow(acc)}
-                      >
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            className="w-full px-2 py-0.5 text-xs border border-[#017E84] rounded bg-white focus:outline-none"
-                          />
-                        ) : (
-                          acc.name
-                        )}
-                      </td>
-
-                      {showJenisCol && (
-                        <td className="py-2 px-3 text-slate-700">
-                          {isEditing ? (
-                            <select
-                              value={editType}
-                              onChange={(e) => setEditType(e.target.value)}
-                              className="w-full px-2 py-0.5 text-xs border border-slate-300 rounded bg-white focus:outline-none"
-                            >
-                              {ACCOUNT_TYPES.map((t) => (
-                                <option key={t} value={t}>
-                                  {t}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            acc.accountType
-                          )}
+                {groupedPageAccounts.map((grp) => (
+                  <Fragment key={grp.label || 'all'}>
+                    {groupBy && (
+                      <tr className="bg-slate-50/95 font-semibold text-slate-800">
+                        <td colSpan={6} className="py-2 px-3">
+                          {grp.label} ({grp.rows.length})
                         </td>
-                      )}
+                      </tr>
+                    )}
+                    {grp.rows.map((acc) => {
+                      const isEditing = editingId === acc.id;
+                      const isChecked = selectedIds.includes(acc.id);
+                      const isBankOrCash =
+                        (isEditing ? editType : acc.accountType) === 'Bank dan Tunai';
 
-                      {showReconcileCol && (
-                        <td className="py-2 px-3">
-                          {!isBankOrCash && (
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={isEditing ? editReconcile : acc.allowReconcile}
-                              disabled={busyId === `coa-${acc.id}`}
-                              onClick={() => {
-                                if (isEditing) {
-                                  setEditReconcile((r) => !r);
-                                } else {
-                                  onUpdateAccount(acc.id, {
-                                    allowReconcile: !acc.allowReconcile,
-                                  });
-                                }
-                              }}
-                              className={`relative inline-flex h-[18px] w-8 items-center rounded-full transition-colors ${
-                                (isEditing ? editReconcile : acc.allowReconcile)
-                                  ? 'bg-[#00A04A]'
-                                  : 'bg-white border border-slate-400'
-                              }`}
-                              title={
-                                acc.allowReconcile
-                                  ? 'Rekonsiliasi Pembayaran Aktif'
-                                  : 'Rekonsiliasi Pembayaran Nonaktif'
-                              }
-                            >
-                              <span
-                                className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
-                                  (isEditing ? editReconcile : acc.allowReconcile)
-                                    ? 'translate-x-[17px] bg-white'
-                                    : 'translate-x-[2px] bg-slate-400'
-                                }`}
+                      return (
+                        <tr
+                          key={acc.id}
+                          className={`group transition-colors ${
+                            isChecked || isEditing
+                              ? 'bg-[#E6F2F3]/70'
+                              : 'hover:bg-[#E6F2F3]/40'
+                          }`}
+                        >
+                          <td className="py-2 px-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleRowCheck(acc.id)}
+                              className="rounded border-slate-300 text-[#714B67] focus:ring-0"
+                            />
+                          </td>
+
+                          <td
+                            className="py-2 px-3 font-mono tabular-nums text-slate-800 cursor-pointer"
+                            onDoubleClick={() => beginEditRow(acc)}
+                          >
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={editCode}
+                                onChange={(e) => setEditCode(e.target.value)}
+                                className="w-28 px-2 py-0.5 text-xs font-mono border border-[#017E84] rounded bg-white focus:outline-none"
                               />
-                            </button>
-                          )}
-                        </td>
-                      )}
+                            ) : (
+                              acc.code
+                            )}
+                          </td>
 
-                      <td className="py-2 px-3 text-right whitespace-nowrap">
-                        {isEditing ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              disabled={busyId === `coa-${acc.id}`}
-                              onClick={async () => {
-                                await onUpdateAccount(acc.id, {
-                                  code: editCode,
-                                  name: editName,
-                                  accountType: editType,
-                                  allowReconcile: editReconcile,
-                                });
-                                setEditingId(null);
-                              }}
-                              className="px-2 py-0.5 text-[11px] font-semibold text-white rounded"
-                              style={{ backgroundColor: accentColor }}
-                            >
-                              Simpan
-                            </button>
-                            <button
-                              onClick={() => setEditingId(null)}
-                              className="px-2 py-0.5 text-[11px] border border-slate-300 rounded bg-white text-slate-600"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button
-                              onClick={() => beginEditRow(acc)}
-                              className="p-1 text-slate-400 hover:text-[#017E84] rounded"
-                              title="Edit Baris"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              disabled={busyId === `del-coa-${acc.id}`}
-                              onClick={() => onDeleteAccount(acc.id)}
-                              className="p-1 text-slate-400 hover:text-rose-600 rounded"
-                              title="Hapus Akun"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                          <td
+                            className="py-2 px-3 text-slate-900 cursor-pointer"
+                            onDoubleClick={() => beginEditRow(acc)}
+                          >
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="w-full px-2 py-0.5 text-xs border border-[#017E84] rounded bg-white focus:outline-none"
+                              />
+                            ) : (
+                              acc.name
+                            )}
+                          </td>
+
+                          {showJenisCol && (
+                            <td className="py-2 px-3 text-slate-700">
+                              {isEditing ? (
+                                <select
+                                  value={editType}
+                                  onChange={(e) => setEditType(e.target.value)}
+                                  className="w-full px-2 py-0.5 text-xs border border-slate-300 rounded bg-white focus:outline-none"
+                                >
+                                  {ACCOUNT_TYPES.map((t) => (
+                                    <option key={t} value={t}>
+                                      {t}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                acc.accountType
+                              )}
+                            </td>
+                          )}
+
+                          {showReconcileCol && (
+                            <td className="py-2 px-3">
+                              {!isBankOrCash && (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={isEditing ? editReconcile : acc.allowReconcile}
+                                  disabled={busyId === `coa-${acc.id}`}
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditReconcile((r) => !r);
+                                    } else {
+                                      onUpdateAccount(acc.id, {
+                                        allowReconcile: !acc.allowReconcile,
+                                      });
+                                    }
+                                  }}
+                                  className={`relative inline-flex h-[18px] w-8 items-center rounded-full transition-colors ${
+                                    (isEditing ? editReconcile : acc.allowReconcile)
+                                      ? 'bg-[#00A04A]'
+                                      : 'bg-white border border-slate-400'
+                                  }`}
+                                  title={
+                                    acc.allowReconcile
+                                      ? 'Rekonsiliasi Pembayaran Aktif'
+                                      : 'Rekonsiliasi Pembayaran Nonaktif'
+                                  }
+                                >
+                                  <span
+                                    className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+                                      (isEditing ? editReconcile : acc.allowReconcile)
+                                        ? 'translate-x-[17px] bg-white'
+                                        : 'translate-x-[2px] bg-slate-400'
+                                    }`}
+                                  />
+                                </button>
+                              )}
+                            </td>
+                          )}
+
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            {isEditing ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  disabled={busyId === `coa-${acc.id}`}
+                                  onClick={async () => {
+                                    await onUpdateAccount(acc.id, {
+                                      code: editCode,
+                                      name: editName,
+                                      accountType: editType,
+                                      allowReconcile: editReconcile,
+                                    });
+                                    setEditingId(null);
+                                  }}
+                                  className="px-2 py-0.5 text-[11px] font-semibold text-white rounded"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  Simpan
+                                </button>
+                                <button
+                                  onClick={() => setEditingId(null)}
+                                  className="px-2 py-0.5 text-[11px] border border-slate-300 rounded bg-white text-slate-600"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={() => beginEditRow(acc)}
+                                  className="p-1 text-slate-400 hover:text-[#017E84] rounded"
+                                  title="Edit Baris"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  disabled={busyId === `del-coa-${acc.id}`}
+                                  onClick={() => onDeleteAccount(acc.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                  title="Hapus Akun"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </Fragment>
+                ))}
 
                 {pageAccounts.length === 0 && !isCreatingInline && (
                   <tr>

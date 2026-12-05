@@ -1,19 +1,17 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
-  Filter,
   LayoutGrid,
   List,
   MoreVertical,
-  Search,
   SlidersHorizontal,
-  X,
 } from 'lucide-react';
 import { ErpWorkspace, Product } from '../../types/erp';
 import { formatQty } from '../../lib/format';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 interface OdooProductMovesSubViewProps {
   data: ErpWorkspace;
@@ -39,10 +37,15 @@ export function OdooProductMovesSubView({
   onBackToProduct,
   onBackToList,
 }: OdooProductMovesSubViewProps) {
-  const [onlyDoneFilter, setOnlyDoneFilter] = useState(true);
+  const [activeFilters, setActiveFilters] = useState<string[]>(['done']);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'pivot'>('list');
 
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const monthPrefix = todayIso.slice(0, 7);
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
@@ -135,7 +138,39 @@ export function OdooProductMovesSubView({
       });
 
     return list.filter((row) => {
-      if (onlyDoneFilter && row.state !== 'done') return false;
+      for (const fk of activeFilters) {
+        if (fk === 'done' && row.state !== 'done') return false;
+        if (fk === 'waiting' && row.state !== 'waiting') return false;
+        if (
+          fk === 'incoming' &&
+          !row.toLoc.startsWith('WH/Stock') &&
+          !row.toLoc.startsWith('WH/Finished')
+        ) {
+          return false;
+        }
+        if (
+          fk === 'outgoing' &&
+          row.toLoc !== 'Production' &&
+          !row.toLoc.includes('Pelanggan')
+        ) {
+          return false;
+        }
+        if (fk === 'today' && row.date !== 'Hari Ini' && row.date !== todayIso) return false;
+        if (fk === 'this_month' && row.date !== 'Hari Ini' && !row.date.startsWith(monthPrefix)) {
+          return false;
+        }
+      }
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target =
+          cf.field === 'fromLoc'
+            ? row.fromLoc
+            : cf.field === 'toLoc'
+              ? row.toLoc
+              : row.reference;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
       if (!search.trim()) return true;
       const q = search.toLowerCase();
       return (
@@ -144,7 +179,28 @@ export function OdooProductMovesSubView({
         row.toLoc.toLowerCase().includes(q)
       );
     });
-  }, [data, product, onlyDoneFilter, search, userName]);
+  }, [data, product, activeFilters, customFilters, search, userName, todayIso, monthPrefix]);
+
+  const groupedMoves = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: moves }];
+    const map = new Map<string, StockMoveRow[]>();
+    moves.forEach((mv) => {
+      const label =
+        groupBy === 'fromLoc'
+          ? mv.fromLoc
+          : groupBy === 'toLoc'
+            ? mv.toLoc
+            : groupBy === 'state'
+              ? mv.state === 'done'
+                ? 'Selesai'
+                : 'Menunggu'
+              : mv.date;
+      const list = map.get(label) || [];
+      list.push(mv);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [moves, groupBy]);
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
@@ -174,39 +230,64 @@ export function OdooProductMovesSubView({
           </div>
         </div>
 
-        {/* Centered Search Pill with removable 'Selesai' chip */}
-        <div className="flex-1 max-w-lg mx-auto flex items-center gap-2 px-3 py-1 border border-[#017E84]/45 rounded-full bg-white focus-within:border-[#017E84]">
-          <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          {onlyDoneFilter && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-medium text-slate-700 shrink-0">
-              <Filter className="w-2.5 h-2.5 text-[#714B67]" />
-              <span>Selesai</span>
-              <button
-                type="button"
-                onClick={() => setOnlyDoneFilter(false)}
-                className="text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-          {!onlyDoneFilter && (
-            <button
-              type="button"
-              onClick={() => setOnlyDoneFilter(true)}
-              className="text-[11px] text-[#017E84] hover:underline shrink-0"
-            >
-              + Filter Selesai
-            </button>
-          )}
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari ..."
-            className="w-full text-xs bg-transparent focus:outline-none"
-          />
-        </div>
+        {/* Centered 3-Column Odoo Search Bar with default 'Selesai' chip */}
+        <OdooSearchBar
+          storageKey={`herbamaklon_product_moves_${product.id}`}
+          accentColor={accentColor}
+          search={search}
+          onSearchChange={setSearch}
+          filterSections={[
+            [
+              { key: 'done', label: 'Selesai' },
+              { key: 'waiting', label: 'Menunggu / Proses' },
+            ],
+            [
+              { key: 'incoming', label: 'Stok Masuk (Penerimaan)' },
+              { key: 'outgoing', label: 'Stok Keluar (Produksi / Kirim)' },
+            ],
+            [
+              {
+                key: 'move_date',
+                label: 'Tanggal Pergerakan',
+                children: [
+                  { key: 'today', label: 'Hari Ini' },
+                  { key: 'this_month', label: 'Bulan Ini' },
+                ],
+              },
+            ],
+          ]}
+          activeFilters={activeFilters}
+          onToggleFilter={(k) =>
+            setActiveFilters((prev) =>
+              prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+            )
+          }
+          customFilterFields={[
+            { key: 'reference', label: 'Referensi' },
+            { key: 'fromLoc', label: 'Lokasi Dari' },
+            { key: 'toLoc', label: 'Lokasi Ke' },
+          ]}
+          customFilters={customFilters}
+          onAddCustomFilter={(rule) =>
+            setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+          }
+          onRemoveCustomFilter={(id) =>
+            setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+          }
+          groupOptions={[
+            { key: 'fromLoc', label: 'Lokasi Sumber' },
+            { key: 'toLoc', label: 'Lokasi Tujuan' },
+            { key: 'state', label: 'Status' },
+            { key: 'date', label: 'Tanggal' },
+          ]}
+          groupBy={groupBy}
+          onChangeGroupBy={setGroupBy}
+          onApplyAll={({ filters, groupBy: g, query }) => {
+            setActiveFilters(filters);
+            setGroupBy(g);
+            setSearch(query);
+          }}
+        />
 
         {/* Pager & View Switcher */}
         <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
@@ -285,36 +366,47 @@ export function OdooProductMovesSubView({
                     </td>
                   </tr>
                 ) : (
-                  moves.map((mv) => (
-                    <tr key={mv.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4">
-                        <input type="checkbox" className="rounded" />
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
-                        {mv.date}
-                      </td>
-                      <td className="py-2.5 px-4 font-semibold text-[#8B6300]">
-                        {mv.reference}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-900 uppercase">{mv.productName}</td>
-                      <td className="py-2.5 px-4 text-slate-500">{mv.fromLoc}</td>
-                      <td className="py-2.5 px-4 font-mono text-slate-700">{mv.toLoc}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                        {formatQty(mv.qty)}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                            mv.state === 'done'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {mv.state === 'done' ? 'Selesai' : 'Menunggu'}
-                        </span>
-                      </td>
-                      <td />
-                    </tr>
+                  groupedMoves.map((grp) => (
+                    <Fragment key={grp.label || 'all'}>
+                      {groupBy && (
+                        <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                          <td colSpan={9} className="py-2 px-4">
+                            {grp.label} ({grp.rows.length})
+                          </td>
+                        </tr>
+                      )}
+                      {grp.rows.map((mv) => (
+                        <tr key={mv.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4">
+                            <input type="checkbox" className="rounded" />
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                            {mv.date}
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-[#8B6300]">
+                            {mv.reference}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-900 uppercase">{mv.productName}</td>
+                          <td className="py-2.5 px-4 text-slate-500">{mv.fromLoc}</td>
+                          <td className="py-2.5 px-4 font-mono text-slate-700">{mv.toLoc}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                            {formatQty(mv.qty)}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                mv.state === 'done'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {mv.state === 'done' ? 'Selesai' : 'Menunggu'}
+                            </span>
+                          </td>
+                          <td />
+                        </tr>
+                      ))}
+                    </Fragment>
                   ))
                 )}
               </tbody>

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -10,7 +11,6 @@ import {
   LayoutGrid,
   List,
   MoreVertical,
-  Search,
   SlidersHorizontal,
   Upload,
   X,
@@ -20,6 +20,7 @@ import { CMR_STATE_LABEL, formatIDR, formatQty, PO_STATE_LABEL } from '../../lib
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooPurchaseFormSheet, PurchaseOrderPayload } from './OdooPurchaseFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type PurchaseSubMenu =
   | 'rfq'
@@ -76,6 +77,10 @@ export function OdooPurchaseView({
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [kpiFilter, setKpiFilter] = useState<
     'all' | 'rfq' | 'sent' | 'late_rfq' | 'unacked' | 'late_receipt'
   >('all');
@@ -100,6 +105,9 @@ export function OdooPurchaseView({
     setProductFormMode('list');
     setSelectedProductId(null);
     setKpiFilter('all');
+    setActiveFilters(subMenu === 'po' ? ['ordered_or_done'] : []);
+    setCustomFilters([]);
+    setGroupBy('');
     setSearch('');
   }, [subMenu]);
 
@@ -133,9 +141,48 @@ export function OdooPurchaseView({
       ? Math.round((onTimeCount / totalConfirmedOrDone.length) * 100)
       : 100;
 
+  const todayDateObj = new Date();
+  const sevenDaysAgo = new Date(todayDateObj.getTime() - 7 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const monthPrefix = todayIso.slice(0, 7);
+  const yearPrefix = todayIso.slice(0, 4);
+
+  const togglePoFilter = (fk: string) => {
+    setKpiFilter('all');
+    setActiveFilters((prev) =>
+      prev.includes(fk) ? prev.filter((x) => x !== fk) : [...prev, fk]
+    );
+  };
+
   const filteredPos = data.purchaseOrders.filter((po) => {
-    if (subMenu === 'po' && po.state !== 'ordered' && po.state !== 'received') {
-      return false;
+    if (subMenu === 'po' && activeFilters.includes('ordered_or_done')) {
+      if (po.state !== 'ordered' && po.state !== 'received') return false;
+    }
+
+    for (const fk of activeFilters) {
+      if (fk === 'rfq' && po.state !== 'rfq') return false;
+      if (fk === 'sent' && po.state !== 'sent') return false;
+      if (fk === 'ordered' && po.state !== 'ordered') return false;
+      if (fk === 'received' && po.state !== 'received') return false;
+      if (fk === 'to_approve' && po.state !== 'rfq' && po.state !== 'sent') return false;
+      if (
+        fk === 'late_rfq' &&
+        !((po.state === 'rfq' || po.state === 'sent') && po.expectedDate < todayIso)
+      ) {
+        return false;
+      }
+      if (fk === 'unacked' && po.state !== 'ordered') return false;
+      if (
+        fk === 'late_receipt' &&
+        !(po.state === 'ordered' && po.expectedDate < todayIso)
+      ) {
+        return false;
+      }
+      if (fk === 'date_today' && po.expectedDate !== todayIso) return false;
+      if (fk === 'date_7d' && po.expectedDate < sevenDaysAgo) return false;
+      if (fk === 'date_month' && !po.expectedDate.startsWith(monthPrefix)) return false;
+      if (fk === 'date_year' && !po.expectedDate.startsWith(yearPrefix)) return false;
     }
 
     if (kpiFilter === 'rfq' && po.state !== 'rfq') return false;
@@ -147,34 +194,140 @@ export function OdooPurchaseView({
       return false;
     }
     if (kpiFilter === 'unacked' && po.state !== 'ordered') return false;
-    if (kpiFilter === 'late_receipt' && !(po.state === 'ordered' && po.expectedDate < todayIso)) {
+    if (
+      kpiFilter === 'late_receipt' &&
+      !(po.state === 'ordered' && po.expectedDate < todayIso)
+    ) {
       return false;
+    }
+
+    const vendorName = partnerMap.get(po.supplierId)?.name || '';
+    const prodName = productMap.get(po.productId)?.name || '';
+    const moNum = po.sourceMoId ? moMap.get(po.sourceMoId)?.moNumber || '' : '';
+
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'vendor'
+          ? vendorName
+          : cf.field === 'poNumber'
+            ? po.poNumber
+            : cf.field === 'product'
+              ? prodName
+              : moNum;
+      if (!target.toLowerCase().includes(needle)) return false;
     }
 
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    const vendorName = partnerMap.get(po.supplierId)?.name.toLowerCase() || '';
-    const prodName = productMap.get(po.productId)?.name.toLowerCase() || '';
-    const moNum = po.sourceMoId ? moMap.get(po.sourceMoId)?.moNumber.toLowerCase() || '' : '';
     return (
       po.poNumber.toLowerCase().includes(q) ||
-      vendorName.includes(q) ||
-      prodName.includes(q) ||
-      moNum.includes(q)
+      vendorName.toLowerCase().includes(q) ||
+      prodName.toLowerCase().includes(q) ||
+      moNum.toLowerCase().includes(q)
     );
   });
 
+  const groupedPos = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredPos }];
+    const map = new Map<string, PurchaseOrder[]>();
+    filteredPos.forEach((po) => {
+      let label = 'Lainnya';
+      if (groupBy === 'vendor') {
+        label = partnerMap.get(po.supplierId)?.name || 'Vendor';
+      } else if (groupBy === 'buyer') {
+        label = buyerName;
+      } else if (groupBy === 'date_year') {
+        label = po.expectedDate.slice(0, 4);
+      } else if (groupBy === 'date_month') {
+        label = po.expectedDate.slice(0, 7);
+      } else if (groupBy === 'date_day') {
+        label = po.expectedDate;
+      } else if (groupBy === 'status') {
+        label = PO_STATE_LABEL[po.state]?.label || po.state;
+      } else if (groupBy === 'product') {
+        label = productMap.get(po.productId)?.name || 'Produk';
+      } else if (groupBy === 'sourceMo') {
+        label = po.sourceMoId
+          ? moMap.get(po.sourceMoId)?.moNumber || 'MO Terkait'
+          : 'Pengadaan Manual';
+      }
+      const list = map.get(label) || [];
+      list.push(po);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredPos, groupBy, buyerName, data.partners, data.products, data.manufacturingOrders]);
+
   const vendors = data.partners.filter((p) => {
     if (p.partnerType !== 'supplier' && p.partnerType !== 'both') return false;
+    for (const fk of activeFilters) {
+      if (fk === 'both' && p.partnerType !== 'both') return false;
+      if (fk === 'has_email' && !p.email) return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'city' ? p.city || '' : cf.field === 'email' ? p.email || '' : p.name;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
-    return p.name.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.city || '').toLowerCase().includes(q) ||
+      (p.email || '').toLowerCase().includes(q)
+    );
   });
 
   const purchaseProducts = data.products.filter((p) => {
     if (p.category === 'finished_good') return false;
+    for (const fk of activeFilters) {
+      if (fk === 'factory' && p.ownership !== 'factory') return false;
+      if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
+      if (fk === 'raw_material' && p.category !== 'raw_material') return false;
+      if (fk === 'packaging' && p.category !== 'packaging') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'sku' ? p.sku : cf.field === 'uom' ? p.uom : p.name;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+  });
+
+  const filteredCmrs = data.clientMaterialReceipts.filter((cmr) => {
+    for (const fk of activeFilters) {
+      if (fk === 'waiting_client' && cmr.state !== 'waiting_client') return false;
+      if (fk === 'qc_checking' && cmr.state !== 'qc_checking') return false;
+      if (fk === 'received' && cmr.state !== 'received') return false;
+    }
+    const clientName = partnerMap.get(cmr.clientId)?.name || '';
+    const prodName = productMap.get(cmr.productId)?.name || '';
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'client'
+          ? clientName
+          : cf.field === 'product'
+            ? prodName
+            : cmr.receiptNumber;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      cmr.receiptNumber.toLowerCase().includes(q) ||
+      clientName.toLowerCase().includes(q) ||
+      prodName.toLowerCase().includes(q)
+    );
   });
 
   const selectedPo: PurchaseOrder | null =
@@ -313,34 +466,149 @@ export function OdooPurchaseView({
           )}
         </div>
 
-        {/* Centered Search Bar */}
+        {/* Centered 3-Column Odoo Search Bar */}
         {viewMode !== 'form' && subMenu !== 'reporting' && !subMenu.startsWith('config_') && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            {kpiFilter !== 'all' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
-                {kpiFilter === 'rfq'
-                  ? 'Baru'
-                  : kpiFilter === 'sent'
-                    ? 'PPw Dikirim'
-                    : kpiFilter === 'late_rfq'
-                      ? 'PPw Terlambat'
-                      : kpiFilter === 'unacked'
-                        ? 'Tidak Diakui'
-                        : 'Penerimaan Terlambat'}
-                <button onClick={() => setKpiFilter('all')} className="hover:text-slate-900">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ..."
-              className="w-full text-xs bg-transparent focus:outline-none"
-            />
-          </div>
+          <OdooSearchBar
+            storageKey={`herbamaklon_purchase_${subMenu}`}
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            filterSections={
+              isOrderMenu
+                ? [
+                    [{ key: 'my_purchases', label: 'Order Pembelian Saya' }],
+                    [
+                      { key: 'rfq', label: 'PPw' },
+                      { key: 'sent', label: 'PPw Dikirim' },
+                      { key: 'ordered', label: 'Order Pembelian' },
+                      { key: 'received', label: 'Diterima' },
+                    ],
+                    [
+                      { key: 'to_approve', label: 'Untuk Disetujui' },
+                      { key: 'late_rfq', label: 'PPw Terlambat' },
+                      { key: 'late_receipt', label: 'Penerimaan Terlambat' },
+                      { key: 'unacked', label: 'Tidak Diakui' },
+                    ],
+                    [
+                      {
+                        key: 'order_date',
+                        label: 'Tanggal Order',
+                        children: [
+                          { key: 'date_today', label: 'Hari Ini' },
+                          { key: 'date_7d', label: '7 Hari Terakhir' },
+                          { key: 'date_month', label: 'Bulan Ini' },
+                          { key: 'date_year', label: 'Tahun Ini' },
+                        ],
+                      },
+                    ],
+                  ]
+                : subMenu === 'vendors'
+                  ? [
+                      [
+                        { key: 'both', label: 'Vendor & Klien Maklon' },
+                        { key: 'has_email', label: 'Memiliki Email' },
+                      ],
+                    ]
+                  : subMenu === 'cmr'
+                    ? [
+                        [
+                          { key: 'waiting_client', label: 'Menunggu Klien' },
+                          { key: 'qc_checking', label: 'Proses QC' },
+                          { key: 'received', label: 'Diterima' },
+                        ],
+                      ]
+                    : [
+                        [
+                          { key: 'raw_material', label: 'Bahan Baku Herbal' },
+                          { key: 'packaging', label: 'Kemasan & Botol' },
+                        ],
+                        [
+                          { key: 'factory', label: 'Milik Pabrik' },
+                          { key: 'client_consigned', label: 'Titipan Klien' },
+                        ],
+                      ]
+            }
+            activeFilters={
+              kpiFilter !== 'all' && !activeFilters.includes(kpiFilter)
+                ? [...activeFilters, kpiFilter]
+                : activeFilters
+            }
+            onToggleFilter={togglePoFilter}
+            customFilterFields={
+              isOrderMenu
+                ? [
+                    { key: 'vendor', label: 'Vendor' },
+                    { key: 'poNumber', label: 'Referensi PO' },
+                    { key: 'product', label: 'Produk Bahan' },
+                    { key: 'sourceMo', label: 'Ref. MO' },
+                  ]
+                : subMenu === 'vendors'
+                  ? [
+                      { key: 'name', label: 'Nama Vendor' },
+                      { key: 'city', label: 'Kota' },
+                      { key: 'email', label: 'Email' },
+                    ]
+                  : subMenu === 'cmr'
+                    ? [
+                        { key: 'receiptNumber', label: 'No. Tanda Terima' },
+                        { key: 'client', label: 'Klien Pemilik' },
+                        { key: 'product', label: 'Produk Bahan' },
+                      ]
+                    : [
+                        { key: 'name', label: 'Nama Bahan / Produk' },
+                        { key: 'sku', label: 'SKU' },
+                        { key: 'uom', label: 'Satuan' },
+                      ]
+            }
+            customFilters={customFilters}
+            onAddCustomFilter={(rule) =>
+              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+            }
+            onRemoveCustomFilter={(id) =>
+              setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+            }
+            groupOptions={
+              isOrderMenu
+                ? [
+                    { key: 'vendor', label: 'Vendor' },
+                    { key: 'buyer', label: 'Pembeli' },
+                    {
+                      key: 'order_date_grp',
+                      label: 'Tanggal Order',
+                      children: [
+                        { key: 'date_year', label: 'Tahun' },
+                        { key: 'date_month', label: 'Bulan' },
+                        { key: 'date_day', label: 'Hari' },
+                      ],
+                    },
+                    { key: 'status', label: 'Status' },
+                    { key: 'product', label: 'Produk Bahan', section: 'custom' },
+                    { key: 'sourceMo', label: 'Sumber Pengadaan MO', section: 'custom' },
+                  ]
+                : subMenu === 'vendors'
+                  ? [
+                      { key: 'city', label: 'Kota' },
+                      { key: 'partnerType', label: 'Peran Mitra' },
+                    ]
+                  : subMenu === 'cmr'
+                    ? [
+                        { key: 'client', label: 'Klien Pemilik' },
+                        { key: 'status', label: 'Status' },
+                      ]
+                    : [
+                        { key: 'category', label: 'Kategori Bahan' },
+                        { key: 'ownership', label: 'Kepemilikan Stok' },
+                      ]
+            }
+            groupBy={groupBy}
+            onChangeGroupBy={setGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              setKpiFilter('all');
+              setActiveFilters(filters);
+              setGroupBy(g);
+              setSearch(query);
+            }}
+          />
         )}
 
         {/* Right View Switcher matching Odoo Purchase toolbar */}
@@ -596,91 +864,144 @@ export function OdooPurchaseView({
                     </thead>
 
                     <tbody className="divide-y divide-slate-100">
-                      {filteredPos.map((po) => {
-                        const supplier = partnerMap.get(po.supplierId);
-                        const prod = productMap.get(po.productId);
-                        const mo = po.sourceMoId ? moMap.get(po.sourceMoId) : null;
-                        const st = PO_STATE_LABEL[po.state] || { label: po.state, tone: '' };
-                        const isLate = po.state !== 'received' && po.expectedDate < todayIso;
-
+                      {groupedPos.map((grp) => {
+                        const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                        const grpSum = grp.rows.reduce((s, p) => s + p.totalCost, 0);
                         return (
-                          <tr
-                            key={po.id}
-                            onClick={() => openFormForPo(po)}
-                            className="hover:bg-[#E6F2F3]/40 cursor-pointer transition-colors"
-                          >
-                            <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
-                              <input type="checkbox" className="rounded border-slate-300" />
-                            </td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
-                              {po.poNumber}
-                            </td>
-                            <td className="py-2.5 px-3 font-medium text-slate-900">
-                              {supplier?.name || '-'}
-                            </td>
-                            {showBuyerCol && (
-                              <td className="py-2.5 px-3">
-                                <div className="inline-flex items-center gap-1.5 text-slate-700">
-                                  <span className="w-5 h-5 rounded bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
-                                    {buyerInitial}
-                                  </span>
-                                  <span className="truncate max-w-[140px]">{buyerName}</span>
-                                </div>
-                              </td>
+                          <Fragment key={grp.label || 'all'}>
+                            {groupBy && (
+                              <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                                <td colSpan={9} className="py-2 px-3">
+                                  <div className="flex items-center justify-between">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCollapsedGroups((prev) => ({
+                                          ...prev,
+                                          [grp.label]: !prev[grp.label],
+                                        }))
+                                      }
+                                      className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                    >
+                                      <ChevronDown
+                                        className={`w-3.5 h-3.5 transition-transform ${
+                                          isCollapsed ? '-rotate-90' : ''
+                                        }`}
+                                      />
+                                      <span>
+                                        {grp.label} ({grp.rows.length})
+                                      </span>
+                                    </button>
+                                    <span className="font-mono tabular-nums text-slate-700">
+                                      {formatIDR(grpSum)}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
                             )}
-                            {showDeadlineCol && (
-                              <td
-                                className={`py-2.5 px-3 font-mono ${
-                                  isLate ? 'text-rose-600 font-medium' : 'text-slate-600'
-                                }`}
-                              >
-                                {po.expectedDate}
-                              </td>
-                            )}
-                            {showActivityCol && (
-                              <td className="py-2.5 px-3 text-slate-700">
-                                {prod?.name} ({formatQty(po.qty)} {prod?.uom})
-                                {mo ? (
-                                  <span className="ml-1.5 font-mono text-[11px] text-[#017E84]">
-                                    · {mo.moNumber}
-                                  </span>
-                                ) : null}
-                              </td>
-                            )}
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900">
-                              {formatIDR(po.totalCost)}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 ${st.tone}`}
-                              >
-                                {st.label}
-                              </span>
-                            </td>
-                            <td
-                              className="py-2.5 px-3 text-right whitespace-nowrap"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {po.state === 'rfq' || po.state === 'sent' ? (
-                                <button
-                                  disabled={busyId === `order-po-${po.id}`}
-                                  onClick={() => onUpdatePoState(po.id, 'ordered')}
-                                  className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 rounded bg-white hover:bg-slate-50 text-slate-700"
-                                >
-                                  Konfirmasi
-                                </button>
-                              ) : po.state === 'ordered' ? (
-                                <button
-                                  disabled={busyId === `receive-po-${po.id}`}
-                                  onClick={() => onReceivePo(po.id)}
-                                  className="px-2.5 py-1 text-[11px] font-semibold text-white rounded"
-                                  style={{ backgroundColor: accentColor }}
-                                >
-                                  Terima
-                                </button>
-                              ) : null}
-                            </td>
-                          </tr>
+                            {!isCollapsed &&
+                              grp.rows.map((po) => {
+                                const supplier = partnerMap.get(po.supplierId);
+                                const prod = productMap.get(po.productId);
+                                const mo = po.sourceMoId ? moMap.get(po.sourceMoId) : null;
+                                const st = PO_STATE_LABEL[po.state] || {
+                                  label: po.state,
+                                  tone: '',
+                                };
+                                const isLate =
+                                  po.state !== 'received' && po.expectedDate < todayIso;
+
+                                return (
+                                  <tr
+                                    key={po.id}
+                                    onClick={() => openFormForPo(po)}
+                                    className="hover:bg-[#E6F2F3]/40 cursor-pointer transition-colors"
+                                  >
+                                    <td
+                                      className="py-2.5 px-3"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        className="rounded border-slate-300"
+                                      />
+                                    </td>
+                                    <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
+                                      {po.poNumber}
+                                    </td>
+                                    <td className="py-2.5 px-3 font-medium text-slate-900">
+                                      {supplier?.name || '-'}
+                                    </td>
+                                    {showBuyerCol && (
+                                      <td className="py-2.5 px-3">
+                                        <div className="inline-flex items-center gap-1.5 text-slate-700">
+                                          <span className="w-5 h-5 rounded bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+                                            {buyerInitial}
+                                          </span>
+                                          <span className="truncate max-w-[140px]">
+                                            {buyerName}
+                                          </span>
+                                        </div>
+                                      </td>
+                                    )}
+                                    {showDeadlineCol && (
+                                      <td
+                                        className={`py-2.5 px-3 font-mono ${
+                                          isLate
+                                            ? 'text-rose-600 font-medium'
+                                            : 'text-slate-600'
+                                        }`}
+                                      >
+                                        {po.expectedDate}
+                                      </td>
+                                    )}
+                                    {showActivityCol && (
+                                      <td className="py-2.5 px-3 text-slate-700">
+                                        {prod?.name} ({formatQty(po.qty)} {prod?.uom})
+                                        {mo ? (
+                                          <span className="ml-1.5 font-mono text-[11px] text-[#017E84]">
+                                            · {mo.moNumber}
+                                          </span>
+                                        ) : null}
+                                      </td>
+                                    )}
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900">
+                                      {formatIDR(po.totalCost)}
+                                    </td>
+                                    <td className="py-2.5 px-3">
+                                      <span
+                                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 ${st.tone}`}
+                                      >
+                                        {st.label}
+                                      </span>
+                                    </td>
+                                    <td
+                                      className="py-2.5 px-3 text-right whitespace-nowrap"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {po.state === 'rfq' || po.state === 'sent' ? (
+                                        <button
+                                          disabled={busyId === `order-po-${po.id}`}
+                                          onClick={() => onUpdatePoState(po.id, 'ordered')}
+                                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 rounded bg-white hover:bg-slate-50 text-slate-700"
+                                        >
+                                          Konfirmasi
+                                        </button>
+                                      ) : po.state === 'ordered' ? (
+                                        <button
+                                          disabled={busyId === `receive-po-${po.id}`}
+                                          onClick={() => onReceivePo(po.id)}
+                                          className="px-2.5 py-1 text-[11px] font-semibold text-white rounded"
+                                          style={{ backgroundColor: accentColor }}
+                                        >
+                                          Terima
+                                        </button>
+                                      ) : null}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -779,14 +1100,42 @@ export function OdooPurchaseView({
 
         {/* 2. VENDOR LIST */}
         {subMenu === 'vendors' && (
-          <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {vendors.map((v) => (
-              <div key={v.id} className="bg-white border border-slate-200 rounded p-4">
-                <h3 className="text-sm font-semibold text-slate-900">{v.name}</h3>
-                <p className="text-xs text-slate-500 mt-1">{v.city || '-'}</p>
-                <p className="text-xs text-slate-600 mt-2">
-                  {v.phone || '-'} · {v.email || '-'}
-                </p>
+          <div className="p-4 sm:p-5 space-y-4">
+            {Array.from(
+              vendors
+                .reduce((map, v) => {
+                  const key =
+                    groupBy === 'city'
+                      ? v.city || 'Tanpa Kota'
+                      : groupBy === 'partnerType'
+                        ? v.partnerType === 'both'
+                          ? 'Vendor & Klien Maklon'
+                          : 'Vendor Supplier'
+                        : '';
+                  const list = map.get(key) || [];
+                  list.push(v);
+                  map.set(key, list);
+                  return map;
+                }, new Map<string, typeof vendors>())
+                .entries()
+            ).map(([grpLabel, rows]) => (
+              <div key={grpLabel || 'all'} className="space-y-2.5">
+                {groupBy && (
+                  <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-800">
+                    {grpLabel} ({rows.length})
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {rows.map((v) => (
+                    <div key={v.id} className="bg-white border border-slate-200 rounded p-4">
+                      <h3 className="text-sm font-semibold text-slate-900">{v.name}</h3>
+                      <p className="text-xs text-slate-500 mt-1">{v.city || '-'}</p>
+                      <p className="text-xs text-slate-600 mt-2">
+                        {v.phone || '-'} · {v.email || '-'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </div>
@@ -794,29 +1143,59 @@ export function OdooPurchaseView({
 
         {/* 3. PRODUK PEMBELIAN */}
         {subMenu === 'products' && (
-          <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {purchaseProducts.map((p) => (
-              <button
-                type="button"
-                key={p.id}
-                onClick={() => {
-                  setSelectedProductId(p.id);
-                  setProductFormMode('edit');
-                }}
-                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 transition-colors"
-              >
-                <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
-                <h3 className="text-sm font-semibold text-slate-900 mt-1">{p.name}</h3>
-                <div className="mt-1 text-[11px] text-slate-500">
-                  {p.ownership === 'client_consigned' ? 'Bahan Titipan Klien' : 'Bahan Pabrik'}
+          <div className="p-4 sm:p-5 space-y-4">
+            {Array.from(
+              purchaseProducts
+                .reduce((map, p) => {
+                  const key =
+                    groupBy === 'category'
+                      ? p.category === 'raw_material'
+                        ? 'Bahan Baku Herbal'
+                        : 'Kemasan & Botol'
+                      : groupBy === 'ownership'
+                        ? p.ownership === 'client_consigned'
+                          ? 'Titipan Klien'
+                          : 'Bahan Pabrik'
+                        : '';
+                  const list = map.get(key) || [];
+                  list.push(p);
+                  map.set(key, list);
+                  return map;
+                }, new Map<string, typeof purchaseProducts>())
+                .entries()
+            ).map(([grpLabel, rows]) => (
+              <div key={grpLabel || 'all'} className="space-y-2.5">
+                {groupBy && (
+                  <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-800">
+                    {grpLabel} ({rows.length})
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {rows.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => {
+                        setSelectedProductId(p.id);
+                        setProductFormMode('edit');
+                      }}
+                      className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 transition-colors"
+                    >
+                      <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
+                      <h3 className="text-sm font-semibold text-slate-900 mt-1">{p.name}</h3>
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        {p.ownership === 'client_consigned' ? 'Bahan Titipan Klien' : 'Bahan Pabrik'}
+                      </div>
+                      <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs">
+                        <span className="text-slate-500">Harga Beli</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {formatIDR(p.unitCost)} / {p.uom}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
                 </div>
-                <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs">
-                  <span className="text-slate-500">Harga Beli</span>
-                  <span className="font-mono font-semibold text-slate-900">
-                    {formatIDR(p.unitCost)} / {p.uom}
-                  </span>
-                </div>
-              </button>
+              </div>
             ))}
           </div>
         )}
@@ -840,49 +1219,75 @@ export function OdooPurchaseView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {data.clientMaterialReceipts.map((cmr) => {
-                      const client = partnerMap.get(cmr.clientId);
-                      const prod = productMap.get(cmr.productId);
-                      const mo = cmr.sourceMoId ? moMap.get(cmr.sourceMoId) : null;
-                      const st = CMR_STATE_LABEL[cmr.state] || { label: cmr.state, tone: '' };
-                      return (
-                        <tr key={cmr.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                            {cmr.receiptNumber}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-slate-900">
-                            {client?.name}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-800">{prod?.name}</td>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {mo ? mo.moNumber : '-'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatQty(cmr.qtyExpected)} {prod?.uom}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {cmr.lotNumber
-                              ? `${cmr.lotNumber} (${cmr.expiryDate || '-'})`
-                              : '-'}
-                          </td>
-                          <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
-                          <td className="py-2.5 px-4 text-right">
-                            {cmr.state !== 'received' ? (
-                              <button
-                                onClick={() => onOpenReceiveCmr(cmr.id)}
-                                className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
-                              >
-                                Validasi Terima
-                              </button>
-                            ) : (
-                              <span className="text-[11px] text-emerald-700 font-medium">
-                                Masuk Lot
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {Array.from(
+                      filteredCmrs
+                        .reduce((map, cmr) => {
+                          const key =
+                            groupBy === 'client'
+                              ? partnerMap.get(cmr.clientId)?.name || 'Klien'
+                              : groupBy === 'status'
+                                ? CMR_STATE_LABEL[cmr.state]?.label || cmr.state
+                                : '';
+                          const list = map.get(key) || [];
+                          list.push(cmr);
+                          map.set(key, list);
+                          return map;
+                        }, new Map<string, typeof filteredCmrs>())
+                        .entries()
+                    ).map(([grpLabel, rows]) => (
+                      <Fragment key={grpLabel || 'all'}>
+                        {groupBy && (
+                          <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                            <td colSpan={8} className="py-2 px-4">
+                              {grpLabel} ({rows.length})
+                            </td>
+                          </tr>
+                        )}
+                        {rows.map((cmr) => {
+                          const client = partnerMap.get(cmr.clientId);
+                          const prod = productMap.get(cmr.productId);
+                          const mo = cmr.sourceMoId ? moMap.get(cmr.sourceMoId) : null;
+                          const st = CMR_STATE_LABEL[cmr.state] || { label: cmr.state, tone: '' };
+                          return (
+                            <tr key={cmr.id} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                {cmr.receiptNumber}
+                              </td>
+                              <td className="py-2.5 px-4 font-medium text-slate-900">
+                                {client?.name}
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-800">{prod?.name}</td>
+                              <td className="py-2.5 px-4 font-mono text-slate-600">
+                                {mo ? mo.moNumber : '-'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                {formatQty(cmr.qtyExpected)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-slate-600">
+                                {cmr.lotNumber
+                                  ? `${cmr.lotNumber} (${cmr.expiryDate || '-'})`
+                                  : '-'}
+                              </td>
+                              <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
+                              <td className="py-2.5 px-4 text-right">
+                                {cmr.state !== 'received' ? (
+                                  <button
+                                    onClick={() => onOpenReceiveCmr(cmr.id)}
+                                    className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
+                                  >
+                                    Validasi Terima
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-emerald-700 font-medium">
+                                    Masuk Lot
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
                   </tbody>
                 </table>
               </div>

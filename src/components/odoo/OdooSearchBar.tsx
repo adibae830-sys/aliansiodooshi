@@ -1,0 +1,602 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Filter,
+  Layers,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+
+export interface SearchFilterChildOption {
+  key: string;
+  label: string;
+}
+
+export interface SearchFilterOption {
+  key: string;
+  label: string;
+  children?: SearchFilterChildOption[];
+}
+
+export interface SearchGroupOption {
+  key: string;
+  label: string;
+  section?: 'main' | 'custom';
+  children?: Array<{ key: string; label: string }>;
+}
+
+export interface SearchCustomFieldOption {
+  key: string;
+  label: string;
+}
+
+export interface CustomFilterRule {
+  id: string;
+  field: string;
+  fieldLabel: string;
+  value: string;
+}
+
+interface SavedFavoriteSearch {
+  id: string;
+  name: string;
+  filters: string[];
+  groupBy: string;
+  query: string;
+}
+
+interface OdooSearchBarProps {
+  storageKey: string;
+  accentColor?: string;
+  search: string;
+  onSearchChange: (value: string) => void;
+  placeholder?: string;
+  filterSections: SearchFilterOption[][];
+  activeFilters: string[];
+  onToggleFilter: (key: string) => void;
+  customFilterFields: SearchCustomFieldOption[];
+  customFilters: CustomFilterRule[];
+  onAddCustomFilter: (rule: { field: string; fieldLabel: string; value: string }) => void;
+  onRemoveCustomFilter: (id: string) => void;
+  groupOptions: SearchGroupOption[];
+  groupBy: string;
+  onChangeGroupBy: (key: string) => void;
+  onApplyAll?: (next: { filters: string[]; groupBy: string; query: string }) => void;
+  maxWidthClass?: string;
+}
+
+export function OdooSearchBar({
+  storageKey,
+  accentColor = '#2E7D32',
+  search,
+  onSearchChange,
+  placeholder = 'Cari ...',
+  filterSections,
+  activeFilters,
+  onToggleFilter,
+  customFilterFields,
+  customFilters,
+  onAddCustomFilter,
+  onRemoveCustomFilter,
+  groupOptions,
+  groupBy,
+  onChangeGroupBy,
+  onApplyAll,
+  maxWidthClass = 'max-w-xl',
+}: OdooSearchBarProps) {
+  const [open, setOpen] = useState(false);
+  const [expandedFilterSub, setExpandedFilterSub] = useState<Record<string, boolean>>({});
+  const [expandedGroupSub, setExpandedGroupSub] = useState<Record<string, boolean>>({});
+  const [showCustomGroupSub, setShowCustomGroupSub] = useState(true);
+  const [showCustomFilterForm, setShowCustomFilterForm] = useState(false);
+  const [customField, setCustomField] = useState(customFilterFields[0]?.key || '');
+  const [customVal, setCustomVal] = useState('');
+  const [showSaveFavForm, setShowSaveFavForm] = useState(false);
+  const [favName, setFavName] = useState('');
+
+  const favStorageKey = `${storageKey}_favs_v1`;
+  const [favorites, setFavorites] = useState<SavedFavoriteSearch[]>(() => {
+    try {
+      const raw = localStorage.getItem(favStorageKey);
+      return raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(favStorageKey);
+      setFavorites(raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : []);
+    } catch {
+      setFavorites([]);
+    }
+  }, [favStorageKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(favStorageKey, JSON.stringify(favorites));
+    } catch {
+      // ignore storage errors
+    }
+  }, [favStorageKey, favorites]);
+
+  useEffect(() => {
+    if (
+      customFilterFields.length > 0 &&
+      !customFilterFields.some((f) => f.key === customField)
+    ) {
+      setCustomField(customFilterFields[0].key);
+    }
+  }, [customFilterFields, customField]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  // Build flat label lookups for chips
+  const filterLabelMap = new Map<string, string>();
+  filterSections.forEach((sec) => {
+    sec.forEach((opt) => {
+      filterLabelMap.set(opt.key, opt.label);
+      opt.children?.forEach((ch) => filterLabelMap.set(ch.key, `${opt.label}: ${ch.label}`));
+    });
+  });
+
+  const groupLabelMap = new Map<string, string>();
+  groupOptions.forEach((opt) => {
+    groupLabelMap.set(opt.key, opt.label);
+    opt.children?.forEach((ch) => groupLabelMap.set(ch.key, `${opt.label}: ${ch.label}`));
+  });
+
+  const mainGroups = groupOptions.filter((g) => g.section !== 'custom');
+  const customGroups = groupOptions.filter((g) => g.section === 'custom');
+
+  const handleAddCustom = () => {
+    const val = customVal.trim();
+    if (!val || !customField) return;
+    const fieldLabel =
+      customFilterFields.find((f) => f.key === customField)?.label || customField;
+    onAddCustomFilter({ field: customField, fieldLabel, value: val });
+    setCustomVal('');
+    setShowCustomFilterForm(false);
+  };
+
+  const handleSaveFavorite = () => {
+    const name = favName.trim();
+    if (!name) return;
+    setFavorites((prev) => [
+      ...prev,
+      {
+        id: `fav-${Date.now()}`,
+        name,
+        filters: [...activeFilters],
+        groupBy,
+        query: search,
+      },
+    ]);
+    setFavName('');
+    setShowSaveFavForm(false);
+  };
+
+  const handleApplyFavorite = (fav: SavedFavoriteSearch) => {
+    if (onApplyAll) {
+      onApplyAll({
+        filters: [...fav.filters],
+        groupBy: fav.groupBy,
+        query: fav.query,
+      });
+    } else {
+      onSearchChange(fav.query);
+      onChangeGroupBy(fav.groupBy);
+      activeFilters.forEach((f) => {
+        if (!fav.filters.includes(f)) onToggleFilter(f);
+      });
+      fav.filters.forEach((f) => {
+        if (!activeFilters.includes(f)) onToggleFilter(f);
+      });
+    }
+    setOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className={`relative flex-1 ${maxWidthClass} mx-auto`}>
+      <div
+        onDoubleClick={() => setOpen(true)}
+        title="Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit"
+        className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
+          open
+            ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
+            : 'border-[#017E84]/45 hover:border-[#017E84]'
+        }`}
+      >
+        <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+
+        {activeFilters.map((fk) => (
+          <span
+            key={fk}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
+          >
+            <Filter className="w-2.5 h-2.5" />
+            {filterLabelMap.get(fk) || fk}
+            <button
+              type="button"
+              onClick={() => onToggleFilter(fk)}
+              className="hover:text-rose-700"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        ))}
+
+        {customFilters.map((cf) => (
+          <span
+            key={cf.id}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
+          >
+            <Filter className="w-2.5 h-2.5" />
+            {cf.fieldLabel}: &quot;{cf.value}&quot;
+            <button
+              type="button"
+              onClick={() => onRemoveCustomFilter(cf.id)}
+              className="hover:text-rose-700"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        ))}
+
+        {groupBy && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium whitespace-nowrap">
+            <Layers className="w-2.5 h-2.5" />
+            {groupLabelMap.get(groupBy) || groupBy}
+            <button
+              type="button"
+              onClick={() => onChangeGroupBy('')}
+              className="hover:text-rose-700"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        )}
+
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          onDoubleClick={() => setOpen(true)}
+          placeholder={placeholder}
+          className="flex-1 min-w-[90px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+        />
+
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          title="Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)"
+          className="p-0.5 text-slate-400 hover:text-[#017E84] rounded shrink-0"
+        >
+          <ChevronDown className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* 3-Column Odoo Search Panel */}
+      {open && (
+        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(95vw,690px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
+          {/* COLUMN 1: FILTER */}
+          <div className="py-2.5">
+            <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-[#714B67]" />
+              <span>Filter</span>
+            </div>
+
+            {filterSections.map((section, sIdx) => (
+              <div key={sIdx}>
+                {sIdx > 0 && <div className="my-1.5 border-t border-slate-100" />}
+                <div className="space-y-0.5">
+                  {section.map((opt) => {
+                    if (opt.children && opt.children.length > 0) {
+                      const isExpanded = Boolean(expandedFilterSub[opt.key]);
+                      return (
+                        <div key={opt.key}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedFilterSub((prev) => ({
+                                ...prev,
+                                [opt.key]: !prev[opt.key],
+                              }))
+                            }
+                            className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                          >
+                            <span>{opt.label}</span>
+                            <span className="text-[10px] text-slate-500">
+                              {isExpanded ? '▾' : '▸'}
+                            </span>
+                          </button>
+                          {isExpanded && (
+                            <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                              {opt.children.map((ch) => (
+                                <button
+                                  key={ch.key}
+                                  type="button"
+                                  onClick={() => onToggleFilter(ch.key)}
+                                  className="w-full py-0.5 text-left hover:text-[#2E7D32] flex items-center justify-between text-slate-600"
+                                >
+                                  <span>{ch.label}</span>
+                                  {activeFilters.includes(ch.key) && (
+                                    <Check className="w-3 h-3 text-[#2E7D32]" />
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => onToggleFilter(opt.key)}
+                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                      >
+                        <span>{opt.label}</span>
+                        {activeFilters.includes(opt.key) && (
+                          <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {customFilterFields.length > 0 && (
+              <>
+                <div className="my-1.5 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => setShowCustomFilterForm((v) => !v)}
+                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
+                >
+                  Filter Kustom...
+                </button>
+                {showCustomFilterForm && (
+                  <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
+                    <select
+                      value={customField}
+                      onChange={(e) => setCustomField(e.target.value)}
+                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                    >
+                      {customFilterFields.map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={customVal}
+                      onChange={(e) => setCustomVal(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustom();
+                        }
+                      }}
+                      placeholder="Mengandung teks..."
+                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustom}
+                      className="w-full py-1 rounded text-[11px] font-semibold text-white"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Terapkan Filter
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
+          <div className="py-2.5">
+            <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-[#017E84]" />
+              <span>Dikelompokkan berdasarkan</span>
+            </div>
+
+            <div className="space-y-0.5">
+              {mainGroups.map((opt) => {
+                if (opt.children && opt.children.length > 0) {
+                  const isExpanded = Boolean(expandedGroupSub[opt.key]);
+                  return (
+                    <div key={opt.key}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedGroupSub((prev) => ({
+                            ...prev,
+                            [opt.key]: !prev[opt.key],
+                          }))
+                        }
+                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                      >
+                        <span>{opt.label}</span>
+                        <span className="text-[10px] text-slate-500">
+                          {isExpanded ? '▾' : '▸'}
+                        </span>
+                      </button>
+                      {isExpanded && (
+                        <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                          {opt.children.map((ch) => (
+                            <button
+                              key={ch.key}
+                              type="button"
+                              onClick={() =>
+                                onChangeGroupBy(groupBy === ch.key ? '' : ch.key)
+                              }
+                              className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                            >
+                              <span>{ch.label}</span>
+                              {groupBy === ch.key && (
+                                <Check className="w-3 h-3 text-[#017E84]" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChangeGroupBy(groupBy === opt.key ? '' : opt.key)}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>{opt.label}</span>
+                    {groupBy === opt.key && (
+                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {customGroups.length > 0 && (
+              <>
+                <div className="my-1.5 border-t border-slate-100" />
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomGroupSub((s) => !s)}
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                  >
+                    <span>Kelompok Kustom</span>
+                    <span className="text-[10px] text-slate-500">
+                      {showCustomGroupSub ? '▾' : '▸'}
+                    </span>
+                  </button>
+                  {showCustomGroupSub && (
+                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                      {customGroups.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() =>
+                            onChangeGroupBy(groupBy === opt.key ? '' : opt.key)
+                          }
+                          className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                        >
+                          <span>{opt.label}</span>
+                          {groupBy === opt.key && (
+                            <Check className="w-3 h-3 text-[#017E84]" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* COLUMN 3: FAVORIT */}
+          <div className="py-2.5 flex flex-col justify-between">
+            <div>
+              <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
+                <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                <span>Favorit</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSaveFavForm((s) => !s)}
+                className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+              >
+                <span>Save search</span>
+                <span className="text-[10px] text-slate-500">▾</span>
+              </button>
+
+              {showSaveFavForm && (
+                <div className="px-3.5 py-2 bg-slate-50 border-y border-slate-100 space-y-1.5 mt-1">
+                  <input
+                    type="text"
+                    value={favName}
+                    onChange={(e) => setFavName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveFavorite();
+                      }
+                    }}
+                    placeholder="Nama pencarian favorit..."
+                    className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveFavorite}
+                    className="w-full py-1 rounded text-[11px] font-semibold text-white"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    Simpan
+                  </button>
+                </div>
+              )}
+
+              {favorites.length > 0 && (
+                <div className="mt-1.5 divide-y divide-slate-100">
+                  {favorites.map((fav) => (
+                    <div
+                      key={fav.id}
+                      className="px-3.5 py-1 flex items-center justify-between hover:bg-slate-50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyFavorite(fav)}
+                        className="text-left text-slate-700 hover:text-[#2E7D32] truncate flex-1"
+                      >
+                        {fav.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFavorites((prev) => prev.filter((f) => f.id !== fav.id))
+                        }
+                        className="text-slate-400 hover:text-rose-600 ml-2"
+                        title="Hapus"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-3.5 pt-3 border-t border-slate-100 mt-3 text-[11px] text-slate-400">
+              Klik 2x bilah pencarian kapan saja untuk membuka menu ini.
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

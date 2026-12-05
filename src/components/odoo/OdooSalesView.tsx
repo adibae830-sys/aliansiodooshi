@@ -27,6 +27,10 @@ import { formatIDR, formatQty, SO_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import {
+  CustomFilterRule as SharedCustomFilterRule,
+  OdooSearchBar,
+} from './OdooSearchBar';
 
 export type SalesSubMenu =
   | 'quotations'
@@ -269,6 +273,9 @@ export function OdooSalesView({
   const [activeFilters, setActiveFilters] = useState<SalesFilterKey[]>(['my_quotations']);
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState<SalesGroupByKey>('');
+  const [subFilters, setSubFilters] = useState<string[]>([]);
+  const [subCustomFilters, setSubCustomFilters] = useState<SharedCustomFilterRule[]>([]);
+  const [subGroupBy, setSubGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
   const [page, setPage] = useState(0);
@@ -416,6 +423,9 @@ export function OdooSalesView({
     setActiveFilters(subMenu === 'orders' ? ['sales_orders'] : ['my_quotations']);
     setCustomFilters([]);
     setGroupBy('');
+    setSubFilters([]);
+    setSubCustomFilters([]);
+    setSubGroupBy('');
     setPage(0);
   }, [subMenu]);
 
@@ -771,15 +781,55 @@ export function OdooSalesView({
 
   const finishedProducts = data.products.filter((p) => {
     if (p.category !== 'finished_good') return false;
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      if (!p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) {
+        return false;
+      }
+    }
+    for (const fk of subFilters) {
+      if (fk === 'client_owned' && !p.ownerPartnerId) return false;
+      if (fk === 'general' && p.ownerPartnerId) return false;
+      if (fk === 'high_price' && p.salePrice < 50000) return false;
+    }
+    for (const cf of subCustomFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const val =
+        cf.field === 'sku'
+          ? p.sku
+          : cf.field === 'uom'
+            ? p.uom
+            : p.name;
+      if (!val.toLowerCase().includes(needle)) return false;
+    }
+    return true;
   });
 
   const customers = data.partners.filter((p) => {
     if (p.partnerType !== 'client' && p.partnerType !== 'both') return false;
-    if (!search.trim()) return true;
-    return p.name.toLowerCase().includes(search.toLowerCase());
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      const hay = `${p.name} ${p.city || ''} ${p.bpomRegPrefix || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    for (const fk of subFilters) {
+      if (fk === 'companies' && !/pt|cv|ud|herbal|maklon|farma/i.test(p.name)) return false;
+      if (fk === 'has_bpom' && !p.bpomRegPrefix) return false;
+      if (fk === 'has_email' && !p.email) return false;
+    }
+    for (const cf of subCustomFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const val =
+        cf.field === 'city'
+          ? p.city || ''
+          : cf.field === 'bpom'
+            ? p.bpomRegPrefix || ''
+            : p.name;
+      if (!val.toLowerCase().includes(needle)) return false;
+    }
+    return true;
   });
 
   const openForm = (so: SalesOrder) => {
@@ -1220,7 +1270,77 @@ export function OdooSalesView({
         </div>
 
         {/* Center Search Bar with Double-Click 3-Column Odoo Search Menu */}
-        {viewMode !== 'form' && !isReportMenu && !isConfigMenu && (
+        {viewMode !== 'form' && !isReportMenu && !isConfigMenu && !isOrderListMenu && (
+          <OdooSearchBar
+            storageKey={`herbamaklon_sales_${subMenu}`}
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            filterSections={
+              subMenu === 'products'
+                ? [
+                    [
+                      { key: 'client_owned', label: 'Produk Khusus Klien' },
+                      { key: 'general', label: 'Produk Umum' },
+                    ],
+                    [{ key: 'high_price', label: 'Harga Jual ≥ Rp 50.000' }],
+                  ]
+                : [
+                    [
+                      { key: 'companies', label: 'Perusahaan' },
+                      { key: 'has_bpom', label: 'Terdaftar BPOM' },
+                      { key: 'has_email', label: 'Memiliki Email' },
+                    ],
+                  ]
+            }
+            activeFilters={subFilters}
+            onToggleFilter={(k) =>
+              setSubFilters((prev) =>
+                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+              )
+            }
+            customFilterFields={
+              subMenu === 'products'
+                ? [
+                    { key: 'name', label: 'Nama Produk' },
+                    { key: 'sku', label: 'Referensi Internal (SKU)' },
+                    { key: 'uom', label: 'Satuan' },
+                  ]
+                : [
+                    { key: 'name', label: 'Nama Pelanggan' },
+                    { key: 'city', label: 'Kota' },
+                    { key: 'bpom', label: 'Prefix BPOM' },
+                  ]
+            }
+            customFilters={subCustomFilters}
+            onAddCustomFilter={(rule) =>
+              setSubCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+            }
+            onRemoveCustomFilter={(id) =>
+              setSubCustomFilters((prev) => prev.filter((item) => item.id !== id))
+            }
+            groupOptions={
+              subMenu === 'products'
+                ? [
+                    { key: 'owner', label: 'Klien Pemilik' },
+                    { key: 'uom', label: 'Satuan (UoM)' },
+                  ]
+                : [
+                    { key: 'city', label: 'Kota' },
+                    { key: 'bpom', label: 'Status BPOM' },
+                  ]
+            }
+            groupBy={subGroupBy}
+            onChangeGroupBy={setSubGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              setSubFilters(filters);
+              setSubGroupBy(g);
+              setSearch(query);
+            }}
+          />
+        )}
+
+        {viewMode !== 'form' && !isReportMenu && !isConfigMenu && isOrderListMenu && (
           <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
             <div
               onDoubleClick={() => setShowSearchMenu(true)}
@@ -2444,49 +2564,104 @@ export function OdooSalesView({
         )}
 
         {subMenu === 'products' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {finishedProducts.map((p) => {
-              const owner = p.ownerPartnerId ? partnerMap.get(p.ownerPartnerId) : null;
-              return (
-                <button
-                  type="button"
-                  key={p.id}
-                  onClick={() => {
-                    setSelectedProductId(p.id);
-                    setProductFormMode('edit');
-                  }}
-                  className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 flex flex-col justify-between transition-colors"
-                >
-                  <div>
-                    <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
-                    <h3 className="mt-1 text-sm font-semibold text-slate-900">{p.name}</h3>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Klien: {owner?.name || 'Umum'}
-                    </p>
+          <div className="space-y-4">
+            {Array.from(
+              finishedProducts
+                .reduce((map, p) => {
+                  const owner = p.ownerPartnerId ? partnerMap.get(p.ownerPartnerId) : null;
+                  const key =
+                    subGroupBy === 'owner'
+                      ? owner?.name || 'Produk Umum'
+                      : subGroupBy === 'uom'
+                        ? p.uom
+                        : '';
+                  const list = map.get(key) || [];
+                  list.push(p);
+                  map.set(key, list);
+                  return map;
+                }, new Map<string, typeof finishedProducts>())
+                .entries()
+            ).map(([grpLabel, rows]) => (
+              <div key={grpLabel || 'all'} className="space-y-2.5">
+                {subGroupBy && (
+                  <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-800">
+                    {grpLabel} ({rows.length})
                   </div>
-                  <div className="mt-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs w-full">
-                    <span className="text-slate-500">Harga Jual</span>
-                    <span className="font-mono tabular-nums font-semibold text-[#2E7D32]">
-                      {formatIDR(p.salePrice)} / {p.uom}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {rows.map((p) => {
+                    const owner = p.ownerPartnerId ? partnerMap.get(p.ownerPartnerId) : null;
+                    return (
+                      <button
+                        type="button"
+                        key={p.id}
+                        onClick={() => {
+                          setSelectedProductId(p.id);
+                          setProductFormMode('edit');
+                        }}
+                        className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-4 flex flex-col justify-between transition-colors"
+                      >
+                        <div>
+                          <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
+                          <h3 className="mt-1 text-sm font-semibold text-slate-900">{p.name}</h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Klien: {owner?.name || 'Umum'}
+                          </p>
+                        </div>
+                        <div className="mt-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs w-full">
+                          <span className="text-slate-500">Harga Jual</span>
+                          <span className="font-mono tabular-nums font-semibold text-[#2E7D32]">
+                            {formatIDR(p.salePrice)} / {p.uom}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
         {subMenu === 'customers' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {customers.map((c) => (
-              <div key={c.id} className="bg-white border border-slate-200 rounded p-4">
-                <h3 className="text-sm font-semibold text-slate-900">{c.name}</h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  {c.city || '-'} {c.bpomRegPrefix ? `· BPOM ${c.bpomRegPrefix}` : ''}
-                </p>
-                <p className="text-xs text-slate-600 mt-2">
-                  {c.phone || '-'} · {c.email || '-'}
-                </p>
+          <div className="space-y-4">
+            {Array.from(
+              customers
+                .reduce((map, c) => {
+                  const key =
+                    subGroupBy === 'city'
+                      ? c.city || 'Tanpa Kota'
+                      : subGroupBy === 'bpom'
+                        ? c.bpomRegPrefix
+                          ? 'Terdaftar BPOM'
+                          : 'Belum Ada Prefix BPOM'
+                        : '';
+                  const list = map.get(key) || [];
+                  list.push(c);
+                  map.set(key, list);
+                  return map;
+                }, new Map<string, typeof customers>())
+                .entries()
+            ).map(([grpLabel, rows]) => (
+              <div key={grpLabel || 'all'} className="space-y-2.5">
+                {subGroupBy && (
+                  <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-800">
+                    {grpLabel} ({rows.length})
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {rows.map((c) => (
+                    <div key={c.id} className="bg-white border border-slate-200 rounded p-4">
+                      <h3 className="text-sm font-semibold text-slate-900">{c.name}</h3>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {c.city || '-'} {c.bpomRegPrefix ? `· BPOM ${c.bpomRegPrefix}` : ''}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-2">
+                        {c.phone || '-'} · {c.email || '-'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </div>

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Columns3, List, Plus, Search, ShoppingCart, Truck } from 'lucide-react';
-import { Bom, ErpWorkspace, ManufacturingOrder } from '../../types/erp';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Columns3, List, Plus, ShoppingCart, Truck } from 'lucide-react';
+import { Bom, ErpWorkspace, ManufacturingOrder, Product } from '../../types/erp';
 import { formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type ManufacturingSubMenu = 'operations' | 'bom' | 'products' | 'reporting';
 
@@ -46,6 +47,10 @@ export function OdooManufacturingView({
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'components' | 'qc'>('components');
   const [qcInput, setQcInput] = useState('');
 
@@ -64,12 +69,22 @@ export function OdooManufacturingView({
       setProductFormMode('list');
       setSelectedProductId(null);
     }
+    setActiveFilters([]);
+    setCustomFilters([]);
+    setGroupBy('');
+    setCollapsedGroups({});
+    setSearch('');
   }, [subMenu, initialMoId]);
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const bomMap = new Map(data.boms.map((b) => [b.id, b]));
   const soMap = new Map(data.salesOrders.map((s) => [s.id, s]));
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+  const monthPrefix = todayIso.slice(0, 7);
+  const yearPrefix = todayIso.slice(0, 4);
 
   const selectedMo: ManufacturingOrder | null =
     selectedMoId !== null
@@ -82,24 +97,168 @@ export function OdooManufacturingView({
       : null;
 
   const filteredMos = data.manufacturingOrders.filter((mo) => {
+    const prod = productMap.get(mo.productId)?.name || '';
+    const client = partnerMap.get(mo.clientId)?.name || '';
+    for (const fk of activeFilters) {
+      if (fk === 'todo' && mo.stage === 'done') return false;
+      if (
+        ['material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'].includes(
+          fk
+        ) &&
+        mo.stage !== fk
+      ) {
+        return false;
+      }
+      if (fk === 'material_ready' && mo.materialStatus !== 'ready') return false;
+      if (fk === 'waiting_material' && mo.materialStatus === 'ready') return false;
+      if (fk === 'late' && !(mo.stage !== 'done' && mo.scheduledDate < todayIso)) return false;
+      if (fk === 'date_today' && mo.scheduledDate !== todayIso) return false;
+      if (fk === 'date_7d' && mo.scheduledDate < sevenDaysAgo) return false;
+      if (fk === 'date_month' && !mo.scheduledDate.startsWith(monthPrefix)) return false;
+      if (fk === 'date_year' && !mo.scheduledDate.startsWith(yearPrefix)) return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'product'
+          ? prod
+          : cf.field === 'client'
+            ? client
+            : cf.field === 'batchLot'
+              ? mo.batchLotNumber
+              : mo.moNumber;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    const prod = productMap.get(mo.productId)?.name.toLowerCase() || '';
-    const client = partnerMap.get(mo.clientId)?.name.toLowerCase() || '';
     return (
       mo.moNumber.toLowerCase().includes(q) ||
       mo.batchLotNumber.toLowerCase().includes(q) ||
-      prod.includes(q) ||
-      client.includes(q)
+      prod.toLowerCase().includes(q) ||
+      client.toLowerCase().includes(q)
     );
   });
 
+  const groupedMos = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredMos }];
+    const map = new Map<string, ManufacturingOrder[]>();
+    filteredMos.forEach((mo) => {
+      let label = 'Lainnya';
+      if (groupBy === 'product') {
+        label = productMap.get(mo.productId)?.name || 'Produk';
+      } else if (groupBy === 'client') {
+        label = partnerMap.get(mo.clientId)?.name || 'Klien';
+      } else if (groupBy === 'stage') {
+        label = MO_STAGE_LABEL[mo.stage]?.label || mo.stage;
+      } else if (groupBy === 'materialStatus') {
+        label = MO_MATERIAL_LABEL[mo.materialStatus]?.label || mo.materialStatus;
+      } else if (groupBy === 'bom') {
+        label = bomMap.get(mo.bomId)?.code || 'Formula BoM';
+      } else if (groupBy === 'date_year') {
+        label = mo.scheduledDate.slice(0, 4);
+      } else if (groupBy === 'date_month') {
+        label = mo.scheduledDate.slice(0, 7);
+      } else if (groupBy === 'date_day') {
+        label = mo.scheduledDate;
+      }
+      const list = map.get(label) || [];
+      list.push(mo);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredMos, groupBy, data.products, data.partners, data.boms]);
+
   const filteredBoms = data.boms.filter((b) => {
+    const fg = productMap.get(b.productId)?.name || '';
+    const client = b.clientId ? partnerMap.get(b.clientId)?.name || '' : '';
+    for (const fk of activeFilters) {
+      if (fk === 'has_client' && !b.clientId) return false;
+      if (fk === 'general' && Boolean(b.clientId)) return false;
+      if (fk === 'bpom_ok' && !/terdaftar|bpom/i.test(b.bpomStatus)) return false;
+      if (fk === 'capsule_tablet' && !/kapsul|tablet/i.test(b.dosageForm)) return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'product'
+          ? fg
+          : cf.field === 'client'
+            ? client
+            : cf.field === 'dosageForm'
+              ? b.dosageForm
+              : b.code;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    const fg = productMap.get(b.productId)?.name.toLowerCase() || '';
-    return b.code.toLowerCase().includes(q) || fg.includes(q);
+    return (
+      b.code.toLowerCase().includes(q) ||
+      fg.toLowerCase().includes(q) ||
+      client.toLowerCase().includes(q)
+    );
   });
+
+  const groupedBoms = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredBoms }];
+    const map = new Map<string, Bom[]>();
+    filteredBoms.forEach((b) => {
+      let label = 'Lainnya';
+      if (groupBy === 'product') label = productMap.get(b.productId)?.name || 'Produk';
+      else if (groupBy === 'client')
+        label = b.clientId ? partnerMap.get(b.clientId)?.name || 'Klien' : 'Formula Umum';
+      else if (groupBy === 'dosageForm') label = b.dosageForm || 'Lainnya';
+      else if (groupBy === 'bpomStatus') label = b.bpomStatus || 'Belum Terdaftar';
+      const list = map.get(label) || [];
+      list.push(b);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredBoms, groupBy, data.products, data.partners]);
+
+  const filteredProducts = data.products.filter((p) => {
+    for (const fk of activeFilters) {
+      if (fk === 'finished_good' && p.category !== 'finished_good') return false;
+      if (fk === 'raw_material' && p.category !== 'raw_material') return false;
+      if (fk === 'packaging' && p.category !== 'packaging') return false;
+      if (fk === 'factory' && p.ownership !== 'factory') return false;
+      if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'sku' ? p.sku : cf.field === 'uom' ? p.uom : p.name;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.sku.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q)
+    );
+  });
+
+  const groupedProducts = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredProducts }];
+    const map = new Map<string, Product[]>();
+    filteredProducts.forEach((p) => {
+      const label =
+        groupBy === 'category'
+          ? p.category
+          : groupBy === 'ownership'
+            ? p.ownership === 'client_consigned'
+              ? 'Titipan Klien'
+              : 'Stok Pabrik'
+            : p.uom;
+      const list = map.get(label) || [];
+      list.push(p);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredProducts, groupBy]);
 
   const openMoForm = (mo: ManufacturingOrder) => {
     setSelectedMoId(mo.id);
@@ -210,20 +369,143 @@ export function OdooManufacturingView({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {viewMode !== 'form' && subMenu !== 'reporting' && (
-            <div className="relative w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari..."
-                className="w-full pl-8 pr-3 py-1 text-xs border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
-              />
-            </div>
-          )}
+        {viewMode !== 'form' && subMenu !== 'reporting' && (
+          <OdooSearchBar
+            storageKey={`herbamaklon_mrp_${subMenu}`}
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            filterSections={
+              subMenu === 'operations'
+                ? [
+                    [
+                      { key: 'todo', label: 'Untuk Dilakukan' },
+                      { key: 'my_mo', label: 'Order Produksi Saya' },
+                    ],
+                    [
+                      { key: 'material_check', label: 'Cek Bahan' },
+                      { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
+                      { key: 'filling_packaging', label: 'Filling & Kemas' },
+                      { key: 'qc_passed', label: 'Lolos QC' },
+                      { key: 'done', label: 'Selesai' },
+                    ],
+                    [
+                      { key: 'material_ready', label: 'Bahan Tersedia' },
+                      { key: 'waiting_material', label: 'Menunggu Bahan' },
+                      { key: 'late', label: 'Terlambat' },
+                    ],
+                    [
+                      {
+                        key: 'scheduled_date',
+                        label: 'Tanggal Terjadwal',
+                        children: [
+                          { key: 'date_today', label: 'Hari Ini' },
+                          { key: 'date_7d', label: '7 Hari Terakhir' },
+                          { key: 'date_month', label: 'Bulan Ini' },
+                          { key: 'date_year', label: 'Tahun Ini' },
+                        ],
+                      },
+                    ],
+                  ]
+                : subMenu === 'bom'
+                  ? [
+                      [
+                        { key: 'has_client', label: 'Formula Khusus Klien' },
+                        { key: 'general', label: 'Formula Umum' },
+                      ],
+                      [
+                        { key: 'bpom_ok', label: 'Terdaftar BPOM' },
+                        { key: 'capsule_tablet', label: 'Kapsul / Tablet' },
+                      ],
+                    ]
+                  : [
+                      [
+                        { key: 'finished_good', label: 'Produk Jadi' },
+                        { key: 'raw_material', label: 'Bahan Baku Herbal' },
+                        { key: 'packaging', label: 'Kemasan & Botol' },
+                      ],
+                      [
+                        { key: 'factory', label: 'Milik Pabrik' },
+                        { key: 'client_consigned', label: 'Titipan Klien' },
+                      ],
+                    ]
+            }
+            activeFilters={activeFilters}
+            onToggleFilter={(k) =>
+              setActiveFilters((prev) =>
+                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+              )
+            }
+            customFilterFields={
+              subMenu === 'operations'
+                ? [
+                    { key: 'moNumber', label: 'Referensi MO' },
+                    { key: 'product', label: 'Produk Jadi' },
+                    { key: 'client', label: 'Klien Maklon' },
+                    { key: 'batchLot', label: 'Nomor Lot Batch' },
+                  ]
+                : subMenu === 'bom'
+                  ? [
+                      { key: 'code', label: 'Kode BoM' },
+                      { key: 'product', label: 'Produk Jadi' },
+                      { key: 'client', label: 'Klien Pemilik' },
+                      { key: 'dosageForm', label: 'Bentuk Sediaan' },
+                    ]
+                  : [
+                      { key: 'name', label: 'Nama Produk / Bahan' },
+                      { key: 'sku', label: 'SKU' },
+                      { key: 'uom', label: 'Satuan' },
+                    ]
+            }
+            customFilters={customFilters}
+            onAddCustomFilter={(rule) =>
+              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+            }
+            onRemoveCustomFilter={(id) =>
+              setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+            }
+            groupOptions={
+              subMenu === 'operations'
+                ? [
+                    { key: 'product', label: 'Produk' },
+                    { key: 'client', label: 'Klien Maklon' },
+                    { key: 'stage', label: 'Tahap Produksi' },
+                    { key: 'materialStatus', label: 'Kesiapan Bahan' },
+                    {
+                      key: 'scheduled_grp',
+                      label: 'Tanggal Terjadwal',
+                      children: [
+                        { key: 'date_year', label: 'Tahun' },
+                        { key: 'date_month', label: 'Bulan' },
+                        { key: 'date_day', label: 'Hari' },
+                      ],
+                    },
+                    { key: 'bom', label: 'Formula BoM', section: 'custom' },
+                  ]
+                : subMenu === 'bom'
+                  ? [
+                      { key: 'product', label: 'Produk Jadi' },
+                      { key: 'client', label: 'Klien Pemilik' },
+                      { key: 'dosageForm', label: 'Bentuk Sediaan' },
+                      { key: 'bpomStatus', label: 'Status BPOM' },
+                    ]
+                  : [
+                      { key: 'category', label: 'Kategori' },
+                      { key: 'ownership', label: 'Kepemilikan Stok' },
+                      { key: 'uom', label: 'Satuan' },
+                    ]
+            }
+            groupBy={groupBy}
+            onChangeGroupBy={setGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              setActiveFilters(filters);
+              setGroupBy(g);
+              setSearch(query);
+            }}
+          />
+        )}
 
+        <div className="flex items-center gap-3">
           {subMenu === 'operations' && (
             <div className="flex items-center border border-slate-300 rounded overflow-hidden">
               <button
@@ -272,41 +554,79 @@ export function OdooManufacturingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredMos.map((mo) => {
-                        const prod = productMap.get(mo.productId);
-                        const client = partnerMap.get(mo.clientId);
-                        const mat = MO_MATERIAL_LABEL[mo.materialStatus] || {
-                          label: mo.materialStatus,
-                          tone: '',
-                        };
-                        const st = MO_STAGE_LABEL[mo.stage] || { label: mo.stage, tone: '' };
+                      {groupedMos.map((grp) => {
+                        const isCollapsed = Boolean(collapsedGroups[grp.label]);
                         return (
-                          <tr
-                            key={mo.id}
-                            onClick={() => openMoForm(mo)}
-                            className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
-                          >
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                              {mo.moNumber}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-slate-600">
-                              {mo.scheduledDate}
-                            </td>
-                            <td className="py-2.5 px-4 font-medium text-slate-900">
-                              {prod?.name}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-slate-600">
-                              {mo.batchLotNumber}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-700">{client?.name}</td>
-                            <td className={`py-2.5 px-4 font-medium ${mat.tone}`}>
-                              {mat.label}
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900">
-                              {formatQty(mo.qtyToProduce)} {prod?.uom}
-                            </td>
-                            <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
-                          </tr>
+                          <Fragment key={grp.label || 'all'}>
+                            {groupBy && (
+                              <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                                <td colSpan={8} className="py-2 px-4">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedGroups((prev) => ({
+                                        ...prev,
+                                        [grp.label]: !prev[grp.label],
+                                      }))
+                                    }
+                                    className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                  >
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform ${
+                                        isCollapsed ? '-rotate-90' : ''
+                                      }`}
+                                    />
+                                    <span>
+                                      {grp.label} ({grp.rows.length})
+                                    </span>
+                                  </button>
+                                </td>
+                              </tr>
+                            )}
+                            {!isCollapsed &&
+                              grp.rows.map((mo) => {
+                                const prod = productMap.get(mo.productId);
+                                const client = partnerMap.get(mo.clientId);
+                                const mat = MO_MATERIAL_LABEL[mo.materialStatus] || {
+                                  label: mo.materialStatus,
+                                  tone: '',
+                                };
+                                const st = MO_STAGE_LABEL[mo.stage] || {
+                                  label: mo.stage,
+                                  tone: '',
+                                };
+                                return (
+                                  <tr
+                                    key={mo.id}
+                                    onClick={() => openMoForm(mo)}
+                                    className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
+                                  >
+                                    <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                      {mo.moNumber}
+                                    </td>
+                                    <td className="py-2.5 px-4 font-mono text-slate-600">
+                                      {mo.scheduledDate}
+                                    </td>
+                                    <td className="py-2.5 px-4 font-medium text-slate-900">
+                                      {prod?.name}
+                                    </td>
+                                    <td className="py-2.5 px-4 font-mono text-slate-600">
+                                      {mo.batchLotNumber}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-slate-700">{client?.name}</td>
+                                    <td className={`py-2.5 px-4 font-medium ${mat.tone}`}>
+                                      {mat.label}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900">
+                                      {formatQty(mo.qtyToProduce)} {prod?.uom}
+                                    </td>
+                                    <td className={`py-2.5 px-4 font-medium ${st.tone}`}>
+                                      {st.label}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -652,38 +972,49 @@ export function OdooManufacturingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredBoms.map((b) => {
-                        const fg = productMap.get(b.productId);
-                        const client = b.clientId ? partnerMap.get(b.clientId) : null;
-                        return (
-                          <tr
-                            key={b.id}
-                            onClick={() => {
-                              setSelectedBomId(b.id);
-                              setViewMode('form');
-                            }}
-                            className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
-                          >
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                              {b.code}
-                            </td>
-                            <td className="py-2.5 px-4 font-medium text-slate-900">
-                              {fg?.name}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-700">
-                              {client?.name || 'Formula Umum'}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-600">{b.dosageForm}</td>
-                            <td className="py-2.5 px-4 text-slate-700">{b.bpomStatus}</td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                              {formatQty(b.batchSize)} {fg?.uom}
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
-                              {formatIDR(b.maklonFeePerUnit)}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {groupedBoms.map((grp) => (
+                        <Fragment key={grp.label || 'all'}>
+                          {groupBy && (
+                            <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                              <td colSpan={7} className="py-2 px-4">
+                                {grp.label} ({grp.rows.length})
+                              </td>
+                            </tr>
+                          )}
+                          {grp.rows.map((b) => {
+                            const fg = productMap.get(b.productId);
+                            const client = b.clientId ? partnerMap.get(b.clientId) : null;
+                            return (
+                              <tr
+                                key={b.id}
+                                onClick={() => {
+                                  setSelectedBomId(b.id);
+                                  setViewMode('form');
+                                }}
+                                className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
+                              >
+                                <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                  {b.code}
+                                </td>
+                                <td className="py-2.5 px-4 font-medium text-slate-900">
+                                  {fg?.name}
+                                </td>
+                                <td className="py-2.5 px-4 text-slate-700">
+                                  {client?.name || 'Formula Umum'}
+                                </td>
+                                <td className="py-2.5 px-4 text-slate-600">{b.dosageForm}</td>
+                                <td className="py-2.5 px-4 text-slate-700">{b.bpomStatus}</td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                  {formatQty(b.batchSize)} {fg?.uom}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
+                                  {formatIDR(b.maklonFeePerUnit)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </Fragment>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -795,31 +1126,42 @@ export function OdooManufacturingView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {data.products.map((p) => (
-                    <tr
-                      key={p.id}
-                      onClick={() => {
-                        setSelectedProductId(p.id);
-                        setProductFormMode('edit');
-                      }}
-                      className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
-                    >
-                      <td className="py-2.5 px-4 font-mono text-slate-700">{p.sku}</td>
-                      <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
-                      <td className="py-2.5 px-4 text-slate-600">{p.category}</td>
-                      <td className="py-2.5 px-4">
-                        <span
-                          className={
-                            p.ownership === 'client_consigned'
-                              ? 'text-indigo-700 font-medium'
-                              : 'text-slate-700'
-                          }
+                  {groupedProducts.map((grp) => (
+                    <Fragment key={grp.label || 'all'}>
+                      {groupBy && (
+                        <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                          <td colSpan={5} className="py-2 px-4">
+                            {grp.label} ({grp.rows.length})
+                          </td>
+                        </tr>
+                      )}
+                      {grp.rows.map((p) => (
+                        <tr
+                          key={p.id}
+                          onClick={() => {
+                            setSelectedProductId(p.id);
+                            setProductFormMode('edit');
+                          }}
+                          className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
                         >
-                          {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono">{p.uom}</td>
-                    </tr>
+                          <td className="py-2.5 px-4 font-mono text-slate-700">{p.sku}</td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{p.category}</td>
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={
+                                p.ownership === 'client_consigned'
+                                  ? 'text-indigo-700 font-medium'
+                                  : 'text-slate-700'
+                              }
+                            >
+                              {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono">{p.uom}</td>
+                        </tr>
+                      ))}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

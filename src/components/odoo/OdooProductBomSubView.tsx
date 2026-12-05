@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CloudUpload,
@@ -17,6 +17,7 @@ import {
 import { Bom, ErpWorkspace, Product } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
 import { useErpActions } from '../../context/ErpActionsContext';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 interface OdooProductBomSubViewProps {
   data: ErpWorkspace;
@@ -56,6 +57,9 @@ export function OdooProductBomSubView({
   const [mode, setMode] = useState<'list' | 'new' | 'detail'>('list');
   const [selectedBom, setSelectedBom] = useState<Bom | null>(null);
   const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
   const [showOverviewBanner, setShowOverviewBanner] = useState(false);
 
   // Create BoM Form State matching screenshot 4 (image_a56329b3.png)
@@ -91,11 +95,57 @@ export function OdooProductBomSubView({
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
 
   const filteredBoms = productBoms.filter((b) => {
+    const pName = productMap.get(b.productId)?.name || '';
+    const cName = b.clientId ? partnerMap.get(b.clientId)?.name || '' : '';
+    for (const fk of activeFilters) {
+      if (fk === 'manufacture' && b.productId !== product.id) return false;
+      if (fk === 'bpom_registered' && !/terdaftar|bpom/i.test(b.bpomStatus)) return false;
+      if (fk === 'has_client' && !b.clientId) return false;
+      if (fk === 'general' && Boolean(b.clientId)) return false;
+      if (fk === 'capsule_tablet' && !/kapsul|tablet/i.test(b.dosageForm)) return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'product'
+          ? pName
+          : cf.field === 'dosageForm'
+            ? b.dosageForm
+            : cf.field === 'client'
+              ? cName
+              : b.code;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    const pName = productMap.get(b.productId)?.name.toLowerCase() || '';
-    return b.code.toLowerCase().includes(q) || pName.includes(q);
+    return (
+      b.code.toLowerCase().includes(q) ||
+      pName.toLowerCase().includes(q) ||
+      cName.toLowerCase().includes(q)
+    );
   });
+
+  const groupedBoms = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredBoms }];
+    const map = new Map<string, Bom[]>();
+    filteredBoms.forEach((b) => {
+      const label =
+        groupBy === 'product'
+          ? productMap.get(b.productId)?.name || 'Produk'
+          : groupBy === 'client'
+            ? b.clientId
+              ? partnerMap.get(b.clientId)?.name || 'Klien'
+              : 'Formula Umum'
+            : groupBy === 'dosageForm'
+              ? b.dosageForm
+              : b.bpomStatus;
+      const list = map.get(label) || [];
+      list.push(b);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredBoms, groupBy, data.products, data.partners]);
 
   const openNewBomForm = () => {
     setSelectedBom(null);
@@ -817,17 +867,56 @@ export function OdooProductBomSubView({
           </div>
         </div>
 
-        {/* Centered Search Pill */}
-        <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-[#017E84]/45 rounded-full bg-white focus-within:border-[#017E84]">
-          <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari ..."
-            className="w-full text-xs bg-transparent focus:outline-none"
-          />
-        </div>
+        {/* Centered 3-Column Odoo Search Bar */}
+        <OdooSearchBar
+          storageKey={`herbamaklon_product_bom_${product.id}`}
+          accentColor={accentColor}
+          search={search}
+          onSearchChange={setSearch}
+          filterSections={[
+            [
+              { key: 'manufacture', label: 'Produksi Produk Ini' },
+              { key: 'bpom_registered', label: 'Status BPOM Terdaftar' },
+              { key: 'capsule_tablet', label: 'Kapsul / Tablet' },
+            ],
+            [
+              { key: 'has_client', label: 'Formula Khusus Klien' },
+              { key: 'general', label: 'Formula Umum' },
+            ],
+          ]}
+          activeFilters={activeFilters}
+          onToggleFilter={(k) =>
+            setActiveFilters((prev) =>
+              prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+            )
+          }
+          customFilterFields={[
+            { key: 'code', label: 'Referensi BoM' },
+            { key: 'product', label: 'Produk' },
+            { key: 'client', label: 'Klien Pemilik' },
+            { key: 'dosageForm', label: 'Bentuk Sediaan' },
+          ]}
+          customFilters={customFilters}
+          onAddCustomFilter={(rule) =>
+            setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+          }
+          onRemoveCustomFilter={(id) =>
+            setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+          }
+          groupOptions={[
+            { key: 'product', label: 'Produk' },
+            { key: 'client', label: 'Klien Pemilik' },
+            { key: 'dosageForm', label: 'Bentuk Sediaan' },
+            { key: 'bpomStatus', label: 'Status BPOM' },
+          ]}
+          groupBy={groupBy}
+          onChangeGroupBy={setGroupBy}
+          onApplyAll={({ filters, groupBy: g, query }) => {
+            setActiveFilters(filters);
+            setGroupBy(g);
+            setSearch(query);
+          }}
+        />
 
         <div className="w-20 hidden md:block" />
       </div>
@@ -850,34 +939,45 @@ export function OdooProductBomSubView({
           </thead>
           {filteredBoms.length > 0 && (
             <tbody className="divide-y divide-slate-100">
-              {filteredBoms.map((b) => {
-                const prod = productMap.get(b.productId);
-                const client = b.clientId ? partnerMap.get(b.clientId) : null;
-                return (
-                  <tr
-                    key={b.id}
-                    onClick={() => openExistingBom(b)}
-                    className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
-                  >
-                    <td className="py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" className="rounded" />
-                    </td>
-                    <td className="py-2.5 px-4 font-medium text-slate-900">
-                      {prod?.name}
-                      {client ? ` (${client.name})` : ''}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-[#017E84] font-semibold">
-                      {b.code}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700">
-                      Produksi produk ini · {b.dosageForm}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                      {formatQty(b.batchSize)} {prod?.uom}
-                    </td>
-                  </tr>
-                );
-              })}
+              {groupedBoms.map((grp) => (
+                <Fragment key={grp.label || 'all'}>
+                  {groupBy && (
+                    <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                      <td colSpan={5} className="py-2 px-4">
+                        {grp.label} ({grp.rows.length})
+                      </td>
+                    </tr>
+                  )}
+                  {grp.rows.map((b) => {
+                    const prod = productMap.get(b.productId);
+                    const client = b.clientId ? partnerMap.get(b.clientId) : null;
+                    return (
+                      <tr
+                        key={b.id}
+                        onClick={() => openExistingBom(b)}
+                        className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
+                      >
+                        <td className="py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" className="rounded" />
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">
+                          {prod?.name}
+                          {client ? ` (${client.name})` : ''}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-[#017E84] font-semibold">
+                          {b.code}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          Produksi produk ini · {b.dosageForm}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-slate-600">
+                          {formatQty(b.batchSize)} {prod?.uom}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </Fragment>
+              ))}
             </tbody>
           )}
         </table>

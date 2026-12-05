@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
@@ -11,16 +12,15 @@ import {
   List,
   Lock,
   Plus,
-  Search,
   Settings,
   Upload,
-  X,
 } from 'lucide-react';
 import { ErpWorkspace, Invoice } from '../../types/erp';
 import { formatIDR, formatQty, INVOICE_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooChartOfAccountsView } from './OdooChartOfAccountsView';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type AccountingSubMenu =
   | 'dashboard'
@@ -260,7 +260,12 @@ export function OdooAccountingView({
   onJumpToApp,
 }: OdooAccountingViewProps) {
   const [search, setSearch] = useState('');
-  const [chipActive, setChipActive] = useState(true);
+  const [activeFilters, setActiveFilters] = useState<string[]>(
+    subMenu === 'dashboard' ? ['favorite'] : []
+  );
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
   const [selectedInvId, setSelectedInvId] = useState<number | null>(null);
   const [creatingMoveType, setCreatingMoveType] = useState<
@@ -288,12 +293,18 @@ export function OdooAccountingView({
     setProductFormMode('list');
     setSelectedProductId(null);
     setSearch('');
-    setChipActive(true);
+    setActiveFilters(subMenu === 'dashboard' ? ['favorite'] : []);
+    setCustomFilters([]);
+    setGroupBy('');
+    setCollapsedGroups({});
   }, [subMenu]);
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const monthPrefix = todayIso.slice(0, 7);
+  const yearPrefix = todayIso.slice(0, 4);
 
   // Core Financial Computations from Live PostgreSQL Data
   const customerInvoices = data.invoices.filter((i) => i.moveType === 'out_invoice');
@@ -381,14 +392,35 @@ export function OdooAccountingView({
     else if (subMenu === 'journal_entries') base = data.invoices;
     else if (subMenu === 'audit_trail' || subMenu === 'audit_journals') base = data.invoices;
 
-    if (!search.trim()) return base;
-    const q = search.toLowerCase();
     return base.filter((inv) => {
-      const partnerName = partnerMap.get(inv.partnerId)?.name.toLowerCase() || '';
+      const partnerName = partnerMap.get(inv.partnerId)?.name || '';
+      for (const fk of activeFilters) {
+        if (fk === 'draft' && inv.state !== 'draft') return false;
+        if (fk === 'posted' && inv.state !== 'posted') return false;
+        if (fk === 'paid' && inv.state !== 'paid') return false;
+        if (fk === 'to_pay' && inv.state === 'paid') return false;
+        if (fk === 'overdue' && !(inv.state !== 'paid' && inv.dueDate < todayIso)) return false;
+        if (fk === 'due_today' && inv.dueDate !== todayIso) return false;
+        if (fk === 'due_month' && !inv.dueDate.startsWith(monthPrefix)) return false;
+        if (fk === 'due_year' && !inv.dueDate.startsWith(yearPrefix)) return false;
+      }
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target =
+          cf.field === 'partner'
+            ? partnerName
+            : cf.field === 'description'
+              ? inv.description
+              : inv.invoiceNumber;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
       return (
         inv.invoiceNumber.toLowerCase().includes(q) ||
         inv.description.toLowerCase().includes(q) ||
-        partnerName.includes(q)
+        partnerName.toLowerCase().includes(q)
       );
     });
   };
@@ -402,6 +434,51 @@ export function OdooAccountingView({
     'vendor_payments',
     'journal_entries',
   ].includes(subMenu);
+
+  const groupedMoves = useMemo(() => {
+    const list = getMoveListForMenu();
+    if (!groupBy) return [{ label: '', rows: list }];
+    const map = new Map<string, Invoice[]>();
+    list.forEach((inv) => {
+      let label = 'Lainnya';
+      if (groupBy === 'partner') label = partnerMap.get(inv.partnerId)?.name || 'Mitra';
+      else if (groupBy === 'status') label = INVOICE_STATE_LABEL[inv.state]?.label || inv.state;
+      else if (groupBy === 'due_year') label = inv.dueDate.slice(0, 4);
+      else if (groupBy === 'due_month') label = inv.dueDate.slice(0, 7);
+      else if (groupBy === 'due_day') label = inv.dueDate;
+      else if (groupBy === 'moveType') {
+        label =
+          inv.moveType === 'out_invoice'
+            ? 'Faktur Pelanggan'
+            : inv.moveType === 'in_bill'
+              ? 'Tagihan Vendor'
+              : inv.moveType === 'out_refund'
+                ? 'Nota Kredit'
+                : inv.moveType === 'in_refund'
+                  ? 'Retur Vendor'
+                  : 'Entri Jurnal';
+      }
+      const rows = map.get(label) || [];
+      rows.push(inv);
+      map.set(label, rows);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [data.invoices, data.partners, subMenu, activeFilters, customFilters, search, groupBy]);
+
+  const dashboardCardVisible = (cardKey: 'sale' | 'purchase' | 'bank' | 'cash' | 'tax', title: string) => {
+    for (const fk of activeFilters) {
+      if (fk === 'type_sale' && cardKey !== 'sale') return false;
+      if (fk === 'type_purchase' && cardKey !== 'purchase') return false;
+      if (fk === 'type_bank' && cardKey !== 'bank' && cardKey !== 'cash') return false;
+      if (fk === 'type_tax' && cardKey !== 'tax') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (needle && !title.toLowerCase().includes(needle)) return false;
+    }
+    if (search.trim() && !title.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  };
 
   const defaultMoveTypeForMenu = ():
     | 'out_invoice'
@@ -417,38 +494,67 @@ export function OdooAccountingView({
   };
 
   // Double-entry Journal Items derived from invoices
-  const journalItemLines = data.invoices.flatMap((inv) => {
-    const partnerName = partnerMap.get(inv.partnerId)?.name || '-';
-    const isOutbound = inv.moveType === 'out_invoice' || inv.moveType === 'in_refund';
-    const accDebit = isOutbound
-      ? '11210010 Piutang Dagang'
-      : '51100010 Harga Pokok Penjualan Bahan Baku';
-    const accCredit = isOutbound
-      ? '41100010 Penjualan Jasa Maklon Herbal'
-      : '21110010 Utang Usaha';
-    return [
-      {
-        id: `${inv.id}-dr`,
-        date: inv.dueDate,
-        move: inv.invoiceNumber,
-        partner: partnerName,
-        account: accDebit,
-        label: inv.description,
-        debit: inv.amount,
-        credit: 0,
-      },
-      {
-        id: `${inv.id}-cr`,
-        date: inv.dueDate,
-        move: inv.invoiceNumber,
-        partner: partnerName,
-        account: accCredit,
-        label: inv.description,
-        debit: 0,
-        credit: inv.amount,
-      },
-    ];
-  });
+  const journalItemLines = data.invoices
+    .flatMap((inv) => {
+      const partnerName = partnerMap.get(inv.partnerId)?.name || '-';
+      const isOutbound = inv.moveType === 'out_invoice' || inv.moveType === 'in_refund';
+      const accDebit = isOutbound
+        ? '11210010 Piutang Dagang'
+        : '51100010 Harga Pokok Penjualan Bahan Baku';
+      const accCredit = isOutbound
+        ? '41100010 Penjualan Jasa Maklon Herbal'
+        : '21110010 Utang Usaha';
+      return [
+        {
+          id: `${inv.id}-dr`,
+          date: inv.dueDate,
+          move: inv.invoiceNumber,
+          partner: partnerName,
+          account: accDebit,
+          label: inv.description,
+          debit: inv.amount,
+          credit: 0,
+          state: inv.state,
+        },
+        {
+          id: `${inv.id}-cr`,
+          date: inv.dueDate,
+          move: inv.invoiceNumber,
+          partner: partnerName,
+          account: accCredit,
+          label: inv.description,
+          debit: 0,
+          credit: inv.amount,
+          state: inv.state,
+        },
+      ];
+    })
+    .filter((row) => {
+      for (const fk of activeFilters) {
+        if (fk === 'draft' && row.state !== 'draft') return false;
+        if (fk === 'posted' && row.state !== 'posted') return false;
+        if (fk === 'paid' && row.state !== 'paid') return false;
+      }
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target =
+          cf.field === 'partner'
+            ? row.partner
+            : cf.field === 'description'
+              ? row.label
+              : row.move;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        row.move.toLowerCase().includes(q) ||
+        row.account.toLowerCase().includes(q) ||
+        row.partner.toLowerCase().includes(q) ||
+        row.label.toLowerCase().includes(q)
+      );
+    });
 
   if (subMenu === 'chart_of_accounts') {
     return (
@@ -562,29 +668,127 @@ export function OdooAccountingView({
           )}
         </div>
 
-        {/* Centered Search Bar */}
+        {/* Centered 3-Column Odoo Search Bar */}
         {viewMode === 'list' && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-1.5 px-3 py-1 border border-slate-300 rounded-full bg-white focus-within:border-[#2E7D32]">
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            {subMenu === 'dashboard' && chipActive && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#2E7D32]/12 text-[#2E7D32] rounded whitespace-nowrap shrink-0">
-                Favorit
-                <button
-                  onClick={() => setChipActive(false)}
-                  className="hover:text-slate-900"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ..."
-              className="w-full text-xs bg-transparent focus:outline-none"
-            />
-          </div>
+          <OdooSearchBar
+            storageKey={`herbamaklon_accounting_${subMenu}`}
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            filterSections={
+              subMenu === 'dashboard'
+                ? [
+                    [{ key: 'favorite', label: 'Favorit' }],
+                    [
+                      { key: 'type_sale', label: 'Penjualan (Faktur)' },
+                      { key: 'type_purchase', label: 'Pembelian (Tagihan)' },
+                      { key: 'type_bank', label: 'Bank & Tunai' },
+                      { key: 'type_tax', label: 'Pajak / SPT' },
+                    ],
+                  ]
+                : subMenu === 'customer_products' || subMenu === 'vendor_products'
+                  ? [
+                      [
+                        { key: 'factory', label: 'Milik Pabrik' },
+                        { key: 'client_consigned', label: 'Titipan Klien' },
+                      ],
+                    ]
+                  : subMenu === 'customers' || subMenu === 'vendors'
+                    ? [
+                        [
+                          { key: 'has_bpom', label: 'Terdaftar BPOM' },
+                          { key: 'has_email', label: 'Memiliki Email' },
+                        ],
+                      ]
+                    : [
+                        [{ key: 'my_invoices', label: 'Dokumen Saya' }],
+                        [
+                          { key: 'draft', label: 'Draft' },
+                          { key: 'posted', label: 'Posted (Terbuka)' },
+                          { key: 'paid', label: 'Lunas' },
+                        ],
+                        [
+                          { key: 'to_pay', label: 'Belum Lunas' },
+                          { key: 'overdue', label: 'Jatuh Tempo Terlewat' },
+                        ],
+                        [
+                          {
+                            key: 'due_date',
+                            label: 'Tanggal Jatuh Tempo',
+                            children: [
+                              { key: 'due_today', label: 'Hari Ini' },
+                              { key: 'due_month', label: 'Bulan Ini' },
+                              { key: 'due_year', label: 'Tahun Ini' },
+                            ],
+                          },
+                        ],
+                      ]
+            }
+            activeFilters={activeFilters}
+            onToggleFilter={(k) =>
+              setActiveFilters((prev) =>
+                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+              )
+            }
+            customFilterFields={
+              subMenu === 'dashboard'
+                ? [{ key: 'title', label: 'Nama Jurnal' }]
+                : subMenu === 'customer_products' || subMenu === 'vendor_products'
+                  ? [
+                      { key: 'name', label: 'Nama Produk' },
+                      { key: 'sku', label: 'SKU' },
+                    ]
+                  : subMenu === 'customers' || subMenu === 'vendors'
+                    ? [
+                        { key: 'name', label: 'Nama Mitra' },
+                        { key: 'city', label: 'Kota' },
+                      ]
+                    : [
+                        { key: 'invoiceNumber', label: 'Nomor Dokumen' },
+                        { key: 'partner', label: 'Mitra' },
+                        { key: 'description', label: 'Keterangan' },
+                      ]
+            }
+            customFilters={customFilters}
+            onAddCustomFilter={(rule) =>
+              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+            }
+            onRemoveCustomFilter={(id) =>
+              setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+            }
+            groupOptions={
+              subMenu === 'dashboard'
+                ? [{ key: 'journalType', label: 'Tipe Jurnal' }]
+                : subMenu === 'customer_products' || subMenu === 'vendor_products'
+                  ? [
+                      { key: 'ownership', label: 'Kepemilikan' },
+                      { key: 'uom', label: 'Satuan' },
+                    ]
+                  : subMenu === 'customers' || subMenu === 'vendors'
+                    ? [{ key: 'city', label: 'Kota' }]
+                    : [
+                        { key: 'partner', label: 'Mitra' },
+                        { key: 'status', label: 'Status' },
+                        {
+                          key: 'due_grp',
+                          label: 'Tanggal Jatuh Tempo',
+                          children: [
+                            { key: 'due_year', label: 'Tahun' },
+                            { key: 'due_month', label: 'Bulan' },
+                            { key: 'due_day', label: 'Hari' },
+                          ],
+                        },
+                        { key: 'moveType', label: 'Tipe Dokumen', section: 'custom' },
+                      ]
+            }
+            groupBy={groupBy}
+            onChangeGroupBy={setGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              setActiveFilters(filters);
+              setGroupBy(g);
+              setSearch(query);
+            }}
+          />
         )}
 
         {/* Right Controls */}
@@ -711,6 +915,7 @@ export function OdooAccountingView({
             {/* 2-Column Journal Kanban Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Penjualan Card */}
+              {dashboardCardVisible('sale', 'Penjualan') && (
               <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -775,8 +980,10 @@ export function OdooAccountingView({
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Pembelian Card */}
+              {dashboardCardVisible('purchase', 'Pembelian') && (
               <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -850,8 +1057,10 @@ export function OdooAccountingView({
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Bank Card */}
+              {dashboardCardVisible('bank', 'Bank') && (
               <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
                 <div>
                   <button
@@ -889,8 +1098,10 @@ export function OdooAccountingView({
                   ))}
                 </div>
               </div>
+              )}
 
               {/* Tunai Card */}
+              {dashboardCardVisible('cash', 'Tunai') && (
               <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between relative overflow-hidden">
                 <div className="flex items-start justify-between">
                   <div>
@@ -941,8 +1152,10 @@ export function OdooAccountingView({
                   />
                 </svg>
               </div>
+              )}
 
               {/* SPT Card */}
+              {dashboardCardVisible('tax', 'SPT') && (
               <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -994,6 +1207,7 @@ export function OdooAccountingView({
                   </div>
                 </div>
               </div>
+              )}
             </div>
           </div>
         )}
@@ -1015,60 +1229,99 @@ export function OdooAccountingView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {getMoveListForMenu().map((inv) => {
-                    const partner = partnerMap.get(inv.partnerId);
-                    const st = INVOICE_STATE_LABEL[inv.state] || {
-                      label: inv.state,
-                      tone: '',
-                    };
+                  {groupedMoves.map((grp) => {
+                    const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                    const grpSum = grp.rows.reduce((s, x) => s + x.amount, 0);
                     return (
-                      <tr
-                        key={inv.id}
-                        onClick={() => openExistingForm(inv)}
-                        className="hover:bg-slate-50 cursor-pointer"
-                      >
-                        <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                          {inv.invoiceNumber}
-                        </td>
-                        <td className="py-2.5 px-4 font-medium text-slate-900">
-                          {partner?.name}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-700">{inv.description}</td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600">
-                          {inv.dueDate}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                          {formatIDR(inv.amount)}
-                        </td>
-                        <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
-                        <td
-                          className="py-2.5 px-4 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {inv.state === 'draft' ? (
-                            <button
-                              disabled={busyId === `inv-${inv.id}`}
-                              onClick={() => onUpdateInvoiceState(inv.id, 'posted')}
-                              className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded"
-                            >
-                              Posting
-                            </button>
-                          ) : inv.state !== 'paid' ? (
-                            <button
-                              disabled={busyId === `inv-${inv.id}`}
-                              onClick={() => onUpdateInvoiceState(inv.id, 'paid')}
-                              className="px-3 py-1 text-xs font-semibold text-white rounded"
-                              style={{ backgroundColor: accentColor }}
-                            >
-                              Catat Pembayaran
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-emerald-700 font-medium">
-                              Lunas
-                            </span>
-                          )}
-                        </td>
-                      </tr>
+                      <Fragment key={grp.label || 'all'}>
+                        {groupBy && (
+                          <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                            <td colSpan={7} className="py-2 px-4">
+                              <div className="flex items-center justify-between">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGroups((prev) => ({
+                                      ...prev,
+                                      [grp.label]: !prev[grp.label],
+                                    }))
+                                  }
+                                  className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                >
+                                  <ChevronDown
+                                    className={`w-3.5 h-3.5 transition-transform ${
+                                      isCollapsed ? '-rotate-90' : ''
+                                    }`}
+                                  />
+                                  <span>
+                                    {grp.label} ({grp.rows.length})
+                                  </span>
+                                </button>
+                                <span className="font-mono tabular-nums text-slate-700">
+                                  {formatIDR(grpSum)}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        {!isCollapsed &&
+                          grp.rows.map((inv) => {
+                            const partner = partnerMap.get(inv.partnerId);
+                            const st = INVOICE_STATE_LABEL[inv.state] || {
+                              label: inv.state,
+                              tone: '',
+                            };
+                            return (
+                              <tr
+                                key={inv.id}
+                                onClick={() => openExistingForm(inv)}
+                                className="hover:bg-slate-50 cursor-pointer"
+                              >
+                                <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                  {inv.invoiceNumber}
+                                </td>
+                                <td className="py-2.5 px-4 font-medium text-slate-900">
+                                  {partner?.name}
+                                </td>
+                                <td className="py-2.5 px-4 text-slate-700">{inv.description}</td>
+                                <td className="py-2.5 px-4 font-mono text-slate-600">
+                                  {inv.dueDate}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                                  {formatIDR(inv.amount)}
+                                </td>
+                                <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
+                                <td
+                                  className="py-2.5 px-4 text-right"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {inv.state === 'draft' ? (
+                                    <button
+                                      disabled={busyId === `inv-${inv.id}`}
+                                      onClick={() => onUpdateInvoiceState(inv.id, 'posted')}
+                                      className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded"
+                                    >
+                                      Posting
+                                    </button>
+                                  ) : inv.state !== 'paid' ? (
+                                    <button
+                                      disabled={busyId === `inv-${inv.id}`}
+                                      onClick={() => onUpdateInvoiceState(inv.id, 'paid')}
+                                      className="px-3 py-1 text-xs font-semibold text-white rounded"
+                                      style={{ backgroundColor: accentColor }}
+                                    >
+                                      Catat Pembayaran
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-emerald-700 font-medium">
+                                      Lunas
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </Fragment>
                     );
                   })}
                   {getMoveListForMenu().length === 0 && (
@@ -1369,11 +1622,28 @@ export function OdooAccountingView({
         {(subMenu === 'customer_products' || subMenu === 'vendor_products') && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {data.products
-              .filter((p) =>
-                subMenu === 'customer_products'
-                  ? p.category === 'finished_good'
-                  : p.category !== 'finished_good'
-              )
+              .filter((p) => {
+                if (
+                  subMenu === 'customer_products'
+                    ? p.category !== 'finished_good'
+                    : p.category === 'finished_good'
+                ) {
+                  return false;
+                }
+                for (const fk of activeFilters) {
+                  if (fk === 'factory' && p.ownership !== 'factory') return false;
+                  if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
+                }
+                for (const cf of customFilters) {
+                  const needle = cf.value.trim().toLowerCase();
+                  if (!needle) continue;
+                  const target = cf.field === 'sku' ? p.sku : p.name;
+                  if (!target.toLowerCase().includes(needle)) return false;
+                }
+                if (!search.trim()) return true;
+                const q = search.toLowerCase();
+                return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+              })
               .map((p) => (
                 <button
                   type="button"
@@ -1405,11 +1675,32 @@ export function OdooAccountingView({
         {(subMenu === 'customers' || subMenu === 'vendors') && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {data.partners
-              .filter((p) =>
-                subMenu === 'customers'
-                  ? p.partnerType === 'client' || p.partnerType === 'both'
-                  : p.partnerType === 'supplier' || p.partnerType === 'both'
-              )
+              .filter((p) => {
+                if (
+                  subMenu === 'customers'
+                    ? p.partnerType !== 'client' && p.partnerType !== 'both'
+                    : p.partnerType !== 'supplier' && p.partnerType !== 'both'
+                ) {
+                  return false;
+                }
+                for (const fk of activeFilters) {
+                  if (fk === 'has_bpom' && !p.bpomRegPrefix) return false;
+                  if (fk === 'has_email' && !p.email) return false;
+                }
+                for (const cf of customFilters) {
+                  const needle = cf.value.trim().toLowerCase();
+                  if (!needle) continue;
+                  const target = cf.field === 'city' ? p.city || '' : p.name;
+                  if (!target.toLowerCase().includes(needle)) return false;
+                }
+                if (!search.trim()) return true;
+                const q = search.toLowerCase();
+                return (
+                  p.name.toLowerCase().includes(q) ||
+                  (p.city || '').toLowerCase().includes(q) ||
+                  (p.email || '').toLowerCase().includes(q)
+                );
+              })
               .map((p) => (
                 <div key={p.id} className="bg-white border border-slate-200 rounded p-4">
                   <div className="text-sm font-semibold text-slate-900">{p.name}</div>

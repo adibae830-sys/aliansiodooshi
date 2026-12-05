@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -7,7 +7,6 @@ import {
   Package,
   Play,
   Plus,
-  Search,
   Settings,
   Trash2,
   Warehouse,
@@ -24,6 +23,7 @@ import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
 import { OdooInventoryMfgOpsView } from './OdooInventoryMfgOpsView';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type InventorySubMenu =
   | 'overview'
@@ -112,6 +112,9 @@ export function OdooInventoryView({
 }: OdooInventoryViewProps) {
   const [locFilter, setLocFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
   const [lotEdits, setLotEdits] = useState<Record<number, string>>({});
   const [scrapQtyMap, setScrapQtyMap] = useState<Record<number, string>>({});
   const [trackLots, setTrackLots] = useState(true);
@@ -121,6 +124,9 @@ export function OdooInventoryView({
 
   useEffect(() => {
     setSearch('');
+    setActiveFilters([]);
+    setCustomFilters([]);
+    setGroupBy('');
     setLotEdits({});
     setScrapQtyMap({});
     setProductFormMode('list');
@@ -150,55 +156,157 @@ export function OdooInventoryView({
   const overviewCards = [
     {
       key: 'receipts',
+      category: 'Masuk',
       title: 'Penerimaan',
       buttonLabel: 'Terbuka',
+      pendingCount: pendingPoReceipts.length + pendingCmrReceipts.length,
       countText: `${pendingPoReceipts.length + pendingCmrReceipts.length} Menunggu`,
       bars: [24, 68, 16, 56, 56, 16],
       action: () => onChangeSubMenu('receipts'),
     },
     {
       key: 'deliveries',
+      category: 'Keluar',
       title: 'Order Pengiriman',
       buttonLabel: 'Terbuka',
+      pendingCount: openDeliveries.length,
       countText: `${openDeliveries.length} Aktif`,
       bars: [64, 24, 64, 24, 10, 10],
       action: () => onChangeSubMenu('deliveries'),
     },
     {
       key: 'manufacturing',
+      category: 'Internal / Produksi',
       title: 'Manufaktur',
       buttonLabel: 'Buka',
+      pendingCount: activeMos.length,
       countText: `${activeMos.length} Batch`,
       bars: [64, 54, 22, 64, 12, 22],
       action: () => onJumpToApp('manufacturing'),
     },
     {
       key: 'subcontract',
+      category: 'Masuk',
       title: 'Resupply Subkontraktor',
       buttonLabel: 'Terbuka',
+      pendingCount: pendingCmrReceipts.length,
       countText: `${pendingCmrReceipts.length} Bahan Klien`,
       bars: [34, 26, 26, 66, 26, 46],
       action: () => onChangeSubMenu('receipts'),
     },
-  ].filter((c) => !search.trim() || c.title.toLowerCase().includes(search.toLowerCase()));
+  ].filter((c) => {
+    for (const fk of activeFilters) {
+      if (fk === 'has_waiting' && c.pendingCount <= 0) return false;
+      if (fk === 'op_receipt' && c.key !== 'receipts' && c.key !== 'subcontract') return false;
+      if (fk === 'op_delivery' && c.key !== 'deliveries') return false;
+      if (fk === 'op_mfg' && c.key !== 'manufacturing') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target = cf.field === 'countText' ? c.countText : c.title;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
+    if (!search.trim()) return true;
+    return c.title.toLowerCase().includes(search.toLowerCase());
+  });
 
   const filteredLots = data.stockLots.filter((lot) => {
     if (locFilter !== 'all' && lot.warehouseLocation !== locFilter) return false;
+    const prod = productMap.get(lot.productId)?.name || '';
+    for (const fk of activeFilters) {
+      if (fk === 'on_hand' && Number(lot.qtyOnHand) <= 0) return false;
+      if (fk === 'reserved' && Number(lot.qtyReserved) <= 0) return false;
+      if (fk === 'factory' && lot.warehouseLocation !== 'WH/Stock/Factory') return false;
+      if (fk === 'client' && lot.warehouseLocation !== 'WH/Stock/Client-Consigned') return false;
+      if (fk === 'fg' && lot.warehouseLocation !== 'WH/Finished-Goods') return false;
+      if (fk === 'qc_passed' && lot.qcStatus !== 'passed') return false;
+      if (fk === 'qc_pending' && lot.qcStatus === 'passed') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target =
+        cf.field === 'product'
+          ? prod
+          : cf.field === 'warehouseLocation'
+            ? lot.warehouseLocation
+            : lot.lotNumber;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    const prod = productMap.get(lot.productId)?.name.toLowerCase() || '';
     return (
       lot.lotNumber.toLowerCase().includes(q) ||
-      prod.includes(q) ||
+      prod.toLowerCase().includes(q) ||
       lot.warehouseLocation.toLowerCase().includes(q)
     );
   });
 
+  const groupedLots = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredLots }];
+    const map = new Map<string, typeof filteredLots>();
+    filteredLots.forEach((lot) => {
+      const label =
+        groupBy === 'warehouseLocation'
+          ? lot.warehouseLocation
+          : groupBy === 'product'
+            ? productMap.get(lot.productId)?.name || 'Produk'
+            : groupBy === 'owner'
+              ? lot.ownerPartnerId
+                ? partnerMap.get(lot.ownerPartnerId)?.name || 'Klien'
+                : 'Milik Pabrik'
+              : lot.qcStatus === 'passed'
+                ? 'Lolos QC'
+                : lot.qcStatus;
+      const list = map.get(label) || [];
+      list.push(lot);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredLots, groupBy, data.products, data.partners]);
+
   const filteredProducts = data.products.filter((p) => {
+    const qty = data.stockLots
+      .filter((l) => l.productId === p.id)
+      .reduce((s, l) => s + Number(l.qtyOnHand), 0);
+    for (const fk of activeFilters) {
+      if (fk === 'finished_good' && p.category !== 'finished_good') return false;
+      if (fk === 'raw_material' && p.category !== 'raw_material') return false;
+      if (fk === 'packaging' && p.category !== 'packaging') return false;
+      if (fk === 'factory' && p.ownership !== 'factory') return false;
+      if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
+      if (fk === 'in_stock' && qty <= 0) return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target = cf.field === 'sku' ? p.sku : cf.field === 'uom' ? p.uom : p.name;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
   });
+
+  const groupedProducts = useMemo(() => {
+    if (!groupBy) return [{ label: '', rows: filteredProducts }];
+    const map = new Map<string, typeof filteredProducts>();
+    filteredProducts.forEach((p) => {
+      const label =
+        groupBy === 'category'
+          ? p.category
+          : groupBy === 'ownership'
+            ? p.ownership === 'client_consigned'
+              ? 'Titipan Klien'
+              : 'Stok Pabrik'
+            : p.uom;
+      const list = map.get(label) || [];
+      list.push(p);
+      map.set(label, list);
+    });
+    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+  }, [filteredProducts, groupBy]);
 
   const defaultSupplier =
     data.partners.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both') ||
@@ -213,7 +321,44 @@ export function OdooInventoryView({
       const minQty = Number(p.minStock || 0);
       const suggestedQty = Math.max(10, Math.ceil(Math.max(minQty * 2 - onHand, 10)));
       return { product: p, onHand, minQty, needOrder: onHand <= minQty, suggestedQty };
+    })
+    .filter((row) => {
+      for (const fk of activeFilters) {
+        if (fk === 'need_order' && !row.needOrder) return false;
+        if (fk === 'safe_stock' && row.needOrder) return false;
+      }
+      for (const cf of customFilters) {
+        const needle = cf.value.trim().toLowerCase();
+        if (!needle) continue;
+        const target = cf.field === 'sku' ? row.product.sku : row.product.name;
+        if (!target.toLowerCase().includes(needle)) return false;
+      }
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        row.product.name.toLowerCase().includes(q) ||
+        row.product.sku.toLowerCase().includes(q)
+      );
     });
+
+  const filteredMoves = data.moMaterialMoves.filter((mv) => {
+    const prod = productMap.get(mv.componentId)?.name || '';
+    const moNum = moMap.get(mv.moId)?.moNumber || '';
+    for (const fk of activeFilters) {
+      if (fk === 'factory' && mv.supplySource === 'client_provided') return false;
+      if (fk === 'client' && mv.supplySource !== 'client_provided') return false;
+      if (fk === 'qc_passed' && mv.status !== 'consumed' && mv.status !== 'ready') return false;
+    }
+    for (const cf of customFilters) {
+      const needle = cf.value.trim().toLowerCase();
+      if (!needle) continue;
+      const target = cf.field === 'product' ? prod : moNum;
+      if (!target.toLowerCase().includes(needle)) return false;
+    }
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return prod.toLowerCase().includes(q) || moNum.toLowerCase().includes(q);
+  });
 
   const totalInventoryValuation = data.stockLots.reduce((sum, lot) => {
     const prod = productMap.get(lot.productId);
@@ -306,18 +451,116 @@ export function OdooInventoryView({
           </div>
         </div>
 
-        {/* Centered Rounded Search Pill */}
+        {/* Centered 3-Column Odoo Search Bar */}
         {!subMenu.startsWith('config_') && (
-          <div className="flex-1 max-w-md mx-auto flex items-center gap-2 px-3.5 py-1 border border-[#017E84]/45 rounded-full bg-white focus-within:border-[#017E84]">
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ..."
-              className="w-full text-xs bg-transparent focus:outline-none"
-            />
-          </div>
+          <OdooSearchBar
+            storageKey={`herbamaklon_inventory_${subMenu}`}
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            filterSections={
+              subMenu === 'overview'
+                ? [
+                    [{ key: 'has_waiting', label: 'Ada Tugas Menunggu' }],
+                    [
+                      { key: 'op_receipt', label: 'Penerimaan & Subkontrak' },
+                      { key: 'op_delivery', label: 'Order Pengiriman' },
+                      { key: 'op_mfg', label: 'Manufaktur' },
+                    ],
+                  ]
+                : subMenu === 'products'
+                  ? [
+                      [
+                        { key: 'finished_good', label: 'Produk Jadi' },
+                        { key: 'raw_material', label: 'Bahan Baku Herbal' },
+                        { key: 'packaging', label: 'Kemasan & Botol' },
+                      ],
+                      [
+                        { key: 'factory', label: 'Milik Pabrik' },
+                        { key: 'client_consigned', label: 'Titipan Klien' },
+                        { key: 'in_stock', label: 'Tersedia di Gudang (> 0)' },
+                      ],
+                    ]
+                  : subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                    ? [
+                        [
+                          { key: 'need_order', label: 'Perlu Pengadaan (<= Min Stok)' },
+                          { key: 'safe_stock', label: 'Stok Aman' },
+                        ],
+                      ]
+                    : [
+                        [
+                          { key: 'on_hand', label: 'Stok Tersedia (> 0)' },
+                          { key: 'reserved', label: 'Ada Stok Terbooking' },
+                        ],
+                        [
+                          { key: 'factory', label: 'Gudang Pabrik (Factory)' },
+                          { key: 'client', label: 'Titipan Klien (Consigned)' },
+                          { key: 'fg', label: 'Barang Jadi (Finished Goods)' },
+                        ],
+                        [
+                          { key: 'qc_passed', label: 'Lolos QC' },
+                          { key: 'qc_pending', label: 'Perlu QC / Ditolak' },
+                        ],
+                      ]
+            }
+            activeFilters={activeFilters}
+            onToggleFilter={(k) =>
+              setActiveFilters((prev) =>
+                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+              )
+            }
+            customFilterFields={
+              subMenu === 'overview'
+                ? [
+                    { key: 'title', label: 'Tipe Operasi' },
+                    { key: 'countText', label: 'Ringkasan Tugas' },
+                  ]
+                : subMenu === 'products' || subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                  ? [
+                      { key: 'name', label: 'Nama Produk / Bahan' },
+                      { key: 'sku', label: 'SKU' },
+                      ...(subMenu === 'products' ? [{ key: 'uom', label: 'Satuan' }] : []),
+                    ]
+                  : [
+                      { key: 'lotNumber', label: 'Nomor Lot / Seri' },
+                      { key: 'product', label: 'Produk / Bahan' },
+                      { key: 'warehouseLocation', label: 'Lokasi Gudang' },
+                    ]
+            }
+            customFilters={customFilters}
+            onAddCustomFilter={(rule) =>
+              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+            }
+            onRemoveCustomFilter={(id) =>
+              setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+            }
+            groupOptions={
+              subMenu === 'overview'
+                ? [{ key: 'category', label: 'Kategori Operasi' }]
+                : subMenu === 'products'
+                  ? [
+                      { key: 'category', label: 'Kategori Produk' },
+                      { key: 'ownership', label: 'Kepemilikan Stok' },
+                      { key: 'uom', label: 'Satuan' },
+                    ]
+                  : subMenu === 'replenishment' || subMenu === 'run_scheduler'
+                    ? [{ key: 'need_order', label: 'Status Pengadaan' }]
+                    : [
+                        { key: 'warehouseLocation', label: 'Lokasi Gudang' },
+                        { key: 'product', label: 'Produk / Bahan' },
+                        { key: 'owner', label: 'Pemilik Stok' },
+                        { key: 'qcStatus', label: 'Status QC' },
+                      ]
+            }
+            groupBy={groupBy}
+            onChangeGroupBy={setGroupBy}
+            onApplyAll={({ filters, groupBy: g, query }) => {
+              setActiveFilters(filters);
+              setGroupBy(g);
+              setSearch(query);
+            }}
+          />
         )}
 
         {/* Right Pager matching screenshot 1-4 / 4 */}
@@ -409,46 +652,57 @@ export function OdooInventoryView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredLots.map((lot) => {
-                  const prod = productMap.get(lot.productId);
-                  const editVal = lotEdits[lot.id] ?? lot.qtyOnHand;
-                  return (
-                    <tr key={lot.id}>
-                      <td className="py-2.5 px-4 font-mono text-slate-600">
-                        {lot.warehouseLocation}
-                      </td>
-                      <td className="py-2.5 px-4 font-medium text-slate-900">{prod?.name}</td>
-                      <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatQty(lot.qtyOnHand)} {prod?.uom}
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={editVal}
-                          onChange={(e) =>
-                            setLotEdits((prev) => ({ ...prev, [lot.id]: e.target.value }))
-                          }
-                          className="w-28 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
-                        />
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <button
-                          disabled={busyId === `adj-lot-${lot.id}`}
-                          onClick={() =>
-                            onAdjustLot(lot.id, { qtyOnHand: Number(editVal) || 0 })
-                          }
-                          className="px-3 py-1 text-xs font-semibold text-white rounded"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          Terapkan
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {groupedLots.map((grp) => (
+                  <Fragment key={grp.label || 'all'}>
+                    {groupBy && (
+                      <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                        <td colSpan={6} className="py-2 px-4">
+                          {grp.label} ({grp.rows.length})
+                        </td>
+                      </tr>
+                    )}
+                    {grp.rows.map((lot) => {
+                      const prod = productMap.get(lot.productId);
+                      const editVal = lotEdits[lot.id] ?? lot.qtyOnHand;
+                      return (
+                        <tr key={lot.id}>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">
+                            {lot.warehouseLocation}
+                          </td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">{prod?.name}</td>
+                          <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {formatQty(lot.qtyOnHand)} {prod?.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={editVal}
+                              onChange={(e) =>
+                                setLotEdits((prev) => ({ ...prev, [lot.id]: e.target.value }))
+                              }
+                              className="w-28 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              disabled={busyId === `adj-lot-${lot.id}`}
+                              onClick={() =>
+                                onAdjustLot(lot.id, { qtyOnHand: Number(editVal) || 0 })
+                              }
+                              className="px-3 py-1 text-xs font-semibold text-white rounded"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              Terapkan
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </Fragment>
+                ))}
               </tbody>
             </table>
           </div>
@@ -624,38 +878,51 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredLots.map((lot) => {
-                      const prod = productMap.get(lot.productId);
-                      const owner = lot.ownerPartnerId
-                        ? partnerMap.get(lot.ownerPartnerId)
-                        : null;
-                      return (
-                        <tr key={lot.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                            {lot.lotNumber}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-slate-900">{prod?.name}</td>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {lot.warehouseLocation}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-700">
-                            {owner ? owner.name : 'Pabrik'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
-                            {formatQty(lot.qtyOnHand)} {prod?.uom}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-700">
-                            {formatQty(lot.qtyReserved)} {prod?.uom}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {lot.expiryDate || '-'}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-emerald-700">
-                            {lot.qcStatus === 'passed' ? 'Lolos QC' : lot.qcStatus}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {groupedLots.map((grp) => (
+                      <Fragment key={grp.label || 'all'}>
+                        {groupBy && (
+                          <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                            <td colSpan={8} className="py-2 px-4">
+                              {grp.label} ({grp.rows.length})
+                            </td>
+                          </tr>
+                        )}
+                        {grp.rows.map((lot) => {
+                          const prod = productMap.get(lot.productId);
+                          const owner = lot.ownerPartnerId
+                            ? partnerMap.get(lot.ownerPartnerId)
+                            : null;
+                          return (
+                            <tr key={lot.id} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                {lot.lotNumber}
+                              </td>
+                              <td className="py-2.5 px-4 font-medium text-slate-900">
+                                {prod?.name}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-slate-600">
+                                {lot.warehouseLocation}
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-700">
+                                {owner ? owner.name : 'Pabrik'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
+                                {formatQty(lot.qtyOnHand)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-700">
+                                {formatQty(lot.qtyReserved)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-slate-600">
+                                {lot.expiryDate || '-'}
+                              </td>
+                              <td className="py-2.5 px-4 font-medium text-emerald-700">
+                                {lot.qcStatus === 'passed' ? 'Lolos QC' : lot.qcStatus}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -680,53 +947,64 @@ export function OdooInventoryView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredProducts.map((p) => {
-                    const qty = data.stockLots
-                      .filter((l) => l.productId === p.id)
-                      .reduce((s, l) => s + Number(l.qtyOnHand), 0);
-                    return (
-                      <tr
-                        key={p.id}
-                        onClick={() => {
-                          setSelectedProductId(p.id);
-                          setProductFormMode('edit');
-                        }}
-                        className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
-                      >
-                        <td className="py-2.5 px-4 font-mono text-slate-700">{p.sku}</td>
-                        <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
-                        <td className="py-2.5 px-4 text-slate-600">{p.category}</td>
-                        <td className="py-2.5 px-4">
-                          <span
-                            className={
-                              p.ownership === 'client_consigned'
-                                ? 'text-indigo-700 font-medium'
-                                : 'text-slate-700'
-                            }
+                  {groupedProducts.map((grp) => (
+                    <Fragment key={grp.label || 'all'}>
+                      {groupBy && (
+                        <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                          <td colSpan={7} className="py-2 px-4">
+                            {grp.label} ({grp.rows.length})
+                          </td>
+                        </tr>
+                      )}
+                      {grp.rows.map((p) => {
+                        const qty = data.stockLots
+                          .filter((l) => l.productId === p.id)
+                          .reduce((s, l) => s + Number(l.qtyOnHand), 0);
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => {
+                              setSelectedProductId(p.id);
+                              setProductFormMode('edit');
+                            }}
+                            className="hover:bg-[#714B67]/5 cursor-pointer transition-colors"
                           >
-                            {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {formatQty(qty)} {p.uom}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {p.ownership === 'client_consigned' ? 'Rp 0' : formatIDR(p.unitCost)}
-                        </td>
-                        <td
-                          className="py-2.5 px-4 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            onClick={() => onOpenAddLot(p.id)}
-                            className="text-[#017E84] font-medium hover:underline"
-                          >
-                            + Tambah Lot
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            <td className="py-2.5 px-4 font-mono text-slate-700">{p.sku}</td>
+                            <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
+                            <td className="py-2.5 px-4 text-slate-600">{p.category}</td>
+                            <td className="py-2.5 px-4">
+                              <span
+                                className={
+                                  p.ownership === 'client_consigned'
+                                    ? 'text-indigo-700 font-medium'
+                                    : 'text-slate-700'
+                                }
+                              >
+                                {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQty(qty)} {p.uom}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {p.ownership === 'client_consigned' ? 'Rp 0' : formatIDR(p.unitCost)}
+                            </td>
+                            <td
+                              className="py-2.5 px-4 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                onClick={() => onOpenAddLot(p.id)}
+                                className="text-[#017E84] font-medium hover:underline"
+                              >
+                                + Tambah Lot
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </Fragment>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -777,7 +1055,7 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {data.moMaterialMoves.map((mv) => {
+                    {filteredMoves.map((mv) => {
                       const prod = productMap.get(mv.componentId);
                       const mo = moMap.get(mv.moId);
                       return (
@@ -815,26 +1093,39 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredLots.map((lot) => {
-                      const prod = productMap.get(lot.productId);
-                      const isClient = prod?.ownership === 'client_consigned';
-                      const val = isClient ? 0 : Number(lot.qtyOnHand) * (prod?.unitCost || 0);
-                      return (
-                        <tr key={lot.id}>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {lot.warehouseLocation}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
-                          <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatQty(lot.qtyOnHand)} {prod?.uom}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                            {formatIDR(val)}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {groupedLots.map((grp) => (
+                      <Fragment key={grp.label || 'all'}>
+                        {groupBy && (
+                          <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                            <td colSpan={5} className="py-2 px-4">
+                              {grp.label} ({grp.rows.length})
+                            </td>
+                          </tr>
+                        )}
+                        {grp.rows.map((lot) => {
+                          const prod = productMap.get(lot.productId);
+                          const isClient = prod?.ownership === 'client_consigned';
+                          const val = isClient ? 0 : Number(lot.qtyOnHand) * (prod?.unitCost || 0);
+                          return (
+                            <tr key={lot.id}>
+                              <td className="py-2.5 px-4 font-mono text-slate-600">
+                                {lot.warehouseLocation}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-[#017E84]">
+                                {lot.lotNumber}
+                              </td>
+                              <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                {formatQty(lot.qtyOnHand)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                                {formatIDR(val)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
                   </tbody>
                 </table>
               )}
