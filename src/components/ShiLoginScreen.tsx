@@ -114,8 +114,11 @@ export function ShiLoginScreen() {
               <span className="text-[#2E7D32]">Produksi</span> dan{' '}
               <span className="text-[#56A822]">Maklon Herbal</span> secara terpadu!
             </h2>
-            <p className="mt-2 text-xs text-[#3C5C42] leading-relaxed">
-              Sistem ERP terintegrasi untuk manajemen formula BoM, batch produksi CPOBAB, stok gudang, dan akuntansi.
+            <p className="mt-2.5 text-xs font-semibold text-[#1E4725] leading-relaxed">
+              &ldquo;Terhubung dalam Satu Sistem, Bergerak Menuju Satu Tujuan.&rdquo;
+            </p>
+            <p className="mt-1.5 text-xs text-[#3C5C42] leading-relaxed">
+              &ldquo;SHI ERP hadir untuk menyatukan setiap proses kerja dan memperkuat kolaborasi seluruh departemen.&rdquo;
             </p>
           </div>
 
@@ -215,8 +218,10 @@ export function ShiLoginScreen() {
             </div>
 
             <div className="text-center">
-              <h1 className="text-[21px] font-bold text-[#142D18] tracking-tight">
-                {mode === 'login' ? 'Masuk ke SHI ERP' : 'Buat akun karyawan SHI'}
+              <h1 className="text-[18px] sm:text-[19px] font-bold text-[#142D18] tracking-tight leading-snug">
+                {mode === 'login'
+                  ? 'Selamat Datang Kembali, Silahkan Log In Untuk Membuka Sistem'
+                  : 'Buat akun karyawan SHI'}
               </h1>
               <p className="mt-1 text-xs text-slate-500">
                 {mode === 'login'
@@ -255,16 +260,17 @@ export function ShiLoginScreen() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+            <form onSubmit={handleSubmit} autoComplete="off" className="mt-5 space-y-3.5">
               {mode === 'register' && (
                 <div>
                   <input
                     type="text"
+                    name="shi_staff_name"
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Nama lengkap karyawan"
-                    autoComplete="name"
+                    autoComplete="off"
                     className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/15 transition"
                   />
                 </div>
@@ -273,11 +279,14 @@ export function ShiLoginScreen() {
               <div>
                 <input
                   type="email"
+                  name="shi_staff_email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Contoh: nama@sentraherbal.co.id"
-                  autoComplete="email"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/15 transition"
                 />
               </div>
@@ -285,16 +294,21 @@ export function ShiLoginScreen() {
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name={mode === 'login' ? 'shi_login_secret' : 'shi_reg_secret'}
                   required
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={
                     mode === 'register'
-                      ? 'Buat kata sandi (minimal 6 karakter)'
+                      ? 'Ketik kata sandi sendiri (minimal 6 karakter)'
                       : 'Masukkan kata sandi kamu'
                   }
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  autoComplete="one-time-code"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
                   className="w-full px-3.5 py-2.5 pr-10 text-xs bg-white border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/15 transition"
                 />
                 <button
