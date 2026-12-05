@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { pool } from '../db/index.ts';
+import { ensureDatabaseTables } from '../db/bootstrap.ts';
 import { requireAuth, AuthRequest } from '../middleware/auth.ts';
 import {
   addStockLot,
@@ -70,6 +71,7 @@ export function createApiApp(): express.Express {
     }
     try {
       await pool.query('SELECT 1');
+      await ensureDatabaseTables();
       const requiredTables = [
         'users',
         'partners',
@@ -116,14 +118,25 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.use('/api', (_req, res, next) => {
+  app.use('/api', async (_req, res, next) => {
     if (!hasConfiguredDb()) {
       return res.status(503).json({
         error:
           'Database PostgreSQL belum terhubung. Tambahkan Environment Variable DATABASE_URL (atau POSTGRES_URL dari Supabase) pada pengaturan Vercel.',
       });
     }
-    next();
+    try {
+      await ensureDatabaseTables();
+      next();
+    } catch (error: unknown) {
+      const errObj = error as { code?: string; message?: string };
+      const code = errObj?.code;
+      let msg = errObj?.message || 'Gagal menyiapkan skema database.';
+      if (code === 'ENETUNREACH' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT') {
+        msg = `${msg} — Jika memakai Supabase di Vercel, gunakan URI Transaction/Session Pooler (*.pooler.supabase.com:6543 atau :5432), bukan Direct Connection (IPv6).`;
+      }
+      return res.status(500).json({ error: msg });
+    }
   });
 
   // Protected ERP API routes
