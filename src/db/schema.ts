@@ -295,7 +295,7 @@ export const appSettings = pgTable('app_settings', {
   companyPhone: text('company_phone'),
   companyEmail: text('company_email'),
   companyAddress: text('company_address'),
-  bpomFacilityCode: text('bpom_facility_code').default('CPOTB-ID-2026'),
+  bpomFacilityCode: text('bpom_facility_code').default('CPOBAB-ID-2026'),
   accentColor: text('accent_color').notNull().default('#2E7D32'),
   uiDensity: text('ui_density').notNull().default('compact'), // 'compact' | 'comfortable'
   showSalesSummary: boolean('show_sales_summary').notNull().default(true),

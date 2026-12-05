@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Leaf, Loader2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import heroIllustration from '../assets/images/shi_login_hero_1796372213683.jpg';
+import heroIllustration from '../assets/images/shi_login_hero_muslimah_1796458679184.jpg';
 
 const SHI_LOGO_PATH = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
 
@@ -115,7 +115,7 @@ export function ShiLoginScreen() {
               <span className="text-[#56A822]">Maklon Herbal</span> secara terpadu!
             </h2>
             <p className="mt-2 text-xs text-[#3C5C42] leading-relaxed">
-              Sistem ERP terintegrasi untuk manajemen formula BoM, batch produksi CPOTB, stok gudang, dan akuntansi.
+              Sistem ERP terintegrasi untuk manajemen formula BoM, batch produksi CPOBAB, stok gudang, dan akuntansi.
             </p>
           </div>
 
@@ -145,7 +145,7 @@ export function ShiLoginScreen() {
 
           <div className="relative z-10 flex items-center justify-between text-[11px] font-medium text-[#3B5E42] border-t border-[#2E7D32]/10 pt-3">
             <span>PT. Sentra Herbal Internasional</span>
-            <span className="font-mono text-[#2E7D32]">CPOTB • MTO ERP</span>
+            <span className="font-mono text-[#2E7D32]">CPOBAB • MTO ERP</span>
           </div>
         </div>
 
@@ -437,7 +437,7 @@ export function ShiLoginScreen() {
                   <p>
                     Sistem ERP ini diperuntukkan khusus bagi karyawan dan mitra resmi{' '}
                     <strong className="text-slate-800">PT. Sentra Herbal Internasional</strong>{' '}
-                    untuk pengelolaan pesanan maklon, produksi CPOTB, inventaris, dan keuangan.
+                    untuk pengelolaan pesanan maklon, produksi CPOBAB, inventaris, dan keuangan.
                   </p>
                   <p>
                     Setiap perubahan data batch produksi, formula BoM, dan transaksi akuntansi tercatat pada akun autentikasi masing-masing pengguna.

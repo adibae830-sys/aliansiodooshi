@@ -118,7 +118,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setAuthError(data?.error || 'Gagal masuk menggunakan email dan kata sandi.');
+        setAuthError(
+          data?.error || `Gagal masuk menggunakan email dan kata sandi (HTTP ${res.status}).`
+        );
         setAuthErrorCode(data?.code || null);
         return false;
       }
@@ -159,7 +161,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setAuthError(data?.error || 'Gagal mendaftarkan akun baru.');
+        setAuthError(data?.error || `Gagal mendaftarkan akun baru (HTTP ${res.status}).`);
         setAuthErrorCode(data?.code || null);
         return false;
       }
@@ -200,7 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         await signOut(auth).catch(() => {});
-        setAuthError(data?.error || 'Gagal autentikasi dengan akun Google.');
+        setAuthError(data?.error || `Gagal autentikasi dengan akun Google (HTTP ${res.status}).`);
         setAuthErrorCode(data?.code || null);
         return false;
       }

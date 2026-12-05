@@ -121,7 +121,7 @@ export function OverviewModule({
             {
               step: '04',
               title: 'Produksi Batch & QC',
-              desc: 'Timbang, campur, kemas, uji CPOTB & lot.',
+              desc: 'Timbang, campur, kemas, uji CPOBAB & lot.',
               icon: Factory,
               mod: 'manufacturing' as ModuleKey,
             },

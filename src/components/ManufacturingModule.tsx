@@ -293,7 +293,7 @@ export function ManufacturingModule({
               {/* QC Notes */}
               <div className="mt-5 pt-4 border-t border-slate-100">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Catatan Quality Control (CPOTB / Organoleptik / Uji Mikrobiologi)
+                  Catatan Quality Control (CPOBAB / Organoleptik / Uji Mikrobiologi)
                 </label>
                 <textarea
                   rows={2}

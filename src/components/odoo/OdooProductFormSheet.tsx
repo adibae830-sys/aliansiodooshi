@@ -1283,7 +1283,7 @@ export function OdooProductFormSheet({
                           type="text"
                           value={tags}
                           onChange={(e) => setTags(e.target.value)}
-                          placeholder="Herbal, BPOM, CPOTB"
+                          placeholder="Herbal, BPOM, CPOBAB"
                           className="w-full py-0.5 border-b border-slate-200 focus:border-[#017E84] focus:outline-none"
                         />
                       </div>

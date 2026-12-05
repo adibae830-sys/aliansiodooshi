@@ -551,7 +551,7 @@ export function OdooPurchaseFormSheet({
 
             <div className="mt-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="text-[11px] text-slate-500 max-w-md">
-                Catatan syarat &amp; ketentuan pembelian bahan baku pabrik (Standar CPOTB &amp; COA
+                Catatan syarat &amp; ketentuan pembelian bahan baku pabrik (Standar CPOBAB &amp; COA
                 wajib disertakan saat pengiriman).
               </div>
 

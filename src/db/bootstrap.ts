@@ -213,7 +213,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   company_phone TEXT,
   company_email TEXT,
   company_address TEXT,
-  bpom_facility_code TEXT DEFAULT 'CPOTB-ID-2026',
+  bpom_facility_code TEXT DEFAULT 'CPOBAB-ID-2026',
   accent_color TEXT NOT NULL DEFAULT '#2E7D32',
   ui_density TEXT NOT NULL DEFAULT 'compact',
   show_sales_summary BOOLEAN NOT NULL DEFAULT true,
@@ -300,7 +300,13 @@ export async function ensureDatabaseTables(): Promise<void> {
       if (hasMissing) {
         await pool.query(SCHEMA_DDL);
       }
-      await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+      const colRes = await pool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'`
+      );
+      const hasPasswordHash = colRes.rows.some((r) => r.column_name === 'password_hash');
+      if (!hasPasswordHash) {
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+      }
       schemaReady = true;
     })().catch((err) => {
       schemaPromise = null;

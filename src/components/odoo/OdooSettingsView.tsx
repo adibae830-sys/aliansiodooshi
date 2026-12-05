@@ -111,7 +111,7 @@ export function OdooSettingsView({
   const [companyEmail, setCompanyEmail] = useState(s.companyEmail || '');
   const [companyAddress, setCompanyAddress] = useState(s.companyAddress || '');
   const [bpomFacilityCode, setBpomFacilityCode] = useState(
-    s.bpomFacilityCode || 'CPOTB-ID-2026'
+    s.bpomFacilityCode || 'CPOBAB-ID-2026'
   );
   const [defaultTaxRate, setDefaultTaxRate] = useState(s.defaultTaxRate ?? 11);
   const [defaultDpPercent, setDefaultDpPercent] = useState(s.defaultDpPercent ?? 50);
@@ -163,7 +163,7 @@ export function OdooSettingsView({
     setCompanyPhone(s.companyPhone || '');
     setCompanyEmail(s.companyEmail || '');
     setCompanyAddress(s.companyAddress || '');
-    setBpomFacilityCode(s.bpomFacilityCode || 'CPOTB-ID-2026');
+    setBpomFacilityCode(s.bpomFacilityCode || 'CPOBAB-ID-2026');
     setDefaultTaxRate(s.defaultTaxRate ?? 11);
     setDefaultDpPercent(s.defaultDpPercent ?? 50);
     setDefaultLeadDays(s.defaultLeadDays ?? 14);
@@ -250,7 +250,7 @@ export function OdooSettingsView({
     {
       key: 'general',
       label: 'Pengaturan Umum',
-      desc: 'Perusahaan, CPOTB, Pajak & DP',
+      desc: 'Perusahaan, CPOBAB, Pajak & DP',
       icon: Building2,
     },
     {
@@ -354,13 +354,13 @@ export function OdooSettingsView({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Kode Fasilitas CPOTB / BPOM
+                      Kode Fasilitas CPOBAB / BPOM
                     </label>
                     <input
                       type="text"
                       value={bpomFacilityCode}
                       onChange={(e) => setBpomFacilityCode(e.target.value)}
-                      placeholder="CPOTB-ID-2026"
+                      placeholder="CPOBAB-ID-2026"
                       className="w-full px-3 py-2 border border-slate-300 rounded font-mono focus:outline-none focus:border-[#714B67]"
                     />
                   </div>

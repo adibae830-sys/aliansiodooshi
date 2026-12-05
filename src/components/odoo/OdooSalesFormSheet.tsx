@@ -409,7 +409,7 @@ export function OdooSalesFormSheet({
         label:
           kind === 'section'
             ? 'Bagian Baru'
-            : 'Catatan: Termasuk pengemasan standar CPOTB',
+            : 'Catatan: Termasuk pengemasan standar CPOBAB',
         qty: 0,
         uom: '',
         unitPrice: 0,

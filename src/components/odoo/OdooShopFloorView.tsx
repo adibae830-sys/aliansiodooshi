@@ -37,7 +37,7 @@ const FLOOR_STAGES = [
   },
   {
     key: 'qc_passed',
-    label: '4. Lolos QC / CPOTB',
+    label: '4. Lolos QC / CPOBAB',
     next: 'done',
     btn: 'Selesaikan Batch',
   },

@@ -28,7 +28,7 @@ export const MO_STAGE_LABEL: Record<string, { label: string; tone: string }> = {
   material_check: { label: 'Cek Ketersediaan Bahan', tone: 'text-amber-700' },
   weighing_mixing: { label: 'Penimbangan & Ekstraksi', tone: 'text-sky-700' },
   filling_packaging: { label: 'Filling & Pengemasan', tone: 'text-indigo-700' },
-  qc_passed: { label: 'Lolos QC / CPOTB', tone: 'text-emerald-700' },
+  qc_passed: { label: 'Lolos QC / CPOBAB', tone: 'text-emerald-700' },
   done: { label: 'Selesai Batch', tone: 'text-emerald-800' },
 };
 

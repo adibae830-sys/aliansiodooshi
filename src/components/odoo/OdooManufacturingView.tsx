@@ -696,7 +696,7 @@ export function OdooManufacturingView({
                       const labelMap: Record<string, string> = {
                         weighing_mixing: 'Mulai Produksi (Pakai Bahan)',
                         filling_packaging: 'Lanjut Filling & Pengemasan',
-                        qc_passed: 'Lolos QC / CPOTB',
+                        qc_passed: 'Lolos QC / CPOBAB',
                         done: 'Tandai Selesai (Hasilkan Batch)',
                       };
 
@@ -863,7 +863,7 @@ export function OdooManufacturingView({
                               : 'border-transparent text-slate-500 hover:text-slate-800'
                           }`}
                         >
-                          Quality Control (CPOTB)
+                          Quality Control (CPOBAB)
                         </button>
                       </div>
 
@@ -936,7 +936,7 @@ export function OdooManufacturingView({
                       ) : (
                         <div className="mt-4">
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Catatan Uji QC / CPOTB
+                            Catatan Uji QC / CPOBAB
                           </label>
                           <textarea
                             rows={3}

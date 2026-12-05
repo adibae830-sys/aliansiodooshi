@@ -1152,7 +1152,7 @@ export function OdooInventoryView({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
                     <div className="font-semibold text-slate-800">
-                      Nomor Lot &amp; Tanggal Kedaluwarsa (CPOTB / BPOM)
+                      Nomor Lot &amp; Tanggal Kedaluwarsa (CPOBAB / BPOM)
                     </div>
                     <div className="text-slate-500 mt-0.5">
                       Wajibkan pencatatan nomor lot dan tanggal kedaluwarsa untuk setiap batch bahan

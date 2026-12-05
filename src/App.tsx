@@ -122,7 +122,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
         { key: 'all', label: 'Semua Workcenter' },
         { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
         { key: 'filling_packaging', label: 'Filling & Kemas' },
-        { key: 'qc_passed', label: 'QC / CPOTB' },
+        { key: 'qc_passed', label: 'QC / CPOBAB' },
       ],
     },
   ],
