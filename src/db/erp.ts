@@ -34,6 +34,45 @@ function addDaysDate(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const DO_TAG_REGEX = /\n?\[DO_QTY:([0-9.]+)\]\s*$/;
+const DELIVERED_SO_STATES = new Set([
+  'delivered',
+  'delivered_unlocked',
+  'invoiced',
+  'invoiced_unlocked',
+]);
+const LOCKED_SO_STATES = new Set(['locked', 'delivered', 'invoiced']);
+
+function stripDoQtyTag(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const cleaned = notes.replace(DO_TAG_REGEX, '').trim();
+  return cleaned || null;
+}
+
+function attachDoQtyNote(notes: string | null | undefined, qty: number): string {
+  const cleaned = stripDoQtyTag(notes);
+  const tag = `[DO_QTY:${qty.toFixed(2)}]`;
+  return cleaned ? `${cleaned}\n${tag}` : tag;
+}
+
+function enrichSalesOrder<T extends typeof salesOrders.$inferSelect>(row: T) {
+  const m = row.notes?.match(DO_TAG_REGEX);
+  const parsedQty = m ? Number(m[1]) : 0;
+  const isDeliveredState = DELIVERED_SO_STATES.has(row.state);
+  const qtyDeliveredNum =
+    Number.isFinite(parsedQty) && parsedQty > 0
+      ? parsedQty
+      : isDeliveredState
+        ? Number(row.qtyOrdered || 0)
+        : 0;
+  return {
+    ...row,
+    notes: stripDoQtyTag(row.notes),
+    qtyDelivered: qtyDeliveredNum.toFixed(2),
+    isLocked: LOCKED_SO_STATES.has(row.state),
+  };
+}
+
 export async function getErpWorkspace(userId: number, includeRegisteredUsers = false) {
   try {
     await ensureStarterData(userId);
@@ -84,7 +123,7 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       stockLots: lotRows,
       boms: bomRows,
       bomLines: bomLineRows,
-      salesOrders: soRows,
+      salesOrders: soRows.map(enrichSalesOrder),
       manufacturingOrders: moRows,
       moMaterialMoves: moMoveRows,
       purchaseOrders: poRows,
@@ -556,11 +595,11 @@ export async function createSalesOrder(
         state: 'draft',
         orderDate: todayDate(),
         commitmentDate: input.commitmentDate || addDaysDate(14),
-        notes: input.notes?.trim() || null,
+        notes: stripDoQtyTag(input.notes?.trim()),
       })
       .returning();
 
-    return so;
+    return enrichSalesOrder(so);
   } catch (error) {
     console.error('Database query failed in createSalesOrder:', error);
     throw new Error('Gagal membuat Sales Order maklon.', { cause: error });
@@ -627,12 +666,15 @@ export async function updateDraftSalesOrder(
             : existing.dpPercent,
         totalAmount,
         commitmentDate: input.commitmentDate ?? existing.commitmentDate,
-        notes: input.notes !== undefined ? input.notes.trim() || null : existing.notes,
+        notes:
+          input.notes !== undefined
+            ? stripDoQtyTag(input.notes.trim())
+            : existing.notes,
       })
       .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
       .returning();
 
-    return updated;
+    return enrichSalesOrder(updated);
   } catch (error) {
     console.error('Database query failed in updateDraftSalesOrder:', error);
     throw new Error(
@@ -650,8 +692,11 @@ export async function cancelSalesOrder(userId: number, soId: number) {
       .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
-    if (existing.state !== 'draft') {
-      throw new Error('Hanya penawaran Draft yang bisa dibatalkan langsung.');
+    if (DELIVERED_SO_STATES.has(existing.state)) {
+      throw new Error('Order yang sudah dikirim atau difakturkan tidak dapat dibatalkan.');
+    }
+    if (LOCKED_SO_STATES.has(existing.state)) {
+      throw new Error('Order berstatus Locked. Klik Buka Kunci (Unlock) terlebih dahulu sebelum membatalkan.');
     }
 
     const [updated] = await db
@@ -660,7 +705,7 @@ export async function cancelSalesOrder(userId: number, soId: number) {
       .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
       .returning();
 
-    return updated;
+    return enrichSalesOrder(updated);
   } catch (error) {
     console.error('Database query failed in cancelSalesOrder:', error);
     throw new Error(
@@ -838,35 +883,14 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         .from(bomLines)
         .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
 
-      // 1. Update SO state
+      // 1. Update SO state directly to Locked (Confirmed & Locked; DO + MO created, NO Invoice yet)
       const [updatedSo] = await tx
         .update(salesOrders)
-        .set({ state: 'in_production' })
+        .set({ state: 'locked', notes: stripDoQtyTag(so.notes) })
         .where(eq(salesOrders.id, so.id))
         .returning();
 
-      // 2. Auto-create DP Invoice if dpPercent > 0
-      const invCountRow = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(invoices)
-        .where(eq(invoices.userId, userId));
-      let invSeq = (invCountRow[0]?.count || 0) + 1;
-
-      if (so.dpPercent > 0) {
-        const dpAmount = Math.round((so.totalAmount * so.dpPercent) / 100);
-        await tx.insert(invoices).values({
-          userId,
-          invoiceNumber: `INV-2026-${String(invSeq++).padStart(3, '0')}`,
-          moveType: 'out_invoice',
-          partnerId: so.clientId,
-          salesOrderId: so.id,
-          purchaseOrderId: null,
-          description: `DP ${so.dpPercent}% Maklon ${fgProduct?.name || ''} (${so.orderNumber})`,
-          amount: dpAmount,
-          state: 'posted',
-          dueDate: addDaysDate(3),
-        });
-      }
+      // 2. Do NOT auto-create invoice on confirmation — Marketing creates invoice strictly after Warehouse validates DO.
 
       // 3. Auto-create Manufacturing Order (MTO)
       const moCountRow = await tx
@@ -1032,13 +1056,92 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         .where(eq(manufacturingOrders.id, mo.id))
         .returning();
 
-      return { salesOrder: updatedSo, manufacturingOrder: finalMo };
+      return { salesOrder: enrichSalesOrder(updatedSo), manufacturingOrder: finalMo };
     });
   } catch (error) {
     console.error('Database query failed in confirmSalesOrderAndTriggerMto:', error);
-    throw new Error('Gagal mengonfirmasi Sales Order & membuat Manufacturing Order.', {
-      cause: error,
-    });
+    throw new Error(
+      error instanceof Error
+        ? error.message
+        : 'Gagal mengonfirmasi Sales Order & membuat Manufacturing Order.',
+      {
+        cause: error,
+      }
+    );
+  }
+}
+
+export async function unlockSalesOrder(userId: number, soId: number) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+    if (!existing) throw new Error('Sales Order tidak ditemukan.');
+    if (existing.state === 'draft' || existing.state === 'cancelled') {
+      throw new Error('Hanya Sales Order yang sudah dikonfirmasi yang dapat dibuka kuncinya.');
+    }
+
+    const nextState =
+      existing.state === 'locked'
+        ? 'confirmed'
+        : existing.state === 'delivered'
+          ? 'delivered_unlocked'
+          : existing.state === 'invoiced'
+            ? 'invoiced_unlocked'
+            : existing.state;
+    const [updated] = await db
+      .update(salesOrders)
+      .set({ state: nextState })
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .returning();
+
+    return enrichSalesOrder(updated);
+  } catch (error) {
+    console.error('Database query failed in unlockSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membuka kunci Sales Order.',
+      { cause: error }
+    );
+  }
+}
+
+export async function lockSalesOrder(userId: number, soId: number) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(salesOrders)
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+
+    if (!existing) throw new Error('Sales Order tidak ditemukan.');
+    if (existing.state === 'draft' || existing.state === 'cancelled') {
+      throw new Error('Konfirmasi Penawaran terlebih dahulu sebelum mengunci order.');
+    }
+
+    const nextState =
+      existing.state === 'confirmed' ||
+      existing.state === 'in_production' ||
+      existing.state === 'ready'
+        ? 'locked'
+        : existing.state === 'delivered_unlocked'
+          ? 'delivered'
+          : existing.state === 'invoiced_unlocked'
+            ? 'invoiced'
+            : existing.state;
+    const [updated] = await db
+      .update(salesOrders)
+      .set({ state: nextState })
+      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .returning();
+
+    return enrichSalesOrder(updated);
+  } catch (error) {
+    console.error('Database query failed in lockSalesOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal mengunci Sales Order.',
+      { cause: error }
+    );
   }
 }
 
@@ -1289,10 +1392,16 @@ export async function advanceManufacturingStage(
         });
 
         if (mo.salesOrderId) {
-          await tx
-            .update(salesOrders)
-            .set({ state: 'ready' })
+          const [linkedSo] = await tx
+            .select()
+            .from(salesOrders)
             .where(eq(salesOrders.id, mo.salesOrderId));
+          if (linkedSo && linkedSo.state === 'in_production') {
+            await tx
+              .update(salesOrders)
+              .set({ state: 'ready' })
+              .where(eq(salesOrders.id, mo.salesOrderId));
+          }
         }
       }
 
@@ -1314,7 +1423,11 @@ export async function advanceManufacturingStage(
   }
 }
 
-export async function deliverSalesOrder(userId: number, soId: number) {
+export async function deliverSalesOrder(
+  userId: number,
+  soId: number,
+  qtyDeliveredInput?: number
+) {
   try {
     return await db.transaction(async (tx) => {
       const [so] = await tx
@@ -1323,72 +1436,72 @@ export async function deliverSalesOrder(userId: number, soId: number) {
         .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
-
-      const fgLots = await tx
-        .select()
-        .from(stockLots)
-        .where(
-          and(
-            eq(stockLots.userId, userId),
-            eq(stockLots.productId, so.productId),
-            eq(stockLots.warehouseLocation, 'WH/Finished-Goods')
-          )
-        );
-
-      let remainingToShip = Number(so.qtyOrdered);
-      for (const lot of fgLots) {
-        if (remainingToShip <= 0) break;
-        const onHand = Number(lot.qtyOnHand);
-        if (onHand <= 0) continue;
-        const take = Math.min(onHand, remainingToShip);
-        await tx
-          .update(stockLots)
-          .set({ qtyOnHand: (onHand - take).toFixed(2) })
-          .where(eq(stockLots.id, lot.id));
-        remainingToShip -= take;
+      if (so.state === 'draft' || so.state === 'cancelled') {
+        throw new Error('Penawaran belum dikonfirmasi atau sudah dibatalkan.');
       }
 
-      const existingInvoices = await tx
-        .select()
-        .from(invoices)
-        .where(and(eq(invoices.userId, userId), eq(invoices.salesOrderId, so.id)));
+      const enriched = enrichSalesOrder(so);
+      const orderedQty = Number(so.qtyOrdered);
+      const prevDelivered = Number(enriched.qtyDelivered || 0);
+      const targetDelivered =
+        qtyDeliveredInput !== undefined &&
+        Number.isFinite(qtyDeliveredInput) &&
+        qtyDeliveredInput > 0
+          ? Math.min(orderedQty, Number(qtyDeliveredInput))
+          : orderedQty;
 
-      const alreadyBilled = existingInvoices.reduce((s, inv) => s + inv.amount, 0);
-      const remainingBill = Math.max(0, so.totalAmount - alreadyBilled);
+      const shipDelta = Math.max(0, targetDelivered - prevDelivered);
 
-      if (remainingBill > 0) {
-        const invCountRow = await tx
-          .select({ count: sql<number>`count(*)::int` })
-          .from(invoices)
-          .where(eq(invoices.userId, userId));
-        const invSeq = (invCountRow[0]?.count || 0) + 1;
-        const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
+      if (shipDelta > 0) {
+        const fgLots = await tx
+          .select()
+          .from(stockLots)
+          .where(
+            and(
+              eq(stockLots.userId, userId),
+              eq(stockLots.productId, so.productId),
+              eq(stockLots.warehouseLocation, 'WH/Finished-Goods')
+            )
+          );
 
-        await tx.insert(invoices).values({
-          userId,
-          invoiceNumber: `INV-2026-${String(invSeq).padStart(3, '0')}`,
-          moveType: 'out_invoice',
-          partnerId: so.clientId,
-          salesOrderId: so.id,
-          purchaseOrderId: null,
-          description: `Pelunasan Maklon ${prod?.name || ''} (${so.orderNumber})`,
-          amount: remainingBill,
-          state: 'posted',
-          dueDate: addDaysDate(7),
-        });
+        let remainingToShip = shipDelta;
+        for (const lot of fgLots) {
+          if (remainingToShip <= 0) break;
+          const onHand = Number(lot.qtyOnHand);
+          if (onHand <= 0) continue;
+          const take = Math.min(onHand, remainingToShip);
+          await tx
+            .update(stockLots)
+            .set({ qtyOnHand: (onHand - take).toFixed(2) })
+            .where(eq(stockLots.id, lot.id));
+          remainingToShip -= take;
+        }
       }
 
+      // Warehouse validates DO only — Marketing creates the Invoice manually after DO is validated.
+      const nextState =
+        so.state === 'invoiced' || so.state === 'invoiced_unlocked'
+          ? so.state
+          : LOCKED_SO_STATES.has(so.state)
+            ? 'delivered'
+            : 'delivered_unlocked';
       const [updatedSo] = await tx
         .update(salesOrders)
-        .set({ state: 'delivered' })
+        .set({
+          state: nextState,
+          notes: attachDoQtyNote(so.notes, targetDelivered),
+        })
         .where(eq(salesOrders.id, so.id))
         .returning();
 
-      return updatedSo;
+      return enrichSalesOrder(updatedSo);
     });
   } catch (error) {
     console.error('Database query failed in deliverSalesOrder:', error);
-    throw new Error('Gagal memproses pengiriman barang jadi.', { cause: error });
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memvalidasi pengiriman barang jadi.',
+      { cause: error }
+    );
   }
 }
 
@@ -1715,11 +1828,11 @@ export async function duplicateSalesOrder(userId: number, soId: number) {
         state: 'draft',
         orderDate: todayDate(),
         commitmentDate: existing.commitmentDate || addDaysDate(14),
-        notes: existing.notes,
+        notes: stripDoQtyTag(existing.notes),
       })
       .returning();
 
-    return created;
+    return enrichSalesOrder(created);
   } catch (error) {
     console.error('Database query failed in duplicateSalesOrder:', error);
     throw new Error(
@@ -1773,6 +1886,15 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
         throw new Error(`Order ${so.orderNumber} berstatus Dibatalkan dan tidak dapat difakturkan.`);
       }
 
+      const enriched = enrichSalesOrder(so);
+      const deliveredQty = Number(enriched.qtyDelivered || 0);
+
+      if (deliveredQty <= 0) {
+        throw new Error(
+          `Delivery Order (DO) untuk ${so.orderNumber} belum divalidasi oleh Gudang. Validasi DO di modul Inventaris terlebih dahulu agar faktur sesuai barang terkirim.`
+        );
+      }
+
       const existingInvoices = await tx
         .select()
         .from(invoices)
@@ -1784,8 +1906,12 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
           )
         );
 
+      const billableTotal = Math.min(
+        so.totalAmount,
+        Math.round(deliveredQty * so.unitPrice)
+      );
       const alreadyBilled = existingInvoices.reduce((sum, inv) => sum + inv.amount, 0);
-      const remainingBill = Math.max(0, so.totalAmount - alreadyBilled);
+      const remainingBill = Math.max(0, billableTotal - alreadyBilled);
 
       if (remainingBill <= 0) {
         return {
@@ -1801,6 +1927,10 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
       const invSeq = (invCountRow[0]?.count || 0) + 1;
       const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
 
+      const qtyText = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(
+        deliveredQty
+      );
+
       const [created] = await tx
         .insert(invoices)
         .values({
@@ -1810,12 +1940,18 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
           partnerId: so.clientId,
           salesOrderId: so.id,
           purchaseOrderId: null,
-          description: `Faktur Penjualan ${prod?.name || ''} (${so.orderNumber})`,
+          description: `Faktur Penjualan ${prod?.name || ''} (${qtyText} ${prod?.uom || 'Unit'} Terkirim - ${so.orderNumber})`,
           amount: remainingBill,
           state: 'posted',
           dueDate: addDaysDate(7),
         })
         .returning();
+
+      const nextState = LOCKED_SO_STATES.has(so.state) ? 'invoiced' : 'invoiced_unlocked';
+      await tx
+        .update(salesOrders)
+        .set({ state: nextState })
+        .where(eq(salesOrders.id, so.id));
 
       return { invoice: created, alreadyBilled: false };
     });

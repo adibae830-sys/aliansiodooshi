@@ -60,7 +60,7 @@ interface OdooInventoryViewProps {
   onOpenReceiveCmr: (receiptId: number) => void;
   onAdjustLot: (lotId: number, payload: { qtyOnHand?: number; qcStatus?: string }) => Promise<void>;
   onReceivePo: (poId: number) => Promise<void>;
-  onDeliverSo: (soId: number) => Promise<void>;
+  onDeliverSo: (soId: number, qtyDelivered?: number) => Promise<void>;
   onRunReplenishmentPo: (payload: {
     supplierId: number;
     productId: number;
@@ -148,8 +148,8 @@ export function OdooInventoryView({
 
   const pendingPoReceipts = data.purchaseOrders.filter((p) => p.state !== 'received');
   const pendingCmrReceipts = data.clientMaterialReceipts.filter((c) => c.state !== 'received');
-  const openDeliveries = data.salesOrders.filter(
-    (s) => s.state === 'in_production' || s.state === 'ready'
+  const openDeliveries = data.salesOrders.filter((s) =>
+    ['confirmed', 'locked', 'in_production', 'ready'].includes(s.state)
   );
   const activeMos = data.manufacturingOrders.filter((m) => m.stage !== 'done');
 

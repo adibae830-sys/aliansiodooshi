@@ -7,8 +7,10 @@ import {
   ChevronDown,
   Factory,
   FileText,
+  Globe,
   GripVertical,
   HelpCircle,
+  Lock,
   MessageSquare,
   Paperclip,
   Receipt,
@@ -16,6 +18,8 @@ import {
   Send,
   SlidersHorizontal,
   Trash2,
+  Truck,
+  Unlock,
   Users,
   X,
 } from 'lucide-react';
@@ -79,8 +83,12 @@ interface OdooSalesFormSheetProps {
   onConfirmSo: (soId: number) => Promise<void>;
   onCancelSo: (soId: number) => Promise<void>;
   onDeliverSo: (soId: number) => Promise<void>;
+  onUnlockSo?: (soId: number) => Promise<void>;
+  onLockSo?: (soId: number) => Promise<void>;
+  onCreateInvoiceForSo?: (soId: number) => Promise<void>;
   onOpenNewPartner: () => void;
   onJumpToMo: (moId: number) => void;
+  onOpenDelivery?: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -143,9 +151,13 @@ export function OdooSalesFormSheet({
   onUpdateDraftSo,
   onConfirmSo,
   onCancelSo,
-  onDeliverSo,
+  onDeliverSo: _onDeliverSo,
+  onUnlockSo,
+  onLockSo,
+  onCreateInvoiceForSo,
   onOpenNewPartner,
   onJumpToMo,
+  onOpenDelivery,
   onJumpToApp,
 }: OdooSalesFormSheetProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -583,32 +595,57 @@ export function OdooSalesFormSheet({
   const linkedInvs = selectedSo
     ? data.invoices.filter((i) => i.salesOrderId === selectedSo.id)
     : [];
+  const outInvoices = linkedInvs.filter((inv) => inv.moveType === 'out_invoice');
+  const totalInvoicedAmount = outInvoices.reduce((s, inv) => s + inv.amount, 0);
 
-  // Odoo Statusbar stages matching Screenshots 3, 4, 5
+  const isSoLocked = Boolean(
+    !isNew &&
+      selectedSo &&
+      (selectedSo.isLocked || ['locked', 'delivered', 'invoiced'].includes(selectedSo.state))
+  );
+  const hasDeliveryOrder = Boolean(
+    !isNew && selectedSo && selectedSo.state !== 'draft' && selectedSo.state !== 'cancelled'
+  );
+  const soDeliveredQty =
+    !isNew && selectedSo
+      ? Number(selectedSo.qtyDelivered || 0) > 0
+        ? Number(selectedSo.qtyDelivered)
+        : ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+              selectedSo.state
+            )
+          ? Number(selectedSo.qtyOrdered)
+          : 0
+      : 0;
+  const soInvoicedQty =
+    !isNew && selectedSo && totalInvoicedAmount > 0 && selectedSo.unitPrice > 0
+      ? Math.min(
+          soDeliveredQty || Number(selectedSo.qtyOrdered),
+          Math.round((totalInvoicedAmount / selectedSo.unitPrice) * 100) / 100
+        )
+      : 0;
+  const canCreateInvoice = Boolean(
+    !isNew &&
+      selectedSo &&
+      selectedSo.state !== 'draft' &&
+      selectedSo.state !== 'cancelled' &&
+      soDeliveredQty > soInvoicedQty
+  );
+
+  // Odoo Statusbar stages: Quotation | Quotation Sent | Sales Order | Locked
   const currentStageKey = (() => {
-    if (isNew) return 'draft';
-    if (!selectedSo) return 'draft';
+    if (isNew || !selectedSo) return 'draft';
     if (selectedSo.state === 'cancelled') return 'cancelled';
     if (selectedSo.state === 'draft') return quotationSent ? 'sent' : 'draft';
-    if (selectedSo.state === 'in_production') return 'order';
-    if (selectedSo.state === 'ready') return 'ready';
-    return 'delivered';
+    if (isSoLocked) return 'locked';
+    return 'order';
   })();
 
-  const statusSteps =
-    selectedSo && (selectedSo.state === 'ready' || selectedSo.state === 'delivered')
-      ? [
-          { key: 'draft', label: 'Penawaran' },
-          { key: 'sent', label: 'Penawaran Terkirim' },
-          { key: 'order', label: 'Order Penjualan' },
-          { key: 'ready', label: 'Siap Kirim' },
-          { key: 'delivered', label: 'Terkirim' },
-        ]
-      : [
-          { key: 'draft', label: 'Penawaran' },
-          { key: 'sent', label: 'Penawaran Terkirim' },
-          { key: 'order', label: 'Order Penjualan' },
-        ];
+  const statusSteps = [
+    { key: 'draft', label: 'Quotation' },
+    { key: 'sent', label: 'Quotation Sent' },
+    { key: 'order', label: 'Sales Order' },
+    { key: 'locked', label: 'Locked' },
+  ];
 
   const authorName =
     data.user.displayName || data.user.email.split('@')[0] || 'Sales Maklon';
@@ -628,23 +665,43 @@ export function OdooSalesFormSheet({
     }
     const entries: ChatterEntry[] = [];
     if (selectedSo) {
-      linkedInvs.forEach((inv) => {
+      outInvoices.forEach((inv) => {
         entries.push({
           id: `inv-${inv.id}`,
           author: authorName,
           time: selectedSo.orderDate,
-          body: `Faktur ${inv.invoiceNumber} (${formatIDR(inv.amount)}) dibuat — ${
+          body: `Faktur ${inv.invoiceNumber} (${formatIDR(inv.amount)}) dibuat oleh Marketing sesuai barang terkirim — ${
             inv.state === 'paid' ? 'Lunas' : 'Menunggu Pembayaran'
           }`,
           kind: 'system',
         });
       });
-      if (linkedMo) {
+      if (soDeliveredQty > 0) {
         entries.push({
-          id: `mo-${linkedMo.id}`,
+          id: `do-validated-${selectedSo.id}`,
+          author: authorName,
+          time: selectedSo.commitmentDate || selectedSo.orderDate,
+          body: `Delivery Order WH/OUT/${selectedSo.orderNumber} divalidasi Gudang (${formatQty(soDeliveredQty)} ${activeProduct?.uom || 'Unit'} terkirim)`,
+          kind: 'system',
+        });
+      }
+      if (hasDeliveryOrder) {
+        if (isSoLocked) {
+          entries.push({
+            id: `locked-${selectedSo.id}`,
+            author: authorName,
+            time: selectedSo.orderDate,
+            body: 'Sales Order → Locked (Status)',
+            kind: 'system',
+          });
+        }
+        entries.push({
+          id: `confirmed-${selectedSo.id}`,
           author: authorName,
           time: selectedSo.orderDate,
-          body: `Manufacturing Order ${linkedMo.moNumber} (Lot ${linkedMo.batchLotNumber}) otomatis dipicu`,
+          body: `Quotation confirmed · Quotation → Sales Order · Delivery Order WH/OUT/${selectedSo.orderNumber}${
+            linkedMo ? ` & Manufacturing Order ${linkedMo.moNumber} (Lot ${linkedMo.batchLotNumber})` : ''
+          } dibuat`,
           kind: 'system',
         });
       }
@@ -661,12 +718,24 @@ export function OdooSalesFormSheet({
         id: 'created',
         author: authorName,
         time: selectedSo.orderDate,
-        body: 'Order Penjualan dibuat',
+        body: 'Sales Order created',
         kind: 'system',
       });
     }
     return entries;
-  }, [isNew, selectedSo, linkedInvs, linkedMo, quotationSent, activeClient?.name, authorName]);
+  }, [
+    isNew,
+    selectedSo,
+    outInvoices,
+    linkedMo,
+    quotationSent,
+    activeClient?.name,
+    activeProduct?.uom,
+    authorName,
+    hasDeliveryOrder,
+    isSoLocked,
+    soDeliveredQty,
+  ]);
 
   const visibleChatter = useMemo(() => {
     const all = [...customLogs, ...systemEntries];
@@ -699,8 +768,6 @@ export function OdooSalesFormSheet({
     { key: 'subtotalIncl', label: 'Termasuk Pajak' },
   ];
 
-  const outInvoices = linkedInvs.filter((inv) => inv.moveType === 'out_invoice');
-  const totalInvoicedAmount = outInvoices.reduce((s, inv) => s + inv.amount, 0);
   const formatLineQtyDecimal = (val: number) =>
     new Intl.NumberFormat('id-ID', {
       minimumFractionDigits: 2,
@@ -780,21 +847,54 @@ export function OdooSalesFormSheet({
             </>
           )}
 
-          {!isNew && selectedSo?.state === 'ready' && (
-            <button
-              type="button"
-              disabled={busyId === `deliver-so-${selectedSo.id}`}
-              onClick={() => onDeliverSo(selectedSo.id)}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#017E84] hover:bg-[#01666b] text-white rounded disabled:opacity-50 whitespace-nowrap"
-            >
-              {busyId === `deliver-so-${selectedSo.id}`
-                ? 'Mengirim...'
-                : 'Kirim Barang & Buat Faktur Pelunasan'}
-            </button>
-          )}
-
-          {!isNew && !isEditable && (
+          {!isNew && !isEditable && selectedSo && selectedSo.state !== 'cancelled' && (
             <>
+              {canCreateInvoice && onCreateInvoiceForSo && (
+                <button
+                  type="button"
+                  disabled={busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`}
+                  onClick={() => onCreateInvoiceForSo(selectedSo.id)}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50 whitespace-nowrap"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
+                    ? 'Membuat Faktur...'
+                    : 'Buat Faktur'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setQuotationSent(true)}
+                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
+              >
+                Kirim
+              </button>
+
+              {isSoLocked && onUnlockSo && (
+                <button
+                  type="button"
+                  disabled={busyId === `unlock-so-${selectedSo.id}`}
+                  onClick={() => onUnlockSo(selectedSo.id)}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Unlock className="w-3 h-3" />
+                  <span>{busyId === `unlock-so-${selectedSo.id}` ? 'Membuka...' : 'Unlock'}</span>
+                </button>
+              )}
+
+              {!isSoLocked && onLockSo && (
+                <button
+                  type="button"
+                  disabled={busyId === `lock-so-${selectedSo.id}`}
+                  onClick={() => onLockSo(selectedSo.id)}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>{busyId === `lock-so-${selectedSo.id}` ? 'Mengunci...' : 'Lock'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleDownloadSummary}
@@ -802,6 +902,7 @@ export function OdooSalesFormSheet({
               >
                 Unduh
               </button>
+
               <button
                 type="button"
                 onClick={() => setPreviewOpen((p) => !p)}
@@ -809,6 +910,17 @@ export function OdooSalesFormSheet({
               >
                 Pratinjau
               </button>
+
+              {!isSoLocked && soDeliveredQty <= 0 && outInvoices.length === 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === `cancel-so-${selectedSo.id}`}
+                  onClick={() => onCancelSo(selectedSo.id)}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded whitespace-nowrap"
+                >
+                  Batal
+                </button>
+              )}
             </>
           )}
         </div>
@@ -882,9 +994,61 @@ export function OdooSalesFormSheet({
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_400px] 2xl:grid-cols-[1fr_460px] gap-4 items-start">
         {/* Main White Odoo Form Sheet */}
         <div className="bg-white border border-slate-300 rounded shadow-xs">
-          {/* Smart Buttons Bar */}
-          {!isNew && (linkedMo || linkedInvs.length > 0) && (
-            <div className="border-b border-slate-200 px-6 py-2 flex justify-end gap-2 bg-slate-50/50 rounded-t">
+          {/* Smart Buttons Bar (Delivery, Customer Preview, Manufacturing, and Invoices ONLY when created) */}
+          {!isNew && selectedSo && (hasDeliveryOrder || linkedMo || outInvoices.length > 0) && (
+            <div className="border-b border-slate-200 px-6 py-2 flex flex-wrap justify-end gap-2 bg-slate-50/50 rounded-t">
+              {hasDeliveryOrder && (
+                <button
+                  type="button"
+                  onClick={() => (onOpenDelivery ? onOpenDelivery() : onJumpToApp('inventory'))}
+                  className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded flex items-center gap-2 text-xs"
+                >
+                  <Truck
+                    className={`w-4 h-4 ${
+                      soDeliveredQty > 0 ? 'text-emerald-600' : 'text-[#017E84]'
+                    }`}
+                  />
+                  <div className="text-left">
+                    <div className="font-mono font-semibold text-slate-900 leading-none">
+                      1
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      Delivery {soDeliveredQty > 0 ? '(Tervalidasi)' : ''}
+                    </div>
+                  </div>
+                </button>
+              )}
+
+              {outInvoices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToApp('invoicing')}
+                  className="px-3 py-1.5 border border-[#017E84]/40 bg-[#E6F2F3]/50 hover:bg-[#E6F2F3] rounded flex items-center gap-2 text-xs"
+                >
+                  <Receipt className="w-4 h-4 text-[#017E84]" />
+                  <div className="text-left">
+                    <div className="font-mono font-semibold text-slate-900 leading-none">
+                      {outInvoices.length}
+                    </div>
+                    <div className="text-[10px] text-slate-600 mt-0.5">Invoices</div>
+                  </div>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPreviewOpen((p) => !p)}
+                className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded flex items-center gap-2 text-xs"
+              >
+                <Globe className="w-4 h-4 text-slate-600" />
+                <div className="text-left">
+                  <div className="text-[11px] font-medium text-slate-700 leading-tight">
+                    Customer
+                  </div>
+                  <div className="text-[10px] text-slate-500">Preview</div>
+                </div>
+              </button>
+
               {linkedMo && (
                 <button
                   type="button"
@@ -896,23 +1060,10 @@ export function OdooSalesFormSheet({
                     <div className="font-mono font-semibold text-slate-900 leading-none">
                       1
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">Manufaktur</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">Manufacturing</div>
                   </div>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => onJumpToApp('invoicing')}
-                className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded flex items-center gap-2 text-xs"
-              >
-                <Receipt className="w-4 h-4 text-[#017E84]" />
-                <div className="text-left">
-                  <div className="font-mono font-semibold text-slate-900 leading-none">
-                    {linkedInvs.length}
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Faktur</div>
-                </div>
-              </button>
             </div>
           )}
 
@@ -1318,23 +1469,9 @@ export function OdooSalesFormSheet({
                             ? Math.round(rowGross / (1 + line.taxRate / 100))
                             : rowGross;
                         const deliveredQty =
-                          !isNew &&
-                          selectedSo &&
-                          (selectedSo.state === 'delivered' || selectedSo.state === 'invoiced')
-                            ? line.qty
-                            : 0;
+                          line.id === primaryLine?.id ? Math.min(line.qty, soDeliveredQty) : 0;
                         const invoicedQty =
-                          !isNew &&
-                          selectedSo &&
-                          selectedSo.totalAmount > 0 &&
-                          totalInvoicedAmount > 0
-                            ? Math.min(
-                                line.qty,
-                                Math.round(
-                                  (totalInvoicedAmount / selectedSo.totalAmount) * line.qty * 100
-                                ) / 100
-                              )
-                            : 0;
+                          line.id === primaryLine?.id ? Math.min(line.qty, soInvoicedQty) : 0;
 
                         return (
                           <tr key={line.id} className="hover:bg-slate-50/70">

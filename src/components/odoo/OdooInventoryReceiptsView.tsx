@@ -28,7 +28,7 @@ interface OdooInventoryReceiptsViewProps {
   busyId: string | null;
   onOpenReceiveCmr: (receiptId: number) => void;
   onReceivePo: (poId: number) => Promise<void>;
-  onDeliverSo?: (soId: number) => Promise<void>;
+  onDeliverSo?: (soId: number, qtyDelivered?: number) => Promise<void>;
   onRunReplenishmentPo: (payload: {
     supplierId: number;
     productId: number;
@@ -197,6 +197,15 @@ export function OdooInventoryReceiptsView({
     () => new Map(data.manufacturingOrders.map((m) => [m.id, m])),
     [data.manufacturingOrders]
   );
+  const moBySoMap = useMemo(
+    () =>
+      new Map(
+        data.manufacturingOrders
+          .filter((m) => m.salesOrderId !== null)
+          .map((m) => [m.salesOrderId!, m])
+      ),
+    [data.manufacturingOrders]
+  );
 
   // Persistent custom column settings
   const [customFields, setCustomFields] = useState<string[]>(() => {
@@ -313,6 +322,17 @@ export function OdooInventoryReceiptsView({
   );
   const [newPoQty, setNewPoQty] = useState<number>(25);
 
+  const [deliverModal, setDeliverModal] = useState<{
+    soId: number;
+    reference: string;
+    contact: string;
+    productName: string;
+    uom: string;
+    qtyOrdered: number;
+    qtyToDeliver: number;
+    moInfo: string;
+  } | null>(null);
+
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
 
@@ -342,19 +362,25 @@ export function OdooInventoryReceiptsView({
 
     if (isDelivery) {
       data.salesOrders
-        .filter((so) => so.state !== 'cancelled')
+        .filter((so) => so.state !== 'draft' && so.state !== 'cancelled')
         .forEach((so) => {
           const client = partnerMap.get(so.clientId);
           const prod = productMap.get(so.productId);
+          const linkedMo = moBySoMap.get(so.id);
           const sched = so.commitmentDate || todayIso;
-          const isDone = so.state === 'delivered' || so.state === 'invoiced';
+          const isDone = [
+            'delivered',
+            'delivered_unlocked',
+            'invoiced',
+            'invoiced_unlocked',
+          ].includes(so.state);
+          const isMoDone = linkedMo?.stage === 'done' || so.state === 'ready';
           const status: UnifiedReceiptRow['status'] = isDone
             ? 'done'
-            : so.state === 'ready'
+            : isMoDone
               ? 'ready'
-              : so.state === 'draft'
-                ? 'draft'
-                : 'waiting';
+              : 'waiting';
+          const deliveredNum = Number(so.qtyDelivered || 0) || (isDone ? Number(so.qtyOrdered) : 0);
 
           rows.push({
             id: `so-${so.id}`,
@@ -364,15 +390,17 @@ export function OdooInventoryReceiptsView({
             contact: client?.name || 'Klien Maklon',
             responsible: userName,
             productName: prod?.name || 'Produk Jadi Herbal',
-            qtyDisplay: `${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`,
+            qtyDisplay: isDone
+              ? `${formatQty(deliveredNum)} / ${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`
+              : `${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`,
             scheduledDate: sched,
             availability: isDone
-              ? 'Terkirim'
-              : so.state === 'ready'
-                ? 'Tersedia (Siap Kirim)'
-                : so.state === 'in_production'
-                  ? 'Dalam Produksi / QC'
-                  : 'Menunggu Konfirmasi',
+              ? `Tervalidasi (${formatQty(deliveredNum)} ${prod?.uom || 'Unit'})`
+              : isMoDone
+                ? 'Produksi Selesai · Siap Validasi'
+                : linkedMo
+                  ? `MO ${linkedMo.moNumber} (${linkedMo.stage}) · Siap Validasi`
+                  : 'Siap Validasi Gudang',
             deadline: sched,
             effectiveDate: isDone ? sched : '-',
             sourceDoc: so.orderNumber,
@@ -389,10 +417,8 @@ export function OdooInventoryReceiptsView({
                 ? 'Selesai'
                 : status === 'ready'
                   ? 'Siap'
-                  : status === 'draft'
-                    ? 'Draft'
-                    : 'Menunggu',
-            canValidate: so.state === 'ready',
+                  : 'Menunggu',
+            canValidate: !isDone,
             isWarning: !isDone && sched < todayIso,
           });
         });
@@ -503,6 +529,7 @@ export function OdooInventoryReceiptsView({
     data.clientMaterialReceipts,
     data.purchaseOrders,
     moMap,
+    moBySoMap,
     partnerMap,
     productMap,
     todayIso,
@@ -796,14 +823,29 @@ export function OdooInventoryReceiptsView({
               <button
                 type="button"
                 disabled={busyId === `deliver-so-${row.rawId}`}
-                onClick={() => onDeliverSo(row.rawId)}
+                onClick={() => {
+                  const so = data.salesOrders.find((s) => s.id === row.rawId);
+                  const prod = so ? productMap.get(so.productId) : undefined;
+                  const linkedMo = moBySoMap.get(row.rawId);
+                  const qtyOrd = so ? Number(so.qtyOrdered) : 1;
+                  setDeliverModal({
+                    soId: row.rawId,
+                    reference: row.reference,
+                    contact: row.contact,
+                    productName: row.productName,
+                    uom: prod?.uom || 'Unit',
+                    qtyOrdered: qtyOrd,
+                    qtyToDeliver: qtyOrd,
+                    moInfo: linkedMo ? `${linkedMo.moNumber} (${linkedMo.stage})` : 'Siap Validasi',
+                  });
+                }}
                 className="px-2.5 py-1 text-[11px] font-semibold text-white rounded disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
               >
-                Validasi Kirim
+                Validasi DO
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400">Menunggu QC</span>
+              <span className="text-[11px] text-slate-400">Menunggu</span>
             )
           ) : row.kind === 'cmr' ? (
             <button
@@ -1717,17 +1759,34 @@ export function OdooInventoryReceiptsView({
                           {r.status !== 'done' && r.canValidate && (
                             <button
                               type="button"
-                              onClick={() =>
-                                r.kind === 'so'
-                                  ? onDeliverSo?.(r.rawId)
-                                  : r.kind === 'cmr'
-                                    ? onOpenReceiveCmr(r.rawId)
-                                    : onReceivePo(r.rawId)
-                              }
+                              onClick={() => {
+                                if (r.kind === 'so') {
+                                  const so = data.salesOrders.find((s) => s.id === r.rawId);
+                                  const prod = so ? productMap.get(so.productId) : undefined;
+                                  const linkedMo = moBySoMap.get(r.rawId);
+                                  const qtyOrd = so ? Number(so.qtyOrdered) : 1;
+                                  setDeliverModal({
+                                    soId: r.rawId,
+                                    reference: r.reference,
+                                    contact: r.contact,
+                                    productName: r.productName,
+                                    uom: prod?.uom || 'Unit',
+                                    qtyOrdered: qtyOrd,
+                                    qtyToDeliver: qtyOrd,
+                                    moInfo: linkedMo
+                                      ? `${linkedMo.moNumber} (${linkedMo.stage})`
+                                      : 'Siap Validasi',
+                                  });
+                                } else if (r.kind === 'cmr') {
+                                  onOpenReceiveCmr(r.rawId);
+                                } else {
+                                  onReceivePo(r.rawId);
+                                }
+                              }}
                               className="px-2.5 py-0.5 text-[11px] font-semibold text-white rounded"
                               style={{ backgroundColor: accentColor }}
                             >
-                              {r.kind === 'so' ? 'Validasi Kirim' : 'Validasi'}
+                              {r.kind === 'so' ? 'Validasi DO' : 'Validasi'}
                             </button>
                           )}
                         </div>
@@ -1919,6 +1978,97 @@ export function OdooInventoryReceiptsView({
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* DELIVERY ORDER (DO) VALIDATION MODAL */}
+      {deliverModal && onDeliverSo && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Validasi Delivery Order (DO)
+                </h3>
+                <p className="text-[11px] font-mono text-[#017E84] mt-0.5">
+                  {deliverModal.reference}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeliverModal(null)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded p-3 space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Pelanggan</span>
+                <span className="font-medium text-slate-900">{deliverModal.contact}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Produk</span>
+                <span className="font-medium text-slate-900">{deliverModal.productName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Kuantitas Order</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {formatQty(deliverModal.qtyOrdered)} {deliverModal.uom}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Status Manufaktur</span>
+                <span className="font-mono text-slate-700">{deliverModal.moInfo}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-800 mb-1">
+                Kuantitas Terkirim ({deliverModal.uom})
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={deliverModal.qtyOrdered}
+                value={deliverModal.qtyToDeliver}
+                onChange={(e) => {
+                  const val = Math.max(
+                    1,
+                    Math.min(deliverModal.qtyOrdered, Number(e.target.value) || 1)
+                  );
+                  setDeliverModal((prev) => (prev ? { ...prev, qtyToDeliver: val } : null));
+                }}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono tabular-nums text-slate-900 focus:outline-none focus:border-[#2E7D32]"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Setelah DO divalidasi Gudang, tim Marketing dapat membuat Faktur sesuai kuantitas yang terkirim.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDeliverModal(null)}
+                className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyId === `deliver-so-${deliverModal.soId}`}
+                onClick={async () => {
+                  await onDeliverSo(deliverModal.soId, deliverModal.qtyToDeliver);
+                  setDeliverModal(null);
+                }}
+                className="px-4 py-1.5 font-semibold text-white rounded disabled:opacity-50"
+                style={{ backgroundColor: accentColor }}
+              >
+                {busyId === `deliver-so-${deliverModal.soId}` ? 'Memvalidasi...' : 'Validasi DO'}
+              </button>
+            </div>
           </div>
         </div>
       )}

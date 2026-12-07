@@ -40,8 +40,10 @@ import {
   deliverSalesOrder,
   duplicateSalesOrder,
   getErpWorkspace,
+  lockSalesOrder,
   receiveClientMaterial,
   receivePurchaseOrder,
+  unlockSalesOrder,
   updateDraftSalesOrder,
   cancelSalesOrder,
   createManualInvoice,
@@ -482,16 +484,53 @@ export function createApiApp(): express.Express {
   );
 
   app.post(
+    '/api/sales-orders/:id/unlock',
+    requireAuth,
+    requireModule('sales'),
+    async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        const updated = await unlockSalesOrder(req.workspaceUserId!, soId);
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuka kunci Sales Order.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/sales-orders/:id/lock',
+    requireAuth,
+    requireModule('sales'),
+    async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        const updated = await lockSalesOrder(req.workspaceUserId!, soId);
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mengunci Sales Order.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
     '/api/sales-orders/:id/deliver',
     requireAuth,
     requireModule('sales', 'inventory'),
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const result = await deliverSalesOrder(req.workspaceUserId!, soId);
+        const rawQty = req.body?.qtyDelivered;
+        const qtyDelivered =
+          rawQty !== undefined && rawQty !== null && Number(rawQty) > 0
+            ? Number(rawQty)
+            : undefined;
+        const result = await deliverSalesOrder(req.workspaceUserId!, soId, qtyDelivered);
         res.json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal mengirim pesanan.';
+        const msg = error instanceof Error ? error.message : 'Gagal memvalidasi pengiriman.';
         res.status(400).json({ error: msg });
       }
     }

@@ -906,11 +906,11 @@ export default function App() {
                     await loadWorkspace();
                     showToast(
                       'ok',
-                      'Penawaran disimpan & dikonfirmasi! Manufacturing Order & Invoice DP otomatis dibuat.'
+                      'Penawaran disimpan & dikonfirmasi (Locked)! Delivery Order (DO) & Manufacturing Order (MO) otomatis dibuat.'
                     );
                   } else {
                     await loadWorkspace();
-                    showToast('ok', 'Penawaran Sales Order tersimpan.');
+                    showToast('ok', 'Penawaran Quotation tersimpan.');
                   }
                   return created?.id;
                 } catch (err: unknown) {
@@ -954,7 +954,7 @@ export default function App() {
                     apiRequest(`/api/sales-orders/${soId}/confirm`, getToken, {
                       method: 'POST',
                     }),
-                  'Sales Order dikonfirmasi! Manufacturing Order & Invoice DP otomatis dibuat.'
+                  'Sales Order dikonfirmasi (Locked)! Delivery Order (DO) & Manufacturing Order (MO) otomatis dibuat.'
                 )
               }
               onDeliverSo={(soId) =>
@@ -964,9 +964,41 @@ export default function App() {
                     apiRequest(`/api/sales-orders/${soId}/deliver`, getToken, {
                       method: 'POST',
                     }),
-                  'Barang dikirim ke klien dan invoice pelunasan diterbitkan.'
+                  'Delivery Order (DO) berhasil divalidasi Gudang.'
                 )
               }
+              onUnlockSo={(soId) =>
+                runAction(
+                  `unlock-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/unlock`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Kunci Sales Order dibuka (Sales Order).'
+                )
+              }
+              onLockSo={(soId) =>
+                runAction(
+                  `lock-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/lock`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Sales Order dikunci kembali (Locked).'
+                )
+              }
+              onOpenDelivery={() => {
+                if (!canAccessApp('inventory')) {
+                  showToast(
+                    'err',
+                    'Akses ke modul Inventaris ditutup untuk akun Anda.'
+                  );
+                  return;
+                }
+                setSubMenuMap((prev) => ({ ...prev, inventory: 'deliveries' }));
+                setActiveApp('inventory');
+                setLastApp('inventory');
+              }}
               onJumpToMo={(moId) => {
                 if (!canAccessApp('manufacturing')) {
                   showToast(
@@ -1150,14 +1182,17 @@ export default function App() {
                   'Bahan PO diterima ke gudang pabrik.'
                 )
               }
-              onDeliverSo={(soId) =>
+              onDeliverSo={(soId, qtyDelivered) =>
                 runAction(
                   `deliver-so-${soId}`,
                   () =>
                     apiRequest(`/api/sales-orders/${soId}/deliver`, getToken, {
                       method: 'POST',
+                      body: JSON.stringify(
+                        qtyDelivered !== undefined ? { qtyDelivered } : {}
+                      ),
                     }),
-                  'Order pengiriman diproses ke klien.'
+                  'Delivery Order (DO) berhasil divalidasi Gudang. Tim Marketing kini dapat membuat Faktur.'
                 )
               }
               onRunReplenishmentPo={(payload) =>

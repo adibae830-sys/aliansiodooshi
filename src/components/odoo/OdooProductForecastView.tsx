@@ -62,7 +62,7 @@ export function OdooProductForecastView({
   const outgoingSos = data.salesOrders.filter(
     (so) =>
       so.productId === product.id &&
-      (so.state === 'draft' || so.state === 'confirmed' || so.state === 'in_production' || so.state === 'ready')
+      ['draft', 'confirmed', 'locked', 'in_production', 'ready'].includes(so.state)
   );
   const outgoingMoves = data.moMaterialMoves.filter(
     (mv) => mv.componentId === product.id && mv.status !== 'consumed'

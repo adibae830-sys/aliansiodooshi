@@ -107,11 +107,13 @@ export interface SalesOrder {
   productId: number;
   bomId: number;
   qtyOrdered: string;
+  qtyDelivered?: string;
   unitPrice: number;
   dpPercent: number;
   dpPaid: boolean;
   totalAmount: number;
-  state: 'draft' | 'confirmed' | 'in_production' | 'ready' | 'delivered' | 'invoiced' | string;
+  state: 'draft' | 'confirmed' | 'locked' | 'in_production' | 'ready' | 'delivered' | 'delivered_unlocked' | 'invoiced' | 'invoiced_unlocked' | 'cancelled' | string;
+  isLocked?: boolean;
   orderDate: string;
   commitmentDate: string;
   notes: string | null;

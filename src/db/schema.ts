@@ -167,7 +167,7 @@ export const salesOrders = pgTable('sales_orders', {
   dpPercent: integer('dp_percent').notNull().default(50),
   dpPaid: boolean('dp_paid').notNull().default(false),
   totalAmount: integer('total_amount').notNull(),
-  state: text('state').notNull().default('draft'), // 'draft' | 'confirmed' | 'in_production' | 'ready' | 'delivered' | 'invoiced'
+  state: text('state').notNull().default('draft'), // 'draft' | 'confirmed' | 'locked' | 'in_production' | 'ready' | 'delivered' | 'delivered_unlocked' | 'invoiced' | 'invoiced_unlocked' | 'cancelled'
   orderDate: text('order_date').notNull(),
   commitmentDate: text('commitment_date').notNull(),
   notes: text('notes'),

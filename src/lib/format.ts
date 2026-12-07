@@ -15,12 +15,15 @@ export function formatQty(val: string | number): string {
 }
 
 export const SO_STATE_LABEL: Record<string, { label: string; tone: string }> = {
-  draft: { label: 'Penawaran (Draft)', tone: 'text-slate-600' },
-  confirmed: { label: 'Dikonfirmasi', tone: 'text-sky-700' },
+  draft: { label: 'Quotation', tone: 'text-slate-600' },
+  confirmed: { label: 'Sales Order', tone: 'text-sky-700' },
+  locked: { label: 'Locked', tone: 'text-emerald-700' },
   in_production: { label: 'Sedang Produksi', tone: 'text-amber-700' },
   ready: { label: 'Siap Kirim', tone: 'text-emerald-700' },
-  delivered: { label: 'Terkirim', tone: 'text-emerald-800' },
-  invoiced: { label: 'Lunas', tone: 'text-slate-800' },
+  delivered: { label: 'DO Tervalidasi', tone: 'text-emerald-800' },
+  delivered_unlocked: { label: 'DO Tervalidasi', tone: 'text-emerald-800' },
+  invoiced: { label: 'Sudah Difakturkan', tone: 'text-slate-800' },
+  invoiced_unlocked: { label: 'Sudah Difakturkan', tone: 'text-slate-800' },
   cancelled: { label: 'Dibatalkan', tone: 'text-slate-400' },
 };
 

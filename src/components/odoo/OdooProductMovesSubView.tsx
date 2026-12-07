@@ -132,8 +132,12 @@ export function OdooProductMovesSubView({
           productName: product.name,
           fromLoc: 'WH/Finished-Goods',
           toLoc: 'Partner Locations/Pelanggan',
-          qty: Number(so.qtyOrdered || 0),
-          state: so.state === 'delivered' || so.state === 'invoiced' ? 'done' : 'waiting',
+          qty: Number(so.qtyDelivered || so.qtyOrdered || 0),
+          state: ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+            so.state
+          )
+            ? 'done'
+            : 'waiting',
         });
       });
 

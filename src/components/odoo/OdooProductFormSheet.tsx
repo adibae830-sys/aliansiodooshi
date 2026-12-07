@@ -342,8 +342,19 @@ export function OdooProductFormSheet({
 
   const qtyDelivered = selectedProduct
     ? data.salesOrders
-        .filter((s) => s.productId === selectedProduct.id && s.state === 'delivered')
-        .reduce((sum, s) => sum + Number(s.qtyOrdered || 0), 0)
+        .filter((s) => s.productId === selectedProduct.id && s.state !== 'cancelled')
+        .reduce(
+          (sum, s) =>
+            sum +
+            (Number(s.qtyDelivered || 0) > 0
+              ? Number(s.qtyDelivered)
+              : ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+                    s.state
+                  )
+                ? Number(s.qtyOrdered || 0)
+                : 0),
+          0
+        )
     : 0;
 
   const docCount = selectedProduct
@@ -383,7 +394,9 @@ export function OdooProductFormSheet({
         .filter(
           (s) =>
             s.productId === selectedProduct.id &&
-            (s.state === 'quotation' || s.state === 'confirmed' || s.state === 'in_production')
+            ['draft', 'quotation', 'confirmed', 'locked', 'in_production', 'ready'].includes(
+              s.state
+            )
         )
         .reduce((sum, s) => sum + Number(s.qtyOrdered || 0), 0) +
       data.moMaterialMoves

@@ -79,6 +79,9 @@ interface OdooSalesViewProps {
   onOpenNewPartner: () => void;
   onConfirmSo: (soId: number) => Promise<void>;
   onDeliverSo: (soId: number) => Promise<void>;
+  onUnlockSo?: (soId: number) => Promise<void>;
+  onLockSo?: (soId: number) => Promise<void>;
+  onOpenDelivery?: () => void;
   onJumpToMo: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
   onDuplicateSo: (soIds: number[]) => Promise<void>;
@@ -226,10 +229,10 @@ interface SavedFavoriteSearch {
 }
 
 const SO_STEPS = [
-  { key: 'draft', label: 'Penawaran' },
-  { key: 'in_production', label: 'Sedang Produksi' },
-  { key: 'ready', label: 'Siap Kirim' },
-  { key: 'delivered', label: 'Terkirim' },
+  { key: 'draft', label: 'Quotation' },
+  { key: 'locked', label: 'Locked / Produksi' },
+  { key: 'delivered', label: 'DO Tervalidasi' },
+  { key: 'invoiced', label: 'Sudah Difakturkan' },
 ];
 
 const AVATAR_TONES = [
@@ -288,6 +291,9 @@ export function OdooSalesView({
   onOpenNewPartner,
   onConfirmSo,
   onDeliverSo,
+  onUnlockSo,
+  onLockSo,
+  onOpenDelivery,
   onJumpToMo,
   onJumpToApp,
   onDuplicateSo,
@@ -560,6 +566,16 @@ export function OdooSalesView({
   const monthPrefix = todayIso.slice(0, 7);
   const yearPrefix = todayIso.slice(0, 4);
 
+  const getSoDeliveredQty = (so: SalesOrder) => {
+    const raw = Number(so.qtyDelivered || 0);
+    if (raw > 0) return raw;
+    return ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+      so.state
+    )
+      ? Number(so.qtyOrdered)
+      : 0;
+  };
+
   const getInvoiceStatus = (so: SalesOrder) => {
     if (closedInvoicingIds[so.id]) {
       return {
@@ -571,51 +587,67 @@ export function OdooSalesView({
     const invs = data.invoices.filter(
       (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
     );
-    if (invs.length === 0) {
+    const deliveredQty = getSoDeliveredQty(so);
+    const billableAmount = Math.min(so.totalAmount, Math.round(deliveredQty * so.unitPrice));
+    const billed = invs.reduce((s, i) => s + i.amount, 0);
+
+    if (deliveredQty <= 0 && invs.length === 0) {
       return {
         key: 'not_invoiced',
         label: 'Belum Selesai',
         pillClass: 'bg-slate-200/80 text-slate-700',
       };
     }
-    const allPaid = invs.every((i) => i.state === 'paid');
-    const billed = invs.reduce((s, i) => s + i.amount, 0);
-    if (allPaid && billed >= so.totalAmount) {
-      return {
-        key: 'invoiced',
-        label: 'Sudah Difakturkan',
-        pillClass: 'bg-emerald-100 text-emerald-800',
-      };
-    }
-    if (so.state === 'ready' || so.state === 'delivered') {
+    if (deliveredQty > 0 && billed < billableAmount) {
       return {
         key: 'to_invoice',
         label: 'Siap Difakturkan',
         pillClass: 'bg-cyan-100 text-cyan-800',
       };
     }
+    if (invs.length > 0 && billed >= billableAmount) {
+      return {
+        key: 'invoiced',
+        label: 'Sudah Difakturkan',
+        pillClass: 'bg-emerald-100 text-emerald-800',
+      };
+    }
     return {
-      key: 'dp_billed',
-      label: 'DP Ditagih',
-      pillClass: 'bg-amber-100 text-amber-800',
+      key: 'not_invoiced',
+      label: 'Belum Selesai',
+      pillClass: 'bg-slate-200/80 text-slate-700',
     };
   };
 
   const getStatusBadge = (so: SalesOrder) => {
     if (so.state === 'draft') {
       if (quotationSentIds[so.id]) {
-        return { label: 'Penawaran Terkirim', pillClass: 'bg-indigo-100 text-indigo-800' };
+        return { label: 'Quotation Sent', pillClass: 'bg-indigo-100 text-indigo-800' };
       }
-      return { label: 'Penawaran', pillClass: 'bg-sky-100 text-sky-800' };
+      return { label: 'Quotation', pillClass: 'bg-sky-100 text-sky-800' };
     }
-    if (so.state === 'in_production') {
-      return { label: 'Order Penjualan', pillClass: 'bg-[#E9F5EC] text-[#2E7D32]' };
+    if (so.state === 'locked') {
+      return { label: 'Locked', pillClass: 'bg-[#E9F5EC] text-[#2E7D32]' };
+    }
+    if (so.state === 'confirmed' || so.state === 'in_production') {
+      return { label: 'Sales Order', pillClass: 'bg-emerald-50 text-emerald-700' };
     }
     if (so.state === 'ready') {
       return { label: 'Siap Kirim', pillClass: 'bg-teal-100 text-teal-800' };
     }
-    if (so.state === 'delivered' || so.state === 'invoiced') {
-      return { label: 'Terkirim', pillClass: 'bg-emerald-100 text-emerald-800' };
+    if (so.state === 'delivered' || so.state === 'delivered_unlocked') {
+      const lockedFlag = so.isLocked ?? so.state === 'delivered';
+      return {
+        label: lockedFlag ? 'Locked · DO Tervalidasi' : 'DO Tervalidasi',
+        pillClass: 'bg-emerald-100 text-emerald-800',
+      };
+    }
+    if (so.state === 'invoiced' || so.state === 'invoiced_unlocked') {
+      const lockedFlag = so.isLocked ?? so.state === 'invoiced';
+      return {
+        label: lockedFlag ? 'Locked · Difakturkan' : 'Sudah Difakturkan',
+        pillClass: 'bg-teal-100 text-teal-900',
+      };
     }
     if (so.state === 'cancelled') {
       return { label: 'Dibatalkan', pillClass: 'bg-rose-100 text-rose-700' };
@@ -629,18 +661,18 @@ export function OdooSalesView({
 
   // Counters matching the 3 Odoo Sales KPI cards
   const countToConfirm = data.salesOrders.filter((s) => s.state === 'draft').length;
-  const countToDeliver = data.salesOrders.filter(
-    (s) => s.state === 'in_production' || s.state === 'ready'
+  const countToDeliver = data.salesOrders.filter((s) =>
+    ['confirmed', 'locked', 'in_production', 'ready'].includes(s.state)
   ).length;
   const countToInvoice = data.salesOrders.filter((so) => {
-    if (so.state === 'cancelled') return false;
-    const invs = data.invoices.filter(
-      (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
-    );
-    const paidSum = invs
-      .filter((i) => i.state === 'paid')
+    if (so.state === 'cancelled' || so.state === 'draft') return false;
+    const deliveredQty = getSoDeliveredQty(so);
+    if (deliveredQty <= 0) return false;
+    const billable = Math.min(so.totalAmount, Math.round(deliveredQty * so.unitPrice));
+    const billed = data.invoices
+      .filter((i) => i.salesOrderId === so.id && i.moveType === 'out_invoice')
       .reduce((acc, i) => acc + i.amount, 0);
-    return so.state !== 'draft' && so.totalAmount > paidSum;
+    return billed < billable;
   }).length;
 
   // Right KPI Box values filtered by kpiRange
@@ -706,20 +738,19 @@ export function OdooSalesView({
         if (fk === 'to_confirm' && so.state !== 'draft') return false;
         if (
           fk === 'to_deliver' &&
-          so.state !== 'in_production' &&
-          so.state !== 'ready'
+          !['confirmed', 'locked', 'in_production', 'ready'].includes(so.state)
         ) {
           return false;
         }
         if (fk === 'to_invoice') {
           if (so.state === 'cancelled' || so.state === 'draft') return false;
-          const invs = data.invoices.filter(
-            (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
-          );
-          const paidSum = invs
-            .filter((i) => i.state === 'paid')
+          const deliveredQty = getSoDeliveredQty(so);
+          if (deliveredQty <= 0) return false;
+          const billable = Math.min(so.totalAmount, Math.round(deliveredQty * so.unitPrice));
+          const billed = data.invoices
+            .filter((i) => i.salesOrderId === so.id && i.moveType === 'out_invoice')
             .reduce((acc, i) => acc + i.amount, 0);
-          if (so.totalAmount <= paidSum) return false;
+          if (billed >= billable) return false;
         }
         if (fk === 'to_upsell' && !(so.state === 'ready' && so.dpPercent < 100)) {
           return false;
@@ -2763,7 +2794,15 @@ export function OdooSalesView({
             {viewMode === 'kanban' && (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 {SO_STEPS.map((col) => {
-                  const items = filteredOrders.filter((s) => s.state === col.key);
+                  const items = filteredOrders.filter((s) =>
+                    col.key === 'locked'
+                      ? ['locked', 'confirmed', 'in_production', 'ready'].includes(s.state)
+                      : col.key === 'delivered'
+                        ? s.state === 'delivered' || s.state === 'delivered_unlocked'
+                        : col.key === 'invoiced'
+                          ? s.state === 'invoiced' || s.state === 'invoiced_unlocked'
+                          : s.state === col.key
+                  );
                   return (
                     <div key={col.key} className="bg-slate-200/60 rounded p-3 space-y-2.5">
                       <div className="flex items-center justify-between px-1">
@@ -3004,8 +3043,14 @@ export function OdooSalesView({
                 onConfirmSo={onConfirmSo}
                 onCancelSo={onCancelSo}
                 onDeliverSo={onDeliverSo}
+                onUnlockSo={onUnlockSo}
+                onLockSo={onLockSo}
+                onCreateInvoiceForSo={async (soId) => {
+                  await onCreateInvoiceForSo([soId]);
+                }}
                 onOpenNewPartner={onOpenNewPartner}
                 onJumpToMo={onJumpToMo}
+                onOpenDelivery={onOpenDelivery}
                 onJumpToApp={onJumpToApp}
               />
             )}
@@ -3128,15 +3173,21 @@ export function OdooSalesView({
               <div className="bg-white border border-slate-200 rounded p-5">
                 <p className="text-xs text-slate-500">Sedang Produksi</p>
                 <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {data.salesOrders.filter((s) => s.state === 'in_production').length}
+                  {
+                    data.salesOrders.filter((s) =>
+                      ['locked', 'confirmed', 'in_production'].includes(s.state)
+                    ).length
+                  }
                 </p>
               </div>
               <div className="bg-white border border-slate-200 rounded p-5">
                 <p className="text-xs text-slate-500">Siap Kirim / Terkirim</p>
                 <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
                   {
-                    data.salesOrders.filter(
-                      (s) => s.state === 'ready' || s.state === 'delivered'
+                    data.salesOrders.filter((s) =>
+                      ['ready', 'delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+                        s.state
+                      )
                     ).length
                   }
                 </p>

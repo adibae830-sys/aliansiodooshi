@@ -630,7 +630,12 @@ export function OdooExportModal({
         const allPaid = invs.every((i) => i.state === 'paid');
         const billed = invs.reduce((s, i) => s + i.amount, 0);
         if (allPaid && billed >= so.totalAmount) return 'Sudah Difakturkan';
-        if (so.state === 'ready' || so.state === 'delivered') return 'Siap Difakturkan';
+        if (
+          so.state === 'ready' ||
+          so.state === 'delivered' ||
+          so.state === 'delivered_unlocked'
+        )
+          return 'Siap Difakturkan';
         return 'DP Ditagih';
       }
       case 'invoice_count':
@@ -691,7 +696,9 @@ export function OdooExportModal({
       case 'pricelist_id/currency':
         return 'IDR';
       case 'locked':
-        return so.state === 'delivered' || so.state === 'invoiced' ? 'Ya' : 'Tidak';
+        return so.isLocked || ['locked', 'delivered', 'invoiced'].includes(so.state)
+          ? 'Ya'
+          : 'Tidak';
       default:
         return '';
     }
