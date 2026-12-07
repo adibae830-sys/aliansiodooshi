@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Columns3, List, Plus, ShoppingCart, Truck } from 'lucide-react';
+import { ChevronDown, Columns3, List, Loader2, Plus, ShoppingCart, Truck } from 'lucide-react';
 import { Bom, ErpWorkspace, ManufacturingOrder, Product } from '../../types/erp';
 import { formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
@@ -710,9 +710,10 @@ export function OdooManufacturingView({
                               qcInput || selectedMo.qcNotes || undefined
                             )
                           }
-                          className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                          className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform whitespace-nowrap"
                         >
-                          {isBusy ? 'Memproses...' : labelMap[next] || next}
+                          {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isBusy ? 'Memproses...' : labelMap[next] || next}</span>
                         </button>
                       );
                     })()}

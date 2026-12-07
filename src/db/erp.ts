@@ -1,6 +1,7 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  appSettings,
   bomLines,
   boms,
   clientMaterialReceipts,
@@ -13,6 +14,7 @@ import {
   purchaseOrders,
   salesOrders,
   stockLots,
+  workspaceMembers,
 } from './schema.ts';
 import { ensureStarterData } from './seed.ts';
 import { getSettingsBundle } from './settings.ts';
@@ -125,18 +127,21 @@ function attachProductMeta<T extends typeof products.$inferSelect>(
 }
 
 async function readProductMetaMap(
-  userId: number
+  userId: number,
+  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
 ): Promise<{ rowId: number | null; map: Record<string, ProductExtendedMeta> }> {
-  const rows = await db
-    .select()
-    .from(externalIntegrations)
-    .where(
-      and(
-        eq(externalIntegrations.userId, userId),
-        eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
-      )
-    )
-    .limit(1);
+  const rows = preloadedIntegrations
+    ? preloadedIntegrations.filter((r) => r.category === PRODUCT_META_CATEGORY)
+    : await db
+        .select()
+        .from(externalIntegrations)
+        .where(
+          and(
+            eq(externalIntegrations.userId, userId),
+            eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
+          )
+        )
+        .limit(1);
 
   if (!rows[0]) return { rowId: null, map: {} };
   try {
@@ -190,7 +195,47 @@ async function saveProductMetaEntry(
 
 export async function getErpWorkspace(userId: number, includeRegisteredUsers = false) {
   try {
-    await ensureStarterData(userId);
+    const fetchAll = () =>
+      Promise.all([
+        db.select().from(partners).where(eq(partners.userId, userId)).orderBy(desc(partners.id)),
+        db.select().from(products).where(eq(products.userId, userId)).orderBy(desc(products.id)),
+        db.select().from(stockLots).where(eq(stockLots.userId, userId)).orderBy(desc(stockLots.id)),
+        db.select().from(boms).where(eq(boms.userId, userId)).orderBy(desc(boms.id)),
+        db.select().from(bomLines).where(eq(bomLines.userId, userId)),
+        db.select().from(salesOrders).where(eq(salesOrders.userId, userId)).orderBy(desc(salesOrders.id)),
+        db
+          .select()
+          .from(manufacturingOrders)
+          .where(eq(manufacturingOrders.userId, userId))
+          .orderBy(desc(manufacturingOrders.id)),
+        db.select().from(moMaterialMoves).where(eq(moMaterialMoves.userId, userId)),
+        db.select().from(purchaseOrders).where(eq(purchaseOrders.userId, userId)).orderBy(desc(purchaseOrders.id)),
+        db
+          .select()
+          .from(clientMaterialReceipts)
+          .where(eq(clientMaterialReceipts.userId, userId))
+          .orderBy(desc(clientMaterialReceipts.id)),
+        db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
+        db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1),
+        db
+          .select()
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.userId, userId))
+          .orderBy(desc(workspaceMembers.id)),
+        db
+          .select()
+          .from(externalIntegrations)
+          .where(eq(externalIntegrations.userId, userId))
+          .orderBy(desc(externalIntegrations.id)),
+        listChartOfAccounts(userId),
+        includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+      ]);
+
+    let results = await fetchAll();
+    if (results[0].length === 0) {
+      await ensureStarterData(userId);
+      results = await fetchAll();
+    }
 
     const [
       partnerRows,
@@ -204,44 +249,34 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       poRows,
       cmrRows,
       invoiceRows,
-    ] = await Promise.all([
-      db.select().from(partners).where(eq(partners.userId, userId)).orderBy(desc(partners.id)),
-      db.select().from(products).where(eq(products.userId, userId)).orderBy(desc(products.id)),
-      db.select().from(stockLots).where(eq(stockLots.userId, userId)).orderBy(desc(stockLots.id)),
-      db.select().from(boms).where(eq(boms.userId, userId)).orderBy(desc(boms.id)),
-      db.select().from(bomLines).where(eq(bomLines.userId, userId)),
-      db.select().from(salesOrders).where(eq(salesOrders.userId, userId)).orderBy(desc(salesOrders.id)),
-      db
-        .select()
-        .from(manufacturingOrders)
-        .where(eq(manufacturingOrders.userId, userId))
-        .orderBy(desc(manufacturingOrders.id)),
-      db.select().from(moMaterialMoves).where(eq(moMaterialMoves.userId, userId)),
-      db.select().from(purchaseOrders).where(eq(purchaseOrders.userId, userId)).orderBy(desc(purchaseOrders.id)),
-      db
-        .select()
-        .from(clientMaterialReceipts)
-        .where(eq(clientMaterialReceipts.userId, userId))
-        .orderBy(desc(clientMaterialReceipts.id)),
-      db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
-    ]);
+      settingsRows,
+      memberRows,
+      integrationRows,
+      accountRows,
+      registeredUsers,
+    ] = results;
 
     const enrichedSos = soRows.map(enrichSalesOrder);
-    const [settingsBundle, accountRows, registeredUsers, productMetaStore, qualityBundle] =
-      await Promise.all([
-        getSettingsBundle(userId),
-        listChartOfAccounts(userId),
-        includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
-        readProductMetaMap(userId),
-        getQualityBundle(userId, {
+    const [settingsBundle, productMetaStore, qualityBundle] = await Promise.all([
+      getSettingsBundle(userId, {
+        settingsRow: settingsRows[0] ?? null,
+        members: memberRows,
+        integrations: integrationRows,
+      }),
+      readProductMetaMap(userId, integrationRows),
+      getQualityBundle(
+        userId,
+        {
           products: productRows,
           stockLots: lotRows,
           manufacturingOrders: moRows,
           purchaseOrders: poRows,
           salesOrders: enrichedSos,
           clientMaterialReceipts: cmrRows,
-        }),
-      ]);
+        },
+        integrationRows
+      ),
+    ]);
 
     const enrichedProducts = productRows.map((p) => attachProductMeta(p, productMetaStore.map));
 

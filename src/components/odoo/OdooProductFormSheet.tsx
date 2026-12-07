@@ -10,6 +10,7 @@ import {
   FileText,
   FlaskConical,
   HelpCircle,
+  Loader2,
   MoreVertical,
   Paperclip,
   RefreshCw,
@@ -882,10 +883,14 @@ export function OdooProductFormSheet({
               disabled={isSaving}
               onClick={handleSave}
               title="Simpan secara manual"
-              className="px-2.5 py-1 rounded text-xs font-semibold text-white flex items-center gap-1.5 transition-opacity disabled:opacity-50 whitespace-nowrap"
+              className="px-2.5 py-1 rounded text-xs font-semibold text-white flex items-center gap-1.5 transition-all disabled:opacity-60 disabled:cursor-wait active:scale-95 whitespace-nowrap"
               style={{ backgroundColor: accentColor }}
             >
-              <CloudUpload className="w-3.5 h-3.5" />
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5" />
+              )}
               <span>{isSaving ? 'Menyimpan...' : 'Simpan'}</span>
             </button>
             <button

@@ -149,6 +149,16 @@ export async function ensureDefaultChartOfAccounts(userId: number) {
 }
 
 export async function listChartOfAccounts(userId: number) {
+  const existing = await db
+    .select()
+    .from(chartOfAccounts)
+    .where(eq(chartOfAccounts.userId, userId))
+    .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
+
+  if (existing.length > 0) {
+    return existing;
+  }
+
   await ensureDefaultChartOfAccounts(userId);
   return db
     .select()

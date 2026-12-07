@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, LayoutGrid, LogOut, X } from 'lucide-react';
+import { ChevronRight, LayoutGrid, Loader2, LogOut, X } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
@@ -810,6 +810,29 @@ export default function App() {
             </button>
           ))}
         </div>
+      )}
+
+      {/* Global Instant Action Feedback Bar & Floating Status Pill */}
+      {busyId !== null && (
+        <>
+          <div
+            className="fixed top-0 left-0 right-0 h-[3px] z-50 overflow-hidden bg-emerald-100"
+            aria-hidden="true"
+          >
+            <div
+              className="h-full w-full animate-pulse"
+              style={{ backgroundColor: accentColor }}
+            />
+          </div>
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none bg-slate-900/90 text-white px-3.5 py-1.5 rounded-full shadow-lg text-xs font-medium inline-flex items-center gap-2 border border-white/10"
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+            <span>Memproses permintaan...</span>
+          </div>
+        </>
       )}
 
       {/* Toast & Error Alerts */}
@@ -1663,57 +1686,72 @@ export default function App() {
               modal={modal}
               data={workspace}
               onClose={() => setModal(null)}
-              onSubmitSo={async (payload) => {
-                await apiRequest('/api/sales-orders', getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast('ok', 'Penawaran Sales Order tersimpan.');
-              }}
-              onSubmitBom={async (payload) => {
-                await apiRequest('/api/boms', getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast('ok', 'Formula BoM tersimpan.');
-              }}
-              onSubmitProduct={async (payload) => {
-                await apiRequest('/api/products', getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast('ok', 'Produk/bahan tersimpan.');
-              }}
-              onSubmitLot={async (payload) => {
-                await apiRequest('/api/stock-lots', getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast('ok', 'Lot stok tercatat.');
-              }}
-              onSubmitReceiveCmr={async (receiptId, payload) => {
-                await apiRequest(`/api/client-receipts/${receiptId}/receive`, getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast(
-                  'ok',
+              onSubmitSo={(payload) =>
+                runAction(
+                  'modal-so',
+                  () =>
+                    apiRequest('/api/sales-orders', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Penawaran Sales Order tersimpan.'
+                )
+              }
+              onSubmitBom={(payload) =>
+                runAction(
+                  'modal-bom',
+                  () =>
+                    apiRequest('/api/boms', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Formula BoM tersimpan.'
+                )
+              }
+              onSubmitProduct={(payload) =>
+                runAction(
+                  'modal-product',
+                  () =>
+                    apiRequest('/api/products', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Produk/bahan tersimpan.'
+                )
+              }
+              onSubmitLot={(payload) =>
+                runAction(
+                  'modal-lot',
+                  () =>
+                    apiRequest('/api/stock-lots', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Lot stok tercatat.'
+                )
+              }
+              onSubmitReceiveCmr={(receiptId, payload) =>
+                runAction(
+                  `receive-cmr-${receiptId}`,
+                  () =>
+                    apiRequest(`/api/client-receipts/${receiptId}/receive`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
                   'Bahan titipan klien masuk gudang konsinyasi & kesiapan MO diperbarui.'
-                );
-              }}
-              onSubmitPartner={async (payload) => {
-                await apiRequest('/api/partners', getToken, {
-                  method: 'POST',
-                  body: JSON.stringify(payload),
-                });
-                await loadWorkspace();
-                showToast('ok', 'Kontak mitra tersimpan.');
-              }}
+                )
+              }
+              onSubmitPartner={(payload) =>
+                runAction(
+                  'modal-partner',
+                  () =>
+                    apiRequest('/api/partners', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Kontak mitra tersimpan.'
+                )
+              }
             />
           )}
         </ErpActionsProvider>

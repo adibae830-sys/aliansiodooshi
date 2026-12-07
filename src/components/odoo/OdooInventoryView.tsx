@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Loader2,
   MoreVertical,
   Package,
   Play,
@@ -692,10 +693,15 @@ export function OdooInventoryView({
                               onClick={() =>
                                 onAdjustLot(lot.id, { qtyOnHand: Number(editVal) || 0 })
                               }
-                              className="px-3 py-1 text-xs font-semibold text-white rounded"
+                              className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                               style={{ backgroundColor: accentColor }}
                             >
-                              Terapkan
+                              {busyId === `adj-lot-${lot.id}` && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              <span>
+                                {busyId === `adj-lot-${lot.id}` ? 'Menyimpan...' : 'Terapkan'}
+                              </span>
                             </button>
                           </td>
                         </tr>
@@ -759,9 +765,14 @@ export function OdooInventoryView({
                               qcStatus: next === 0 ? 'rejected' : lot.qcStatus,
                             });
                           }}
-                          className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded disabled:opacity-40"
+                          className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
                         >
-                          Buang Stok
+                          {busyId === `adj-lot-${lot.id}` && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
+                          <span>
+                            {busyId === `adj-lot-${lot.id}` ? 'Memproses...' : 'Buang Stok'}
+                          </span>
                         </button>
                       </td>
                     </tr>
@@ -815,7 +826,7 @@ export function OdooInventoryView({
                     <td className="py-2.5 px-4 text-right">
                       {defaultSupplier && (
                         <button
-                          disabled={busyId === `replenish-${row.product.id}`}
+                          disabled={busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'}
                           onClick={() =>
                             onRunReplenishmentPo({
                               supplierId: defaultSupplier.id,
@@ -824,10 +835,19 @@ export function OdooInventoryView({
                               unitCost: row.product.unitCost,
                             })
                           }
-                          className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1"
+                          className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                           style={{ backgroundColor: accentColor }}
                         >
-                          <Play className="w-3 h-3" /> Pesan Sekali
+                          {busyId === `replenish-${row.product.id}` || busyId === 'replenish-po' ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Play className="w-3 h-3" />
+                          )}
+                          <span>
+                            {busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'
+                              ? 'Memesan...'
+                              : 'Pesan Sekali'}
+                          </span>
                         </button>
                       )}
                     </td>

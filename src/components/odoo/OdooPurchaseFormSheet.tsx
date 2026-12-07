@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  Loader2,
   Mail,
   PackageCheck,
   SlidersHorizontal,
@@ -179,9 +180,10 @@ export function OdooPurchaseFormSheet({
               <button
                 disabled={busyId === 'save-po' || !supplierId || !productId || qty <= 0}
                 onClick={() => onSaveNewPo(buildPayload('ordered'))}
-                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
+                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               >
-                Konfirmasi Order
+                {busyId === 'save-po' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{busyId === 'save-po' ? 'Memproses...' : 'Konfirmasi Order'}</span>
               </button>
             </>
           ) : selectedPo ? (
@@ -190,9 +192,10 @@ export function OdooPurchaseFormSheet({
                 <button
                   disabled={busyId === 'save-po'}
                   onClick={() => onUpdatePo(selectedPo.id, buildPayload())}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                 >
-                  Simpan
+                  {busyId === 'save-po' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{busyId === 'save-po' ? 'Menyimpan...' : 'Simpan'}</span>
                 </button>
               )}
 
@@ -202,19 +205,35 @@ export function OdooPurchaseFormSheet({
                     <button
                       disabled={busyId === `order-po-${selectedPo.id}`}
                       onClick={() => onUpdatePoState(selectedPo.id, 'sent')}
-                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                       style={{ backgroundColor: accentColor }}
                     >
-                      <Mail className="w-3.5 h-3.5" /> Kirim via Email
+                      {busyId === `order-po-${selectedPo.id}` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {busyId === `order-po-${selectedPo.id}`
+                          ? 'Memproses...'
+                          : 'Kirim via Email'}
+                      </span>
                     </button>
                   )}
                   <button
                     disabled={busyId === `order-po-${selectedPo.id}`}
                     onClick={() => onUpdatePoState(selectedPo.id, 'ordered')}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                     style={{ backgroundColor: selectedPo.state === 'sent' ? accentColor : '#017E84' }}
                   >
-                    Konfirmasi Order
+                    {busyId === `order-po-${selectedPo.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {busyId === `order-po-${selectedPo.id}`
+                        ? 'Mengonfirmasi...'
+                        : 'Konfirmasi Order'}
+                    </span>
                   </button>
                 </>
               )}
@@ -223,10 +242,19 @@ export function OdooPurchaseFormSheet({
                 <button
                   disabled={busyId === `receive-po-${selectedPo.id}`}
                   onClick={() => onReceivePo(selectedPo.id)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <PackageCheck className="w-3.5 h-3.5" /> Terima Produk ke Gudang
+                  {busyId === `receive-po-${selectedPo.id}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {busyId === `receive-po-${selectedPo.id}`
+                      ? 'Menerima ke Gudang...'
+                      : 'Terima Produk ke Gudang'}
+                  </span>
                 </button>
               )}
 
@@ -234,9 +262,9 @@ export function OdooPurchaseFormSheet({
                 <button
                   disabled={busyId === `order-po-${selectedPo.id}`}
                   onClick={() => onUpdatePoState(selectedPo.id, 'cancelled')}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 rounded"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                 >
-                  Batal
+                  {busyId === `order-po-${selectedPo.id}` ? 'Memproses...' : 'Batal'}
                 </button>
               )}
 

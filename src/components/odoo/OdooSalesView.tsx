@@ -14,6 +14,7 @@ import {
   Filter,
   Layers,
   List,
+  Loader2,
   Mail,
   MapPin,
   MoreVertical,
@@ -1585,9 +1586,10 @@ export function OdooSalesView({
                   await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
                   setSelectedIds({});
                 }}
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded disabled:opacity-50"
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               >
-                Buat Faktur
+                {busyId === 'bulk-inv-so' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{busyId === 'bulk-inv-so' ? 'Membuat Faktur...' : 'Buat Faktur'}</span>
               </button>
 
               <button
@@ -3345,9 +3347,10 @@ export function OdooSalesView({
                   await onDeleteSo(deletable);
                   setSelectedIds({});
                 }}
-                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded disabled:opacity-50"
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               >
-                Hapus Permanen
+                {busyId === 'bulk-del-so' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{busyId === 'bulk-del-so' ? 'Menghapus...' : 'Hapus Permanen'}</span>
               </button>
             </div>
           </div>

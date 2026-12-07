@@ -331,18 +331,21 @@ function normalizeBundle(raw: Partial<QualityBundle>, ctx?: QcSeedContext): Qual
 
 async function readOrSeedQualityStore(
   userId: number,
-  ctx?: QcSeedContext
+  ctx?: QcSeedContext,
+  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
 ): Promise<{ rowId: number; bundle: QualityBundle }> {
-  const existingRows = await db
-    .select()
-    .from(externalIntegrations)
-    .where(
-      and(
-        eq(externalIntegrations.userId, userId),
-        eq(externalIntegrations.category, QC_STORE_CATEGORY)
-      )
-    )
-    .limit(1);
+  const existingRows = preloadedIntegrations
+    ? preloadedIntegrations.filter((r) => r.category === QC_STORE_CATEGORY)
+    : await db
+        .select()
+        .from(externalIntegrations)
+        .where(
+          and(
+            eq(externalIntegrations.userId, userId),
+            eq(externalIntegrations.category, QC_STORE_CATEGORY)
+          )
+        )
+        .limit(1);
 
   if (existingRows[0]) {
     let parsed: Partial<QualityBundle> = {};
@@ -386,8 +389,12 @@ async function saveQualityStore(rowId: number, bundle: QualityBundle) {
     .where(eq(externalIntegrations.id, rowId));
 }
 
-export async function getQualityBundle(userId: number, ctx?: QcSeedContext): Promise<QualityBundle> {
-  const { bundle } = await readOrSeedQualityStore(userId, ctx);
+export async function getQualityBundle(
+  userId: number,
+  ctx?: QcSeedContext,
+  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
+): Promise<QualityBundle> {
+  const { bundle } = await readOrSeedQualityStore(userId, ctx, preloadedIntegrations);
   return bundle;
 }
 

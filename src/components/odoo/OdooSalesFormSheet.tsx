@@ -10,6 +10,7 @@ import {
   Globe,
   GripVertical,
   HelpCircle,
+  Loader2,
   Lock,
   MessageSquare,
   Paperclip,
@@ -794,10 +795,11 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === 'save-so'}
                   onClick={handleSave}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50 whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                   style={{ backgroundColor: accentColor }}
                 >
-                  {busyId === 'save-so' ? 'Menyimpan...' : 'Simpan'}
+                  {busyId === 'save-so' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{busyId === 'save-so' ? 'Menyimpan...' : 'Simpan'}</span>
                 </button>
               )}
 
@@ -829,9 +831,12 @@ export function OdooSalesFormSheet({
                   (selectedSo ? busyId === `confirm-so-${selectedSo.id}` : false)
                 }
                 onClick={handleConfirm}
-                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 hover:border-[#2E7D32] hover:text-[#2E7D32] rounded disabled:opacity-50 whitespace-nowrap"
+                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 hover:border-[#2E7D32] hover:text-[#2E7D32] rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
               >
-                {busyId?.startsWith('confirm-so') ? 'Memproses...' : 'Konfirmasi'}
+                {(busyId === 'save-so' || busyId?.startsWith('confirm-so')) && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>{busyId?.startsWith('confirm-so') ? 'Mengonfirmasi...' : 'Konfirmasi'}</span>
               </button>
 
               <button
@@ -847,9 +852,14 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === `cancel-so-${selectedSo.id}`}
                   onClick={() => onCancelSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                 >
-                  Batal
+                  {busyId === `cancel-so-${selectedSo.id}` && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {busyId === `cancel-so-${selectedSo.id}` ? 'Membatalkan...' : 'Batal'}
+                  </span>
                 </button>
               )}
             </>
@@ -862,12 +872,17 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`}
                   onClick={() => onCreateInvoiceForSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50 whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                   style={{ backgroundColor: accentColor }}
                 >
-                  {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
-                    ? 'Membuat Faktur...'
-                    : 'Buat Faktur'}
+                  {(busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`) && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
+                      ? 'Membuat Faktur...'
+                      : 'Buat Faktur'}
+                  </span>
                 </button>
               )}
 
@@ -884,9 +899,13 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === `unlock-so-${selectedSo.id}`}
                   onClick={() => onUnlockSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                 >
-                  <Unlock className="w-3 h-3" />
+                  {busyId === `unlock-so-${selectedSo.id}` ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Unlock className="w-3 h-3" />
+                  )}
                   <span>{busyId === `unlock-so-${selectedSo.id}` ? 'Membuka...' : 'Unlock'}</span>
                 </button>
               )}
@@ -896,9 +915,13 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === `lock-so-${selectedSo.id}`}
                   onClick={() => onLockSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                 >
-                  <Lock className="w-3 h-3" />
+                  {busyId === `lock-so-${selectedSo.id}` ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Lock className="w-3 h-3" />
+                  )}
                   <span>{busyId === `lock-so-${selectedSo.id}` ? 'Mengunci...' : 'Lock'}</span>
                 </button>
               )}
@@ -924,9 +947,14 @@ export function OdooSalesFormSheet({
                   type="button"
                   disabled={busyId === `cancel-so-${selectedSo.id}`}
                   onClick={() => onCancelSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded whitespace-nowrap"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
                 >
-                  Batal
+                  {busyId === `cancel-so-${selectedSo.id}` && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {busyId === `cancel-so-${selectedSo.id}` ? 'Membatalkan...' : 'Batal'}
+                  </span>
                 </button>
               )}
             </>

@@ -10,6 +10,7 @@ import {
   Kanban,
   Layers,
   List,
+  Loader2,
   MoreVertical,
   Plus,
   Search,
@@ -839,10 +840,15 @@ export function OdooInventoryReceiptsView({
                     moInfo: linkedMo ? `${linkedMo.moNumber} (${linkedMo.stage})` : 'Siap Validasi',
                   });
                 }}
-                className="px-2.5 py-1 text-[11px] font-semibold text-white rounded disabled:opacity-50"
+                className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                 style={{ backgroundColor: accentColor }}
               >
-                Validasi DO
+                {busyId === `deliver-so-${row.rawId}` && (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                )}
+                <span>
+                  {busyId === `deliver-so-${row.rawId}` ? 'Memvalidasi...' : 'Validasi DO'}
+                </span>
               </button>
             ) : (
               <span className="text-[11px] text-slate-400">Menunggu</span>
@@ -850,20 +856,27 @@ export function OdooInventoryReceiptsView({
           ) : row.kind === 'cmr' ? (
             <button
               type="button"
+              disabled={busyId === `receive-cmr-${row.rawId}`}
               onClick={() => onOpenReceiveCmr(row.rawId)}
-              className="px-2.5 py-1 text-[11px] font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
+              className="px-2.5 py-1 text-[11px] font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b] inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
             >
-              Validasi
+              {busyId === `receive-cmr-${row.rawId}` && (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              )}
+              <span>{busyId === `receive-cmr-${row.rawId}` ? 'Memvalidasi...' : 'Validasi'}</span>
             </button>
           ) : (
             <button
               type="button"
               disabled={busyId === `receive-po-${row.rawId}`}
               onClick={() => onReceivePo(row.rawId)}
-              className="px-2.5 py-1 text-[11px] font-semibold text-white rounded disabled:opacity-50"
+              className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               style={{ backgroundColor: accentColor }}
             >
-              Validasi
+              {busyId === `receive-po-${row.rawId}` && (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              )}
+              <span>{busyId === `receive-po-${row.rawId}` ? 'Memvalidasi...' : 'Validasi'}</span>
             </button>
           )
         ) : (

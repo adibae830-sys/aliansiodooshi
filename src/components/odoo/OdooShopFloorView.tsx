@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatQty, MO_MATERIAL_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
@@ -133,9 +134,10 @@ export function OdooShopFloorView({
                   <button
                     disabled={isBusy}
                     onClick={() => onAdvanceStage(mo.id, floorInfo.next)}
-                    className="w-full py-2 text-xs font-semibold bg-[#714B67] text-white rounded hover:bg-[#5d3d54] disabled:opacity-50"
+                    className="w-full py-2 text-xs font-semibold bg-[#714B67] text-white rounded hover:bg-[#5d3d54] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                   >
-                    {isBusy ? 'Memproses...' : floorInfo.btn}
+                    {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{isBusy ? 'Memproses...' : floorInfo.btn}</span>
                   </button>
                 ) : null}
               </div>

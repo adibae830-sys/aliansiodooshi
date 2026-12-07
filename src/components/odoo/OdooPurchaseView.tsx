@@ -10,6 +10,7 @@ import {
   FileText,
   LayoutGrid,
   List,
+  Loader2,
   MoreVertical,
   SlidersHorizontal,
   Upload,
@@ -984,18 +985,32 @@ export function OdooPurchaseView({
                                         <button
                                           disabled={busyId === `order-po-${po.id}`}
                                           onClick={() => onUpdatePoState(po.id, 'ordered')}
-                                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 rounded bg-white hover:bg-slate-50 text-slate-700"
+                                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 rounded bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                         >
-                                          Konfirmasi
+                                          {busyId === `order-po-${po.id}` && (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          )}
+                                          <span>
+                                            {busyId === `order-po-${po.id}`
+                                              ? 'Mengonfirmasi...'
+                                              : 'Konfirmasi'}
+                                          </span>
                                         </button>
                                       ) : po.state === 'ordered' ? (
                                         <button
                                           disabled={busyId === `receive-po-${po.id}`}
                                           onClick={() => onReceivePo(po.id)}
-                                          className="px-2.5 py-1 text-[11px] font-semibold text-white rounded"
+                                          className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                           style={{ backgroundColor: accentColor }}
                                         >
-                                          Terima
+                                          {busyId === `receive-po-${po.id}` && (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          )}
+                                          <span>
+                                            {busyId === `receive-po-${po.id}`
+                                              ? 'Menerima...'
+                                              : 'Terima'}
+                                          </span>
                                         </button>
                                       ) : null}
                                     </td>
@@ -1273,10 +1288,18 @@ export function OdooPurchaseView({
                               <td className="py-2.5 px-4 text-right">
                                 {cmr.state !== 'received' ? (
                                   <button
+                                    disabled={busyId === `receive-cmr-${cmr.id}`}
                                     onClick={() => onOpenReceiveCmr(cmr.id)}
-                                    className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
+                                    className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b] inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                   >
-                                    Validasi Terima
+                                    {busyId === `receive-cmr-${cmr.id}` && (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    )}
+                                    <span>
+                                      {busyId === `receive-cmr-${cmr.id}`
+                                        ? 'Memproses...'
+                                        : 'Validasi Terima'}
+                                    </span>
                                   </button>
                                 ) : (
                                   <span className="text-[11px] text-emerald-700 font-medium">

@@ -135,6 +135,15 @@ function validateEnvVarName(envVarName?: string | null): string | null {
 }
 
 export async function ensureDefaultAppSettings(userId: number) {
+  const [existing] = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.userId, userId));
+
+  if (existing) {
+    return existing;
+  }
+
   await db
     .insert(appSettings)
     .values({ userId })
@@ -148,19 +157,30 @@ export async function ensureDefaultAppSettings(userId: number) {
   return row;
 }
 
-export async function getSettingsBundle(userId: number) {
-  const settings = await ensureDefaultAppSettings(userId);
-  const [members, integrations] = await Promise.all([
-    db
-      .select()
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.userId, userId))
-      .orderBy(desc(workspaceMembers.id)),
-    db
-      .select()
-      .from(externalIntegrations)
-      .where(eq(externalIntegrations.userId, userId))
-      .orderBy(desc(externalIntegrations.id)),
+export async function getSettingsBundle(
+  userId: number,
+  preloaded?: {
+    settingsRow?: typeof appSettings.$inferSelect | null;
+    members?: Array<typeof workspaceMembers.$inferSelect>;
+    integrations?: Array<typeof externalIntegrations.$inferSelect>;
+  }
+) {
+  const [settings, members, integrations] = await Promise.all([
+    preloaded?.settingsRow ? Promise.resolve(preloaded.settingsRow) : ensureDefaultAppSettings(userId),
+    preloaded?.members
+      ? Promise.resolve(preloaded.members)
+      : db
+          .select()
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.userId, userId))
+          .orderBy(desc(workspaceMembers.id)),
+    preloaded?.integrations
+      ? Promise.resolve(preloaded.integrations)
+      : db
+          .select()
+          .from(externalIntegrations)
+          .where(eq(externalIntegrations.userId, userId))
+          .orderBy(desc(externalIntegrations.id)),
   ]);
 
   const sanitizedIntegrations = integrations

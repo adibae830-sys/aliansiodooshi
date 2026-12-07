@@ -10,6 +10,7 @@ import {
   FileText,
   Landmark,
   List,
+  Loader2,
   Lock,
   Plus,
   Settings,
@@ -1309,18 +1310,30 @@ export function OdooAccountingView({
                                     <button
                                       disabled={busyId === `inv-${inv.id}`}
                                       onClick={() => onUpdateInvoiceState(inv.id, 'posted')}
-                                      className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded"
+                                      className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                     >
-                                      Posting
+                                      {busyId === `inv-${inv.id}` && (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      )}
+                                      <span>
+                                        {busyId === `inv-${inv.id}` ? 'Memposting...' : 'Posting'}
+                                      </span>
                                     </button>
                                   ) : inv.state !== 'paid' ? (
                                     <button
                                       disabled={busyId === `inv-${inv.id}`}
                                       onClick={() => onUpdateInvoiceState(inv.id, 'paid')}
-                                      className="px-3 py-1 text-xs font-semibold text-white rounded"
+                                      className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                       style={{ backgroundColor: accentColor }}
                                     >
-                                      Catat Pembayaran
+                                      {busyId === `inv-${inv.id}` && (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      )}
+                                      <span>
+                                        {busyId === `inv-${inv.id}`
+                                          ? 'Memproses...'
+                                          : 'Catat Pembayaran'}
+                                      </span>
                                     </button>
                                   ) : (
                                     <span className="text-[11px] text-emerald-700 font-medium">
@@ -1368,10 +1381,13 @@ export function OdooAccountingView({
                         setCreatingMoveType(null);
                         setViewMode('list');
                       }}
-                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50"
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Konfirmasi &amp; Posting
+                      {busyId === 'create-invoice' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>
+                        {busyId === 'create-invoice' ? 'Memproses...' : 'Konfirmasi & Posting'}
+                      </span>
                     </button>
                     <button
                       disabled={busyId === 'create-invoice' || !formDesc.trim() || formAmount <= 0}
@@ -1387,9 +1403,9 @@ export function OdooAccountingView({
                         setCreatingMoveType(null);
                         setViewMode('list');
                       }}
-                      className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
+                      className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
-                      Simpan Draft
+                      {busyId === 'create-invoice' ? 'Menyimpan...' : 'Simpan Draft'}
                     </button>
                   </>
                 ) : selectedInv ? (
@@ -1398,20 +1414,34 @@ export function OdooAccountingView({
                       <button
                         disabled={busyId === `inv-${selectedInv.id}`}
                         onClick={() => onUpdateInvoiceState(selectedInv.id, 'posted')}
-                        className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
+                        className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        Konfirmasi / Posting
+                        {busyId === `inv-${selectedInv.id}` && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        )}
+                        <span>
+                          {busyId === `inv-${selectedInv.id}`
+                            ? 'Memposting...'
+                            : 'Konfirmasi / Posting'}
+                        </span>
                       </button>
                     )}
                     {selectedInv.state === 'posted' && (
                       <button
                         disabled={busyId === `inv-${selectedInv.id}`}
                         onClick={() => onUpdateInvoiceState(selectedInv.id, 'paid')}
-                        className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
+                        className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        Catat Pembayaran
+                        {busyId === `inv-${selectedInv.id}` && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        )}
+                        <span>
+                          {busyId === `inv-${selectedInv.id}`
+                            ? 'Memproses...'
+                            : 'Catat Pembayaran'}
+                        </span>
                       </button>
                     )}
                     {selectedInv.moveType === 'out_invoice' && (
