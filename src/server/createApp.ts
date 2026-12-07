@@ -69,6 +69,17 @@ import {
   importChartAccounts,
   updateChartAccount,
 } from '../db/coa.ts';
+import {
+  createQualityAlert,
+  createQualityCheck,
+  createQualityControlPoint,
+  deleteQualityControlPoint,
+  evaluateQualityCheck,
+  syncQualityChecksFromOperations,
+  updateQualityAlert,
+  updateQualityConfig,
+  updateQualityControlPoint,
+} from '../db/quality.ts';
 
 dotenv.config();
 
@@ -375,7 +386,7 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/stock-lots/:id',
     requireAuth,
-    requireModule('inventory'),
+    requireModule('inventory', 'quality'),
     async (req: AuthRequest, res) => {
       try {
         const lotId = Number(req.params.id);
@@ -587,7 +598,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/manufacturing-orders/:id/stage',
     requireAuth,
-    requireModule('manufacturing', 'shopfloor'),
+    requireModule('manufacturing', 'shopfloor', 'quality'),
     async (req: AuthRequest, res) => {
       try {
         const moId = Number(req.params.id);
@@ -1040,6 +1051,213 @@ export function createApiApp(): express.Express {
         res.json(deleted);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus API eksternal.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  // Odoo Quality Control (QC / QA CPOBAB) endpoints
+  app.post(
+    '/api/quality/control-points',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.body?.title || !String(req.body.title).trim()) {
+          return res.status(400).json({ error: 'Judul Titik Kontrol Kualitas wajib diisi.' });
+        }
+        const created = await createQualityControlPoint(req.workspaceUserId!, req.body);
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menyimpan Titik Kontrol Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/quality/control-points/:id',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        const qcpId = Number(req.params.id);
+        if (!Number.isInteger(qcpId) || qcpId <= 0) {
+          return res.status(400).json({ error: 'ID Titik Kontrol tidak valid.' });
+        }
+        const updated = await updateQualityControlPoint(
+          req.workspaceUserId!,
+          qcpId,
+          req.body || {}
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui Titik Kontrol Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/quality/control-points/:id',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        const qcpId = Number(req.params.id);
+        if (!Number.isInteger(qcpId) || qcpId <= 0) {
+          return res.status(400).json({ error: 'ID Titik Kontrol tidak valid.' });
+        }
+        const result = await deleteQualityControlPoint(req.workspaceUserId!, qcpId);
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menghapus Titik Kontrol Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/quality/checks',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.body?.title || !req.body?.productId) {
+          return res.status(400).json({ error: 'Judul pemeriksaan dan produk wajib diisi.' });
+        }
+        const created = await createQualityCheck(req.workspaceUserId!, {
+          ...req.body,
+          responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
+        });
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Pemeriksaan Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/quality/checks/sync',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        const ws = await getErpWorkspace(req.workspaceUserId!, false);
+        const result = await syncQualityChecksFromOperations(
+          req.workspaceUserId!,
+          {
+            products: ws.products,
+            stockLots: ws.stockLots,
+            manufacturingOrders: ws.manufacturingOrders,
+            purchaseOrders: ws.purchaseOrders,
+            salesOrders: ws.salesOrders,
+            clientMaterialReceipts: ws.clientMaterialReceipts,
+          },
+          req.dbUser?.displayName || req.dbUser?.email
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menyinkronkan Pemeriksaan Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/quality/checks/:id/evaluate',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        const checkId = Number(req.params.id);
+        const { outcome, measureValue, notes } = req.body || {};
+        if (!['passed', 'failed', 'todo'].includes(outcome)) {
+          return res.status(400).json({ error: 'Hasil evaluasi QC tidak valid.' });
+        }
+        const updated = await evaluateQualityCheck(req.workspaceUserId!, checkId, {
+          outcome,
+          measureValue:
+            measureValue !== undefined && measureValue !== null && measureValue !== ''
+              ? Number(measureValue)
+              : undefined,
+          notes,
+          actorName: req.dbUser?.displayName || req.dbUser?.email,
+        });
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengevaluasi Pemeriksaan Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/quality/alerts',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.body?.title || !req.body?.productId) {
+          return res
+            .status(400)
+            .json({ error: 'Judul peringatan dan produk wajib diisi.' });
+        }
+        const created = await createQualityAlert(req.workspaceUserId!, {
+          ...req.body,
+          responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
+        });
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Peringatan Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/quality/alerts/:id',
+    requireAuth,
+    requireModule('quality', 'manufacturing', 'inventory'),
+    async (req: AuthRequest, res) => {
+      try {
+        const alertId = Number(req.params.id);
+        if (!Number.isInteger(alertId) || alertId <= 0) {
+          return res.status(400).json({ error: 'ID Peringatan Kualitas tidak valid.' });
+        }
+        const updated = await updateQualityAlert(
+          req.workspaceUserId!,
+          alertId,
+          req.body || {}
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui Peringatan Kualitas.';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.put(
+    '/api/quality/config',
+    requireAuth,
+    requireModule('quality'),
+    async (req: AuthRequest, res) => {
+      try {
+        const updated = await updateQualityConfig(req.workspaceUserId!, req.body || {});
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi Kualitas.';
         res.status(400).json({ error: msg });
       }
     }

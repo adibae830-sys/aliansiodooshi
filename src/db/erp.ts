@@ -17,6 +17,7 @@ import { ensureStarterData } from './seed.ts';
 import { getSettingsBundle } from './settings.ts';
 import { listChartOfAccounts } from './coa.ts';
 import { listCompanyUsers } from './users.ts';
+import { getQualityBundle } from './quality.ts';
 
 function addYearsDate(years: number): string {
   const d = new Date();
@@ -111,10 +112,19 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
     ]);
 
-    const [settingsBundle, accountRows, registeredUsers] = await Promise.all([
+    const enrichedSos = soRows.map(enrichSalesOrder);
+    const [settingsBundle, accountRows, registeredUsers, qualityBundle] = await Promise.all([
       getSettingsBundle(userId),
       listChartOfAccounts(userId),
       includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+      getQualityBundle(userId, {
+        products: productRows,
+        stockLots: lotRows,
+        manufacturingOrders: moRows,
+        purchaseOrders: poRows,
+        salesOrders: enrichedSos,
+        clientMaterialReceipts: cmrRows,
+      }),
     ]);
 
     return {
@@ -123,7 +133,7 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       stockLots: lotRows,
       boms: bomRows,
       bomLines: bomLineRows,
-      salesOrders: soRows.map(enrichSalesOrder),
+      salesOrders: enrichedSos,
       manufacturingOrders: moRows,
       moMaterialMoves: moMoveRows,
       purchaseOrders: poRows,
@@ -131,6 +141,7 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       invoices: invoiceRows,
       accounts: accountRows,
       registeredUsers,
+      quality: qualityBundle,
       ...settingsBundle,
     };
   } catch (error) {

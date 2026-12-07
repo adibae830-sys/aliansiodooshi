@@ -15,6 +15,7 @@ const ALLOWED_APPS = [
   'purchase',
   'inventory',
   'manufacturing',
+  'quality',
   'shopfloor',
   'contacts',
   'settings',
@@ -162,13 +163,38 @@ export async function getSettingsBundle(userId: number) {
       .orderBy(desc(externalIntegrations.id)),
   ]);
 
-  const sanitizedIntegrations = integrations.map((item) => ({
-    ...item,
-    envConfigured: Boolean(item.envVarName && process.env[item.envVarName]),
-  }));
+  const sanitizedIntegrations = integrations
+    .filter((item) => item.category !== '__internal_qc__')
+    .map((item) => ({
+      ...item,
+      envConfigured: Boolean(item.envVarName && process.env[item.envVarName]),
+    }));
+
+  // Ensure existing workspaces that still have the 8-app legacy default get 'quality' enabled
+  let normalizedSettings = settings;
+  if (
+    settings &&
+    settings.visibleAppsJson ===
+      '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]'
+  ) {
+    normalizedSettings = {
+      ...settings,
+      visibleAppsJson: JSON.stringify([
+        'sales',
+        'invoicing',
+        'purchase',
+        'inventory',
+        'manufacturing',
+        'quality',
+        'shopfloor',
+        'contacts',
+        'settings',
+      ]),
+    };
+  }
 
   return {
-    appSettings: settings,
+    appSettings: normalizedSettings,
     workspaceMembers: members,
     externalIntegrations: sanitizedIntegrations,
   };
@@ -432,7 +458,9 @@ export async function toggleExternalIntegration(userId: number, id: number) {
     .from(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
 
-  if (!existing) throw new Error('Integrasi API tidak ditemukan.');
+  if (!existing || existing.category === '__internal_qc__') {
+    throw new Error('Integrasi API tidak ditemukan.');
+  }
 
   const [updated] = await db
     .update(externalIntegrations)
@@ -444,6 +472,13 @@ export async function toggleExternalIntegration(userId: number, id: number) {
 }
 
 export async function deleteExternalIntegration(userId: number, id: number) {
+  const [existing] = await db
+    .select()
+    .from(externalIntegrations)
+    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
+  if (!existing || existing.category === '__internal_qc__') {
+    throw new Error('Integrasi API tidak ditemukan.');
+  }
   const [deleted] = await db
     .delete(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)))
@@ -459,7 +494,7 @@ export async function testExternalIntegration(userId: number, id: number) {
     .from(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
 
-  if (!integration) {
+  if (!integration || integration.category === '__internal_qc__') {
     throw new Error('Integrasi API tidak ditemukan.');
   }
 

@@ -1,0 +1,2770 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  FlaskConical,
+  LayoutGrid,
+  List,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Star,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import {
+  ErpWorkspace,
+  QualityAlert,
+  QualityCheck,
+  QualityConfig,
+  QualityControlPoint,
+  StockLot,
+} from '../../types/erp';
+import { OdooAppKey } from './OdooAppSwitcher';
+import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+
+export type QualitySubMenu =
+  | 'overview'
+  | 'control_points'
+  | 'checks'
+  | 'alerts'
+  | 'lot_qc'
+  | 'report_checks'
+  | 'report_alerts'
+  | 'config_teams'
+  | 'config_tags'
+  | 'config_reasons';
+
+interface OdooQualityViewProps {
+  data: ErpWorkspace;
+  subMenu: QualitySubMenu;
+  busyId: string | null;
+  onChangeSubMenu: (sub: QualitySubMenu) => void;
+  onCreateControlPoint: (payload: Partial<QualityControlPoint>) => Promise<void>;
+  onUpdateControlPoint: (qcpId: number, patch: Partial<QualityControlPoint>) => Promise<void>;
+  onDeleteControlPoint: (qcpId: number) => Promise<void>;
+  onCreateCheck: (payload: {
+    title: string;
+    controlPointId?: number | null;
+    productId: number;
+    lotId?: number | null;
+    moId?: number | null;
+    poId?: number | null;
+    soId?: number | null;
+    sourceDoc?: string;
+    operationType: string;
+    testType: string;
+    teamName?: string;
+    toleranceMin?: number | null;
+    toleranceMax?: number | null;
+    uom?: string;
+    notes?: string;
+  }) => Promise<void>;
+  onSyncChecks: () => Promise<void>;
+  onEvaluateCheck: (
+    checkId: number,
+    payload: { outcome: 'passed' | 'failed' | 'todo'; measureValue?: number | null; notes?: string }
+  ) => Promise<void>;
+  onCreateAlert: (payload: {
+    title: string;
+    checkId?: number | null;
+    productId: number;
+    lotId?: number | null;
+    sourceDoc?: string;
+    teamName?: string;
+    reason?: string;
+    priority?: 1 | 2 | 3;
+    tags?: string[];
+    rootCause?: string;
+    correctiveAction?: string;
+  }) => Promise<void>;
+  onUpdateAlert: (alertId: number, patch: Partial<QualityAlert>) => Promise<void>;
+  onSaveConfig: (config: QualityConfig) => Promise<void>;
+  onAdjustLot: (lotId: number, payload: { qcStatus: string }) => Promise<void>;
+  onJumpToApp: (app: OdooAppKey) => void;
+}
+
+const OP_LABELS: Record<string, string> = {
+  receipts: 'Penerimaan',
+  manufacturing: 'Manufaktur',
+  deliveries: 'Pengiriman',
+};
+
+const TEST_LABELS: Record<string, string> = {
+  pass_fail: 'Lulus - Gagal',
+  measure: 'Ukur',
+  instructions: 'Instruksi',
+};
+
+const CHECK_STATE_META: Record<string, { label: string; cls: string }> = {
+  todo: { label: 'Perlu Dicek', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
+  passed: { label: 'Lulus', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  failed: { label: 'Gagal', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
+};
+
+const ALERT_STAGES: Array<{ key: 'new' | 'confirmed' | 'progress' | 'solved'; label: string }> = [
+  { key: 'new', label: 'Baru' },
+  { key: 'confirmed', label: 'Dikonfirmasi' },
+  { key: 'progress', label: 'Tindakan Berjalan' },
+  { key: 'solved', label: 'Diselesaikan' },
+];
+
+const LOT_QC_META: Record<string, { label: string; cls: string }> = {
+  passed: { label: 'Lolos QC', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  quarantine: { label: 'Karantina', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
+  rejected: { label: 'Ditolak / Reject', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
+  pending: { label: 'Menunggu QC', cls: 'text-slate-700 bg-slate-100 border-slate-200' },
+};
+
+export function OdooQualityView({
+  data,
+  subMenu,
+  busyId,
+  onChangeSubMenu,
+  onCreateControlPoint,
+  onUpdateControlPoint,
+  onDeleteControlPoint,
+  onCreateCheck,
+  onSyncChecks,
+  onEvaluateCheck,
+  onCreateAlert,
+  onUpdateAlert,
+  onSaveConfig,
+  onAdjustLot,
+  onJumpToApp,
+}: OdooQualityViewProps) {
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const quality = data.quality || {
+    controlPoints: [],
+    checks: [],
+    alerts: [],
+    config: { teams: [], tags: [], reasons: [] },
+  };
+
+  const productMap = useMemo(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
+  const lotMap = useMemo(() => new Map(data.stockLots.map((l) => [l.id, l])), [data.stockLots]);
+  const partnerMap = useMemo(() => new Map(data.partners.map((p) => [p.id, p])), [data.partners]);
+
+  // Search/Filter state for Checks, QCPs, Alerts, Lot QC
+  const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
+  const [groupBy, setGroupBy] = useState('');
+  const [checkViewMode, setCheckViewMode] = useState<'list' | 'kanban'>('list');
+  const [alertViewMode, setAlertViewMode] = useState<'kanban' | 'list'>('kanban');
+
+  // Form Sheet states
+  const [editingQcp, setEditingQcp] = useState<Partial<QualityControlPoint> | null>(null);
+  const [confirmDeleteQcpId, setConfirmDeleteQcpId] = useState<number | null>(null);
+
+  const [selectedCheckId, setSelectedCheckId] = useState<number | null>(null);
+  const [creatingCheck, setCreatingCheck] = useState(false);
+  const [newCheckForm, setNewCheckForm] = useState({
+    title: '',
+    controlPointId: '',
+    productId: String(data.products[0]?.id || ''),
+    lotId: '',
+    sourceDoc: '',
+    operationType: 'manufacturing',
+    testType: 'pass_fail',
+    teamName: quality.config.teams[0]?.name || 'Tim QA / QC CPOBAB',
+    toleranceMin: '',
+    toleranceMax: '',
+    uom: '%',
+    notes: '',
+  });
+  const [evalMeasureInput, setEvalMeasureInput] = useState<string>('');
+  const [evalNotesInput, setEvalNotesInput] = useState<string>('');
+
+  const [selectedAlertId, setSelectedAlertId] = useState<number | null>(null);
+  const [creatingAlert, setCreatingAlert] = useState(false);
+  const [alertForm, setAlertForm] = useState<{
+    title: string;
+    checkId: number | null;
+    productId: number;
+    lotId: number | null;
+    sourceDoc: string;
+    teamName: string;
+    responsible: string;
+    reason: string;
+    priority: 1 | 2 | 3;
+    stage: string;
+    tags: string[];
+    rootCause: string;
+    correctiveAction: string;
+  } | null>(null);
+
+  // Config inline draft inputs
+  const [newTeam, setNewTeam] = useState({ name: '', email: '' });
+  const [newTag, setNewTag] = useState({ name: '', color: '#2E7D32' });
+  const [newReason, setNewReason] = useState({ name: '', category: 'Proses & Lab' });
+
+  const toggleFilter = (key: string) =>
+    setActiveFilters((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+
+  const addCustomFilter = (rule: { field: string; fieldLabel: string; value: string }) =>
+    setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }]);
+
+  const removeCustomFilter = (id: string) =>
+    setCustomFilters((prev) => prev.filter((c) => c.id !== id));
+
+  const resetForms = () => {
+    setEditingQcp(null);
+    setConfirmDeleteQcpId(null);
+    setSelectedCheckId(null);
+    setCreatingCheck(false);
+    setSelectedAlertId(null);
+    setCreatingAlert(false);
+    setAlertForm(null);
+  };
+
+  const navigateSub = (next: QualitySubMenu, presetFilters: string[] = []) => {
+    resetForms();
+    setSearch('');
+    setActiveFilters(presetFilters);
+    setCustomFilters([]);
+    setGroupBy('');
+    onChangeSubMenu(next);
+  };
+
+  // Summary metrics
+  const receiptTodo = quality.checks.filter(
+    (c) => c.operationType === 'receipts' && c.state === 'todo'
+  ).length;
+  const mfgTodo = quality.checks.filter(
+    (c) => c.operationType === 'manufacturing' && c.state === 'todo'
+  ).length;
+  const deliveryTodo = quality.checks.filter(
+    (c) => c.operationType === 'deliveries' && c.state === 'todo'
+  ).length;
+  const openAlertsCount = quality.alerts.filter((a) => a.stage !== 'solved').length;
+
+  const openCheckSheet = (chk: QualityCheck) => {
+    setSelectedCheckId(chk.id);
+    setCreatingCheck(false);
+    setEvalMeasureInput(chk.measureValue !== null ? String(chk.measureValue) : '');
+    setEvalNotesInput(chk.notes || '');
+  };
+
+  const openCreateAlertFromCheck = (chk?: QualityCheck) => {
+    const defaultProdId = chk?.productId || data.products[0]?.id || 0;
+    setAlertForm({
+      title: chk ? `Deviasi QC: ${chk.title}` : '',
+      checkId: chk?.id ?? null,
+      productId: defaultProdId,
+      lotId: chk?.lotId ?? null,
+      sourceDoc: chk?.sourceDoc || 'Internal QA',
+      teamName: chk?.teamName || quality.config.teams[0]?.name || 'Tim QA / QC CPOBAB',
+      responsible: chk?.responsible || data.user.displayName || 'Tim QA / QC CPOBAB',
+      reason: quality.config.reasons[0]?.name || 'Deviasi Kualitas',
+      priority: 2,
+      stage: 'new',
+      tags: [],
+      rootCause: '',
+      correctiveAction: chk?.notes || '',
+    });
+    setSelectedAlertId(null);
+    setCreatingAlert(true);
+    setSelectedCheckId(null);
+    onChangeSubMenu('alerts');
+  };
+
+  const openAlertSheet = (alert: QualityAlert) => {
+    setSelectedAlertId(alert.id);
+    setCreatingAlert(false);
+    setAlertForm({
+      title: alert.title,
+      checkId: alert.checkId,
+      productId: alert.productId,
+      lotId: alert.lotId,
+      sourceDoc: alert.sourceDoc,
+      teamName: alert.teamName,
+      responsible: alert.responsible,
+      reason: alert.reason,
+      priority: alert.priority,
+      stage: alert.stage,
+      tags: [...alert.tags],
+      rootCause: alert.rootCause,
+      correctiveAction: alert.correctiveAction,
+    });
+  };
+
+  // Filtered collections
+  const filteredQcps = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return quality.controlPoints.filter((qcp) => {
+      const prodName = qcp.productId ? productMap.get(qcp.productId)?.name || '' : 'Semua Produk';
+      if (q) {
+        const hay = `${qcp.code} ${qcp.title} ${prodName} ${qcp.teamName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (activeFilters.length > 0) {
+        const opFilters = activeFilters.filter((f) =>
+          ['receipts', 'manufacturing', 'deliveries'].includes(f)
+        );
+        if (opFilters.length > 0 && !opFilters.includes(qcp.operationType)) return false;
+        const typeFilters = activeFilters.filter((f) =>
+          ['pass_fail', 'measure', 'instructions'].includes(f)
+        );
+        if (typeFilters.length > 0 && !typeFilters.includes(qcp.testType)) return false;
+        if (activeFilters.includes('active') && !qcp.isActive) return false;
+        if (activeFilters.includes('inactive') && qcp.isActive) return false;
+      }
+      for (const cf of customFilters) {
+        const val = cf.value.toLowerCase();
+        if (cf.field === 'title' && !qcp.title.toLowerCase().includes(val)) return false;
+        if (cf.field === 'team' && !qcp.teamName.toLowerCase().includes(val)) return false;
+        if (cf.field === 'product' && !prodName.toLowerCase().includes(val)) return false;
+      }
+      return true;
+    });
+  }, [quality.controlPoints, search, activeFilters, customFilters, productMap]);
+
+  const filteredChecks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return quality.checks.filter((chk) => {
+      const prodName = productMap.get(chk.productId)?.name || '';
+      const lotNum = chk.lotId ? lotMap.get(chk.lotId)?.lotNumber || '' : '';
+      if (q) {
+        const hay = `${chk.reference} ${chk.title} ${prodName} ${lotNum} ${chk.sourceDoc} ${chk.teamName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (activeFilters.length > 0) {
+        const stateFilters = activeFilters.filter((f) => ['todo', 'passed', 'failed'].includes(f));
+        if (stateFilters.length > 0 && !stateFilters.includes(chk.state)) return false;
+        const opFilters = activeFilters.filter((f) =>
+          ['receipts', 'manufacturing', 'deliveries'].includes(f)
+        );
+        if (opFilters.length > 0 && !opFilters.includes(chk.operationType)) return false;
+        if (activeFilters.includes('measure') && chk.testType !== 'measure') return false;
+      }
+      for (const cf of customFilters) {
+        const val = cf.value.toLowerCase();
+        if (cf.field === 'sourceDoc' && !chk.sourceDoc.toLowerCase().includes(val)) return false;
+        if (cf.field === 'product' && !prodName.toLowerCase().includes(val)) return false;
+        if (cf.field === 'team' && !chk.teamName.toLowerCase().includes(val)) return false;
+      }
+      return true;
+    });
+  }, [quality.checks, search, activeFilters, customFilters, productMap, lotMap]);
+
+  const filteredAlerts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return quality.alerts.filter((al) => {
+      const prodName = productMap.get(al.productId)?.name || '';
+      if (q) {
+        const hay = `${al.reference} ${al.title} ${prodName} ${al.sourceDoc} ${al.reason} ${al.teamName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (activeFilters.length > 0) {
+        const stageFilters = activeFilters.filter((f) =>
+          ['new', 'confirmed', 'progress', 'solved'].includes(f)
+        );
+        if (stageFilters.length > 0 && !stageFilters.includes(al.stage)) return false;
+        if (activeFilters.includes('high_priority') && al.priority < 3) return false;
+      }
+      for (const cf of customFilters) {
+        const val = cf.value.toLowerCase();
+        if (cf.field === 'reason' && !al.reason.toLowerCase().includes(val)) return false;
+        if (cf.field === 'product' && !prodName.toLowerCase().includes(val)) return false;
+      }
+      return true;
+    });
+  }, [quality.alerts, search, activeFilters, customFilters, productMap]);
+
+  const filteredLots = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return data.stockLots.filter((lot) => {
+      const prod = productMap.get(lot.productId);
+      const owner = lot.ownerPartnerId ? partnerMap.get(lot.ownerPartnerId)?.name || '' : 'Pabrik SHI';
+      if (q) {
+        const hay = `${lot.lotNumber} ${prod?.name || ''} ${prod?.sku || ''} ${lot.warehouseLocation} ${owner}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (activeFilters.length > 0) {
+        const statusFilters = activeFilters.filter((f) =>
+          ['passed', 'quarantine', 'rejected', 'pending'].includes(f)
+        );
+        if (statusFilters.length > 0 && !statusFilters.includes(lot.qcStatus)) return false;
+      }
+      return true;
+    });
+  }, [data.stockLots, search, activeFilters, productMap, partnerMap]);
+
+  const selectedCheck = quality.checks.find((c) => c.id === selectedCheckId) || null;
+  const selectedAlert = quality.alerts.find((a) => a.id === selectedAlertId) || null;
+
+  const exportChecksCsv = () => {
+    const headers = ['Referensi', 'Judul', 'Produk', 'Lot', 'Dokumen', 'Operasi', 'Tipe Uji', 'Nilai', 'Satuan', 'Status', 'Tanggal'];
+    const rows = quality.checks.map((c) => [
+      c.reference,
+      c.title,
+      productMap.get(c.productId)?.name || '',
+      c.lotId ? lotMap.get(c.lotId)?.lotNumber || '' : '',
+      c.sourceDoc,
+      OP_LABELS[c.operationType] || c.operationType,
+      TEST_LABELS[c.testType] || c.testType,
+      c.measureValue ?? '',
+      c.uom,
+      CHECK_STATE_META[c.state]?.label || c.state,
+      c.checkedAt || c.createdAt,
+    ]);
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Laporan-Kualitas-SHI-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="min-h-[calc(100vh-48px)] relative z-10 flex flex-col">
+      {/* ===================================================================== */}
+      {/* 1. OVERVIEW (Odoo Quality Control Cards & Active Queue)                */}
+      {/* ===================================================================== */}
+      {subMenu === 'overview' && (
+        <div className="flex-1 flex flex-col">
+          <div className="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h1 className="text-sm font-semibold text-slate-900">Gambaran Umum Kualitas CPOBAB</h1>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeSubMenu('checks');
+                  setCreatingCheck(true);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Plus className="w-3.5 h-3.5" /> Pemeriksaan Baru
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeSubMenu('control_points');
+                  setEditingQcp({
+                    title: '',
+                    operationType: 'manufacturing',
+                    testType: 'pass_fail',
+                    teamName: quality.config.teams[0]?.name || 'Tim QA / QC CPOBAB',
+                    uom: '%',
+                    frequencyType: 'all',
+                    frequencyPct: 100,
+                    instructions: '',
+                    isActive: true,
+                  });
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
+              >
+                + Titik Kontrol
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={busyId === 'sync-qc'}
+              onClick={onSyncChecks}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busyId === 'sync-qc' ? 'animate-spin' : ''}`} />
+              {busyId === 'sync-qc' ? 'Menyinkronkan...' : 'Sinkronkan dari MO / PO / DO'}
+            </button>
+          </div>
+
+          <div className="p-6 max-w-6xl w-full mx-auto space-y-6">
+            {/* 4 Operation Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <button
+                type="button"
+                onClick={() => navigateSub('checks', ['receipts', 'todo'])}
+                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded-lg p-5 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">Inspeksi Bahan Masuk</div>
+                    <div className="text-xs text-slate-500 mt-0.5">PO Supplier &amp; Bahan Klien</div>
+                  </div>
+                  <ClipboardCheck className="w-4 h-4 text-[#017E84]" />
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
+                  <span className="text-2xl font-bold tabular-nums text-slate-900">{receiptTodo}</span>
+                  <span className="text-xs text-slate-500">Perlu Diperiksa</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateSub('checks', ['manufacturing', 'todo'])}
+                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded-lg p-5 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">QC Proses &amp; Batch</div>
+                    <div className="text-xs text-slate-500 mt-0.5">IPC &amp; Uji Lab CPOBAB</div>
+                  </div>
+                  <FlaskConical className="w-4 h-4 text-[#2E7D32]" />
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
+                  <span className="text-2xl font-bold tabular-nums text-slate-900">{mfgTodo}</span>
+                  <span className="text-xs text-slate-500">Batch Menunggu</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateSub('checks', ['deliveries', 'todo'])}
+                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded-lg p-5 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">QC Pengiriman (DO)</div>
+                    <div className="text-xs text-slate-500 mt-0.5">Release Barang Jadi</div>
+                  </div>
+                  <ShieldCheck className="w-4 h-4 text-[#017E84]" />
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
+                  <span className="text-2xl font-bold tabular-nums text-slate-900">{deliveryTodo}</span>
+                  <span className="text-xs text-slate-500">Siap Inspeksi DO</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateSub('alerts')}
+                className="text-left bg-white border border-slate-200 hover:border-amber-500 rounded-lg p-5 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">Peringatan Kualitas</div>
+                    <div className="text-xs text-slate-500 mt-0.5">Deviasi &amp; CAPA Aktif</div>
+                  </div>
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
+                  <span className="text-2xl font-bold tabular-nums text-amber-700">{openAlertsCount}</span>
+                  <span className="text-xs text-slate-500">Peringatan Terbuka</span>
+                </div>
+              </button>
+            </div>
+
+            {/* Active Checks & Lot Quarantine Shortcut */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                      Antrean Pemeriksaan Kualitas Terbaru
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateSub('checks')}
+                    className="text-xs font-semibold hover:underline"
+                    style={{ color: accentColor }}
+                  >
+                    Lihat Semua ({quality.checks.length}) &rarr;
+                  </button>
+                </div>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Referensi</th>
+                      <th className="py-2.5 px-4">Produk &amp; Dokumen</th>
+                      <th className="py-2.5 px-4">Operasi</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {quality.checks.slice(0, 6).map((chk) => {
+                      const prod = productMap.get(chk.productId);
+                      const st = CHECK_STATE_META[chk.state] || CHECK_STATE_META.todo;
+                      return (
+                        <tr
+                          key={chk.id}
+                          onClick={() => {
+                            onChangeSubMenu('checks');
+                            openCheckSheet(chk);
+                          }}
+                          className="hover:bg-slate-50 cursor-pointer"
+                        >
+                          <td className="py-2.5 px-4 font-semibold text-slate-900 tabular-nums">
+                            {chk.reference}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-800">{prod?.name || '-'}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {chk.sourceDoc} · {chk.title}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">
+                            {OP_LABELS[chk.operationType] || chk.operationType}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${st.cls}`}>
+                              {st.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {quality.checks.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-slate-500">
+                          Belum ada pemeriksaan kualitas. Klik &quot;Sinkronkan dari MO / PO / DO&quot;.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between space-y-4">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700 mb-3">
+                    Ringkasan Kelulusan &amp; Karantina
+                  </h2>
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                      <span className="text-slate-600">Titik Kontrol Aktif (QCP)</span>
+                      <span className="font-bold tabular-nums text-slate-900">
+                        {quality.controlPoints.filter((q) => q.isActive).length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                      <span className="text-slate-600">Pemeriksaan Lulus</span>
+                      <span className="font-bold tabular-nums text-emerald-700">
+                        {quality.checks.filter((c) => c.state === 'passed').length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                      <span className="text-slate-600">Pemeriksaan Gagal</span>
+                      <span className="font-bold tabular-nums text-rose-700">
+                        {quality.checks.filter((c) => c.state === 'failed').length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-slate-600">Lot Dalam Karantina / Ditolak</span>
+                      <span className="font-bold tabular-nums text-amber-700">
+                        {
+                          data.stockLots.filter(
+                            (l) => l.qcStatus === 'quarantine' || l.qcStatus === 'rejected'
+                          ).length
+                        }
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateSub('lot_qc')}
+                    className="w-full py-2 px-3 border border-slate-300 bg-white hover:bg-slate-50 rounded text-xs font-semibold text-slate-700"
+                  >
+                    Kelola Status QC Lot &amp; Karantina
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onJumpToApp('manufacturing')}
+                    className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 rounded text-xs font-medium text-slate-700"
+                  >
+                    Buka Modul Manufaktur &rarr;
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 2. CONTROL POINTS (QCP List & Form Sheet)                             */}
+      {/* ===================================================================== */}
+      {subMenu === 'control_points' && (
+        <div className="flex-1 flex flex-col">
+          {editingQcp ? (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingQcp(null);
+                      setConfirmDeleteQcpId(null);
+                    }}
+                    className="font-semibold hover:underline inline-flex items-center gap-1"
+                    style={{ color: accentColor }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Titik Kontrol Kualitas
+                  </button>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-semibold text-slate-800">
+                    {editingQcp.code || 'Baru'}
+                  </span>
+                </div>
+
+                {editingQcp.id && (
+                  <div className="flex items-center gap-2">
+                    {confirmDeleteQcpId === editingQcp.id ? (
+                      <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded text-xs">
+                        <span className="text-rose-800 font-medium">Hapus QCP?</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onDeleteControlPoint(editingQcp.id!);
+                            setEditingQcp(null);
+                            setConfirmDeleteQcpId(null);
+                          }}
+                          className="px-2 py-0.5 bg-rose-700 text-white rounded font-semibold"
+                        >
+                          Ya
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteQcpId(null)}
+                          className="px-2 py-0.5 bg-white border border-slate-300 rounded text-slate-700"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteQcpId(editingQcp.id!)}
+                        className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 rounded text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Hapus
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-6 max-w-4xl w-full mx-auto">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (editingQcp.id) {
+                      await onUpdateControlPoint(editingQcp.id, editingQcp);
+                    } else {
+                      await onCreateControlPoint(editingQcp);
+                    }
+                    setEditingQcp(null);
+                  }}
+                  className="bg-white border border-slate-200 rounded-lg p-6 space-y-5 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="flex-1 min-w-[260px]">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                        Judul Titik Kontrol Kualitas (QCP)
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        value={editingQcp.title || ''}
+                        onChange={(e) => setEditingQcp({ ...editingQcp, title: e.target.value })}
+                        placeholder="Misal: Uji Kadar Air & Organoleptik Simplisia"
+                        className="w-full text-base font-bold text-slate-900 border-b border-slate-300 focus:border-[#2E7D32] focus:outline-none pb-1"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-2 cursor-pointer pt-4">
+                      <input
+                        type="checkbox"
+                        checked={editingQcp.isActive ?? true}
+                        onChange={(e) =>
+                          setEditingQcp({ ...editingQcp, isActive: e.target.checked })
+                        }
+                        className="accent-[#2E7D32]"
+                      />
+                      <span className="font-semibold text-slate-700">Titik Kontrol Aktif</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Operasi</label>
+                      <select
+                        value={editingQcp.operationType || 'manufacturing'}
+                        onChange={(e) =>
+                          setEditingQcp({ ...editingQcp, operationType: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="receipts">Penerimaan (Receipts PO &amp; Bahan Klien)</option>
+                        <option value="manufacturing">Manufaktur (Proses Batch CPOBAB)</option>
+                        <option value="deliveries">Pengiriman (Delivery Order)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Produk</label>
+                      <select
+                        value={editingQcp.productId ?? ''}
+                        onChange={(e) =>
+                          setEditingQcp({
+                            ...editingQcp,
+                            productId: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="">Semua Produk pada Operasi Ini</option>
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            [{p.sku}] {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Tipe Pemeriksaan (Test Type)
+                      </label>
+                      <select
+                        value={editingQcp.testType || 'pass_fail'}
+                        onChange={(e) =>
+                          setEditingQcp({ ...editingQcp, testType: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="pass_fail">Lulus - Gagal (Pass / Fail)</option>
+                        <option value="measure">Ukur (Rentang Toleransi Numerik)</option>
+                        <option value="instructions">Instruksi Kerja CPOBAB</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Tim Kualitas
+                      </label>
+                      <select
+                        value={editingQcp.teamName || ''}
+                        onChange={(e) =>
+                          setEditingQcp({ ...editingQcp, teamName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        {quality.config.teams.map((t) => (
+                          <option key={t.id} value={t.name}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {editingQcp.testType === 'measure' && (
+                    <div className="bg-slate-50 border border-slate-200 rounded p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Toleransi Min
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editingQcp.toleranceMin ?? ''}
+                          onChange={(e) =>
+                            setEditingQcp({
+                              ...editingQcp,
+                              toleranceMin: e.target.value === '' ? null : Number(e.target.value),
+                            })
+                          }
+                          placeholder="3.0"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Toleransi Maks
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editingQcp.toleranceMax ?? ''}
+                          onChange={(e) =>
+                            setEditingQcp({
+                              ...editingQcp,
+                              toleranceMax: e.target.value === '' ? null : Number(e.target.value),
+                            })
+                          }
+                          placeholder="10.0"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Satuan</label>
+                        <input
+                          type="text"
+                          value={editingQcp.uom || '%'}
+                          onChange={(e) => setEditingQcp({ ...editingQcp, uom: e.target.value })}
+                          placeholder="%, pH, gram, mg/kg"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Instruksi Pemeriksaan CPOBAB
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={editingQcp.instructions || ''}
+                      onChange={(e) =>
+                        setEditingQcp({ ...editingQcp, instructions: e.target.value })
+                      }
+                      placeholder="Tuliskan langkah standar uji organoleptik, pengambilan sampel, atau parameter lab..."
+                      className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setEditingQcp(null)}
+                      className="px-4 py-2 border border-slate-300 rounded text-slate-700 bg-white"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busyId === 'save-qcp'}
+                      className="px-4 py-2 rounded text-white font-semibold"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      {busyId === 'save-qcp' ? 'Menyimpan...' : 'Simpan Titik Kontrol'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingQcp({
+                        title: '',
+                        operationType: 'manufacturing',
+                        testType: 'pass_fail',
+                        teamName: quality.config.teams[0]?.name || 'Tim QA / QC CPOBAB',
+                        uom: '%',
+                        frequencyType: 'all',
+                        frequencyPct: 100,
+                        instructions: '',
+                        isActive: true,
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Baru
+                  </button>
+                  <span className="text-sm font-semibold text-slate-800">
+                    Titik Kontrol Kualitas (QCP)
+                  </span>
+                </div>
+
+                <OdooSearchBar
+                  storageKey="shi_quality_qcp"
+                  accentColor={accentColor}
+                  search={search}
+                  onSearchChange={setSearch}
+                  placeholder="Cari kode, judul QCP, produk..."
+                  filterSections={[
+                    [
+                      { key: 'receipts', label: 'Operasi: Penerimaan' },
+                      { key: 'manufacturing', label: 'Operasi: Manufaktur' },
+                      { key: 'deliveries', label: 'Operasi: Pengiriman' },
+                    ],
+                    [
+                      { key: 'pass_fail', label: 'Tipe: Lulus - Gagal' },
+                      { key: 'measure', label: 'Tipe: Ukur' },
+                      { key: 'instructions', label: 'Tipe: Instruksi' },
+                    ],
+                    [
+                      { key: 'active', label: 'Aktif' },
+                      { key: 'inactive', label: 'Nonaktif' },
+                    ],
+                  ]}
+                  activeFilters={activeFilters}
+                  onToggleFilter={toggleFilter}
+                  customFilterFields={[
+                    { key: 'title', label: 'Judul QCP' },
+                    { key: 'product', label: 'Produk' },
+                    { key: 'team', label: 'Tim Kualitas' },
+                  ]}
+                  customFilters={customFilters}
+                  onAddCustomFilter={addCustomFilter}
+                  onRemoveCustomFilter={removeCustomFilter}
+                  groupOptions={[
+                    { key: 'operationType', label: 'Tipe Operasi' },
+                    { key: 'testType', label: 'Tipe Uji' },
+                    { key: 'teamName', label: 'Tim Kualitas' },
+                  ]}
+                  groupBy={groupBy}
+                  onChangeGroupBy={setGroupBy}
+                  onApplyAll={(n) => {
+                    setActiveFilters(n.filters);
+                    setGroupBy(n.groupBy);
+                    setSearch(n.query);
+                  }}
+                />
+              </div>
+
+              <div className="bg-white flex-1 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Referensi</th>
+                      <th className="py-2.5 px-4">Judul Titik Kontrol</th>
+                      <th className="py-2.5 px-4">Produk</th>
+                      <th className="py-2.5 px-4">Operasi</th>
+                      <th className="py-2.5 px-4">Tipe Uji</th>
+                      <th className="py-2.5 px-4">Tim</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredQcps.map((qcp) => {
+                      const prod = qcp.productId ? productMap.get(qcp.productId) : null;
+                      return (
+                        <tr
+                          key={qcp.id}
+                          onClick={() => setEditingQcp(qcp)}
+                          className="hover:bg-slate-50 cursor-pointer"
+                        >
+                          <td className="py-3 px-4 font-semibold text-slate-900 tabular-nums">
+                            {qcp.code}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-800">{qcp.title}</td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {prod ? prod.name : 'Semua Produk'}
+                          </td>
+                          <td className="py-3 px-4 text-slate-700">
+                            {OP_LABELS[qcp.operationType] || qcp.operationType}
+                          </td>
+                          <td className="py-3 px-4 text-slate-700">
+                            {TEST_LABELS[qcp.testType] || qcp.testType}
+                            {qcp.testType === 'measure' &&
+                              qcp.toleranceMin !== null &&
+                              qcp.toleranceMax !== null && (
+                                <span className="text-slate-500 ml-1 tabular-nums">
+                                  ({qcp.toleranceMin}–{qcp.toleranceMax} {qcp.uom})
+                                </span>
+                              )}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">{qcp.teamName}</td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                qcp.isActive ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {qcp.isActive ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredQcps.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-500">
+                          Tidak ada Titik Kontrol Kualitas yang sesuai filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 3. QUALITY CHECKS (List + Kanban + Inspection Form Sheet)             */}
+      {/* ===================================================================== */}
+      {subMenu === 'checks' && (
+        <div className="flex-1 flex flex-col">
+          {selectedCheck ? (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCheckId(null)}
+                    className="font-semibold hover:underline inline-flex items-center gap-1"
+                    style={{ color: accentColor }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Pemeriksaan Kualitas
+                  </button>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-semibold text-slate-800 tabular-nums">
+                    {selectedCheck.reference}
+                  </span>
+                </div>
+
+                {/* Odoo Statusbar */}
+                <div className="flex items-center text-[11px] font-semibold">
+                  {(['todo', 'passed', 'failed'] as const).map((stKey) => {
+                    const active = selectedCheck.state === stKey;
+                    const label = CHECK_STATE_META[stKey].label;
+                    return (
+                      <span
+                        key={stKey}
+                        className={`px-3 py-1 border -ml-px first:ml-0 first:rounded-l last:rounded-r ${
+                          active
+                            ? stKey === 'passed'
+                              ? 'bg-emerald-700 text-white border-emerald-700 z-10'
+                              : stKey === 'failed'
+                                ? 'bg-rose-700 text-white border-rose-700 z-10'
+                                : 'bg-amber-600 text-white border-amber-600 z-10'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Action Buttons Bar */}
+              <div className="bg-slate-50 border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === `eval-qc-${selectedCheck.id}`}
+                    onClick={() =>
+                      onEvaluateCheck(selectedCheck.id, {
+                        outcome: 'passed',
+                        measureValue:
+                          selectedCheck.testType === 'measure' && evalMeasureInput !== ''
+                            ? Number(evalMeasureInput)
+                            : undefined,
+                        notes: evalNotesInput,
+                      })
+                    }
+                    className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Lulus (Pass)
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyId === `eval-qc-${selectedCheck.id}`}
+                    onClick={() =>
+                      onEvaluateCheck(selectedCheck.id, {
+                        outcome: 'failed',
+                        measureValue:
+                          selectedCheck.testType === 'measure' && evalMeasureInput !== ''
+                            ? Number(evalMeasureInput)
+                            : undefined,
+                        notes: evalNotesInput,
+                      })
+                    }
+                    className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Gagal (Fail)
+                  </button>
+
+                  {selectedCheck.state !== 'todo' && (
+                    <button
+                      type="button"
+                      disabled={busyId === `eval-qc-${selectedCheck.id}`}
+                      onClick={() =>
+                        onEvaluateCheck(selectedCheck.id, {
+                          outcome: 'todo',
+                          notes: evalNotesInput,
+                        })
+                      }
+                      className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium rounded"
+                    >
+                      Reset ke Perlu Dicek
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openCreateAlertFromCheck(selectedCheck)}
+                  className="px-3 py-1.5 bg-white border border-amber-300 text-amber-800 hover:bg-amber-50 font-semibold rounded inline-flex items-center gap-1.5"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" /> Buat Peringatan Kualitas
+                </button>
+              </div>
+
+              <div className="p-6 max-w-4xl w-full mx-auto">
+                <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5 text-xs">
+                  <div className="border-b border-slate-100 pb-4">
+                    <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                      {selectedCheck.reference} · {OP_LABELS[selectedCheck.operationType] || selectedCheck.operationType}
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+                      {selectedCheck.title}
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-2.5">
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Produk</span>
+                        <span className="font-semibold text-slate-900">
+                          {productMap.get(selectedCheck.productId)?.name || '-'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Nomor Lot / Batch</span>
+                        <span className="font-mono font-semibold text-slate-800">
+                          {selectedCheck.lotId
+                            ? lotMap.get(selectedCheck.lotId)?.lotNumber || '-'
+                            : '-'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Dokumen Sumber</span>
+                        <span className="font-mono font-semibold text-[#017E84]">
+                          {selectedCheck.sourceDoc}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Tim Kualitas</span>
+                        <span className="font-medium text-slate-800">{selectedCheck.teamName}</span>
+                      </div>
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Penanggung Jawab</span>
+                        <span className="font-medium text-slate-800">
+                          {selectedCheck.responsible}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-b border-slate-100 pb-1.5">
+                        <span className="text-slate-500">Tanggal Pemeriksaan</span>
+                        <span className="tabular-nums text-slate-800">
+                          {selectedCheck.checkedAt || 'Belum diperiksa'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedCheck.testType === 'measure' && (
+                    <div className="bg-slate-50 border border-slate-200 rounded p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">
+                          Pengukuran Laboratorium / IPC ({selectedCheck.uom})
+                        </span>
+                        {selectedCheck.toleranceMin !== null &&
+                          selectedCheck.toleranceMax !== null && (
+                            <span className="text-[11px] text-slate-600 tabular-nums">
+                              Rentang Toleransi CPOBAB: {selectedCheck.toleranceMin} –{' '}
+                              {selectedCheck.toleranceMax} {selectedCheck.uom}
+                            </span>
+                          )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={evalMeasureInput}
+                          onChange={(e) => setEvalMeasureInput(e.target.value)}
+                          placeholder="Masukkan hasil pengukuran..."
+                          className="w-48 px-3 py-1.5 border border-slate-300 rounded bg-white tabular-nums font-semibold"
+                        />
+                        <span className="text-slate-600 font-medium">{selectedCheck.uom}</span>
+                        {evalMeasureInput !== '' &&
+                          selectedCheck.toleranceMin !== null &&
+                          selectedCheck.toleranceMax !== null && (
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                Number(evalMeasureInput) >= selectedCheck.toleranceMin &&
+                                Number(evalMeasureInput) <= selectedCheck.toleranceMax
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                              }`}
+                            >
+                              {Number(evalMeasureInput) >= selectedCheck.toleranceMin &&
+                              Number(evalMeasureInput) <= selectedCheck.toleranceMax
+                                ? 'Dalam batas toleransi'
+                                : 'Di luar toleransi (otomatis Gagal saat evaluasi)'}
+                            </span>
+                          )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Catatan Pemeriksaan &amp; Hasil Verifikasi CPOBAB
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={evalNotesInput}
+                      onChange={(e) => setEvalNotesInput(e.target.value)}
+                      placeholder="Catat temuan organoleptik, nomor CoA supplier, atau hasil analisis batch..."
+                      className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : creatingCheck ? (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setCreatingCheck(false)}
+                  className="font-semibold hover:underline inline-flex items-center gap-1"
+                  style={{ color: accentColor }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Pemeriksaan Kualitas
+                </button>
+                <span className="text-slate-400">/</span>
+                <span className="font-semibold text-slate-800">Baru</span>
+              </div>
+
+              <div className="p-6 max-w-3xl w-full mx-auto">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await onCreateCheck({
+                      title: newCheckForm.title,
+                      controlPointId: newCheckForm.controlPointId
+                        ? Number(newCheckForm.controlPointId)
+                        : null,
+                      productId: Number(newCheckForm.productId),
+                      lotId: newCheckForm.lotId ? Number(newCheckForm.lotId) : null,
+                      sourceDoc: newCheckForm.sourceDoc || 'Manual QC',
+                      operationType: newCheckForm.operationType,
+                      testType: newCheckForm.testType,
+                      teamName: newCheckForm.teamName,
+                      toleranceMin:
+                        newCheckForm.toleranceMin !== ''
+                          ? Number(newCheckForm.toleranceMin)
+                          : null,
+                      toleranceMax:
+                        newCheckForm.toleranceMax !== ''
+                          ? Number(newCheckForm.toleranceMax)
+                          : null,
+                      uom: newCheckForm.uom,
+                      notes: newCheckForm.notes,
+                    });
+                    setCreatingCheck(false);
+                  }}
+                  className="bg-white border border-slate-200 rounded-lg p-6 space-y-4 text-xs"
+                >
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Judul Pemeriksaan Kualitas
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      value={newCheckForm.title}
+                      onChange={(e) => setNewCheckForm({ ...newCheckForm, title: e.target.value })}
+                      placeholder="Misal: Uji Kadar Air & Mikroba Batch Produksi"
+                      className="w-full px-3 py-2 border border-slate-300 rounded"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Template Titik Kontrol (QCP)
+                      </label>
+                      <select
+                        value={newCheckForm.controlPointId}
+                        onChange={(e) => {
+                          const qcp = quality.controlPoints.find(
+                            (q) => String(q.id) === e.target.value
+                          );
+                          setNewCheckForm({
+                            ...newCheckForm,
+                            controlPointId: e.target.value,
+                            ...(qcp
+                              ? {
+                                  title: newCheckForm.title || qcp.title,
+                                  operationType: qcp.operationType,
+                                  testType: qcp.testType,
+                                  teamName: qcp.teamName,
+                                  toleranceMin:
+                                    qcp.toleranceMin !== null ? String(qcp.toleranceMin) : '',
+                                  toleranceMax:
+                                    qcp.toleranceMax !== null ? String(qcp.toleranceMax) : '',
+                                  uom: qcp.uom,
+                                }
+                              : {}),
+                          });
+                        }}
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="">(Manual tanpa QCP)</option>
+                        {quality.controlPoints.map((q) => (
+                          <option key={q.id} value={q.id}>
+                            {q.code} — {q.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Produk</label>
+                      <select
+                        required
+                        value={newCheckForm.productId}
+                        onChange={(e) =>
+                          setNewCheckForm({ ...newCheckForm, productId: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            [{p.sku}] {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Nomor Lot / Batch (Opsional)
+                      </label>
+                      <select
+                        value={newCheckForm.lotId}
+                        onChange={(e) =>
+                          setNewCheckForm({ ...newCheckForm, lotId: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="">-- Tidak dipilih --</option>
+                        {data.stockLots.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.lotNumber} ({productMap.get(l.productId)?.name || ''})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Dokumen Sumber (MO / PO / DO)
+                      </label>
+                      <input
+                        type="text"
+                        value={newCheckForm.sourceDoc}
+                        onChange={(e) =>
+                          setNewCheckForm({ ...newCheckForm, sourceDoc: e.target.value })
+                        }
+                        placeholder="MO/2026/001 atau WH/IN/001"
+                        className="w-full px-3 py-2 border border-slate-300 rounded"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Operasi</label>
+                      <select
+                        value={newCheckForm.operationType}
+                        onChange={(e) =>
+                          setNewCheckForm({ ...newCheckForm, operationType: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="receipts">Penerimaan</option>
+                        <option value="manufacturing">Manufaktur</option>
+                        <option value="deliveries">Pengiriman</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Tipe Uji</label>
+                      <select
+                        value={newCheckForm.testType}
+                        onChange={(e) =>
+                          setNewCheckForm({ ...newCheckForm, testType: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="pass_fail">Lulus - Gagal</option>
+                        <option value="measure">Ukur</option>
+                        <option value="instructions">Instruksi</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {newCheckForm.testType === 'measure' && (
+                    <div className="grid grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded p-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Toleransi Min
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={newCheckForm.toleranceMin}
+                          onChange={(e) =>
+                            setNewCheckForm({ ...newCheckForm, toleranceMin: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Toleransi Maks
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={newCheckForm.toleranceMax}
+                          onChange={(e) =>
+                            setNewCheckForm({ ...newCheckForm, toleranceMax: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Satuan</label>
+                        <input
+                          type="text"
+                          value={newCheckForm.uom}
+                          onChange={(e) => setNewCheckForm({ ...newCheckForm, uom: e.target.value })}
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setCreatingCheck(false)}
+                      className="px-4 py-2 border border-slate-300 rounded bg-white text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busyId === 'create-check'}
+                      className="px-4 py-2 rounded text-white font-semibold"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      {busyId === 'create-check' ? 'Menyimpan...' : 'Buat Pemeriksaan'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingCheck(true)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Baru
+                  </button>
+                  <span className="text-sm font-semibold text-slate-800">Pemeriksaan Kualitas</span>
+                  <button
+                    type="button"
+                    disabled={busyId === 'sync-qc'}
+                    onClick={onSyncChecks}
+                    className="px-2.5 py-1 text-xs border border-slate-300 bg-white hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${busyId === 'sync-qc' ? 'animate-spin' : ''}`} />
+                    Sinkron MO/PO/DO
+                  </button>
+                </div>
+
+                <OdooSearchBar
+                  storageKey="shi_quality_checks"
+                  accentColor={accentColor}
+                  search={search}
+                  onSearchChange={setSearch}
+                  placeholder="Cari QC, produk, nomor lot, dokumen..."
+                  filterSections={[
+                    [
+                      { key: 'todo', label: 'Perlu Dicek' },
+                      { key: 'passed', label: 'Lulus' },
+                      { key: 'failed', label: 'Gagal' },
+                    ],
+                    [
+                      { key: 'receipts', label: 'Operasi: Penerimaan' },
+                      { key: 'manufacturing', label: 'Operasi: Manufaktur' },
+                      { key: 'deliveries', label: 'Operasi: Pengiriman' },
+                    ],
+                    [{ key: 'measure', label: 'Tipe Pengukuran Lab' }],
+                  ]}
+                  activeFilters={activeFilters}
+                  onToggleFilter={toggleFilter}
+                  customFilterFields={[
+                    { key: 'sourceDoc', label: 'Dokumen Sumber' },
+                    { key: 'product', label: 'Produk' },
+                    { key: 'team', label: 'Tim Kualitas' },
+                  ]}
+                  customFilters={customFilters}
+                  onAddCustomFilter={addCustomFilter}
+                  onRemoveCustomFilter={removeCustomFilter}
+                  groupOptions={[
+                    { key: 'state', label: 'Status' },
+                    { key: 'operationType', label: 'Tipe Operasi' },
+                    { key: 'teamName', label: 'Tim Kualitas' },
+                  ]}
+                  groupBy={groupBy}
+                  onChangeGroupBy={setGroupBy}
+                  onApplyAll={(n) => {
+                    setActiveFilters(n.filters);
+                    setGroupBy(n.groupBy);
+                    setSearch(n.query);
+                  }}
+                />
+
+                <div className="flex items-center border border-slate-300 rounded overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setCheckViewMode('list')}
+                    className={`p-1.5 ${checkViewMode === 'list' ? 'bg-slate-100 text-slate-900' : 'bg-white text-slate-500'}`}
+                    title="Tampilan Daftar"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckViewMode('kanban')}
+                    className={`p-1.5 border-l border-slate-300 ${checkViewMode === 'kanban' ? 'bg-slate-100 text-slate-900' : 'bg-white text-slate-500'}`}
+                    title="Tampilan Kanban"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {checkViewMode === 'list' ? (
+                <div className="bg-white flex-1 overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2.5 px-4">Referensi</th>
+                        <th className="py-2.5 px-4">Judul &amp; Titik Kontrol</th>
+                        <th className="py-2.5 px-4">Produk</th>
+                        <th className="py-2.5 px-4">Lot / Batch</th>
+                        <th className="py-2.5 px-4">Dokumen</th>
+                        <th className="py-2.5 px-4">Operasi</th>
+                        <th className="py-2.5 px-4">Hasil Ukur</th>
+                        <th className="py-2.5 px-4">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredChecks.map((chk) => {
+                        const prod = productMap.get(chk.productId);
+                        const lot = chk.lotId ? lotMap.get(chk.lotId) : null;
+                        const st = CHECK_STATE_META[chk.state] || CHECK_STATE_META.todo;
+                        return (
+                          <tr
+                            key={chk.id}
+                            onClick={() => openCheckSheet(chk)}
+                            className="hover:bg-slate-50 cursor-pointer"
+                          >
+                            <td className="py-3 px-4 font-semibold text-slate-900 tabular-nums">
+                              {chk.reference}
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-800">{chk.title}</td>
+                            <td className="py-3 px-4 text-slate-700">{prod?.name || '-'}</td>
+                            <td className="py-3 px-4 font-mono text-slate-600">
+                              {lot ? lot.lotNumber : '-'}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-[#017E84]">{chk.sourceDoc}</td>
+                            <td className="py-3 px-4 text-slate-600">
+                              {OP_LABELS[chk.operationType] || chk.operationType}
+                            </td>
+                            <td className="py-3 px-4 tabular-nums text-slate-700">
+                              {chk.measureValue !== null ? `${chk.measureValue} ${chk.uom}` : '-'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${st.cls}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredChecks.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-10 text-center text-slate-500">
+                            Tidak ada pemeriksaan kualitas yang sesuai pencarian atau filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-4 flex-1">
+                  {(['todo', 'passed', 'failed'] as const).map((colKey) => {
+                    const colChecks = filteredChecks.filter((c) => c.state === colKey);
+                    return (
+                      <div key={colKey} className="bg-slate-50/90 border border-slate-200 rounded-lg p-3 space-y-2.5">
+                        <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-200">
+                          <span className="text-xs font-bold text-slate-800">
+                            {CHECK_STATE_META[colKey].label}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                            {colChecks.length}
+                          </span>
+                        </div>
+                        {colChecks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            onClick={() => openCheckSheet(chk)}
+                            className="bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 cursor-pointer space-y-1.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {chk.reference}
+                              </span>
+                              <span className="text-[11px] text-slate-500">
+                                {OP_LABELS[chk.operationType] || chk.operationType}
+                              </span>
+                            </div>
+                            <div className="font-semibold text-slate-800 line-clamp-2">
+                              {chk.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {productMap.get(chk.productId)?.name || '-'} · {chk.sourceDoc}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 4. QUALITY ALERTS (Kanban + List + CAPA Form Sheet)                   */}
+      {/* ===================================================================== */}
+      {subMenu === 'alerts' && (
+        <div className="flex-1 flex flex-col">
+          {alertForm && (creatingAlert || selectedAlert) ? (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlertForm(null);
+                      setSelectedAlertId(null);
+                      setCreatingAlert(false);
+                    }}
+                    className="font-semibold hover:underline inline-flex items-center gap-1"
+                    style={{ color: accentColor }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Peringatan Kualitas
+                  </button>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedAlert ? selectedAlert.reference : 'Baru'}
+                  </span>
+                </div>
+
+                {/* Stage Statusbar */}
+                <div className="flex items-center text-[11px] font-semibold">
+                  {ALERT_STAGES.map((st) => {
+                    const active = alertForm.stage === st.key;
+                    return (
+                      <button
+                        key={st.key}
+                        type="button"
+                        onClick={() => setAlertForm({ ...alertForm, stage: st.key })}
+                        className={`px-3 py-1 border -ml-px first:ml-0 first:rounded-l last:rounded-r transition-colors ${
+                          active
+                            ? 'text-white z-10'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                        style={
+                          active
+                            ? { backgroundColor: accentColor, borderColor: accentColor }
+                            : undefined
+                        }
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-6 max-w-4xl w-full mx-auto">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (selectedAlert) {
+                      await onUpdateAlert(selectedAlert.id, alertForm);
+                    } else {
+                      await onCreateAlert({
+                        title: alertForm.title,
+                        checkId: alertForm.checkId,
+                        productId: alertForm.productId,
+                        lotId: alertForm.lotId,
+                        sourceDoc: alertForm.sourceDoc,
+                        teamName: alertForm.teamName,
+                        reason: alertForm.reason,
+                        priority: alertForm.priority,
+                        tags: alertForm.tags,
+                        rootCause: alertForm.rootCause,
+                        correctiveAction: alertForm.correctiveAction,
+                      });
+                    }
+                    setAlertForm(null);
+                    setSelectedAlertId(null);
+                    setCreatingAlert(false);
+                  }}
+                  className="bg-white border border-slate-200 rounded-lg p-6 space-y-5 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="flex-1 min-w-[260px]">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                        Judul Peringatan Kualitas / Deviasi
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        value={alertForm.title}
+                        onChange={(e) => setAlertForm({ ...alertForm, title: e.target.value })}
+                        placeholder="Misal: Kadar Air Batch Melebihi 10% atau Segel Rusak"
+                        className="w-full text-base font-bold text-slate-900 border-b border-slate-300 focus:border-[#2E7D32] focus:outline-none pb-1"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-500 mb-1">Prioritas</div>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() =>
+                              setAlertForm({ ...alertForm, priority: p as 1 | 2 | 3 })
+                            }
+                            className="p-0.5"
+                            title={`Prioritas ${p}`}
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                alertForm.priority >= p
+                                  ? 'text-amber-500 fill-amber-400'
+                                  : 'text-slate-300'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Produk</label>
+                      <select
+                        required
+                        value={alertForm.productId}
+                        onChange={(e) =>
+                          setAlertForm({ ...alertForm, productId: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            [{p.sku}] {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Nomor Lot Terkait
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={alertForm.lotId ?? ''}
+                          onChange={(e) =>
+                            setAlertForm({
+                              ...alertForm,
+                              lotId: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                          className="flex-1 px-3 py-2 border border-slate-300 rounded bg-white"
+                        >
+                          <option value="">-- Tanpa Lot --</option>
+                          {data.stockLots.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.lotNumber} ({productMap.get(l.productId)?.name || ''})
+                            </option>
+                          ))}
+                        </select>
+                        {alertForm.lotId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAdjustLot(alertForm.lotId!, { qcStatus: 'quarantine' })
+                            }
+                            className="px-2.5 py-1.5 border border-amber-300 bg-amber-50 text-amber-800 rounded font-semibold whitespace-nowrap"
+                          >
+                            Karantina Lot
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Alasan Kegagalan
+                      </label>
+                      <select
+                        value={alertForm.reason}
+                        onChange={(e) => setAlertForm({ ...alertForm, reason: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        {quality.config.reasons.map((r) => (
+                          <option key={r.id} value={r.name}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Tim Penanggung Jawab
+                      </label>
+                      <select
+                        value={alertForm.teamName}
+                        onChange={(e) => setAlertForm({ ...alertForm, teamName: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      >
+                        {quality.config.teams.map((t) => (
+                          <option key={t.id} value={t.name}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-semibold text-slate-700 mb-1.5">Tag Kualitas</div>
+                    <div className="flex flex-wrap gap-2">
+                      {quality.config.tags.map((tg) => {
+                        const active = alertForm.tags.includes(tg.name);
+                        return (
+                          <button
+                            key={tg.id}
+                            type="button"
+                            onClick={() =>
+                              setAlertForm({
+                                ...alertForm,
+                                tags: active
+                                  ? alertForm.tags.filter((x) => x !== tg.name)
+                                  : [...alertForm.tags, tg.name],
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {tg.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Akar Masalah (Root Cause Analysis)
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={alertForm.rootCause}
+                        onChange={(e) =>
+                          setAlertForm({ ...alertForm, rootCause: e.target.value })
+                        }
+                        placeholder="Identifikasi penyebab utama deviasi (5-Why / Fishbone)..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Tindakan Korektif &amp; Preventif (CAPA)
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={alertForm.correctiveAction}
+                        onChange={(e) =>
+                          setAlertForm({ ...alertForm, correctiveAction: e.target.value })
+                        }
+                        placeholder="Langkah perbaikan batch, sortir ulang, atau pencegahan agar tidak terulang..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlertForm(null);
+                        setSelectedAlertId(null);
+                        setCreatingAlert(false);
+                      }}
+                      className="px-4 py-2 border border-slate-300 rounded bg-white text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busyId === 'save-alert'}
+                      className="px-4 py-2 rounded text-white font-semibold"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      {busyId === 'save-alert' ? 'Menyimpan...' : 'Simpan Peringatan Kualitas'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col">
+              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openCreateAlertFromCheck(undefined)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Baru
+                  </button>
+                  <span className="text-sm font-semibold text-slate-800">
+                    Peringatan Kualitas (CAPA)
+                  </span>
+                </div>
+
+                <OdooSearchBar
+                  storageKey="shi_quality_alerts"
+                  accentColor={accentColor}
+                  search={search}
+                  onSearchChange={setSearch}
+                  placeholder="Cari peringatan, produk, alasan..."
+                  filterSections={[
+                    [
+                      { key: 'new', label: 'Baru' },
+                      { key: 'confirmed', label: 'Dikonfirmasi' },
+                      { key: 'progress', label: 'Tindakan Berjalan' },
+                      { key: 'solved', label: 'Diselesaikan' },
+                    ],
+                    [{ key: 'high_priority', label: 'Prioritas Tinggi (3 Bintang)' }],
+                  ]}
+                  activeFilters={activeFilters}
+                  onToggleFilter={toggleFilter}
+                  customFilterFields={[
+                    { key: 'reason', label: 'Alasan Kegagalan' },
+                    { key: 'product', label: 'Produk' },
+                  ]}
+                  customFilters={customFilters}
+                  onAddCustomFilter={addCustomFilter}
+                  onRemoveCustomFilter={removeCustomFilter}
+                  groupOptions={[
+                    { key: 'stage', label: 'Tahap' },
+                    { key: 'priority', label: 'Prioritas' },
+                    { key: 'teamName', label: 'Tim' },
+                  ]}
+                  groupBy={groupBy}
+                  onChangeGroupBy={setGroupBy}
+                  onApplyAll={(n) => {
+                    setActiveFilters(n.filters);
+                    setGroupBy(n.groupBy);
+                    setSearch(n.query);
+                  }}
+                />
+
+                <div className="flex items-center border border-slate-300 rounded overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setAlertViewMode('kanban')}
+                    className={`p-1.5 ${alertViewMode === 'kanban' ? 'bg-slate-100 text-slate-900' : 'bg-white text-slate-500'}`}
+                    title="Kanban"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertViewMode('list')}
+                    className={`p-1.5 border-l border-slate-300 ${alertViewMode === 'list' ? 'bg-slate-100 text-slate-900' : 'bg-white text-slate-500'}`}
+                    title="Daftar"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {alertViewMode === 'kanban' ? (
+                <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 flex-1">
+                  {ALERT_STAGES.map((st, stIdx) => {
+                    const colAlerts = filteredAlerts.filter((a) => a.stage === st.key);
+                    const nextStage = ALERT_STAGES[stIdx + 1];
+                    return (
+                      <div
+                        key={st.key}
+                        className="bg-slate-50/90 border border-slate-200 rounded-lg p-3 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between px-1 pb-1.5 border-b border-slate-200">
+                          <span className="text-xs font-bold text-slate-800">{st.label}</span>
+                          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                            {colAlerts.length}
+                          </span>
+                        </div>
+                        {colAlerts.map((al) => (
+                          <div
+                            key={al.id}
+                            onClick={() => openAlertSheet(al)}
+                            className="bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 cursor-pointer space-y-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {al.reference}
+                              </span>
+                              <div className="flex items-center gap-0.5">
+                                {[1, 2, 3].map((s) => (
+                                  <Star
+                                    key={s}
+                                    className={`w-3 h-3 ${
+                                      al.priority >= s
+                                        ? 'text-amber-500 fill-amber-400'
+                                        : 'text-slate-200'
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <div className="font-semibold text-slate-800">{al.title}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {productMap.get(al.productId)?.name || '-'} · {al.sourceDoc}
+                            </div>
+                            {al.tags.length > 0 && (
+                              <div className="text-[11px] text-slate-600">
+                                {al.tags.join(' · ')}
+                              </div>
+                            )}
+                            {nextStage && (
+                              <div className="pt-1 border-t border-slate-100 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateAlert(al.id, { stage: nextStage.key });
+                                  }}
+                                  className="text-[11px] font-semibold hover:underline"
+                                  style={{ color: accentColor }}
+                                >
+                                  &rarr; {nextStage.label}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {colAlerts.length === 0 && (
+                          <div className="py-6 text-center text-[11px] text-slate-400">
+                            Kosong
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="bg-white flex-1 overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2.5 px-4">Referensi</th>
+                        <th className="py-2.5 px-4">Judul Peringatan</th>
+                        <th className="py-2.5 px-4">Produk</th>
+                        <th className="py-2.5 px-4">Alasan</th>
+                        <th className="py-2.5 px-4">Tim</th>
+                        <th className="py-2.5 px-4">Tahap</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredAlerts.map((al) => (
+                        <tr
+                          key={al.id}
+                          onClick={() => openAlertSheet(al)}
+                          className="hover:bg-slate-50 cursor-pointer"
+                        >
+                          <td className="py-3 px-4 font-semibold text-slate-900 tabular-nums">
+                            {al.reference}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-800">{al.title}</td>
+                          <td className="py-3 px-4 text-slate-700">
+                            {productMap.get(al.productId)?.name || '-'}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">{al.reason}</td>
+                          <td className="py-3 px-4 text-slate-600">{al.teamName}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-800">
+                            {ALERT_STAGES.find((s) => s.key === al.stage)?.label || al.stage}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 5. LOT QC & KARANTINA                                                 */}
+      {/* ===================================================================== */}
+      {subMenu === 'lot_qc' && (
+        <div className="flex-1 flex flex-col">
+          <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-[#2E7D32]" />
+              <span className="text-sm font-semibold text-slate-800">
+                Status QC Lot &amp; Karantina Bahan / Barang Jadi
+              </span>
+            </div>
+
+            <OdooSearchBar
+              storageKey="shi_quality_lots"
+              accentColor={accentColor}
+              search={search}
+              onSearchChange={setSearch}
+              placeholder="Cari nomor lot, produk, lokasi gudang..."
+              filterSections={[
+                [
+                  { key: 'passed', label: 'Lolos QC' },
+                  { key: 'quarantine', label: 'Karantina' },
+                  { key: 'rejected', label: 'Ditolak / Reject' },
+                  { key: 'pending', label: 'Menunggu QC' },
+                ],
+              ]}
+              activeFilters={activeFilters}
+              onToggleFilter={toggleFilter}
+              customFilterFields={[]}
+              customFilters={customFilters}
+              onAddCustomFilter={addCustomFilter}
+              onRemoveCustomFilter={removeCustomFilter}
+              groupOptions={[]}
+              groupBy=""
+              onChangeGroupBy={() => {}}
+            />
+          </div>
+
+          <div className="bg-white flex-1 overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                  <th className="py-2.5 px-4">Nomor Lot</th>
+                  <th className="py-2.5 px-4">Produk</th>
+                  <th className="py-2.5 px-4">Kepemilikan</th>
+                  <th className="py-2.5 px-4">Lokasi</th>
+                  <th className="py-2.5 px-4 text-right">Stok</th>
+                  <th className="py-2.5 px-4">Kedaluwarsa</th>
+                  <th className="py-2.5 px-4">Status QC</th>
+                  <th className="py-2.5 px-4 text-right">Keputusan QC</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredLots.map((lot: StockLot) => {
+                  const prod = productMap.get(lot.productId);
+                  const owner = lot.ownerPartnerId
+                    ? partnerMap.get(lot.ownerPartnerId)?.name || 'Klien'
+                    : 'Pabrik SHI';
+                  const qcMeta = LOT_QC_META[lot.qcStatus] || LOT_QC_META.pending;
+                  return (
+                    <tr key={lot.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono font-semibold text-slate-900">
+                        {lot.lotNumber}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-800">
+                        {prod?.name || '-'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">{owner}</td>
+                      <td className="py-3 px-4 text-slate-600">{lot.warehouseLocation}</td>
+                      <td className="py-3 px-4 text-right tabular-nums font-medium text-slate-800">
+                        {Number(lot.qtyOnHand).toLocaleString('id-ID')} {prod?.uom || ''}
+                      </td>
+                      <td className="py-3 px-4 tabular-nums text-slate-600">
+                        {lot.expiryDate || '-'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${qcMeta.cls}`}>
+                          {qcMeta.label}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={busyId === `adj-lot-${lot.id}` || lot.qcStatus === 'passed'}
+                          onClick={() => onAdjustLot(lot.id, { qcStatus: 'passed' })}
+                          className="px-2 py-1 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Lolos
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `adj-lot-${lot.id}` || lot.qcStatus === 'quarantine'}
+                          onClick={() => onAdjustLot(lot.id, { qcStatus: 'quarantine' })}
+                          className="px-2 py-1 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Karantina
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `adj-lot-${lot.id}` || lot.qcStatus === 'rejected'}
+                          onClick={() => onAdjustLot(lot.id, { qcStatus: 'rejected' })}
+                          className="px-2 py-1 border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Tolak
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredLots.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                      Tidak ada data lot yang cocok.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 6. REPORTING (Checks & Alerts Analytics + CSV Export)                 */}
+      {/* ===================================================================== */}
+      {(subMenu === 'report_checks' || subMenu === 'report_alerts') && (
+        <div className="p-6 max-w-6xl w-full mx-auto space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-base font-bold text-slate-900">
+                {subMenu === 'report_checks'
+                  ? 'Laporan Analisis Pemeriksaan Kualitas CPOBAB'
+                  : 'Laporan Analisis Peringatan Kualitas & CAPA'}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Rekapitulasi performa QC bahan baku, proses batch manufaktur, dan rilis DO.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={exportChecksCsv}
+              className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" /> Ekspor CSV
+            </button>
+          </div>
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                Total Pemeriksaan
+              </div>
+              <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
+                {quality.checks.length}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                Tingkat Kelulusan
+              </div>
+              <div className="text-2xl font-bold tabular-nums text-emerald-700 mt-1">
+                {(() => {
+                  const done = quality.checks.filter((c) => c.state !== 'todo');
+                  if (done.length === 0) return '0%';
+                  const passed = done.filter((c) => c.state === 'passed').length;
+                  return `${Math.round((passed / done.length) * 100)}%`;
+                })()}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                Pemeriksaan Gagal
+              </div>
+              <div className="text-2xl font-bold tabular-nums text-rose-700 mt-1">
+                {quality.checks.filter((c) => c.state === 'failed').length}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                Peringatan Kualitas
+              </div>
+              <div className="text-2xl font-bold tabular-nums text-amber-700 mt-1">
+                {quality.alerts.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 text-xs font-bold text-slate-800">
+              {subMenu === 'report_checks'
+                ? 'Ringkasan Pemeriksaan per Tipe Operasi'
+                : 'Rekapitulasi Peringatan Kualitas berdasarkan Alasan Kegagalan'}
+            </div>
+            {subMenu === 'report_checks' ? (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">Operasi</th>
+                    <th className="py-2.5 px-4 text-right">Perlu Dicek</th>
+                    <th className="py-2.5 px-4 text-right">Lulus</th>
+                    <th className="py-2.5 px-4 text-right">Gagal</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(['receipts', 'manufacturing', 'deliveries'] as const).map((op) => {
+                    const list = quality.checks.filter((c) => c.operationType === op);
+                    return (
+                      <tr key={op}>
+                        <td className="py-3 px-4 font-semibold text-slate-800">{OP_LABELS[op]}</td>
+                        <td className="py-3 px-4 text-right tabular-nums text-amber-700">
+                          {list.filter((c) => c.state === 'todo').length}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-emerald-700 font-semibold">
+                          {list.filter((c) => c.state === 'passed').length}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-rose-700 font-semibold">
+                          {list.filter((c) => c.state === 'failed').length}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums font-bold text-slate-900">
+                          {list.length}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">Alasan Kegagalan</th>
+                    <th className="py-2.5 px-4 text-right">Terbuka</th>
+                    <th className="py-2.5 px-4 text-right">Diselesaikan</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {Array.from(new Set(quality.alerts.map((a) => a.reason))).map((reason) => {
+                    const list = quality.alerts.filter((a) => a.reason === reason);
+                    return (
+                      <tr key={reason}>
+                        <td className="py-3 px-4 font-medium text-slate-800">{reason}</td>
+                        <td className="py-3 px-4 text-right tabular-nums text-amber-700 font-semibold">
+                          {list.filter((a) => a.stage !== 'solved').length}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-emerald-700">
+                          {list.filter((a) => a.stage === 'solved').length}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums font-bold text-slate-900">
+                          {list.length}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {quality.alerts.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-slate-500">
+                        Belum ada data peringatan kualitas.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 7. CONFIGURATION (Teams, Tags, Failure Reasons)                       */}
+      {/* ===================================================================== */}
+      {(subMenu === 'config_teams' ||
+        subMenu === 'config_tags' ||
+        subMenu === 'config_reasons') && (
+        <div className="p-6 max-w-4xl w-full mx-auto space-y-5 text-xs">
+          <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+            {[
+              { key: 'config_teams', label: 'Tim Kualitas' },
+              { key: 'config_tags', label: 'Tag Kualitas' },
+              { key: 'config_reasons', label: 'Alasan Kegagalan' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => onChangeSubMenu(tab.key as QualitySubMenu)}
+                className={`px-3 py-1.5 rounded font-semibold ${
+                  subMenu === tab.key
+                    ? 'text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+                style={subMenu === tab.key ? { backgroundColor: accentColor } : undefined}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {subMenu === 'config_teams' && (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newTeam.name.trim()) return;
+                  await onSaveConfig({
+                    ...quality.config,
+                    teams: [
+                      ...quality.config.teams,
+                      {
+                        id: `team-${Date.now()}`,
+                        name: newTeam.name.trim(),
+                        email: newTeam.email.trim() || 'qc@sentraherbal.co.id',
+                        active: true,
+                      },
+                    ],
+                  });
+                  setNewTeam({ name: '', email: '' });
+                }}
+                className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2"
+              >
+                <input
+                  required
+                  type="text"
+                  value={newTeam.name}
+                  onChange={(e) => setNewTeam({ ...newTeam, name: e.target.value })}
+                  placeholder="Nama Tim QC baru..."
+                  className="flex-1 min-w-[200px] px-3 py-1.5 border border-slate-300 rounded bg-white"
+                />
+                <input
+                  type="email"
+                  value={newTeam.email}
+                  onChange={(e) => setNewTeam({ ...newTeam, email: e.target.value })}
+                  placeholder="Email notifikasi..."
+                  className="w-56 px-3 py-1.5 border border-slate-300 rounded bg-white"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Tambah Tim
+                </button>
+              </form>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">Nama Tim Kualitas</th>
+                    <th className="py-2.5 px-4">Email</th>
+                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {quality.config.teams.map((tm) => (
+                    <tr key={tm.id}>
+                      <td className="py-2.5 px-4 font-semibold text-slate-800">{tm.name}</td>
+                      <td className="py-2.5 px-4 text-slate-600 font-mono">{tm.email}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveConfig({
+                              ...quality.config,
+                              teams: quality.config.teams.filter((t) => t.id !== tm.id),
+                            })
+                          }
+                          className="text-slate-400 hover:text-rose-600"
+                          title="Hapus"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subMenu === 'config_tags' && (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newTag.name.trim()) return;
+                  await onSaveConfig({
+                    ...quality.config,
+                    tags: [
+                      ...quality.config.tags,
+                      { id: `tag-${Date.now()}`, name: newTag.name.trim(), color: newTag.color },
+                    ],
+                  });
+                  setNewTag({ name: '', color: '#2E7D32' });
+                }}
+                className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2"
+              >
+                <input
+                  required
+                  type="text"
+                  value={newTag.name}
+                  onChange={(e) => setNewTag({ ...newTag, name: e.target.value })}
+                  placeholder="Nama Tag Kualitas baru..."
+                  className="flex-1 min-w-[200px] px-3 py-1.5 border border-slate-300 rounded bg-white"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Tambah Tag
+                </button>
+              </form>
+              <div className="divide-y divide-slate-100">
+                {quality.config.tags.map((tg) => (
+                  <div key={tg.id} className="px-4 py-2.5 flex items-center justify-between">
+                    <span className="font-semibold text-slate-800">{tg.name}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveConfig({
+                          ...quality.config,
+                          tags: quality.config.tags.filter((x) => x.id !== tg.id),
+                        })
+                      }
+                      className="text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {subMenu === 'config_reasons' && (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newReason.name.trim()) return;
+                  await onSaveConfig({
+                    ...quality.config,
+                    reasons: [
+                      ...quality.config.reasons,
+                      {
+                        id: `rsn-${Date.now()}`,
+                        name: newReason.name.trim(),
+                        category: newReason.category,
+                      },
+                    ],
+                  });
+                  setNewReason({ name: '', category: 'Proses & Lab' });
+                }}
+                className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2"
+              >
+                <input
+                  required
+                  type="text"
+                  value={newReason.name}
+                  onChange={(e) => setNewReason({ ...newReason, name: e.target.value })}
+                  placeholder="Alasan kegagalan QC baru..."
+                  className="flex-1 min-w-[220px] px-3 py-1.5 border border-slate-300 rounded bg-white"
+                />
+                <input
+                  type="text"
+                  value={newReason.category}
+                  onChange={(e) => setNewReason({ ...newReason, category: e.target.value })}
+                  placeholder="Kategori"
+                  className="w-44 px-3 py-1.5 border border-slate-300 rounded bg-white"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Check className="w-3.5 h-3.5" /> Tambah Alasan
+                </button>
+              </form>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">Alasan Kegagalan</th>
+                    <th className="py-2.5 px-4">Kategori</th>
+                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {quality.config.reasons.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2.5 px-4 font-medium text-slate-800">{r.name}</td>
+                      <td className="py-2.5 px-4 text-slate-600">{r.category}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveConfig({
+                              ...quality.config,
+                              reasons: quality.config.reasons.filter((x) => x.id !== r.id),
+                            })
+                          }
+                          className="text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

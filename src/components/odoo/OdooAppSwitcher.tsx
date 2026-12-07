@@ -5,6 +5,7 @@ export type OdooAppKey =
   | 'home'
   | 'sales'
   | 'manufacturing'
+  | 'quality'
   | 'shopfloor'
   | 'inventory'
   | 'purchase'
@@ -70,6 +71,27 @@ function AppIconSvg({ appKey }: { appKey: OdooAppKey }) {
           <path d="M25 31V12l9-4v23h-9z" fill="#66B82D" />
         </svg>
       );
+    case 'quality':
+      return (
+        <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
+          <path
+            d="M20 5l12 4.5v9.5c0 7.5-5.1 13.7-12 16-6.9-2.3-12-8.5-12-16V9.5L20 5z"
+            fill="#0F766E"
+          />
+          <path
+            d="M20 5l12 4.5v9.5c0 7.5-5.1 13.7-12 16V5z"
+            fill="#2E7D32"
+          />
+          <path
+            d="M14.5 20.5l3.8 3.8 7.4-7.8"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     case 'shopfloor':
       return (
         <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
@@ -114,6 +136,7 @@ export function OdooAppSwitcher({
     { key: 'purchase', label: 'Purchase' },
     { key: 'inventory', label: 'Inventaris' },
     { key: 'manufacturing', label: 'Manufaktur' },
+    { key: 'quality', label: 'Kualitas' },
     { key: 'shopfloor', label: 'Shop Floor' },
     { key: 'contacts', label: 'Kontak' },
     { key: 'settings', label: 'Pengaturan' },

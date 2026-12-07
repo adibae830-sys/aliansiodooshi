@@ -9,6 +9,7 @@ export const ALL_ERP_MODULES = [
   'purchase',
   'inventory',
   'manufacturing',
+  'quality',
   'shopfloor',
   'contacts',
   'settings',
@@ -458,7 +459,15 @@ export async function updateUserAccess(
     throw new AuthFlowError('INVALID_STATUS', 400, 'Status persetujuan tidak valid.');
   }
 
-  const validRoles = ['admin', 'sales', 'manufacturing', 'warehouse', 'accounting', 'staff'];
+  const validRoles = [
+    'admin',
+    'sales',
+    'manufacturing',
+    'warehouse',
+    'accounting',
+    'qc',
+    'staff',
+  ];
   if (!validRoles.includes(input.role)) {
     throw new AuthFlowError('INVALID_ROLE', 400, 'Role / jabatan tidak valid.');
   }

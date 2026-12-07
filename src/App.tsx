@@ -11,6 +11,7 @@ import {
   ManufacturingSubMenu,
   OdooManufacturingView,
 } from './components/odoo/OdooManufacturingView';
+import { OdooQualityView, QualitySubMenu } from './components/odoo/OdooQualityView';
 import {
   OdooShopFloorView,
   ShopFloorSubMenu,
@@ -37,6 +38,7 @@ const APP_TITLES: Record<OdooAppKey, string> = {
   home: 'Aplikasi',
   sales: 'Sales',
   manufacturing: 'Manufaktur',
+  quality: 'Kualitas',
   shopfloor: 'Shop Floor',
   inventory: 'Inventaris',
   purchase: 'Purchase',
@@ -133,6 +135,41 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       id: 'mrp_rep',
       label: 'Laporan',
       items: [{ key: 'reporting', label: 'Laporan Produksi' }],
+    },
+  ],
+  quality: [
+    {
+      id: 'qc_ov',
+      label: 'Overview',
+      directKey: 'overview',
+      items: [{ key: 'overview', label: 'Gambaran Umum Kualitas' }],
+    },
+    {
+      id: 'qc_ctrl',
+      label: 'Quality Control',
+      items: [
+        { key: 'control_points', label: 'Titik Kontrol Kualitas' },
+        { key: 'checks', label: 'Pemeriksaan Kualitas' },
+        { key: 'alerts', label: 'Peringatan Kualitas' },
+        { key: 'lot_qc', label: 'Status QC Lot & Karantina', section: 'Lab & Karantina' },
+      ],
+    },
+    {
+      id: 'qc_rep',
+      label: 'Laporan',
+      items: [
+        { key: 'report_checks', label: 'Analisis Pemeriksaan' },
+        { key: 'report_alerts', label: 'Analisis Peringatan Kualitas' },
+      ],
+    },
+    {
+      id: 'qc_cfg',
+      label: 'Konfigurasi',
+      items: [
+        { key: 'config_teams', label: 'Tim Kualitas' },
+        { key: 'config_tags', label: 'Tag Kualitas' },
+        { key: 'config_reasons', label: 'Alasan Kegagalan' },
+      ],
     },
   ],
   shopfloor: [
@@ -378,6 +415,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
 const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
   sales: 'quotations',
   manufacturing: 'operations',
+  quality: 'overview',
   shopfloor: 'all',
   inventory: 'overview',
   purchase: 'rfq',
@@ -553,7 +591,7 @@ export default function App() {
   }
 
   const firstAllowedApp = (
-    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'shopfloor', 'contacts', 'settings'] as OdooAppKey[]
+    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings'] as OdooAppKey[]
   ).find((appKey) => canAccessApp(appKey));
   const fallbackReturnApp = canAccessApp(lastApp) ? lastApp : firstAllowedApp;
 
@@ -1128,6 +1166,128 @@ export default function App() {
                   'Tahap produksi batch diperbarui.'
                 )
               }
+            />
+          )}
+
+          {activeApp === 'quality' && (
+            <OdooQualityView
+              data={workspace}
+              subMenu={subMenuMap.quality as QualitySubMenu}
+              busyId={busyId}
+              onChangeSubMenu={(sub) => setAppSubMenu('quality', sub)}
+              onCreateControlPoint={(payload) =>
+                runAction(
+                  'save-qcp',
+                  () =>
+                    apiRequest('/api/quality/control-points', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Titik Kontrol Kualitas (QCP) berhasil disimpan.'
+                )
+              }
+              onUpdateControlPoint={(qcpId, patch) =>
+                runAction(
+                  'save-qcp',
+                  () =>
+                    apiRequest(`/api/quality/control-points/${qcpId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(patch),
+                    }),
+                  'Perubahan Titik Kontrol Kualitas disimpan.'
+                )
+              }
+              onDeleteControlPoint={(qcpId) =>
+                runAction(
+                  `del-qcp-${qcpId}`,
+                  () =>
+                    apiRequest(`/api/quality/control-points/${qcpId}`, getToken, {
+                      method: 'DELETE',
+                    }),
+                  'Titik Kontrol Kualitas dihapus.'
+                )
+              }
+              onCreateCheck={(payload) =>
+                runAction(
+                  'create-check',
+                  () =>
+                    apiRequest('/api/quality/checks', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pemeriksaan Kualitas baru berhasil dibuat.'
+                )
+              }
+              onSyncChecks={() =>
+                runAction(
+                  'sync-qc',
+                  () =>
+                    apiRequest('/api/quality/checks/sync', getToken, {
+                      method: 'POST',
+                    }),
+                  'Antrean pemeriksaan kualitas berhasil disinkronkan dari MO, PO, dan DO.'
+                )
+              }
+              onEvaluateCheck={(checkId, payload) =>
+                runAction(
+                  `eval-qc-${checkId}`,
+                  () =>
+                    apiRequest(`/api/quality/checks/${checkId}/evaluate`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.outcome === 'passed'
+                    ? 'Pemeriksaan Kualitas dinyatakan LULUS & status lot diperbarui.'
+                    : payload.outcome === 'failed'
+                      ? 'Pemeriksaan Kualitas dinyatakan GAGAL & lot terkait ditandai.'
+                      : 'Pemeriksaan Kualitas direset ke status Perlu Dicek.'
+                )
+              }
+              onCreateAlert={(payload) =>
+                runAction(
+                  'save-alert',
+                  () =>
+                    apiRequest('/api/quality/alerts', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Peringatan Kualitas (Quality Alert) berhasil dibuat.'
+                )
+              }
+              onUpdateAlert={(alertId, patch) =>
+                runAction(
+                  'save-alert',
+                  () =>
+                    apiRequest(`/api/quality/alerts/${alertId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(patch),
+                    }),
+                  'Peringatan Kualitas diperbarui.'
+                )
+              }
+              onSaveConfig={(config) =>
+                runAction(
+                  'save-qc-config',
+                  () =>
+                    apiRequest('/api/quality/config', getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify(config),
+                    }),
+                  'Konfigurasi Kualitas berhasil disimpan.'
+                )
+              }
+              onAdjustLot={(lotId, payload) =>
+                runAction(
+                  `adj-lot-${lotId}`,
+                  () =>
+                    apiRequest(`/api/stock-lots/${lotId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Status QC Lot berhasil diperbarui.'
+                )
+              }
+              onJumpToApp={selectApp}
             />
           )}
 

@@ -248,6 +248,101 @@ export interface ChartAccount {
   allowReconcile: boolean;
 }
 
+export interface QualityControlPoint {
+  id: number;
+  code: string;
+  title: string;
+  operationType: 'receipts' | 'manufacturing' | 'deliveries' | string;
+  productId: number | null;
+  testType: 'pass_fail' | 'measure' | 'instructions' | string;
+  teamName: string;
+  measureNorm: number | null;
+  toleranceMin: number | null;
+  toleranceMax: number | null;
+  uom: string;
+  frequencyType: 'all' | 'random' | 'periodic' | string;
+  frequencyPct: number;
+  instructions: string;
+  isActive: boolean;
+}
+
+export interface QualityCheck {
+  id: number;
+  reference: string;
+  title: string;
+  controlPointId: number | null;
+  productId: number;
+  lotId: number | null;
+  moId: number | null;
+  poId: number | null;
+  soId: number | null;
+  cmrId: number | null;
+  sourceDoc: string;
+  operationType: 'receipts' | 'manufacturing' | 'deliveries' | string;
+  testType: 'pass_fail' | 'measure' | 'instructions' | string;
+  teamName: string;
+  responsible: string;
+  state: 'todo' | 'passed' | 'failed' | string;
+  measureValue: number | null;
+  toleranceMin: number | null;
+  toleranceMax: number | null;
+  uom: string;
+  notes: string;
+  checkedAt: string | null;
+  createdAt: string;
+}
+
+export interface QualityAlert {
+  id: number;
+  reference: string;
+  title: string;
+  checkId: number | null;
+  productId: number;
+  lotId: number | null;
+  sourceDoc: string;
+  teamName: string;
+  responsible: string;
+  reason: string;
+  priority: 1 | 2 | 3;
+  stage: 'new' | 'confirmed' | 'progress' | 'solved' | string;
+  tags: string[];
+  rootCause: string;
+  correctiveAction: string;
+  createdAt: string;
+}
+
+export interface QualityTeam {
+  id: string;
+  name: string;
+  email: string;
+  active: boolean;
+}
+
+export interface QualityTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface QualityReason {
+  id: string;
+  name: string;
+  category: string;
+}
+
+export interface QualityConfig {
+  teams: QualityTeam[];
+  tags: QualityTag[];
+  reasons: QualityReason[];
+}
+
+export interface QualityBundle {
+  controlPoints: QualityControlPoint[];
+  checks: QualityCheck[];
+  alerts: QualityAlert[];
+  config: QualityConfig;
+}
+
 export interface ErpWorkspace {
   user: ErpUser;
   partners: Partner[];
@@ -266,6 +361,7 @@ export interface ErpWorkspace {
   workspaceMembers: WorkspaceMember[];
   registeredUsers: RegisteredCompanyUser[];
   externalIntegrations: ExternalIntegration[];
+  quality?: QualityBundle;
 }
 
 export type ModuleKey =

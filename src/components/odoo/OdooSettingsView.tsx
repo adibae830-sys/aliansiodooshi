@@ -79,6 +79,7 @@ const ALL_MODULES = [
   { key: 'purchase', defaultLabel: 'Purchase' },
   { key: 'inventory', defaultLabel: 'Inventaris' },
   { key: 'manufacturing', defaultLabel: 'Manufaktur' },
+  { key: 'quality', defaultLabel: 'Kualitas' },
   { key: 'shopfloor', defaultLabel: 'Shop Floor' },
   { key: 'contacts', defaultLabel: 'Kontak' },
 ];
@@ -100,7 +101,12 @@ const JOB_DESK_PRESETS: Record<
   manufacturing: {
     label: 'Produksi & QC CPOBAB',
     department: 'Produksi & QC',
-    modules: ['manufacturing', 'shopfloor'],
+    modules: ['manufacturing', 'quality', 'shopfloor'],
+  },
+  qc: {
+    label: 'Quality Control (QC / QA CPOBAB)',
+    department: 'Quality Control / QA',
+    modules: ['quality', 'inventory', 'manufacturing'],
   },
   warehouse: {
     label: 'Gudang & Purchasing',
@@ -996,6 +1002,7 @@ export function OdooSettingsView({
                           <option value="admin">Administrator</option>
                           <option value="sales">Sales & Marketing</option>
                           <option value="manufacturing">Produksi & QC</option>
+                          <option value="qc">Quality Control (QC / QA CPOBAB)</option>
                           <option value="warehouse">Gudang & Purchasing</option>
                           <option value="accounting">Akuntansi</option>
                         </select>
