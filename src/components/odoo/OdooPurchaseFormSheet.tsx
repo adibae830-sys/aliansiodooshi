@@ -62,7 +62,9 @@ export function OdooPurchaseFormSheet({
     (p) => p.partnerType === 'supplier' || p.partnerType === 'both'
   );
   const purchasableProducts = data.products.filter(
-    (p) => p.category === 'raw_material' || p.category === 'packaging'
+    (p) =>
+      p.canPurchase !== false &&
+      (p.category !== 'finished_good' || (p.routes || []).includes('buy'))
   );
   const productOptions = purchasableProducts.length > 0 ? purchasableProducts : data.products;
   const supplierOptions = suppliers.length > 0 ? suppliers : data.partners;

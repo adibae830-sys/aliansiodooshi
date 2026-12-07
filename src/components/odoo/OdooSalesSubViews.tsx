@@ -228,7 +228,9 @@ export function OdooSalesSubViews({
   }
 
   if (subMenu === 'product_variants') {
-    const finished = data.products.filter((p) => p.category === 'finished_good');
+    const finished = data.products.filter(
+      (p) => p.canSell !== false && (p.category === 'finished_good' || p.salePrice > 0)
+    );
     return (
       <div className="bg-white border border-slate-200 rounded overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs">

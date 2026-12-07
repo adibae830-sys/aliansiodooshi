@@ -62,6 +62,19 @@ export interface Product {
   expenseAccount?: string | null;
   efakturCode?: string;
   isFavorite?: boolean;
+  canExpense?: boolean;
+  purchaseUom?: string;
+  allowNegativeStock?: boolean;
+  routes?: string[];
+  manufLeadDays?: number;
+  prepareMoDays?: number;
+  trackingMode?: 'serial' | 'lot' | 'none' | string;
+  useExpirationDate?: boolean;
+  expirationDays?: number;
+  bestBeforeDays?: number;
+  removalDays?: number;
+  alertDays?: number;
+  internalTransferDescription?: string | null;
 }
 
 export interface StockLot {

@@ -279,6 +279,10 @@ export function OdooAccountingView({
   const [formDesc, setFormDesc] = useState('');
   const [formAmount, setFormAmount] = useState<number>(0);
   const [formDueDate, setFormDueDate] = useState<string>(addDaysIso(14));
+  const [formExpenseProductId, setFormExpenseProductId] = useState<number>(0);
+  const [formExpenseAccount, setFormExpenseAccount] = useState<string>(
+    '51100010 Harga Pokok Penjualan Bahan Baku'
+  );
   const [formTab, setFormTab] = useState<'lines' | 'journal'>('lines');
 
   // Lock dates local UI state
@@ -362,6 +366,12 @@ export function OdooAccountingView({
     );
     setFormAmount(0);
     setFormDueDate(addDaysIso(14));
+    setFormExpenseProductId(0);
+    setFormExpenseAccount(
+      moveType === 'in_bill'
+        ? '51100010 Harga Pokok Penjualan Bahan Baku'
+        : '41100010 Penjualan Jasa Maklon Herbal'
+    );
     setSelectedInvId(null);
     setCreatingMoveType(moveType);
     setViewMode('form');
@@ -1488,6 +1498,49 @@ export function OdooAccountingView({
                     )}
                   </div>
                 </div>
+
+                {creatingMoveType === 'in_bill' && (
+                  <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2 md:col-span-2">
+                    <span className="font-semibold text-slate-700">
+                      Produk Biaya (Can be Expensed)
+                    </span>
+                    <div className="col-span-2 flex flex-wrap items-center gap-2">
+                      <select
+                        value={formExpenseProductId}
+                        onChange={(e) => {
+                          const pid = Number(e.target.value);
+                          setFormExpenseProductId(pid);
+                          const chosen = productMap.get(pid);
+                          if (chosen) {
+                            setFormDesc(`[${chosen.sku}] ${chosen.name}`);
+                            setFormAmount(chosen.unitCost || 0);
+                            setFormExpenseAccount(
+                              chosen.expenseAccount || '61100010 Beban Operasional & Bahan'
+                            );
+                          }
+                        }}
+                        className="w-full max-w-md py-1 bg-transparent border-b border-slate-300 focus:outline-none text-slate-800"
+                      >
+                        <option value={0}>
+                          -- Pilih produk dengan status Can be Expensed (opsional) --
+                        </option>
+                        {data.products
+                          .filter((p) => p.canExpense)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              [{p.sku}] {p.name} ({formatIDR(p.unitCost)}) ·{' '}
+                              {p.expenseAccount || '61100010 Beban'}
+                            </option>
+                          ))}
+                      </select>
+                      {data.products.filter((p) => p.canExpense).length === 0 && (
+                        <span className="text-[11px] text-amber-700">
+                          Aktifkan centang &quot;Can be Expensed&quot; di master produk untuk memilih item biaya di sini.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Notebook Tabs */}
@@ -1541,9 +1594,11 @@ export function OdooAccountingView({
                           )}
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-600">
-                          {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
-                            ? '51100010 Harga Pokok Penjualan Bahan Baku'
-                            : '41100010 Penjualan Jasa Maklon Herbal'}
+                          {creatingMoveType === 'in_bill'
+                            ? formExpenseAccount
+                            : selectedInv?.moveType === 'in_bill'
+                              ? '51100010 Harga Pokok Penjualan Bahan Baku'
+                              : '41100010 Penjualan Jasa Maklon Herbal'}
                         </td>
                         <td className="py-3 pl-4 text-right">
                           {creatingMoveType ? (
@@ -1586,9 +1641,11 @@ export function OdooAccountingView({
                     <tbody className="divide-y divide-slate-100">
                       <tr>
                         <td className="py-2.5 pr-4 font-mono">
-                          {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
-                            ? '51100010 Harga Pokok Penjualan Bahan Baku'
-                            : '11210010 Piutang Dagang'}
+                          {creatingMoveType === 'in_bill'
+                            ? formExpenseAccount
+                            : selectedInv?.moveType === 'in_bill'
+                              ? '51100010 Harga Pokok Penjualan Bahan Baku'
+                              : '11210010 Piutang Dagang'}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                           {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
@@ -1623,12 +1680,15 @@ export function OdooAccountingView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {data.products
               .filter((p) => {
-                if (
-                  subMenu === 'customer_products'
-                    ? p.category !== 'finished_good'
-                    : p.category === 'finished_good'
-                ) {
-                  return false;
+                if (subMenu === 'customer_products') {
+                  if (p.canSell === false) return false;
+                  if (p.category !== 'finished_good' && !(p.salePrice > 0)) return false;
+                } else {
+                  const isVendorOrExpense =
+                    Boolean(p.canExpense) ||
+                    (p.canPurchase !== false &&
+                      (p.category !== 'finished_good' || (p.routes || []).includes('buy')));
+                  if (!isVendorOrExpense) return false;
                 }
                 for (const fk of activeFilters) {
                   if (fk === 'factory' && p.ownership !== 'factory') return false;
@@ -1654,8 +1714,20 @@ export function OdooAccountingView({
                   }}
                   className="text-left bg-white border border-slate-200 hover:border-[#714B67] rounded p-4 transition-colors"
                 >
-                  <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
+                    {subMenu === 'vendor_products' && p.canExpense && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        Expense Akunting
+                      </span>
+                    )}
+                  </div>
                   <div className="text-sm font-semibold text-slate-900 mt-1">{p.name}</div>
+                  {subMenu === 'vendor_products' && p.canExpense && p.expenseAccount && (
+                    <div className="text-[11px] font-mono text-slate-500 mt-1 truncate">
+                      {p.expenseAccount}
+                    </div>
+                  )}
                   <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs">
                     <span className="text-slate-500">
                       {subMenu === 'customer_products' ? 'Harga Jual' : 'Biaya Beli'}

@@ -178,6 +178,14 @@ export function OdooSalesFormSheet({
     [data.products]
   );
   const bomMap = useMemo(() => new Map(data.boms.map((b) => [b.id, b])), [data.boms]);
+  const sellableBoms = useMemo(
+    () =>
+      data.boms.filter((b) => {
+        const p = productMap.get(b.productId);
+        return p ? p.canSell !== false : true;
+      }),
+    [data.boms, productMap]
+  );
   const moBySo = useMemo(
     () =>
       new Map(
@@ -1497,7 +1505,7 @@ export function OdooSalesFormSheet({
                                   }`}
                                 >
                                   <option value={0}>Pilih Produk / Formula BoM...</option>
-                                  {data.boms.map((b) => {
+                                  {sellableBoms.map((b) => {
                                     const p = productMap.get(b.productId);
                                     return (
                                       <option key={b.id} value={b.id}>
@@ -1750,13 +1758,13 @@ export function OdooSalesFormSheet({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    {data.boms.length === 0 ? (
+                    {sellableBoms.length === 0 ? (
                       <div className="text-xs text-slate-500 py-2">
-                        Belum ada formula BoM. Buat BoM terlebih dahulu di modul Manufaktur.
+                        Belum ada formula BoM untuk produk yang dapat dijual (Can be Sold).
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {data.boms.map((b) => {
+                        {sellableBoms.map((b) => {
                           const prod = productMap.get(b.productId);
                           return (
                             <button

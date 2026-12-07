@@ -4,6 +4,7 @@ import {
   bomLines,
   boms,
   clientMaterialReceipts,
+  externalIntegrations,
   invoices,
   manufacturingOrders,
   moMaterialMoves,
@@ -74,6 +75,119 @@ function enrichSalesOrder<T extends typeof salesOrders.$inferSelect>(row: T) {
   };
 }
 
+const PRODUCT_META_CATEGORY = '__internal_product_meta__';
+const PRODUCT_META_NAME = '__shi_product_meta_store__';
+
+export interface ProductExtendedMeta {
+  canExpense?: boolean;
+  purchaseUom?: string;
+  allowNegativeStock?: boolean;
+  routes?: string[];
+  manufLeadDays?: number;
+  prepareMoDays?: number;
+  trackingMode?: 'serial' | 'lot' | 'none' | string;
+  useExpirationDate?: boolean;
+  expirationDays?: number;
+  bestBeforeDays?: number;
+  removalDays?: number;
+  alertDays?: number;
+  internalTransferDescription?: string | null;
+}
+
+function defaultRoutesForProduct(row: typeof products.$inferSelect): string[] {
+  if (row.category === 'finished_good') return ['mto', 'manufacture'];
+  if (row.ownership === 'client_consigned') return ['terima_cv_shi'];
+  return ['buy'];
+}
+
+function attachProductMeta<T extends typeof products.$inferSelect>(
+  row: T,
+  metaMap: Record<string, ProductExtendedMeta>
+) {
+  const m = metaMap[String(row.id)] || {};
+  return {
+    ...row,
+    canExpense: m.canExpense ?? false,
+    purchaseUom: m.purchaseUom || row.uom,
+    allowNegativeStock: m.allowNegativeStock ?? false,
+    routes: Array.isArray(m.routes) ? m.routes : defaultRoutesForProduct(row),
+    manufLeadDays: m.manufLeadDays ?? (row.category === 'finished_good' ? 14 : 0),
+    prepareMoDays: m.prepareMoDays ?? (row.category === 'finished_good' ? 1 : 0),
+    trackingMode:
+      m.trackingMode || (row.trackInventory || row.requiresLot ? 'lot' : 'none'),
+    useExpirationDate: m.useExpirationDate ?? (row.category !== 'packaging'),
+    expirationDays: m.expirationDays ?? 0,
+    bestBeforeDays: m.bestBeforeDays ?? 0,
+    removalDays: m.removalDays ?? 0,
+    alertDays: m.alertDays ?? 0,
+    internalTransferDescription: m.internalTransferDescription ?? null,
+  };
+}
+
+async function readProductMetaMap(
+  userId: number
+): Promise<{ rowId: number | null; map: Record<string, ProductExtendedMeta> }> {
+  const rows = await db
+    .select()
+    .from(externalIntegrations)
+    .where(
+      and(
+        eq(externalIntegrations.userId, userId),
+        eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
+      )
+    )
+    .limit(1);
+
+  if (!rows[0]) return { rowId: null, map: {} };
+  try {
+    const parsed = JSON.parse(rows[0].customHeaderValue || '{}');
+    return {
+      rowId: rows[0].id,
+      map: parsed && typeof parsed === 'object' ? (parsed as Record<string, ProductExtendedMeta>) : {},
+    };
+  } catch {
+    return { rowId: rows[0].id, map: {} };
+  }
+}
+
+async function saveProductMetaEntry(
+  userId: number,
+  productId: number,
+  patch: ProductExtendedMeta
+): Promise<Record<string, ProductExtendedMeta>> {
+  const { rowId, map } = await readProductMetaMap(userId);
+  const key = String(productId);
+  const nextEntry: ProductExtendedMeta = {
+    ...(map[key] || {}),
+    ...patch,
+  };
+  const nextMap = { ...map, [key]: nextEntry };
+  const serialized = JSON.stringify(nextMap);
+
+  if (rowId) {
+    await db
+      .update(externalIntegrations)
+      .set({ customHeaderValue: serialized, lastTestedAt: new Date() })
+      .where(eq(externalIntegrations.id, rowId));
+  } else {
+    await db.insert(externalIntegrations).values({
+      userId,
+      name: PRODUCT_META_NAME,
+      category: PRODUCT_META_CATEGORY,
+      baseUrl: 'internal://product-meta',
+      httpMethod: 'POST',
+      authType: 'none',
+      envVarName: null,
+      customHeaderName: 'X-Internal-Store',
+      customHeaderValue: serialized,
+      triggerEvent: 'manual',
+      isActive: true,
+      lastTestStatus: 'Active',
+    });
+  }
+  return nextMap;
+}
+
 export async function getErpWorkspace(userId: number, includeRegisteredUsers = false) {
   try {
     await ensureStarterData(userId);
@@ -113,23 +227,27 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
     ]);
 
     const enrichedSos = soRows.map(enrichSalesOrder);
-    const [settingsBundle, accountRows, registeredUsers, qualityBundle] = await Promise.all([
-      getSettingsBundle(userId),
-      listChartOfAccounts(userId),
-      includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
-      getQualityBundle(userId, {
-        products: productRows,
-        stockLots: lotRows,
-        manufacturingOrders: moRows,
-        purchaseOrders: poRows,
-        salesOrders: enrichedSos,
-        clientMaterialReceipts: cmrRows,
-      }),
-    ]);
+    const [settingsBundle, accountRows, registeredUsers, productMetaStore, qualityBundle] =
+      await Promise.all([
+        getSettingsBundle(userId),
+        listChartOfAccounts(userId),
+        includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+        readProductMetaMap(userId),
+        getQualityBundle(userId, {
+          products: productRows,
+          stockLots: lotRows,
+          manufacturingOrders: moRows,
+          purchaseOrders: poRows,
+          salesOrders: enrichedSos,
+          clientMaterialReceipts: cmrRows,
+        }),
+      ]);
+
+    const enrichedProducts = productRows.map((p) => attachProductMeta(p, productMetaStore.map));
 
     return {
       partners: partnerRows,
-      products: productRows,
+      products: enrichedProducts,
       stockLots: lotRows,
       boms: bomRows,
       bomLines: bomLineRows,
@@ -242,6 +360,19 @@ export interface ProductInput {
   expenseAccount?: string | null;
   efakturCode?: string;
   isFavorite?: boolean;
+  canExpense?: boolean;
+  purchaseUom?: string;
+  allowNegativeStock?: boolean;
+  routes?: string[];
+  manufLeadDays?: number;
+  prepareMoDays?: number;
+  trackingMode?: string;
+  useExpirationDate?: boolean;
+  expirationDays?: number;
+  bestBeforeDays?: number;
+  removalDays?: number;
+  alertDays?: number;
+  internalTransferDescription?: string | null;
 }
 
 export async function createProduct(userId: number, input: ProductInput) {
@@ -325,6 +456,31 @@ export async function createProduct(userId: number, input: ProductInput) {
       }
 
       return product;
+    }).then(async (product) => {
+      const metaMap = await saveProductMetaEntry(userId, product.id, {
+        canExpense: Boolean(input.canExpense),
+        purchaseUom: input.purchaseUom || product.uom,
+        allowNegativeStock: Boolean(input.allowNegativeStock),
+        routes: Array.isArray(input.routes) ? input.routes : defaultRoutesForProduct(product),
+        manufLeadDays:
+          input.manufLeadDays !== undefined ? Math.max(0, Number(input.manufLeadDays)) : 0,
+        prepareMoDays:
+          input.prepareMoDays !== undefined ? Math.max(0, Number(input.prepareMoDays)) : 0,
+        trackingMode: input.trackingMode || (product.trackInventory ? 'lot' : 'none'),
+        useExpirationDate:
+          input.useExpirationDate !== undefined
+            ? Boolean(input.useExpirationDate)
+            : product.category !== 'packaging',
+        expirationDays:
+          input.expirationDays !== undefined ? Math.max(0, Number(input.expirationDays)) : 0,
+        bestBeforeDays:
+          input.bestBeforeDays !== undefined ? Math.max(0, Number(input.bestBeforeDays)) : 0,
+        removalDays:
+          input.removalDays !== undefined ? Math.max(0, Number(input.removalDays)) : 0,
+        alertDays: input.alertDays !== undefined ? Math.max(0, Number(input.alertDays)) : 0,
+        internalTransferDescription: input.internalTransferDescription?.trim() || null,
+      });
+      return attachProductMeta(product, metaMap);
     });
   } catch (error) {
     console.error('Database query failed in createProduct:', error);
@@ -440,7 +596,44 @@ export async function updateProduct(userId: number, productId: number, input: Pa
       .where(and(eq(products.id, productId), eq(products.userId, userId)))
       .returning();
 
-    return updated;
+    const metaPatch: ProductExtendedMeta = {
+      ...(input.canExpense !== undefined ? { canExpense: Boolean(input.canExpense) } : {}),
+      ...(input.purchaseUom !== undefined ? { purchaseUom: String(input.purchaseUom) } : {}),
+      ...(input.allowNegativeStock !== undefined
+        ? { allowNegativeStock: Boolean(input.allowNegativeStock) }
+        : {}),
+      ...(Array.isArray(input.routes) ? { routes: input.routes } : {}),
+      ...(input.manufLeadDays !== undefined
+        ? { manufLeadDays: Math.max(0, Number(input.manufLeadDays)) }
+        : {}),
+      ...(input.prepareMoDays !== undefined
+        ? { prepareMoDays: Math.max(0, Number(input.prepareMoDays)) }
+        : {}),
+      ...(input.trackingMode !== undefined ? { trackingMode: String(input.trackingMode) } : {}),
+      ...(input.useExpirationDate !== undefined
+        ? { useExpirationDate: Boolean(input.useExpirationDate) }
+        : {}),
+      ...(input.expirationDays !== undefined
+        ? { expirationDays: Math.max(0, Number(input.expirationDays)) }
+        : {}),
+      ...(input.bestBeforeDays !== undefined
+        ? { bestBeforeDays: Math.max(0, Number(input.bestBeforeDays)) }
+        : {}),
+      ...(input.removalDays !== undefined
+        ? { removalDays: Math.max(0, Number(input.removalDays)) }
+        : {}),
+      ...(input.alertDays !== undefined ? { alertDays: Math.max(0, Number(input.alertDays)) } : {}),
+      ...(input.internalTransferDescription !== undefined
+        ? { internalTransferDescription: input.internalTransferDescription?.trim() || null }
+        : {}),
+    };
+
+    const metaMap =
+      Object.keys(metaPatch).length > 0
+        ? await saveProductMetaEntry(userId, productId, metaPatch)
+        : (await readProductMetaMap(userId)).map;
+
+    return attachProductMeta(updated, metaMap);
   } catch (error) {
     console.error('Database query failed in updateProduct:', error);
     throw new Error(error instanceof Error ? error.message : 'Gagal memperbarui produk.', {

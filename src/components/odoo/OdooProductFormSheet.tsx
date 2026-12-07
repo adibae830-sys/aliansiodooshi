@@ -63,6 +63,44 @@ export interface ProductFormPayload {
   expenseAccount?: string | null;
   efakturCode: string;
   isFavorite: boolean;
+  canExpense: boolean;
+  purchaseUom: string;
+  allowNegativeStock: boolean;
+  routes: string[];
+  manufLeadDays: number;
+  prepareMoDays: number;
+  trackingMode: string;
+  useExpirationDate: boolean;
+  expirationDays: number;
+  bestBeforeDays: number;
+  removalDays: number;
+  alertDays: number;
+  internalTransferDescription?: string | null;
+}
+
+const PRODUCT_ROUTE_OPTIONS: Array<{ key: string; label: string }> = [
+  {
+    key: 'supply_indoherb',
+    label: 'Sentra Herbal Internasional: Supply Product from Indoherb Global Manufacture',
+  },
+  { key: 'terima_cv_shi', label: 'Terima BB/BK dari CV ke SHI Stock' },
+  { key: 'terima_cv_gsf', label: 'Terima BB/BK dari CV ke GSF Stock' },
+  {
+    key: 'supply_greensafa',
+    label: 'Sentra Herbal Internasional: Supply Product from Greensafa',
+  },
+  { key: 'mto', label: 'Replenish on Order (MTO)' },
+  { key: 'dropship_subcontractor', label: 'Dropship Subcontractor on Order' },
+  { key: 'manufacture', label: 'Manufacture' },
+  { key: 'buy', label: 'Buy' },
+  { key: 'resupply_subcontractor', label: 'Resupply Subcontractor on Order' },
+  { key: 'dropship', label: 'Dropship' },
+];
+
+function getDefaultRoutes(cat: string, own: string): string[] {
+  if (cat === 'finished_good') return ['mto', 'manufacture'];
+  if (own === 'client_consigned') return ['terima_cv_shi'];
+  return ['buy'];
 }
 
 interface VendorLine {
@@ -128,16 +166,20 @@ export function OdooProductFormSheet({
   const [isFavorite, setIsFavorite] = useState(selectedProduct?.isFavorite ?? false);
   const [canSell, setCanSell] = useState(selectedProduct?.canSell ?? true);
   const [canPurchase, setCanPurchase] = useState(selectedProduct?.canPurchase ?? true);
+  const [canExpense, setCanExpense] = useState(selectedProduct?.canExpense ?? false);
   const [activeTab, setActiveTab] = useState<
     'general' | 'sales' | 'purchase' | 'inventory' | 'accounting'
   >('general');
 
   // Informasi Umum
   const [productType, setProductType] = useState(selectedProduct?.productType || 'goods');
-  const [invoicePolicy, setInvoicePolicy] = useState(selectedProduct?.invoicePolicy || 'ordered');
+  const [invoicePolicy, setInvoicePolicy] = useState(selectedProduct?.invoicePolicy || 'delivered');
   const [trackInventory, setTrackInventory] = useState(selectedProduct?.trackInventory ?? true);
   const [salePrice, setSalePrice] = useState<number>(selectedProduct?.salePrice ?? 1);
-  const [uom, setUom] = useState(selectedProduct?.uom || 'Unit');
+  const [uom, setUom] = useState(selectedProduct?.uom || 'Pcs');
+  const [purchaseUom, setPurchaseUom] = useState(
+    selectedProduct?.purchaseUom || selectedProduct?.uom || 'Pcs'
+  );
   const [salesTaxRate, setSalesTaxRate] = useState<number>(selectedProduct?.salesTaxRate ?? 12);
   const [unitCost, setUnitCost] = useState<number>(selectedProduct?.unitCost ?? 0);
   const [purchaseTaxRate, setPurchaseTaxRate] = useState<number>(
@@ -150,6 +192,9 @@ export function OdooProductFormSheet({
   );
   const [sku, setSku] = useState(selectedProduct?.sku || '');
   const [barcode, setBarcode] = useState(selectedProduct?.barcode || '');
+  const [allowNegativeStock, setAllowNegativeStock] = useState(
+    selectedProduct?.allowNegativeStock ?? false
+  );
   const [tags, setTags] = useState(selectedProduct?.tags || '');
   const [internalNotes, setInternalNotes] = useState(selectedProduct?.internalNotes || '');
 
@@ -164,9 +209,20 @@ export function OdooProductFormSheet({
   );
   const [purchaseNotes, setPurchaseNotes] = useState(selectedProduct?.purchaseNotes || '');
 
-  // Stok Persediaan
+  // Stok Persediaan (Operations, Logistics, Traceability, Dates, Descriptions)
+  const [routes, setRoutes] = useState<string[]>(
+    selectedProduct?.routes ||
+      getDefaultRoutes(selectedProduct?.category || defaultCategory, selectedProduct?.ownership || 'factory')
+  );
+  const [showRouteDiagram, setShowRouteDiagram] = useState(false);
   const [weight, setWeight] = useState<number>(Number(selectedProduct?.weight || 0));
   const [volume, setVolume] = useState<number>(Number(selectedProduct?.volume || 0));
+  const [manufLeadDays, setManufLeadDays] = useState<number>(
+    selectedProduct?.manufLeadDays ?? (defaultCategory === 'finished_good' ? 14 : 0)
+  );
+  const [prepareMoDays, setPrepareMoDays] = useState<number>(
+    selectedProduct?.prepareMoDays ?? (defaultCategory === 'finished_good' ? 1 : 0)
+  );
   const [deliveryLeadDays, setDeliveryLeadDays] = useState<number>(
     selectedProduct?.deliveryLeadDays ?? 0
   );
@@ -174,11 +230,28 @@ export function OdooProductFormSheet({
   const [initialQty, setInitialQty] = useState<number>(0);
   const [initialLotNumber, setInitialLotNumber] = useState('');
   const [initialExpiryDate, setInitialExpiryDate] = useState('2028-12-31');
+  const [trackingMode, setTrackingMode] = useState<string>(
+    selectedProduct?.trackingMode || 'lot'
+  );
+  const [useExpirationDate, setUseExpirationDate] = useState<boolean>(
+    selectedProduct?.useExpirationDate ?? true
+  );
+  const [expirationDays, setExpirationDays] = useState<number>(
+    selectedProduct?.expirationDays ?? 0
+  );
+  const [bestBeforeDays, setBestBeforeDays] = useState<number>(
+    selectedProduct?.bestBeforeDays ?? 0
+  );
+  const [removalDays, setRemovalDays] = useState<number>(selectedProduct?.removalDays ?? 0);
+  const [alertDays, setAlertDays] = useState<number>(selectedProduct?.alertDays ?? 0);
   const [receiptDescription, setReceiptDescription] = useState(
     selectedProduct?.receiptDescription || ''
   );
   const [deliveryDescription, setDeliveryDescription] = useState(
     selectedProduct?.deliveryDescription || ''
+  );
+  const [internalTransferDescription, setInternalTransferDescription] = useState(
+    selectedProduct?.internalTransferDescription || ''
   );
 
   // Akuntansi
@@ -212,13 +285,15 @@ export function OdooProductFormSheet({
     if (isNew) {
       setName('');
       setIsFavorite(false);
-      setCanSell(true);
-      setCanPurchase(true);
+      setCanSell(defaultCategory === 'finished_good');
+      setCanPurchase(defaultCategory !== 'finished_good');
+      setCanExpense(false);
       setProductType('goods');
-      setInvoicePolicy('ordered');
+      setInvoicePolicy('delivered');
       setTrackInventory(true);
-      setSalePrice(1);
-      setUom('Unit');
+      setSalePrice(defaultCategory === 'finished_good' ? 20000 : 0);
+      setUom('Pcs');
+      setPurchaseUom('Pcs');
       setSalesTaxRate(12);
       setUnitCost(0);
       setPurchaseTaxRate(12);
@@ -227,6 +302,7 @@ export function OdooProductFormSheet({
       setOwnerPartnerId('');
       setSku('');
       setBarcode('');
+      setAllowNegativeStock(false);
       setTags('');
       setInternalNotes('');
       setOptionalProductIds([]);
@@ -234,15 +310,26 @@ export function OdooProductFormSheet({
       setVendorLines([]);
       setPurchaseControlPolicy('received');
       setPurchaseNotes('');
+      setRoutes(getDefaultRoutes(defaultCategory, 'factory'));
+      setShowRouteDiagram(false);
       setWeight(0);
       setVolume(0);
+      setManufLeadDays(defaultCategory === 'finished_good' ? 14 : 0);
+      setPrepareMoDays(defaultCategory === 'finished_good' ? 1 : 0);
       setDeliveryLeadDays(0);
       setMinStock(0);
       setInitialQty(0);
       setInitialLotNumber('');
       setInitialExpiryDate('2028-12-31');
+      setTrackingMode('lot');
+      setUseExpirationDate(defaultCategory !== 'packaging');
+      setExpirationDays(0);
+      setBestBeforeDays(0);
+      setRemovalDays(0);
+      setAlertDays(0);
       setReceiptDescription('');
       setDeliveryDescription('');
+      setInternalTransferDescription('');
       setIncomeAccount('');
       setExpenseAccount('');
       setEfakturCode('000000 - Barang');
@@ -253,11 +340,13 @@ export function OdooProductFormSheet({
       setIsFavorite(Boolean(selectedProduct.isFavorite));
       setCanSell(selectedProduct.canSell ?? true);
       setCanPurchase(selectedProduct.canPurchase ?? true);
+      setCanExpense(Boolean(selectedProduct.canExpense));
       setProductType(selectedProduct.productType || 'goods');
-      setInvoicePolicy(selectedProduct.invoicePolicy || 'ordered');
+      setInvoicePolicy(selectedProduct.invoicePolicy || 'delivered');
       setTrackInventory(selectedProduct.trackInventory ?? selectedProduct.requiresLot ?? true);
       setSalePrice(selectedProduct.salePrice ?? 0);
-      setUom(selectedProduct.uom || 'Unit');
+      setUom(selectedProduct.uom || 'Pcs');
+      setPurchaseUom(selectedProduct.purchaseUom || selectedProduct.uom || 'Pcs');
       setSalesTaxRate(selectedProduct.salesTaxRate ?? 12);
       setUnitCost(selectedProduct.unitCost ?? 0);
       setPurchaseTaxRate(selectedProduct.purchaseTaxRate ?? 12);
@@ -268,19 +357,44 @@ export function OdooProductFormSheet({
       );
       setSku(selectedProduct.sku || '');
       setBarcode(selectedProduct.barcode || '');
+      setAllowNegativeStock(Boolean(selectedProduct.allowNegativeStock));
       setTags(selectedProduct.tags || '');
       setInternalNotes(selectedProduct.internalNotes || '');
       setSalesNotes(selectedProduct.salesNotes || '');
       setPurchaseControlPolicy(selectedProduct.purchaseControlPolicy || 'received');
       setPurchaseNotes(selectedProduct.purchaseNotes || '');
+      setRoutes(
+        Array.isArray(selectedProduct.routes)
+          ? selectedProduct.routes
+          : getDefaultRoutes(selectedProduct.category, selectedProduct.ownership)
+      );
+      setShowRouteDiagram(false);
       setWeight(Number(selectedProduct.weight || 0));
       setVolume(Number(selectedProduct.volume || 0));
+      setManufLeadDays(
+        selectedProduct.manufLeadDays ?? (selectedProduct.category === 'finished_good' ? 14 : 0)
+      );
+      setPrepareMoDays(
+        selectedProduct.prepareMoDays ?? (selectedProduct.category === 'finished_good' ? 1 : 0)
+      );
       setDeliveryLeadDays(selectedProduct.deliveryLeadDays ?? 0);
       setMinStock(Number(selectedProduct.minStock || 0));
       setInitialQty(0);
       setInitialLotNumber('');
+      setTrackingMode(
+        selectedProduct.trackingMode ||
+          (selectedProduct.trackInventory || selectedProduct.requiresLot ? 'lot' : 'none')
+      );
+      setUseExpirationDate(
+        selectedProduct.useExpirationDate ?? selectedProduct.category !== 'packaging'
+      );
+      setExpirationDays(selectedProduct.expirationDays ?? 0);
+      setBestBeforeDays(selectedProduct.bestBeforeDays ?? 0);
+      setRemovalDays(selectedProduct.removalDays ?? 0);
+      setAlertDays(selectedProduct.alertDays ?? 0);
       setReceiptDescription(selectedProduct.receiptDescription || '');
       setDeliveryDescription(selectedProduct.deliveryDescription || '');
+      setInternalTransferDescription(selectedProduct.internalTransferDescription || '');
       setIncomeAccount(selectedProduct.incomeAccount || '');
       setExpenseAccount(selectedProduct.expenseAccount || '');
       setEfakturCode(selectedProduct.efakturCode || '000000 - Barang');
@@ -486,7 +600,46 @@ export function OdooProductFormSheet({
     expenseAccount: expenseAccount || null,
     efakturCode,
     isFavorite,
+    canExpense,
+    purchaseUom,
+    allowNegativeStock,
+    routes,
+    manufLeadDays: Math.max(0, Number(manufLeadDays || 0)),
+    prepareMoDays: Math.max(0, Number(prepareMoDays || 0)),
+    trackingMode,
+    useExpirationDate,
+    expirationDays: Math.max(0, Number(expirationDays || 0)),
+    bestBeforeDays: Math.max(0, Number(bestBeforeDays || 0)),
+    removalDays: Math.max(0, Number(removalDays || 0)),
+    alertDays: Math.max(0, Number(alertDays || 0)),
+    internalTransferDescription: internalTransferDescription.trim() || null,
   });
+
+  const computeFromBom = () => {
+    if (!selectedProduct) return;
+    const bom = data.boms.find((b) => b.productId === selectedProduct.id);
+    if (!bom) {
+      setValidationError('Produk ini belum memiliki Formula (BoM) terdaftar.');
+      return;
+    }
+    const lines = data.bomLines.filter((l) => l.bomId === bom.id);
+    const batchQty = Math.max(1, Number(bom.batchSize || 1));
+    const materialCost = lines.reduce((sum, line) => {
+      if (line.supplySource === 'client_provided') return sum;
+      const comp = data.products.find((p) => p.id === line.componentId);
+      return sum + Number(line.qtyPerBatch || 0) * (comp?.unitCost || 0);
+    }, 0);
+    const perUnitCost = Math.round(materialCost / batchQty + (bom.maklonFeePerUnit || 0));
+    setUnitCost(perUnitCost);
+    setPrepareMoDays(1);
+    setValidationError(null);
+  };
+
+  const toggleRoute = (key: string) => {
+    setRoutes((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -905,17 +1058,23 @@ export function OdooProductFormSheet({
                   />
                 </div>
 
-                {/* Checkboxes: Penjualan & Pembelian */}
+                {/* Checkboxes: Can be Sold, Can be Purchased, Can be Expensed */}
                 <div className="mt-3.5 flex flex-wrap items-center gap-5 text-xs">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={canSell}
-                      onChange={(e) => setCanSell(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setCanSell(checked);
+                        if (!checked && activeTab === 'sales') {
+                          setActiveTab('general');
+                        }
+                      }}
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
-                    <span className="font-semibold text-slate-800">Penjualan</span>
-                    <span title="Centang jika produk ini dapat ditawarkan ke klien di modul Sales">
+                    <span className="font-semibold text-slate-800">Can be Sold (Penjualan)</span>
+                    <span title="Centang agar tab Penjualan muncul dan produk dapat ditawarkan di modul Sales">
                       <HelpCircle className="w-3 h-3 text-[#017E84]" />
                     </span>
                   </label>
@@ -924,11 +1083,34 @@ export function OdooProductFormSheet({
                     <input
                       type="checkbox"
                       checked={canPurchase}
-                      onChange={(e) => setCanPurchase(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setCanPurchase(checked);
+                        if (!checked && activeTab === 'purchase') {
+                          setActiveTab('general');
+                        }
+                      }}
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
-                    <span className="font-semibold text-slate-800">Pembelian</span>
-                    <span title="Centang jika produk/bahan ini dapat dibeli dari vendor di modul Purchase">
+                    <span className="font-semibold text-slate-800">
+                      Can be Purchased (Pembelian)
+                    </span>
+                    <span title="Centang agar tab Pembelian muncul dan produk/bahan dapat dibeli di modul Purchase">
+                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                    </span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={canExpense}
+                      onChange={(e) => setCanExpense(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-[#017E84]"
+                    />
+                    <span className="font-semibold text-slate-800">
+                      Can be Expensed (Biaya Akuntansi)
+                    </span>
+                    <span title="Centang agar produk masuk kategori Biaya/Expense dan dapat dipilih di Tagihan Vendor Akuntansi">
                       <HelpCircle className="w-3 h-3 text-[#017E84]" />
                     </span>
                   </label>
@@ -963,31 +1145,42 @@ export function OdooProductFormSheet({
               </div>
             </div>
 
-            {/* 5 Notebook Tabs (Matches exact tab order from all 5 screenshots) */}
+            {/* Dynamic Odoo Notebook Tabs (Sales shows only if canSell; Purchase shows only if canPurchase) */}
             <div className="mt-6 flex flex-wrap border-b border-slate-200 gap-1 text-xs">
               {[
-                { key: 'general', label: 'Informasi Umum' },
-                { key: 'sales', label: 'Penjualan' },
-                { key: 'purchase', label: 'Pembelian' },
-                { key: 'inventory', label: 'Stok Persediaan' },
-                { key: 'accounting', label: 'Akuntansi' },
-              ].map((t) => {
-                const isActive = activeTab === t.key;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => setActiveTab(t.key as typeof activeTab)}
-                    className={`px-4 py-2 rounded-t transition-colors whitespace-nowrap ${
-                      isActive
-                        ? 'bg-white border-t-2 border-t-[#714B67] border-x border-slate-200 -mb-px font-medium text-slate-900'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
+                { key: 'general', label: 'Informasi Umum', visible: true },
+                { key: 'sales', label: 'Penjualan', visible: canSell },
+                { key: 'purchase', label: 'Pembelian', visible: canPurchase },
+                {
+                  key: 'inventory',
+                  label: 'Stok Persediaan (Inventory)',
+                  visible: productType !== 'service',
+                },
+                { key: 'accounting', label: 'Akuntansi', visible: true },
+              ]
+                .filter((t) => t.visible)
+                .map((t) => {
+                  const isActive = activeTab === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setActiveTab(t.key as typeof activeTab)}
+                      className={`px-4 py-2 rounded-t transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-white border-t-2 border-t-[#714B67] border-x border-slate-200 -mb-px font-medium text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t.label}
+                      {t.key === 'accounting' && canExpense && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
+                          · Expense
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
 
             {/* TAB 1: INFORMASI UMUM */}
@@ -1104,6 +1297,29 @@ export function OdooProductFormSheet({
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Purchase UoM
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2">
+                        <select
+                          value={purchaseUom}
+                          onChange={(e) => setPurchaseUom(e.target.value)}
+                          className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
+                        >
+                          <option value="Pcs">Pcs</option>
+                          <option value="Unit">Unit</option>
+                          <option value="botol">botol</option>
+                          <option value="box">box</option>
+                          <option value="kg">kg</option>
+                          <option value="gram">gram</option>
+                          <option value="liter">liter</option>
+                          <option value="ml">ml</option>
+                        </select>
+                      </div>
+                    </div>
+
                     {/* HerbaMaklon Ownership Extension integrated seamlessly */}
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
@@ -1167,6 +1383,7 @@ export function OdooProductFormSheet({
                           onChange={(e) => setUom(e.target.value)}
                           className="py-0.5 border-b border-slate-200 bg-transparent text-slate-800 focus:outline-none"
                         >
+                          <option value="Pcs">Pcs</option>
                           <option value="Unit">Unit</option>
                           <option value="botol">botol</option>
                           <option value="pcs">pcs</option>
@@ -1202,10 +1419,10 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Modal
+                        Modal (Cost)
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
-                      <div className="col-span-2 flex items-center gap-2">
+                      <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <span className="text-slate-600">Rp</span>
                         <input
                           type="number"
@@ -1213,8 +1430,18 @@ export function OdooProductFormSheet({
                           disabled={ownership === 'client_consigned'}
                           value={ownership === 'client_consigned' ? 0 : unitCost}
                           onChange={(e) => setUnitCost(Math.max(0, Number(e.target.value)))}
-                          className="w-32 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-400"
+                          className="w-28 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-400"
                         />
+                        <span className="text-slate-500">per {uom}</span>
+                        {!isNew && bomCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={computeFromBom}
+                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                          >
+                            Compute Price from BoM
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1256,7 +1483,7 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Referensi
+                        Referensi Internal
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
                       <div className="col-span-2">
@@ -1282,6 +1509,21 @@ export function OdooProductFormSheet({
                           onChange={(e) => setBarcode(e.target.value)}
                           placeholder="EAN-13 / Barcode internal"
                           className="w-full py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Allow Negative Stock
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={allowNegativeStock}
+                          onChange={(e) => setAllowNegativeStock(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-[#017E84]"
                         />
                       </div>
                     </div>
@@ -1568,23 +1810,117 @@ export function OdooProductFormSheet({
               </div>
             )}
 
-            {/* TAB 4: STOK PERSEDIAAN */}
+            {/* TAB 4: STOK PERSEDIAAN (INVENTORY - Routes, Logistics, Traceability, Dates, Descriptions) */}
             {activeTab === 'inventory' && (
               <div className="pt-5 space-y-7 text-xs">
+                {/* Row 1: OPERATIONS (Routes) + LOGISTICS */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-                  {/* LOGISTIK */}
+                  {/* LEFT: OPERATIONS */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      LOGISTIK
+                      OPERATIONS
+                    </div>
+
+                    <div className="grid grid-cols-3 items-start gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
+                        Routes
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 space-y-1.5">
+                        {PRODUCT_ROUTE_OPTIONS.map((rt) => (
+                          <label
+                            key={rt.key}
+                            className="flex items-start gap-2 cursor-pointer text-slate-800 leading-snug"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={routes.includes(rt.key)}
+                              onChange={() => toggleRoute(rt.key)}
+                              className="mt-0.5 w-3.5 h-3.5 rounded accent-[#714B67] shrink-0"
+                            />
+                            <span>{rt.label}</span>
+                          </label>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setShowRouteDiagram((v) => !v)}
+                          className="pt-1 text-[#017E84] font-semibold hover:underline inline-flex items-center gap-1"
+                        >
+                          &rarr; {showRouteDiagram ? 'Tutup Diagram' : 'View Diagram'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {showRouteDiagram && (
+                      <div className="bg-slate-50 border border-slate-200 rounded p-3 text-[11px] space-y-1.5">
+                        <div className="font-semibold text-slate-800">
+                          Alur Rute Produk Aktif:
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
+                          {routes.includes('buy') && (
+                            <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
+                              Vendor &rarr; Gudang SHI
+                            </span>
+                          )}
+                          {(routes.includes('terima_cv_shi') || routes.includes('terima_cv_gsf')) && (
+                            <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
+                              Titipan Klien CV &rarr; Stok Konsinyasi
+                            </span>
+                          )}
+                          {routes.includes('manufacture') && (
+                            <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
+                              Bahan Baku &rarr; Produksi CPOBAB ({manufLeadDays}h) &rarr;{' '}
+                              {warehousePreview}
+                            </span>
+                          )}
+                          {routes.includes('mto') && (
+                            <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
+                              Order Sales (MTO) &rarr; Otomatis Trigger MO/PO
+                            </span>
+                          )}
+                          {routes.length === 0 && (
+                            <span className="text-slate-500">Belum ada rute dipilih.</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-3 items-start gap-2 pt-1">
+                      <label className="font-semibold text-slate-800">Category Routes</label>
+                      <div className="col-span-2 flex flex-wrap gap-1.5">
+                        {routes.length > 0 ? (
+                          routes.map((rk) => {
+                            const label =
+                              PRODUCT_ROUTE_OPTIONS.find((o) => o.key === rk)?.label || rk;
+                            return (
+                              <span
+                                key={rk}
+                                className="px-2 py-0.5 rounded-full border border-slate-300 bg-slate-50 text-[11px] text-slate-700"
+                              >
+                                {label}
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* RIGHT: LOGISTICS */}
+                  <div className="space-y-3">
+                    <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
+                      LOGISTICS
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Penanggung Jawab
+                        Responsible
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
-                        <span className="w-5 h-5 rounded bg-[#7C5A2C] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-[#7C5A2C] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
                           {userInitial}
                         </span>
                         <span className="font-medium text-slate-800">{userName}</span>
@@ -1593,7 +1929,7 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Berat
+                        Weight
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
@@ -1629,7 +1965,54 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Waktu Pengiriman
+                        Manuf. Lead Time
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          value={manufLeadDays}
+                          onChange={(e) =>
+                            setManufLeadDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-24 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none"
+                        />
+                        <span className="text-slate-600">hari</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1 leading-tight">
+                        Days to prepare Manufacturing Order
+                        <HelpCircle className="w-3 h-3 text-[#017E84] shrink-0" />
+                      </label>
+                      <div className="col-span-2 flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={prepareMoDays}
+                          onChange={(e) =>
+                            setPrepareMoDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-24 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none"
+                        />
+                        <span className="text-slate-600">hari</span>
+                        {!isNew && bomCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={computeFromBom}
+                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                          >
+                            Compute from BoM
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Customer Lead Time
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
@@ -1679,61 +2062,196 @@ export function OdooProductFormSheet({
                       </div>
                     )}
                   </div>
+                </div>
 
-                  {/* LOKASI COUNTERPART */}
+                {/* Row 2: TRACEABILITY + DATES */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                  {/* LEFT: TRACEABILITY */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      LOKASI COUNTERPART
+                      TRACEABILITY
                     </div>
 
-                    <div className="grid grid-cols-3 items-center gap-2">
-                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Produksi
+                    <div className="grid grid-cols-3 items-start gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
+                        Tracking
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
-                      <div className="col-span-2 text-slate-700">Production</div>
+                      <div className="col-span-2 space-y-2">
+                        {[
+                          { val: 'serial', label: 'By Unique Serial Number' },
+                          { val: 'lot', label: 'By Lots' },
+                          { val: 'none', label: 'No Tracking' },
+                        ].map((opt) => (
+                          <label
+                            key={opt.val}
+                            className="flex items-center gap-2 cursor-pointer text-slate-800"
+                          >
+                            <input
+                              type="radio"
+                              name="trackingMode"
+                              checked={trackingMode === opt.val}
+                              onChange={() => {
+                                setTrackingMode(opt.val);
+                                setTrackInventory(opt.val !== 'none');
+                              }}
+                              className="accent-[#714B67]"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-3 items-center gap-2">
+                    <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Penyesuaian Stok Persediaan
+                        Expiration Date
                         <HelpCircle className="w-3 h-3 text-[#017E84]" />
                       </label>
-                      <div className="col-span-2 text-slate-700">Inventory adjustment</div>
+                      <div className="col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={useExpirationDate}
+                          onChange={(e) => setUseExpirationDate(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-[#714B67]"
+                        />
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-3 items-center gap-2">
+                    <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800">Lokasi Gudang Aktif</label>
                       <div className="col-span-2 font-mono text-[#017E84] font-medium">
                         {warehousePreview}
                       </div>
                     </div>
                   </div>
+
+                  {/* RIGHT: DATES */}
+                  <div className="space-y-3">
+                    <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
+                      DATES
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Expiration Date
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!useExpirationDate}
+                          value={expirationDays}
+                          onChange={(e) =>
+                            setExpirationDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
+                        />
+                        <span className="text-slate-600">days after receipt</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Best Before Date
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!useExpirationDate}
+                          value={bestBeforeDays}
+                          onChange={(e) =>
+                            setBestBeforeDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
+                        />
+                        <span className="text-slate-600">days before expiration date</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Removal Date
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!useExpirationDate}
+                          value={removalDays}
+                          onChange={(e) =>
+                            setRemovalDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
+                        />
+                        <span className="text-slate-600">days before expiration date</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Alert Date
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!useExpirationDate}
+                          value={alertDays}
+                          onChange={(e) =>
+                            setAlertDays(Math.max(0, Math.round(Number(e.target.value))))
+                          }
+                          className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
+                        />
+                        <span className="text-slate-600">days before expiration date</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Bottom Descriptions */}
+                {/* Row 3: Bottom Descriptions */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      KETERANGAN UNTUK TANDA TERIMA
+                      DESCRIPTION FOR RECEIPTS
                     </div>
                     <textarea
                       rows={3}
                       value={receiptDescription}
                       onChange={(e) => setReceiptDescription(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke order tanda terima (contoh di mana untuk menyimpan produk di gudang)."
+                      placeholder="Catatan ini ditambahkan ke order tanda terima (contoh lokasi penyimpanan di gudang)."
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      DESKRIPSI UNTUK ORDER PENGIRIMAN
+                      DESCRIPTION FOR DELIVERY ORDERS
                     </div>
                     <textarea
                       rows={3}
                       value={deliveryDescription}
                       onChange={(e) => setDeliveryDescription(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke pesanan pengiriman."
+                      placeholder="Catatan ini ditambahkan ke order pengiriman (Delivery Order)."
+                      className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                  <div>
+                    <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
+                      DESCRIPTION FOR INTERNAL TRANSFERS
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={internalTransferDescription}
+                      onChange={(e) => setInternalTransferDescription(e.target.value)}
+                      placeholder="Catatan ini ditambahkan ke transfer internal (contoh rak pengambilan bahan di gudang)."
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
@@ -1743,78 +2261,88 @@ export function OdooProductFormSheet({
 
             {/* TAB 5: AKUNTANSI */}
             {activeTab === 'accounting' && (
-              <div className="pt-5 grid grid-cols-1 md:grid-cols-2 gap-10 text-xs">
-                <div className="space-y-3">
-                  <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                    BIAYA DAN PENDAPATAN
+              <div className="pt-5 space-y-5 text-xs">
+                {canExpense && (
+                  <div className="bg-amber-50 border border-amber-200 rounded px-4 py-2.5 text-amber-900 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-bold">Aktif di Biaya / Expense Akuntansi:</span> Produk ini akan menggunakan Akun Beban di bawah saat dicatat pada Tagihan Vendor / Pengeluaran di modul Akuntansi.
+                    </div>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-3 items-center gap-2">
-                    <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                      Akun Pendapatan
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </label>
-                    <div className="col-span-2">
-                      <select
-                        value={incomeAccount}
-                        onChange={(e) => setIncomeAccount(e.target.value)}
-                        className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
-                      >
-                        <option value="">Dari Kategori</option>
-                        {incomeAccounts.map((acc) => (
-                          <option key={acc.id} value={`${acc.code} ${acc.name}`}>
-                            {acc.code} {acc.name}
-                          </option>
-                        ))}
-                      </select>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                  <div className="space-y-3">
+                    <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
+                      BIAYA DAN PENDAPATAN
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Akun Pendapatan
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2">
+                        <select
+                          value={incomeAccount}
+                          onChange={(e) => setIncomeAccount(e.target.value)}
+                          className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
+                        >
+                          <option value="">Dari Kategori</option>
+                          {incomeAccounts.map((acc) => (
+                            <option key={acc.id} value={`${acc.code} ${acc.name}`}>
+                              {acc.code} {acc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Akun Beban / Expense
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2">
+                        <select
+                          value={expenseAccount}
+                          onChange={(e) => setExpenseAccount(e.target.value)}
+                          className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
+                        >
+                          <option value="">Dari Kategori</option>
+                          {expenseAccounts.map((acc) => (
+                            <option key={acc.id} value={`${acc.code} ${acc.name}`}>
+                              {acc.code} {acc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 items-center gap-2">
-                    <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                      Akun Beban
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </label>
-                    <div className="col-span-2">
-                      <select
-                        value={expenseAccount}
-                        onChange={(e) => setExpenseAccount(e.target.value)}
-                        className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
-                      >
-                        <option value="">Dari Kategori</option>
-                        {expenseAccounts.map((acc) => (
-                          <option key={acc.id} value={`${acc.code} ${acc.name}`}>
-                            {acc.code} {acc.name}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="space-y-3">
+                    <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
+                      E-FAKTUR
                     </div>
-                  </div>
-                </div>
 
-                <div className="space-y-3">
-                  <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                    E-FAKTUR
-                  </div>
-
-                  <div className="grid grid-cols-3 items-center gap-2">
-                    <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                      Kode Produk
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </label>
-                    <div className="col-span-2">
-                      <select
-                        value={efakturCode}
-                        onChange={(e) => setEfakturCode(e.target.value)}
-                        className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
-                      >
-                        <option value="000000 - Barang">000000 - Barang</option>
-                        <option value="010000 - Jasa Maklon Herbal">010000 - Jasa Maklon Herbal</option>
-                        <option value="020000 - Ekstrak & Bahan Baku">
-                          020000 - Ekstrak &amp; Bahan Baku
-                        </option>
-                        <option value="030000 - Kemasan Produk">030000 - Kemasan Produk</option>
-                      </select>
+                    <div className="grid grid-cols-3 items-center gap-2">
+                      <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                        Kode Produk
+                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      </label>
+                      <div className="col-span-2">
+                        <select
+                          value={efakturCode}
+                          onChange={(e) => setEfakturCode(e.target.value)}
+                          className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
+                        >
+                          <option value="000000 - Barang">000000 - Barang</option>
+                          <option value="010000 - Jasa Maklon Herbal">010000 - Jasa Maklon Herbal</option>
+                          <option value="020000 - Ekstrak & Bahan Baku">
+                            020000 - Ekstrak &amp; Bahan Baku
+                          </option>
+                          <option value="030000 - Kemasan Produk">030000 - Kemasan Produk</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>

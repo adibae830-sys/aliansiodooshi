@@ -932,7 +932,8 @@ export function OdooSalesView({
   };
 
   const finishedProducts = data.products.filter((p) => {
-    if (p.category !== 'finished_good') return false;
+    if (p.canSell === false) return false;
+    if (p.category !== 'finished_good' && !(p.salePrice > 0)) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       if (!p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) {

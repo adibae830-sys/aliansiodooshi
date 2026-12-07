@@ -164,7 +164,10 @@ export async function getSettingsBundle(userId: number) {
   ]);
 
   const sanitizedIntegrations = integrations
-    .filter((item) => item.category !== '__internal_qc__')
+    .filter(
+      (item) =>
+        item.category !== '__internal_qc__' && item.category !== '__internal_product_meta__'
+    )
     .map((item) => ({
       ...item,
       envConfigured: Boolean(item.envVarName && process.env[item.envVarName]),
@@ -458,7 +461,11 @@ export async function toggleExternalIntegration(userId: number, id: number) {
     .from(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
 
-  if (!existing || existing.category === '__internal_qc__') {
+  if (
+    !existing ||
+    existing.category === '__internal_qc__' ||
+    existing.category === '__internal_product_meta__'
+  ) {
     throw new Error('Integrasi API tidak ditemukan.');
   }
 
@@ -476,7 +483,11 @@ export async function deleteExternalIntegration(userId: number, id: number) {
     .select()
     .from(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
-  if (!existing || existing.category === '__internal_qc__') {
+  if (
+    !existing ||
+    existing.category === '__internal_qc__' ||
+    existing.category === '__internal_product_meta__'
+  ) {
     throw new Error('Integrasi API tidak ditemukan.');
   }
   const [deleted] = await db
@@ -494,7 +505,11 @@ export async function testExternalIntegration(userId: number, id: number) {
     .from(externalIntegrations)
     .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
 
-  if (!integration || integration.category === '__internal_qc__') {
+  if (
+    !integration ||
+    integration.category === '__internal_qc__' ||
+    integration.category === '__internal_product_meta__'
+  ) {
     throw new Error('Integrasi API tidak ditemukan.');
   }
 

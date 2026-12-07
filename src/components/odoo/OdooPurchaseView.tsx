@@ -283,7 +283,8 @@ export function OdooPurchaseView({
   });
 
   const purchaseProducts = data.products.filter((p) => {
-    if (p.category === 'finished_good') return false;
+    if (p.canPurchase === false) return false;
+    if (p.category === 'finished_good' && !(p.routes || []).includes('buy')) return false;
     for (const fk of activeFilters) {
       if (fk === 'factory' && p.ownership !== 'factory') return false;
       if (fk === 'client_consigned' && p.ownership !== 'client_consigned') return false;
