@@ -109,6 +109,25 @@ CREATE POLICY rls_po_select ON purchase_orders FOR SELECT
     )
   );
 
+DROP POLICY IF EXISTS rls_po_write ON purchase_orders;
+CREATE POLICY rls_po_write ON purchase_orders FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR buyer_company_id = app_active_company_id()
+      OR physical_company_id = app_active_company_id()
+      OR created_by_company_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR buyer_company_id = app_active_company_id()
+      OR physical_company_id = app_active_company_id()
+      OR created_by_company_id = app_active_company_id()
+    )
+  );
+
 -- Multi-Actor Inventory Ownership (Decision 1A: Physical=SHI, Owner=TRD)
 DROP POLICY IF EXISTS rls_stock_lots_select ON stock_lots;
 CREATE POLICY rls_stock_lots_select ON stock_lots FOR SELECT
@@ -120,11 +139,79 @@ CREATE POLICY rls_stock_lots_select ON stock_lots FOR SELECT
     )
   );
 
-DROP POLICY IF EXISTS rls_stock_lots_write ON stock_lots FOR ALL
+DROP POLICY IF EXISTS rls_stock_lots_write ON stock_lots;
+CREATE POLICY rls_stock_lots_write ON stock_lots FOR ALL
   USING (physical_company_id = app_active_company_id() AND app_user_has_company_access(physical_company_id))
   WITH CHECK (physical_company_id = app_active_company_id() AND app_user_has_company_access(physical_company_id));
 
--- 2-Layer Delivery Orders (Decision 3A)
+DROP POLICY IF EXISTS rls_stock_moves_company ON stock_moves;
+CREATE POLICY rls_stock_moves_company ON stock_moves FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR physical_company_id = app_active_company_id()
+      OR owner_company_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR physical_company_id = app_active_company_id()
+    )
+  );
+
+-- Manufacturing, Production Outputs, FG Transfers & Procurement Requests
+DROP POLICY IF EXISTS rls_mo_company ON manufacturing_orders;
+CREATE POLICY rls_mo_company ON manufacturing_orders FOR ALL
+  USING (company_id = app_active_company_id() AND app_user_has_company_access(company_id))
+  WITH CHECK (company_id = app_active_company_id() AND app_user_has_company_access(company_id));
+
+DROP POLICY IF EXISTS rls_production_outputs_company ON production_outputs;
+CREATE POLICY rls_production_outputs_company ON production_outputs FOR ALL
+  USING (company_id = app_active_company_id() AND app_user_has_company_access(company_id))
+  WITH CHECK (company_id = app_active_company_id() AND app_user_has_company_access(company_id));
+
+DROP POLICY IF EXISTS rls_fg_transfers_company ON fg_receipt_transfers;
+CREATE POLICY rls_fg_transfers_company ON fg_receipt_transfers FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR owner_company_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (company_id = app_active_company_id() AND app_user_has_company_access(company_id));
+
+DROP POLICY IF EXISTS rls_pr_company ON purchase_requests;
+CREATE POLICY rls_pr_company ON purchase_requests FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR trading_owner_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR trading_owner_id = app_active_company_id()
+    )
+  );
+
+-- 2-Layer Delivery Orders & Delivery Instructions (Decision 3A)
+DROP POLICY IF EXISTS rls_di_company ON delivery_instructions;
+CREATE POLICY rls_di_company ON delivery_instructions FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR trading_company_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (
+    app_user_has_company_access(app_active_company_id()) AND (
+      company_id = app_active_company_id()
+      OR trading_company_id = app_active_company_id()
+    )
+  );
+
 DROP POLICY IF EXISTS rls_internal_do_select ON internal_warehouse_dos;
 CREATE POLICY rls_internal_do_select ON internal_warehouse_dos FOR SELECT
   USING (
@@ -133,6 +220,11 @@ CREATE POLICY rls_internal_do_select ON internal_warehouse_dos FOR SELECT
       OR owner_company_id = app_active_company_id()
     )
   );
+
+DROP POLICY IF EXISTS rls_internal_do_write ON internal_warehouse_dos;
+CREATE POLICY rls_internal_do_write ON internal_warehouse_dos FOR ALL
+  USING (company_id = app_active_company_id() AND app_user_has_company_access(company_id))
+  WITH CHECK (company_id = app_active_company_id() AND app_user_has_company_access(company_id));
 
 DROP POLICY IF EXISTS rls_customer_do_company ON customer_delivery_orders;
 CREATE POLICY rls_customer_do_company ON customer_delivery_orders
@@ -143,6 +235,21 @@ CREATE POLICY rls_customer_do_company ON customer_delivery_orders
 DROP POLICY IF EXISTS rls_ic_tx ON intercompany_transactions;
 CREATE POLICY rls_ic_tx ON intercompany_transactions FOR SELECT
   USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      source_company_id = app_active_company_id()
+      OR target_company_id = app_active_company_id()
+    )
+  );
+
+DROP POLICY IF EXISTS rls_ic_tx_write ON intercompany_transactions;
+CREATE POLICY rls_ic_tx_write ON intercompany_transactions FOR ALL
+  USING (
+    app_user_has_company_access(app_active_company_id()) AND (
+      source_company_id = app_active_company_id()
+      OR target_company_id = app_active_company_id()
+    )
+  )
+  WITH CHECK (
     app_user_has_company_access(app_active_company_id()) AND (
       source_company_id = app_active_company_id()
       OR target_company_id = app_active_company_id()
