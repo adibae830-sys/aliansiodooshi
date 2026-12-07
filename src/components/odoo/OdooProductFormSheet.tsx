@@ -135,6 +135,28 @@ interface OdooProductFormSheetProps {
 
 const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
+function HelpHint({ text }: { text: string }) {
+  return (
+    <span
+      title={text}
+      tabIndex={0}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="relative inline-flex items-center group cursor-help focus:outline-none align-middle"
+    >
+      <HelpCircle className="w-3.5 h-3.5 text-[#017E84]" />
+      <span
+        role="tooltip"
+        className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-0 bottom-full mb-1.5 w-64 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-normal text-slate-700 leading-snug shadow-md z-50 whitespace-normal text-left"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function OdooProductFormSheet({
   data,
   selectedProduct,
@@ -1074,9 +1096,7 @@ export function OdooProductFormSheet({
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
                     <span className="font-semibold text-slate-800">Can be Sold (Penjualan)</span>
-                    <span title="Centang agar tab Penjualan muncul dan produk dapat ditawarkan di modul Sales">
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </span>
+                    <HelpHint text="Centang agar tab Penjualan muncul dan produk dapat ditawarkan serta dijual di modul Sales." />
                   </label>
 
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -1095,9 +1115,7 @@ export function OdooProductFormSheet({
                     <span className="font-semibold text-slate-800">
                       Can be Purchased (Pembelian)
                     </span>
-                    <span title="Centang agar tab Pembelian muncul dan produk/bahan dapat dibeli di modul Purchase">
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </span>
+                    <HelpHint text="Centang agar tab Pembelian muncul dan produk/bahan dapat dibeli dari vendor di modul Purchase." />
                   </label>
 
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -1110,9 +1128,7 @@ export function OdooProductFormSheet({
                     <span className="font-semibold text-slate-800">
                       Can be Expensed (Biaya Akuntansi)
                     </span>
-                    <span title="Centang agar produk masuk kategori Biaya/Expense dan dapat dipilih di Tagihan Vendor Akuntansi">
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
-                    </span>
+                    <HelpHint text="Centang agar produk masuk kategori Biaya/Expense dan dapat dipilih langsung pada Tagihan Vendor di modul Akuntansi." />
                   </label>
                 </div>
               </div>
@@ -1192,7 +1208,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Tipe Produk
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Barang: produk fisik yang dikelola stoknya; Layanan: jasa tanpa stok fisik; Kombo: paket gabungan beberapa produk." />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-3.5">
                         {[
@@ -1223,7 +1239,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kebijakan Penagihan
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jumlah dipesan: tagih sesuai kuantitas Sales Order; Jumlah terkirim: tagih sesuai kuantitas yang sudah dikirim (DO)." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1240,7 +1256,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Lacak Inventaris
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Aktifkan untuk mencatat jumlah stok masuk, keluar, dan saldo persediaan produk ini di gudang." />
                       </label>
                       <div className="col-span-2">
                         <button
@@ -1262,7 +1278,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kuantitas Di Tangan
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Total stok fisik produk yang saat ini tersedia di seluruh lokasi gudang aktif." />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         {isNew ? (
@@ -1300,7 +1316,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Purchase UoM
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Satuan default yang digunakan saat membeli bahan atau produk ini dari pemasok (Purchase Order)." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1324,7 +1340,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kepemilikan
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Tentukan apakah stok milik pabrik sendiri (Factory) atau bahan titipan maklon milik klien (Client-Consigned)." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1366,7 +1382,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Harga Jual
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Harga dasar penjualan per satuan produk ke pelanggan sebelum pajak (PPN)." />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         <span className="text-slate-600">Rp</span>
@@ -1399,7 +1415,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
                         Pajak Penjualan
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Tarif PPN default yang diterapkan saat produk ini dijual kepada pelanggan." />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <button
@@ -1420,7 +1436,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Modal (Cost)
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Harga pokok / biaya standar per unit produk yang digunakan untuk valuasi stok dan perhitungan margin." />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <span className="text-slate-600">Rp</span>
@@ -1448,7 +1464,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Pajak Pembelian
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Tarif PPN masukan default yang diterapkan saat membeli produk atau bahan ini dari supplier." />
                       </label>
                       <div className="col-span-2">
                         <button
@@ -1466,7 +1482,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kategori
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Klasifikasi produk (Produk Jadi Herbal, Bahan Baku Herbal, atau Kemasan) yang menentukan lokasi gudang dan laporan." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1484,7 +1500,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Referensi Internal
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Kode SKU unik internal perusahaan untuk identifikasi cepat produk di gudang, produksi, dan faktur." />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1500,7 +1516,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Barcode
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Kode batang (EAN-13/internal) untuk pemindaian cepat saat penerimaan gudang, QC, atau pengiriman." />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1516,7 +1532,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Allow Negative Stock
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jika dicentang, sistem tetap mengizinkan pengeluaran atau pengiriman barang meski stok di sistem bernilai nol/minus." />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1531,7 +1547,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Label
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Penanda atau tag tambahan untuk mempermudah pencarian dan pengelompokan produk." />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1572,7 +1588,7 @@ export function OdooProductFormSheet({
                   <div className="grid grid-cols-3 items-start gap-2">
                     <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-1">
                       Produk Opsional
-                      <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      <HelpHint text="Produk pelengkap atau varian lain yang disarankan kepada pelanggan saat membuat penawaran penjualan." />
                     </label>
                     <div className="col-span-2 space-y-2">
                       <select
@@ -1767,7 +1783,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kebijakan Kontrol
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Menentukan dasar penagihan Tagihan Vendor: berdasarkan jumlah yang dipesan di PO atau jumlah yang benar-benar diterima di gudang." />
                       </label>
                       <div className="col-span-2 space-y-2">
                         <label className="flex items-center gap-2 cursor-pointer">
@@ -1824,7 +1840,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
                         Routes
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Menentukan dari mana produk berasal atau diproses (diproduksi sendiri/Manufacture, dibeli/Buy, dibuat saat ada pesanan/MTO, atau suplai antar entitas)." />
                       </label>
                       <div className="col-span-2 space-y-1.5">
                         {PRODUCT_ROUTE_OPTIONS.map((rt) => (
@@ -1917,7 +1933,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Responsible
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Penanggung jawab operasional yang menangani pengadaan, pergerakan stok, dan penanganan produk ini." />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         <span className="w-5 h-5 rounded-full bg-[#7C5A2C] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
@@ -1930,7 +1946,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Weight
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Berat bersih per unit produk dalam kilogram (kg) untuk perhitungan ongkos kirim dan kapasitas muat." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1948,7 +1964,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Volume
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Volume kemasan per unit produk dalam meter kubik (m³) untuk perencanaan kapasitas ruang gudang dan ekspedisi." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1966,7 +1982,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Manuf. Lead Time
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Estimasi rata-rata jumlah hari yang dibutuhkan untuk memproduksi produk jadi ini hingga selesai QC." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1985,7 +2001,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 leading-tight">
                         Days to prepare Manufacturing Order
-                        <HelpCircle className="w-3 h-3 text-[#017E84] shrink-0" />
+                        <HelpHint text="Waktu tunggu (hari) untuk menyiapkan bahan baku, kemasan, dan jadwal sebelum Manufacturing Order dijalankan." />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <input
@@ -2013,7 +2029,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Customer Lead Time
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Janji waktu pengiriman (dalam hari) kepada pelanggan sejak Sales Order dikonfirmasi hingga barang dikirim." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2032,7 +2048,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Minimum Stok
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Batas stok pengaman (safety stock) minimal di gudang sebelum sistem memberi peringatan pengadaan ulang." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2075,7 +2091,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
                         Tracking
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Metode pelacakan stok sesuai standar CPOBAB: Nomor Seri Unik per unit, Nomor Lot/Batch produksi, atau Tanpa Pelacakan." />
                       </label>
                       <div className="col-span-2 space-y-2">
                         {[
@@ -2106,7 +2122,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Expiration Date
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Aktifkan manajemen tanggal kedaluwarsa dan masa simpan (shelf-life) untuk setiap nomor Lot/Batch produk." />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -2135,7 +2151,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Expiration Date
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jumlah hari sejak tanggal penerimaan atau produksi hingga produk mencapai tanggal kedaluwarsa resmi (Expired)." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2155,7 +2171,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Best Before Date
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa di mana kualitas produk mulai menurun namun masih aman digunakan." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2175,7 +2191,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Removal Date
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa ketika stok wajib ditarik dari rak distribusi (FEFO / Karantina)." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2195,7 +2211,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Alert Date
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa untuk memunculkan peringatan dini kepada tim gudang dan QC." />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2279,7 +2295,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Akun Pendapatan
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Akun buku besar (COA) yang dikreditkan saat penjualan produk ini ditagihkan pada faktur pelanggan." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -2300,7 +2316,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Akun Beban / Expense
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Akun beban/biaya (COA) yang didebitkan saat produk atau biaya ini dicatat pada Tagihan Vendor atau HPP." />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -2327,7 +2343,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Kode Produk
-                        <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                        <HelpHint text="Kode referensi barang atau jasa untuk pelaporan pajak dan pembuatan faktur pajak E-Faktur." />
                       </label>
                       <div className="col-span-2">
                         <select
