@@ -1,15 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { pool } from './index.ts';
 
 let schemaReady = false;
 let schemaPromise: Promise<void> | null = null;
 let multiCompanyReady = false;
 let multiCompanySchemaMessage: string | null = null;
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const BASE_SCHEMA_DDL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -353,8 +349,28 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables: Set<string>
   }
 
   try {
-    const migrationPath = path.resolve(__dirname, 'migrations', '001_multi_company_v2.sql');
-    const sqlText = await fs.readFile(migrationPath, 'utf8');
+    const candidatePaths = [
+      path.resolve(process.cwd(), 'src', 'db', 'migrations', '001_multi_company_v2.sql'),
+      ...(typeof __dirname === 'string' && __dirname
+        ? [path.resolve(__dirname, 'migrations', '001_multi_company_v2.sql')]
+        : []),
+    ];
+    let sqlText: string | null = null;
+    for (const candidate of candidatePaths) {
+      try {
+        sqlText = await fs.readFile(candidate, 'utf8');
+        break;
+      } catch {
+        // Try next candidate path
+      }
+    }
+    if (!sqlText) {
+      multiCompanyReady = false;
+      multiCompanySchemaMessage =
+        'File migrasi 001_multi_company_v2.sql belum diterapkan di database. Jalankan src/db/migrations/001_multi_company_v2.sql pada SQL Editor Supabase Anda.';
+      console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+      return;
+    }
     await pool.query(sqlText);
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
