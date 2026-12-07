@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from './index.ts';
+import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
   externalIntegrations,
   manufacturingOrders,
@@ -332,18 +333,32 @@ function normalizeBundle(raw: Partial<QualityBundle>, ctx?: QcSeedContext): Qual
 async function readOrSeedQualityStore(
   userId: number,
   ctx?: QcSeedContext,
-  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
+  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>,
+  companyId?: number | null
 ): Promise<{ rowId: number; bundle: QualityBundle }> {
+  const mcReady = isMultiCompanySchemaReady();
+  const useCompanyScope = Boolean(mcReady && companyId);
+
   const existingRows = preloadedIntegrations
-    ? preloadedIntegrations.filter((r) => r.category === QC_STORE_CATEGORY)
+    ? preloadedIntegrations.filter(
+        (r) =>
+          r.category === QC_STORE_CATEGORY &&
+          (!useCompanyScope || r.companyId === companyId)
+      )
     : await db
         .select()
         .from(externalIntegrations)
         .where(
-          and(
-            eq(externalIntegrations.userId, userId),
-            eq(externalIntegrations.category, QC_STORE_CATEGORY)
-          )
+          useCompanyScope && companyId
+            ? and(
+                eq(externalIntegrations.userId, userId),
+                eq(externalIntegrations.companyId, companyId),
+                eq(externalIntegrations.category, QC_STORE_CATEGORY)
+              )
+            : and(
+                eq(externalIntegrations.userId, userId),
+                eq(externalIntegrations.category, QC_STORE_CATEGORY)
+              )
         )
         .limit(1);
 
@@ -362,6 +377,7 @@ async function readOrSeedQualityStore(
     .insert(externalIntegrations)
     .values({
       userId,
+      ...(useCompanyScope && companyId ? { companyId } : {}),
       name: QC_STORE_NAME,
       category: QC_STORE_CATEGORY,
       baseUrl: 'internal://qc',
@@ -392,9 +408,10 @@ async function saveQualityStore(rowId: number, bundle: QualityBundle) {
 export async function getQualityBundle(
   userId: number,
   ctx?: QcSeedContext,
-  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
+  preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>,
+  companyId?: number | null
 ): Promise<QualityBundle> {
-  const { bundle } = await readOrSeedQualityStore(userId, ctx, preloadedIntegrations);
+  const { bundle } = await readOrSeedQualityStore(userId, ctx, preloadedIntegrations, companyId);
   return bundle;
 }
 
@@ -413,9 +430,10 @@ export async function createQualityControlPoint(
     frequencyType?: string;
     frequencyPct?: number;
     instructions?: string;
-  }
+  },
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const nextId =
     bundle.controlPoints.reduce((max, item) => Math.max(max, item.id), 0) + 1;
   const code = `QCP${String(nextId).padStart(4, '0')}`;
@@ -459,9 +477,10 @@ export async function createQualityControlPoint(
 export async function updateQualityControlPoint(
   userId: number,
   qcpId: number,
-  patch: Partial<QualityControlPoint>
+  patch: Partial<QualityControlPoint>,
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.controlPoints.findIndex((q) => q.id === qcpId);
   if (idx === -1) throw new Error('Titik Kontrol Kualitas (QCP) tidak ditemukan.');
 
@@ -484,8 +503,12 @@ export async function updateQualityControlPoint(
   return updated;
 }
 
-export async function deleteQualityControlPoint(userId: number, qcpId: number) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+export async function deleteQualityControlPoint(
+  userId: number,
+  qcpId: number,
+  companyId?: number | null
+) {
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const before = bundle.controlPoints.length;
   bundle.controlPoints = bundle.controlPoints.filter((q) => q.id !== qcpId);
   if (bundle.controlPoints.length === before) {
@@ -515,9 +538,10 @@ export async function createQualityCheck(
     toleranceMax?: number | null;
     uom?: string;
     notes?: string;
-  }
+  },
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const nextId = bundle.checks.reduce((max, item) => Math.max(max, item.id), 0) + 1;
   const reference = `QC${String(nextId).padStart(4, '0')}`;
   const today = todayIso();
@@ -571,9 +595,10 @@ export async function evaluateQualityCheck(
     measureValue?: number | null;
     notes?: string;
     actorName?: string;
-  }
+  },
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.checks.findIndex((c) => c.id === checkId);
   if (idx === -1) throw new Error('Dokumen Pemeriksaan Kualitas tidak ditemukan.');
 
@@ -644,9 +669,10 @@ export async function evaluateQualityCheck(
 export async function syncQualityChecksFromOperations(
   userId: number,
   ctx: QcSeedContext,
-  actorName?: string
+  actorName?: string,
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId, ctx);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, ctx, undefined, companyId);
   const existingKeys = new Set(
     bundle.checks.map((c) => {
       if (c.moId) return `mo:${c.moId}`;
@@ -793,9 +819,10 @@ export async function createQualityAlert(
     tags?: string[];
     rootCause?: string;
     correctiveAction?: string;
-  }
+  },
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const nextId = bundle.alerts.reduce((max, item) => Math.max(max, item.id), 0) + 1;
   const reference = `QA${String(nextId).padStart(4, '0')}`;
   const today = todayIso();
@@ -827,9 +854,10 @@ export async function createQualityAlert(
 export async function updateQualityAlert(
   userId: number,
   alertId: number,
-  patch: Partial<QualityAlert>
+  patch: Partial<QualityAlert>,
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.alerts.findIndex((a) => a.id === alertId);
   if (idx === -1) throw new Error('Peringatan Kualitas (Quality Alert) tidak ditemukan.');
 
@@ -861,9 +889,10 @@ export async function updateQualityAlert(
 
 export async function updateQualityConfig(
   userId: number,
-  configPatch: Partial<QualityConfig>
+  configPatch: Partial<QualityConfig>,
+  companyId?: number | null
 ) {
-  const { rowId, bundle } = await readOrSeedQualityStore(userId);
+  const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   bundle.config = {
     teams: Array.isArray(configPatch.teams) ? configPatch.teams : bundle.config.teams,
     tags: Array.isArray(configPatch.tags) ? configPatch.tags : bundle.config.tags,

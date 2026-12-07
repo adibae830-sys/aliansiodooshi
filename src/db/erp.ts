@@ -1,19 +1,43 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  ensureMultiCompanyBaselineData,
+  getMultiCompanySchemaNotice,
+  isMultiCompanySchemaReady,
+} from './bootstrap.ts';
+import {
+  CompanyAccessInfo,
+  getNextCompanySequence,
+  listUserCompanyMatrix,
+  listWorkspaceCompanies,
+  writeAuditLog,
+} from './companies.ts';
+import {
   appSettings,
+  auditLogs,
   bomLines,
   boms,
   clientMaterialReceipts,
+  companies,
+  customerDeliveryOrders,
+  deliveryInstructions,
   externalIntegrations,
+  fgReceiptTransfers,
+  intercompanyTransactions,
+  internalWarehouseDos,
   invoices,
   manufacturingOrders,
   moMaterialMoves,
   partners,
   products,
   purchaseOrders,
+  purchaseRequests,
+  salesOrderLines,
   salesOrders,
   stockLots,
+  stockMoves,
+  warehouseLocations,
+  warehouses,
   workspaceMembers,
 } from './schema.ts';
 import { ensureStarterData } from './seed.ts';
@@ -21,6 +45,13 @@ import { getSettingsBundle } from './settings.ts';
 import { listChartOfAccounts } from './coa.ts';
 import { listCompanyUsers } from './users.ts';
 import { getQualityBundle } from './quality.ts';
+
+export interface ErpMutationContext {
+  companyId?: number | null;
+  companyCode?: string | null;
+  companyRole?: string | null;
+  actorUserId?: number | null;
+}
 
 function addYearsDate(years: number): string {
   const d = new Date();
@@ -193,48 +224,187 @@ async function saveProductMetaEntry(
   return nextMap;
 }
 
-export async function getErpWorkspace(userId: number, includeRegisteredUsers = false) {
+export async function getErpWorkspace(
+  userId: number,
+  includeRegisteredUsers = false,
+  activeCompany?: CompanyAccessInfo | null
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady && activeCompany ? activeCompany.id : null;
+
     const fetchAll = () =>
       Promise.all([
-        db.select().from(partners).where(eq(partners.userId, userId)).orderBy(desc(partners.id)),
-        db.select().from(products).where(eq(products.userId, userId)).orderBy(desc(products.id)),
-        db.select().from(stockLots).where(eq(stockLots.userId, userId)).orderBy(desc(stockLots.id)),
-        db.select().from(boms).where(eq(boms.userId, userId)).orderBy(desc(boms.id)),
+        db
+          .select()
+          .from(partners)
+          .where(
+            companyId
+              ? and(
+                  eq(partners.userId, userId),
+                  or(
+                    eq(partners.companyId, companyId),
+                    eq(partners.isShared, true),
+                    isNull(partners.companyId)
+                  )
+                )
+              : eq(partners.userId, userId)
+          )
+          .orderBy(desc(partners.id)),
+        db
+          .select()
+          .from(products)
+          .where(
+            companyId
+              ? and(
+                  eq(products.userId, userId),
+                  or(
+                    eq(products.companyId, companyId),
+                    eq(products.isShared, true),
+                    isNull(products.companyId)
+                  )
+                )
+              : eq(products.userId, userId)
+          )
+          .orderBy(desc(products.id)),
+        db
+          .select()
+          .from(stockLots)
+          .where(
+            companyId
+              ? and(
+                  eq(stockLots.userId, userId),
+                  or(
+                    eq(stockLots.companyId, companyId),
+                    eq(stockLots.physicalCompanyId, companyId),
+                    eq(stockLots.ownerCompanyId, companyId)
+                  )
+                )
+              : eq(stockLots.userId, userId)
+          )
+          .orderBy(desc(stockLots.id)),
+        db
+          .select()
+          .from(boms)
+          .where(
+            companyId
+              ? and(
+                  eq(boms.userId, userId),
+                  or(
+                    eq(boms.companyId, companyId),
+                    eq(boms.isShared, true),
+                    isNull(boms.companyId)
+                  )
+                )
+              : eq(boms.userId, userId)
+          )
+          .orderBy(desc(boms.id)),
         db.select().from(bomLines).where(eq(bomLines.userId, userId)),
-        db.select().from(salesOrders).where(eq(salesOrders.userId, userId)).orderBy(desc(salesOrders.id)),
+        db
+          .select()
+          .from(salesOrders)
+          .where(
+            companyId
+              ? and(eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+              : eq(salesOrders.userId, userId)
+          )
+          .orderBy(desc(salesOrders.id)),
         db
           .select()
           .from(manufacturingOrders)
-          .where(eq(manufacturingOrders.userId, userId))
+          .where(
+            companyId
+              ? and(
+                  eq(manufacturingOrders.userId, userId),
+                  eq(manufacturingOrders.companyId, companyId)
+                )
+              : eq(manufacturingOrders.userId, userId)
+          )
           .orderBy(desc(manufacturingOrders.id)),
-        db.select().from(moMaterialMoves).where(eq(moMaterialMoves.userId, userId)),
-        db.select().from(purchaseOrders).where(eq(purchaseOrders.userId, userId)).orderBy(desc(purchaseOrders.id)),
+        db
+          .select()
+          .from(moMaterialMoves)
+          .where(
+            companyId
+              ? and(
+                  eq(moMaterialMoves.userId, userId),
+                  eq(moMaterialMoves.companyId, companyId)
+                )
+              : eq(moMaterialMoves.userId, userId)
+          ),
+        db
+          .select()
+          .from(purchaseOrders)
+          .where(
+            companyId
+              ? and(
+                  eq(purchaseOrders.userId, userId),
+                  or(
+                    eq(purchaseOrders.companyId, companyId),
+                    eq(purchaseOrders.buyerCompanyId, companyId),
+                    eq(purchaseOrders.physicalCompanyId, companyId),
+                    eq(purchaseOrders.createdByCompanyId, companyId)
+                  )
+                )
+              : eq(purchaseOrders.userId, userId)
+          )
+          .orderBy(desc(purchaseOrders.id)),
         db
           .select()
           .from(clientMaterialReceipts)
-          .where(eq(clientMaterialReceipts.userId, userId))
+          .where(
+            companyId
+              ? and(
+                  eq(clientMaterialReceipts.userId, userId),
+                  or(
+                    eq(clientMaterialReceipts.companyId, companyId),
+                    eq(clientMaterialReceipts.ownerCompanyId, companyId)
+                  )
+                )
+              : eq(clientMaterialReceipts.userId, userId)
+          )
           .orderBy(desc(clientMaterialReceipts.id)),
-        db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.id)),
+        db
+          .select()
+          .from(invoices)
+          .where(
+            companyId
+              ? and(eq(invoices.userId, userId), eq(invoices.companyId, companyId))
+              : eq(invoices.userId, userId)
+          )
+          .orderBy(desc(invoices.id)),
         db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1),
         db
           .select()
           .from(workspaceMembers)
-          .where(eq(workspaceMembers.userId, userId))
+          .where(
+            companyId
+              ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
+              : eq(workspaceMembers.userId, userId)
+          )
           .orderBy(desc(workspaceMembers.id)),
         db
           .select()
           .from(externalIntegrations)
           .where(eq(externalIntegrations.userId, userId))
           .orderBy(desc(externalIntegrations.id)),
-        listChartOfAccounts(userId),
+        listChartOfAccounts(userId, companyId),
         includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
       ]);
 
     let results = await fetchAll();
     if (results[0].length === 0) {
-      await ensureStarterData(userId);
-      results = await fetchAll();
+      const totalPartners = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(partners)
+        .where(eq(partners.userId, userId));
+      if ((totalPartners[0]?.count || 0) === 0) {
+        await ensureStarterData(userId);
+        if (mcReady) {
+          await ensureMultiCompanyBaselineData(userId);
+        }
+        results = await fetchAll();
+      }
     }
 
     const [
@@ -256,13 +426,39 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       registeredUsers,
     ] = results;
 
+    const visibleBomIds = new Set(bomRows.map((b) => b.id));
+    const filteredBomLines = bomLineRows.filter((bl) => visibleBomIds.has(bl.bomId));
+
     const enrichedSos = soRows.map(enrichSalesOrder);
-    const [settingsBundle, productMetaStore, qualityBundle] = await Promise.all([
-      getSettingsBundle(userId, {
-        settingsRow: settingsRows[0] ?? null,
-        members: memberRows,
-        integrations: integrationRows,
-      }),
+    const companyScopedIntegrations = companyId
+      ? integrationRows.filter((r) => r.companyId === companyId)
+      : integrationRows;
+
+    const [
+      settingsBundle,
+      productMetaStore,
+      qualityBundle,
+      allCompanies,
+      userCompanyMatrix,
+      soLineRows,
+      prRows,
+      diRows,
+      intDoRows,
+      custDoRows,
+      stockMoveRows,
+      fgTransferRows,
+      icTxRows,
+      auditLogRows,
+    ] = await Promise.all([
+      getSettingsBundle(
+        userId,
+        {
+          settingsRow: settingsRows[0] ?? null,
+          members: memberRows,
+          integrations: companyScopedIntegrations,
+        },
+        companyId
+      ),
       readProductMetaMap(userId, integrationRows),
       getQualityBundle(
         userId,
@@ -274,9 +470,122 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
           salesOrders: enrichedSos,
           clientMaterialReceipts: cmrRows,
         },
-        integrationRows
+        integrationRows,
+        companyId
       ),
+      mcReady ? listWorkspaceCompanies(userId) : Promise.resolve([]),
+      mcReady && includeRegisteredUsers ? listUserCompanyMatrix(userId) : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(salesOrderLines)
+            .where(and(eq(salesOrderLines.userId, userId), eq(salesOrderLines.companyId, companyId)))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(purchaseRequests)
+            .where(
+              and(
+                eq(purchaseRequests.userId, userId),
+                or(
+                  eq(purchaseRequests.companyId, companyId),
+                  eq(purchaseRequests.tradingOwnerId, companyId)
+                )
+              )
+            )
+            .orderBy(desc(purchaseRequests.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(deliveryInstructions)
+            .where(
+              or(
+                eq(deliveryInstructions.companyId, companyId),
+                eq(deliveryInstructions.tradingCompanyId, companyId)
+              )
+            )
+            .orderBy(desc(deliveryInstructions.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(internalWarehouseDos)
+            .where(
+              or(
+                eq(internalWarehouseDos.companyId, companyId),
+                eq(internalWarehouseDos.ownerCompanyId, companyId)
+              )
+            )
+            .orderBy(desc(internalWarehouseDos.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(customerDeliveryOrders)
+            .where(eq(customerDeliveryOrders.companyId, companyId))
+            .orderBy(desc(customerDeliveryOrders.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(stockMoves)
+            .where(
+              or(
+                eq(stockMoves.companyId, companyId),
+                eq(stockMoves.physicalCompanyId, companyId),
+                eq(stockMoves.ownerCompanyId, companyId)
+              )
+            )
+            .orderBy(desc(stockMoves.id))
+            .limit(200)
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(fgReceiptTransfers)
+            .where(
+              or(
+                eq(fgReceiptTransfers.companyId, companyId),
+                eq(fgReceiptTransfers.ownerCompanyId, companyId)
+              )
+            )
+            .orderBy(desc(fgReceiptTransfers.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(intercompanyTransactions)
+            .where(
+              or(
+                eq(intercompanyTransactions.sourceCompanyId, companyId),
+                eq(intercompanyTransactions.targetCompanyId, companyId)
+              )
+            )
+            .orderBy(desc(intercompanyTransactions.id))
+        : Promise.resolve([]),
+      mcReady && companyId
+        ? db
+            .select()
+            .from(auditLogs)
+            .where(eq(auditLogs.companyId, companyId))
+            .orderBy(desc(auditLogs.id))
+            .limit(100)
+        : Promise.resolve([]),
     ]);
+
+    const companyIds = allCompanies.map((c) => c.id);
+    const [warehouseRows, locationRows] =
+      mcReady && companyIds.length > 0
+        ? await Promise.all([
+            db.select().from(warehouses).where(inArray(warehouses.companyId, companyIds)),
+            db
+              .select()
+              .from(warehouseLocations)
+              .where(inArray(warehouseLocations.companyId, companyIds)),
+          ])
+        : [[], []];
 
     const enrichedProducts = productRows.map((p) => attachProductMeta(p, productMetaStore.map));
 
@@ -285,7 +594,7 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       products: enrichedProducts,
       stockLots: lotRows,
       boms: bomRows,
-      bomLines: bomLineRows,
+      bomLines: filteredBomLines,
       salesOrders: enrichedSos,
       manufacturingOrders: moRows,
       moMaterialMoves: moMoveRows,
@@ -295,6 +604,21 @@ export async function getErpWorkspace(userId: number, includeRegisteredUsers = f
       accounts: accountRows,
       registeredUsers,
       quality: qualityBundle,
+      allCompanies,
+      userCompanyMatrix,
+      warehouses: warehouseRows,
+      warehouseLocations: locationRows,
+      salesOrderLines: soLineRows,
+      purchaseRequests: prRows,
+      deliveryInstructions: diRows,
+      internalWarehouseDos: intDoRows,
+      customerDeliveryOrders: custDoRows,
+      stockMoves: stockMoveRows,
+      fgReceiptTransfers: fgTransferRows,
+      intercompanyTransactions: icTxRows,
+      auditLogs: auditLogRows,
+      multiCompanySchemaReady: mcReady,
+      multiCompanyNotice: getMultiCompanySchemaNotice(),
       ...settingsBundle,
     };
   } catch (error) {
@@ -337,13 +661,18 @@ export async function createPartner(
     city?: string;
     bpomRegPrefix?: string;
     notes?: string;
-  }
+    isShared?: boolean;
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
     const [row] = await db
       .insert(partners)
       .values({
         userId,
+        ...(companyId ? { companyId, isShared: input.isShared ?? true } : {}),
         name: input.name.trim(),
         partnerType: input.partnerType,
         phone: input.phone?.trim() || null,
@@ -353,6 +682,15 @@ export async function createPartner(
         notes: input.notes?.trim() || null,
       })
       .returning();
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'create_partner',
+      entityType: 'partner',
+      entityId: row.id,
+      summary: `Menambah mitra/kontak ${row.name} (${row.partnerType})`,
+    });
     return row;
   } catch (error) {
     console.error('Database query failed in createPartner:', error);
@@ -410,8 +748,14 @@ export interface ProductInput {
   internalTransferDescription?: string | null;
 }
 
-export async function createProduct(userId: number, input: ProductInput) {
+export async function createProduct(
+  userId: number,
+  input: ProductInput,
+  ctx?: ErpMutationContext
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
     const cleanSku =
       input.sku && input.sku.trim()
         ? input.sku.trim().toUpperCase()
@@ -425,6 +769,7 @@ export async function createProduct(userId: number, input: ProductInput) {
         .insert(products)
         .values({
           userId,
+          ...(companyId ? { companyId, isShared: true, ownerCompanyId: companyId } : {}),
           sku: cleanSku,
           name: input.name.trim(),
           category,
@@ -477,6 +822,14 @@ export async function createProduct(userId: number, input: ProductInput) {
 
         await tx.insert(stockLots).values({
           userId,
+          ...(companyId
+            ? {
+                companyId,
+                physicalCompanyId: companyId,
+                ownerCompanyId: companyId,
+                ownershipType: ctx?.companyRole === 'trading' ? 'trading_owned' : 'shi_owned',
+              }
+            : {}),
           productId: product.id,
           lotNumber:
             input.initialLotNumber?.trim() ||
@@ -514,6 +867,14 @@ export async function createProduct(userId: number, input: ProductInput) {
           input.removalDays !== undefined ? Math.max(0, Number(input.removalDays)) : 0,
         alertDays: input.alertDays !== undefined ? Math.max(0, Number(input.alertDays)) : 0,
         internalTransferDescription: input.internalTransferDescription?.trim() || null,
+      });
+      await writeAuditLog(db, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'create_product',
+        entityType: 'product',
+        entityId: product.id,
+        summary: `Menambah produk [${product.sku}] ${product.name}`,
       });
       return attachProductMeta(product, metaMap);
     });
@@ -686,9 +1047,13 @@ export async function addStockLot(
     expiryDate?: string;
     ownerPartnerId?: number | null;
     qcStatus?: string;
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     const [product] = await db
       .select()
       .from(products)
@@ -709,6 +1074,14 @@ export async function addStockLot(
       .insert(stockLots)
       .values({
         userId,
+        ...(companyId
+          ? {
+              companyId,
+              physicalCompanyId: companyId,
+              ownerCompanyId: companyId,
+              ownershipType: ctx?.companyRole === 'trading' ? 'trading_owned' : 'shi_owned',
+            }
+          : {}),
         productId: product.id,
         lotNumber: input.lotNumber.trim(),
         warehouseLocation,
@@ -722,6 +1095,15 @@ export async function addStockLot(
         qcStatus: input.qcStatus || 'passed',
       })
       .returning();
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'create_stock_lot',
+      entityType: 'stock_lot',
+      entityId: lot.id,
+      summary: `Mencatat lot stok ${lot.lotNumber} (${lot.qtyOnHand} ${product.uom})`,
+    });
 
     return lot;
   } catch (error) {
@@ -746,14 +1128,19 @@ export async function createBom(
       qtyPerBatch: number;
       supplySource: 'factory_stock' | 'client_provided';
     }>;
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
       const [bom] = await tx
         .insert(boms)
         .values({
           userId,
+          ...(companyId ? { companyId, isShared: true } : {}),
           code: input.code.trim().toUpperCase(),
           productId: input.productId,
           clientId: input.clientId || null,
@@ -769,6 +1156,7 @@ export async function createBom(
         await tx.insert(bomLines).values(
           input.lines.map((line) => ({
             userId,
+            ...(companyId ? { companyId } : {}),
             bomId: bom.id,
             componentId: line.componentId,
             qtyPerBatch: String(Math.max(0.001, line.qtyPerBatch)),
@@ -776,6 +1164,15 @@ export async function createBom(
           }))
         );
       }
+
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'create_bom',
+        entityType: 'bom',
+        entityId: bom.id,
+        summary: `Membuat Formula BoM ${bom.code}`,
+      });
 
       return bom;
     });
@@ -795,9 +1192,15 @@ export async function createSalesOrder(
     dpPercent: number;
     commitmentDate: string;
     notes?: string;
-  }
+    tradingPoRef?: string;
+    customerOrderRef?: string;
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     const [bom] = await db
       .select()
       .from(boms)
@@ -807,13 +1210,24 @@ export async function createSalesOrder(
       throw new Error('Formula BoM tidak ditemukan.');
     }
 
-    const existingCount = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(salesOrders)
-      .where(eq(salesOrders.userId, userId));
+    const [prod] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, bom.productId))
+      .limit(1);
 
-    const nextNum = (existingCount[0]?.count || 0) + 1;
-    const orderNumber = `SO-2026-${String(nextNum).padStart(3, '0')}`;
+    let orderNumber: string;
+    if (mcReady && companyId) {
+      orderNumber = await getNextCompanySequence(db, companyId, 'SO');
+    } else {
+      const existingCount = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(salesOrders)
+        .where(eq(salesOrders.userId, userId));
+      const nextNum = (existingCount[0]?.count || 0) + 1;
+      orderNumber = `SO-2026-${String(nextNum).padStart(3, '0')}`;
+    }
+
     const qty = Math.max(1, Number(input.qtyOrdered));
     const unitPrice = Math.max(0, Math.round(input.unitPrice));
     const totalAmount = Math.round(qty * unitPrice);
@@ -822,8 +1236,11 @@ export async function createSalesOrder(
       .insert(salesOrders)
       .values({
         userId,
+        ...(companyId ? { companyId } : {}),
         orderNumber,
         clientId: input.clientId,
+        ...(input.tradingPoRef ? { tradingPoRef: input.tradingPoRef.trim() } : {}),
+        ...(input.customerOrderRef ? { customerOrderRef: input.customerOrderRef.trim() } : {}),
         productId: bom.productId,
         bomId: bom.id,
         qtyOrdered: String(qty),
@@ -837,6 +1254,34 @@ export async function createSalesOrder(
         notes: stripDoQtyTag(input.notes?.trim()),
       })
       .returning();
+
+    if (mcReady && companyId) {
+      await db.insert(salesOrderLines).values({
+        userId,
+        companyId,
+        salesOrderId: so.id,
+        lineOrder: 1,
+        lineType: 'product',
+        productId: bom.productId,
+        bomId: bom.id,
+        requiresManufacturing: ctx?.companyRole !== 'trading',
+        description: prod?.name || 'Produk Maklon',
+        uom: prod?.uom || 'Unit',
+        qtyOrdered: String(qty),
+        maklonFeePerUnit: bom.maklonFeePerUnit,
+        unitPrice,
+        subtotal: totalAmount,
+      });
+    }
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'create_sales_order',
+      entityType: 'sales_order',
+      entityId: so.id,
+      summary: `Membuat Sales Order ${so.orderNumber} senilai Rp ${totalAmount.toLocaleString('id-ID')}`,
+    });
 
     return enrichSalesOrder(so);
   } catch (error) {
@@ -856,13 +1301,17 @@ export async function updateDraftSalesOrder(
     dpPercent?: number;
     commitmentDate?: string;
     notes?: string;
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state !== 'draft') {
@@ -910,7 +1359,7 @@ export async function updateDraftSalesOrder(
             ? stripDoQtyTag(input.notes.trim())
             : existing.notes,
       })
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .where(soScope)
       .returning();
 
     return enrichSalesOrder(updated);
@@ -923,12 +1372,19 @@ export async function updateDraftSalesOrder(
   }
 }
 
-export async function cancelSalesOrder(userId: number, soId: number) {
+export async function cancelSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (DELIVERED_SO_STATES.has(existing.state)) {
@@ -941,8 +1397,17 @@ export async function cancelSalesOrder(userId: number, soId: number) {
     const [updated] = await db
       .update(salesOrders)
       .set({ state: 'cancelled' })
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .where(soScope)
       .returning();
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'cancel_sales_order',
+      entityType: 'sales_order',
+      entityId: updated.id,
+      summary: `Membatalkan Sales Order ${updated.orderNumber}`,
+    });
 
     return enrichSalesOrder(updated);
   } catch (error) {
@@ -1093,13 +1558,21 @@ async function recalculateWaitingMosForProduct(
   }
 }
 
-export async function confirmSalesOrderAndTriggerMto(userId: number, soId: number) {
+export async function confirmSalesOrderAndTriggerMto(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [so] = await tx
-        .select()
-        .from(salesOrders)
-        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+      const soScope = companyId
+        ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+        : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+      const [so] = await tx.select().from(salesOrders).where(soScope);
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state !== 'draft') {
@@ -1122,22 +1595,36 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         .from(bomLines)
         .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
 
-      // 1. Update SO state directly to Locked (Confirmed & Locked; DO + MO created, NO Invoice yet)
+      // 1. Update SO state directly to Locked
       const [updatedSo] = await tx
         .update(salesOrders)
         .set({ state: 'locked', notes: stripDoQtyTag(so.notes) })
         .where(eq(salesOrders.id, so.id))
         .returning();
 
-      // 2. Do NOT auto-create invoice on confirmation — Marketing creates invoice strictly after Warehouse validates DO.
+      // Lookup TRD company if multi-company ready (Decision 1A & 2A)
+      let trdCompanyId: number | null = null;
+      if (mcReady && companyId) {
+        const [trdCo] = await tx
+          .select({ id: companies.id })
+          .from(companies)
+          .where(and(eq(companies.workspaceOwnerId, userId), eq(companies.code, 'TRD')))
+          .limit(1);
+        trdCompanyId = trdCo?.id ?? null;
+      }
 
       // 3. Auto-create Manufacturing Order (MTO)
+      let moNumber: string;
       const moCountRow = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(manufacturingOrders)
         .where(eq(manufacturingOrders.userId, userId));
       const moSeq = (moCountRow[0]?.count || 0) + 1;
-      const moNumber = `MO-2026-${String(moSeq).padStart(3, '0')}`;
+      if (mcReady && companyId) {
+        moNumber = await getNextCompanySequence(tx, companyId, 'MO');
+      } else {
+        moNumber = `MO-2026-${String(moSeq).padStart(3, '0')}`;
+      }
       const skuSlug = (fgProduct?.sku || 'HRB').split('-')[1] || 'HRB';
       const batchLotNumber = `BATCH-${skuSlug}-2612-${String(moSeq).padStart(2, '0')}`;
 
@@ -1145,6 +1632,9 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         .insert(manufacturingOrders)
         .values({
           userId,
+          ...(companyId
+            ? { companyId, ownerCompanyId: trdCompanyId ?? companyId }
+            : {}),
           moNumber,
           salesOrderId: so.id,
           productId: so.productId,
@@ -1216,6 +1706,7 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         if (shortage <= 0.001) {
           await tx.insert(moMaterialMoves).values({
             userId,
+            ...(companyId ? { companyId } : {}),
             moId: mo.id,
             componentId: line.componentId,
             supplySource: line.supplySource,
@@ -1229,6 +1720,7 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
           hasPoShortage = true;
           await tx.insert(moMaterialMoves).values({
             userId,
+            ...(companyId ? { companyId } : {}),
             moId: mo.id,
             componentId: line.componentId,
             supplySource: line.supplySource,
@@ -1242,9 +1734,25 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
           if (defaultSupplier) {
             const orderQty = Math.ceil(shortage * 100) / 100;
             const unitCost = comp?.unitCost || 0;
+            const buyerId = trdCompanyId ?? companyId;
+            const poNumber =
+              mcReady && buyerId
+                ? await getNextCompanySequence(tx, buyerId, 'PO')
+                : `PO-2026-${String(poSeq++).padStart(3, '0')}`;
             await tx.insert(purchaseOrders).values({
               userId,
-              poNumber: `PO-2026-${String(poSeq++).padStart(3, '0')}`,
+              ...(companyId
+                ? {
+                    companyId: buyerId,
+                    createdByUserId: ctx?.actorUserId ?? userId,
+                    createdByCompanyId: companyId,
+                    buyerCompanyId: buyerId,
+                    ownerCompanyId: buyerId,
+                    physicalCompanyId: companyId,
+                    poScope: trdCompanyId ? 'trading_procurement' : 'shi_operational',
+                  }
+                : {}),
+              poNumber,
               supplierId: defaultSupplier.id,
               sourceMoId: mo.id,
               productId: line.componentId,
@@ -1259,6 +1767,7 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
           hasClientShortage = true;
           await tx.insert(moMaterialMoves).values({
             userId,
+            ...(companyId ? { companyId } : {}),
             moId: mo.id,
             componentId: line.componentId,
             supplySource: line.supplySource,
@@ -1271,6 +1780,9 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
 
           await tx.insert(clientMaterialReceipts).values({
             userId,
+            ...(companyId
+              ? { companyId, ownerCompanyId: trdCompanyId ?? companyId }
+              : {}),
             receiptNumber: `CMR-2026-${String(cmrSeq++).padStart(3, '0')}`,
             clientId: so.clientId,
             sourceMoId: mo.id,
@@ -1295,6 +1807,15 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
         .where(eq(manufacturingOrders.id, mo.id))
         .returning();
 
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'confirm_sales_order',
+        entityType: 'sales_order',
+        entityId: so.id,
+        summary: `Konfirmasi SO ${so.orderNumber} dan memicu MO ${finalMo.moNumber}`,
+      });
+
       return { salesOrder: enrichSalesOrder(updatedSo), manufacturingOrder: finalMo };
     });
   } catch (error) {
@@ -1310,12 +1831,19 @@ export async function confirmSalesOrderAndTriggerMto(userId: number, soId: numbe
   }
 }
 
-export async function unlockSalesOrder(userId: number, soId: number) {
+export async function unlockSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state === 'draft' || existing.state === 'cancelled') {
@@ -1333,7 +1861,7 @@ export async function unlockSalesOrder(userId: number, soId: number) {
     const [updated] = await db
       .update(salesOrders)
       .set({ state: nextState })
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .where(soScope)
       .returning();
 
     return enrichSalesOrder(updated);
@@ -1346,12 +1874,19 @@ export async function unlockSalesOrder(userId: number, soId: number) {
   }
 }
 
-export async function lockSalesOrder(userId: number, soId: number) {
+export async function lockSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state === 'draft' || existing.state === 'cancelled') {
@@ -1371,7 +1906,7 @@ export async function lockSalesOrder(userId: number, soId: number) {
     const [updated] = await db
       .update(salesOrders)
       .set({ state: nextState })
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
+      .where(soScope)
       .returning();
 
     return enrichSalesOrder(updated);
@@ -1384,19 +1919,39 @@ export async function lockSalesOrder(userId: number, soId: number) {
   }
 }
 
-export async function updatePurchaseOrderState(userId: number, poId: number, nextState: string) {
+export async function updatePurchaseOrderState(
+  userId: number,
+  poId: number,
+  nextState: string,
+  ctx?: ErpMutationContext
+) {
   try {
     const validStates = ['rfq', 'sent', 'ordered', 'received', 'cancelled'];
     if (!validStates.includes(nextState)) {
       throw new Error('Status Purchase Order tidak valid.');
     }
     if (nextState === 'received') {
-      return await receivePurchaseOrder(userId, poId);
+      return await receivePurchaseOrder(userId, poId, ctx);
     }
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const poScope = companyId
+      ? and(
+          eq(purchaseOrders.id, poId),
+          eq(purchaseOrders.userId, userId),
+          or(
+            eq(purchaseOrders.companyId, companyId),
+            eq(purchaseOrders.buyerCompanyId, companyId),
+            eq(purchaseOrders.physicalCompanyId, companyId),
+            eq(purchaseOrders.createdByCompanyId, companyId)
+          )
+        )
+      : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
+
     const [po] = await db
       .update(purchaseOrders)
       .set({ state: nextState })
-      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)))
+      .where(poScope)
       .returning();
     if (!po) throw new Error('Purchase Order tidak ditemukan.');
     return po;
@@ -1406,13 +1961,30 @@ export async function updatePurchaseOrderState(userId: number, poId: number, nex
   }
 }
 
-export async function receivePurchaseOrder(userId: number, poId: number) {
+export async function receivePurchaseOrder(
+  userId: number,
+  poId: number,
+  ctx?: ErpMutationContext
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [po] = await tx
-        .select()
-        .from(purchaseOrders)
-        .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)));
+      const poScope = companyId
+        ? and(
+            eq(purchaseOrders.id, poId),
+            eq(purchaseOrders.userId, userId),
+            or(
+              eq(purchaseOrders.companyId, companyId),
+              eq(purchaseOrders.buyerCompanyId, companyId),
+              eq(purchaseOrders.physicalCompanyId, companyId),
+              eq(purchaseOrders.createdByCompanyId, companyId)
+            )
+          )
+        : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
+
+      const [po] = await tx.select().from(purchaseOrders).where(poScope);
 
       if (!po) throw new Error('Purchase Order tidak ditemukan.');
       if (po.state === 'received') return po;
@@ -1425,9 +1997,22 @@ export async function receivePurchaseOrder(userId: number, poId: number) {
 
       const [prod] = await tx.select().from(products).where(eq(products.id, po.productId));
       const lotCode = `LOT-${(prod?.sku || 'RM').slice(-3)}-${Date.now().toString().slice(-5)}`;
+      const physicalCoId = po.physicalCompanyId ?? companyId;
+      const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? companyId;
 
       await tx.insert(stockLots).values({
         userId,
+        ...(physicalCoId
+          ? {
+              companyId: physicalCoId,
+              physicalCompanyId: physicalCoId,
+              ownerCompanyId: ownerCoId,
+              ownershipType:
+                ownerCoId && physicalCoId && ownerCoId !== physicalCoId
+                  ? 'trading_owned'
+                  : 'shi_owned',
+            }
+          : {}),
         productId: po.productId,
         lotNumber: lotCode,
         warehouseLocation: 'WH/Stock/Factory',
@@ -1438,17 +2023,31 @@ export async function receivePurchaseOrder(userId: number, poId: number) {
         qcStatus: 'passed',
       });
 
-      // Create Vendor Bill in Accounting
+      // Create Vendor Bill in Buyer Company Accounting (Decision 2A: Trading Company)
       if (po.totalCost > 0) {
-        const invCountRow = await tx
-          .select({ count: sql<number>`count(*)::int` })
-          .from(invoices)
-          .where(eq(invoices.userId, userId));
-        const invSeq = (invCountRow[0]?.count || 0) + 1;
+        const billCompanyId = po.buyerCompanyId ?? po.companyId ?? companyId;
+        let invoiceNumber: string;
+        if (mcReady && billCompanyId) {
+          invoiceNumber = await getNextCompanySequence(tx, billCompanyId, 'BILL');
+        } else {
+          const invCountRow = await tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(invoices)
+            .where(eq(invoices.userId, userId));
+          const invSeq = (invCountRow[0]?.count || 0) + 1;
+          invoiceNumber = `BILL-2026-${String(invSeq).padStart(3, '0')}`;
+        }
 
         await tx.insert(invoices).values({
           userId,
-          invoiceNumber: `BILL-2026-${String(invSeq).padStart(3, '0')}`,
+          ...(billCompanyId
+            ? {
+                companyId: billCompanyId,
+                invoiceScope: 'trading_vendor_bill',
+                createdByUserId: ctx?.actorUserId ?? userId,
+              }
+            : {}),
+          invoiceNumber,
           moveType: 'in_bill',
           partnerId: po.supplierId,
           salesOrderId: null,
@@ -1461,6 +2060,14 @@ export async function receivePurchaseOrder(userId: number, poId: number) {
       }
 
       await recalculateWaitingMosForProduct(tx, userId, po.productId);
+      await writeAuditLog(tx, {
+        companyId: physicalCoId ?? companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'receive_po',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        summary: `Penerimaan PO ${po.poNumber} (${po.qty} unit ${prod?.name || ''})`,
+      });
       return updatedPo;
     });
   } catch (error) {
@@ -1472,16 +2079,26 @@ export async function receivePurchaseOrder(userId: number, poId: number) {
 export async function receiveClientMaterial(
   userId: number,
   receiptId: number,
-  input?: { lotNumber?: string; expiryDate?: string }
+  input?: { lotNumber?: string; expiryDate?: string },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [cmr] = await tx
-        .select()
-        .from(clientMaterialReceipts)
-        .where(
-          and(eq(clientMaterialReceipts.id, receiptId), eq(clientMaterialReceipts.userId, userId))
-        );
+      const cmrScope = companyId
+        ? and(
+            eq(clientMaterialReceipts.id, receiptId),
+            eq(clientMaterialReceipts.userId, userId),
+            or(
+              eq(clientMaterialReceipts.companyId, companyId),
+              eq(clientMaterialReceipts.ownerCompanyId, companyId)
+            )
+          )
+        : and(eq(clientMaterialReceipts.id, receiptId), eq(clientMaterialReceipts.userId, userId));
+
+      const [cmr] = await tx.select().from(clientMaterialReceipts).where(cmrScope);
 
       if (!cmr) throw new Error('Penerimaan bahan titipan klien tidak ditemukan.');
       if (cmr.state === 'received') return cmr;
@@ -1503,6 +2120,14 @@ export async function receiveClientMaterial(
 
       await tx.insert(stockLots).values({
         userId,
+        ...(companyId
+          ? {
+              companyId: cmr.companyId ?? companyId,
+              physicalCompanyId: cmr.companyId ?? companyId,
+              ownerCompanyId: cmr.ownerCompanyId ?? companyId,
+              ownershipType: 'customer_owned',
+            }
+          : {}),
         productId: cmr.productId,
         lotNumber,
         warehouseLocation: 'WH/Stock/Client-Consigned',
@@ -1526,16 +2151,23 @@ export async function advanceManufacturingStage(
   userId: number,
   moId: number,
   nextStage: string,
-  qcNotes?: string
+  qcNotes?: string,
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [mo] = await tx
-        .select()
-        .from(manufacturingOrders)
-        .where(
-          and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.userId, userId))
-        );
+      const moScope = companyId
+        ? and(
+            eq(manufacturingOrders.id, moId),
+            eq(manufacturingOrders.userId, userId),
+            eq(manufacturingOrders.companyId, companyId)
+          )
+        : and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.userId, userId));
+
+      const [mo] = await tx.select().from(manufacturingOrders).where(moScope);
 
       if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
 
@@ -1544,7 +2176,6 @@ export async function advanceManufacturingStage(
         .from(moMaterialMoves)
         .where(eq(moMaterialMoves.moId, mo.id));
 
-      // When entering weighing_mixing from material_check, verify readiness & consume materials
       if (mo.stage === 'material_check' && nextStage !== 'material_check') {
         const hasShortage = moves.some(
           (m) => m.status === 'shortage_po' || m.status === 'shortage_client'
@@ -1620,6 +2251,14 @@ export async function advanceManufacturingStage(
 
         await tx.insert(stockLots).values({
           userId,
+          ...(companyId
+            ? {
+                companyId: mo.companyId ?? companyId,
+                physicalCompanyId: mo.companyId ?? companyId,
+                ownerCompanyId: mo.ownerCompanyId ?? companyId,
+                ownershipType: 'trading_owned',
+              }
+            : {}),
           productId: mo.productId,
           lotNumber: mo.batchLotNumber,
           warehouseLocation: 'WH/Finished-Goods',
@@ -1650,6 +2289,15 @@ export async function advanceManufacturingStage(
         .where(eq(manufacturingOrders.id, mo.id))
         .returning();
 
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'advance_mo_stage',
+        entityType: 'manufacturing_order',
+        entityId: mo.id,
+        summary: `Memajukan tahap MO ${mo.moNumber} ke ${nextStage}`,
+      });
+
       return updatedMo;
     });
   } catch (error) {
@@ -1665,14 +2313,19 @@ export async function advanceManufacturingStage(
 export async function deliverSalesOrder(
   userId: number,
   soId: number,
-  qtyDeliveredInput?: number
+  qtyDeliveredInput?: number,
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [so] = await tx
-        .select()
-        .from(salesOrders)
-        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+      const soScope = companyId
+        ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+        : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+      const [so] = await tx.select().from(salesOrders).where(soScope);
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state === 'draft' || so.state === 'cancelled') {
@@ -1717,7 +2370,6 @@ export async function deliverSalesOrder(
         }
       }
 
-      // Warehouse validates DO only — Marketing creates the Invoice manually after DO is validated.
       const nextState =
         so.state === 'invoiced' || so.state === 'invoiced_unlocked'
           ? so.state
@@ -1733,6 +2385,15 @@ export async function deliverSalesOrder(
         .where(eq(salesOrders.id, so.id))
         .returning();
 
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'deliver_sales_order',
+        entityType: 'sales_order',
+        entityId: so.id,
+        summary: `Validasi pengiriman DO untuk ${so.orderNumber} (${targetDelivered} unit)`,
+      });
+
       return enrichSalesOrder(updatedSo);
     });
   } catch (error) {
@@ -1744,13 +2405,24 @@ export async function deliverSalesOrder(
   }
 }
 
-export async function updateInvoiceState(userId: number, invoiceId: number, state: string) {
+export async function updateInvoiceState(
+  userId: number,
+  invoiceId: number,
+  state: string,
+  ctx?: ErpMutationContext
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const invScope = companyId
+      ? and(eq(invoices.id, invoiceId), eq(invoices.userId, userId), eq(invoices.companyId, companyId))
+      : and(eq(invoices.id, invoiceId), eq(invoices.userId, userId));
+
     return await db.transaction(async (tx) => {
       const [inv] = await tx
         .update(invoices)
         .set({ state })
-        .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId)))
+        .where(invScope)
         .returning();
 
       if (!inv) throw new Error('Invoice tidak ditemukan.');
@@ -1761,6 +2433,15 @@ export async function updateInvoiceState(userId: number, invoiceId: number, stat
           .set({ dpPaid: true })
           .where(eq(salesOrders.id, inv.salesOrderId));
       }
+
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'update_invoice_state',
+        entityType: 'invoice',
+        entityId: inv.id,
+        summary: `Mengubah status ${inv.invoiceNumber} menjadi ${state}`,
+      });
 
       return inv;
     });
@@ -1779,7 +2460,8 @@ export async function createManualInvoice(
     amount: number;
     dueDate?: string;
     state?: 'draft' | 'posted';
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
     const validTypes = ['out_invoice', 'out_refund', 'in_bill', 'in_refund', 'entry'];
@@ -1787,6 +2469,16 @@ export async function createManualInvoice(
       throw new Error('Tipe dokumen akuntansi tidak valid.');
     }
 
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
+    const seqDocTypeMap: Record<string, string> = {
+      out_invoice: 'INV',
+      out_refund: 'INV',
+      in_bill: 'BILL',
+      in_refund: 'BILL',
+      entry: 'JRN',
+    };
     const prefixMap: Record<string, string> = {
       out_invoice: 'INV-2026',
       out_refund: 'RINV-2026',
@@ -1795,18 +2487,36 @@ export async function createManualInvoice(
       entry: 'MISC-2026',
     };
 
-    const countRow = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(invoices)
-      .where(eq(invoices.userId, userId));
-
-    const seq = (countRow[0]?.count || 0) + 1;
-    const invoiceNumber = `${prefixMap[input.moveType]}-${String(seq).padStart(3, '0')}`;
+    let invoiceNumber: string;
+    if (mcReady && companyId) {
+      invoiceNumber = await getNextCompanySequence(db, companyId, seqDocTypeMap[input.moveType]);
+    } else {
+      const countRow = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.userId, userId));
+      const seq = (countRow[0]?.count || 0) + 1;
+      invoiceNumber = `${prefixMap[input.moveType]}-${String(seq).padStart(3, '0')}`;
+    }
 
     const [created] = await db
       .insert(invoices)
       .values({
         userId,
+        ...(companyId
+          ? {
+              companyId,
+              createdByUserId: ctx?.actorUserId ?? userId,
+              invoiceScope:
+                input.moveType === 'in_bill' || input.moveType === 'in_refund'
+                  ? ctx?.companyRole === 'trading'
+                    ? 'trading_vendor_bill'
+                    : 'shi_vendor_bill'
+                  : ctx?.companyRole === 'trading'
+                    ? 'trading_customer_sales'
+                    : 'shi_maklon_service',
+            }
+          : {}),
         invoiceNumber,
         moveType: input.moveType,
         partnerId: input.partnerId,
@@ -1818,6 +2528,15 @@ export async function createManualInvoice(
         dueDate: input.dueDate || addDaysDate(14),
       })
       .returning();
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'create_invoice',
+      entityType: 'invoice',
+      entityId: created.id,
+      summary: `Membuat dokumen akuntansi ${created.invoiceNumber} senilai Rp ${created.amount.toLocaleString('id-ID')}`,
+    });
 
     return created;
   } catch (error) {
@@ -1839,9 +2558,13 @@ export async function createPurchaseOrder(
     expectedDate?: string;
     sourceMoId?: number | null;
     state?: 'rfq' | 'sent' | 'ordered';
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     const [supplier] = await db
       .select()
       .from(partners)
@@ -1875,11 +2598,30 @@ export async function createPurchaseOrder(
         : product.unitCost || 0;
     const totalCost = Math.round(qtyNum * unitCost);
 
-    const countRow = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(purchaseOrders)
-      .where(eq(purchaseOrders.userId, userId));
-    const seq = (countRow[0]?.count || 0) + 1;
+    let buyerCompanyId = companyId;
+    let physicalCompanyId = companyId;
+    if (mcReady && companyId) {
+      const cos = await db
+        .select({ id: companies.id, code: companies.code })
+        .from(companies)
+        .where(eq(companies.workspaceOwnerId, userId));
+      const trd = cos.find((c) => c.code === 'TRD');
+      const shi = cos.find((c) => c.code === 'SHI');
+      if (trd) buyerCompanyId = trd.id;
+      if (shi) physicalCompanyId = shi.id;
+    }
+
+    let poNumber: string;
+    if (mcReady && buyerCompanyId) {
+      poNumber = await getNextCompanySequence(db, buyerCompanyId, 'PO');
+    } else {
+      const countRow = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.userId, userId));
+      const seq = (countRow[0]?.count || 0) + 1;
+      poNumber = `PO-2026-${String(seq).padStart(3, '0')}`;
+    }
 
     const validInitialStates = ['rfq', 'sent', 'ordered'];
     const initialState =
@@ -1889,7 +2631,18 @@ export async function createPurchaseOrder(
       .insert(purchaseOrders)
       .values({
         userId,
-        poNumber: `PO-2026-${String(seq).padStart(3, '0')}`,
+        ...(companyId
+          ? {
+              companyId: buyerCompanyId,
+              createdByUserId: ctx?.actorUserId ?? userId,
+              createdByCompanyId: companyId,
+              buyerCompanyId,
+              ownerCompanyId: buyerCompanyId,
+              physicalCompanyId,
+              poScope: 'trading_procurement',
+            }
+          : {}),
+        poNumber,
         supplierId: supplier.id,
         sourceMoId: validMoId,
         productId: product.id,
@@ -1900,6 +2653,15 @@ export async function createPurchaseOrder(
         expectedDate: input.expectedDate || addDaysDate(5),
       })
       .returning();
+
+    await writeAuditLog(db, {
+      companyId: companyId ?? buyerCompanyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'create_po',
+      entityType: 'purchase_order',
+      entityId: created.id,
+      summary: `Membuat PO ${created.poNumber} (${qtyNum} ${product.uom} ${product.name})`,
+    });
 
     return created;
   } catch (error) {
@@ -1921,13 +2683,26 @@ export async function updatePurchaseOrder(
     unitCost?: number;
     expectedDate?: string;
     sourceMoId?: number | null;
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
-    const [existing] = await db
-      .select()
-      .from(purchaseOrders)
-      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const poScope = companyId
+      ? and(
+          eq(purchaseOrders.id, poId),
+          eq(purchaseOrders.userId, userId),
+          or(
+            eq(purchaseOrders.companyId, companyId),
+            eq(purchaseOrders.buyerCompanyId, companyId),
+            eq(purchaseOrders.physicalCompanyId, companyId),
+            eq(purchaseOrders.createdByCompanyId, companyId)
+          )
+        )
+      : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
+
+    const [existing] = await db.select().from(purchaseOrders).where(poScope);
     if (!existing) throw new Error('Purchase Order tidak ditemukan.');
 
     const nextSupplierId = input.supplierId ?? existing.supplierId;
@@ -1968,7 +2743,7 @@ export async function updatePurchaseOrder(
         expectedDate: input.expectedDate ?? existing.expectedDate,
         sourceMoId: input.sourceMoId !== undefined ? input.sourceMoId : existing.sourceMoId,
       })
-      .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)))
+      .where(eq(purchaseOrders.id, existing.id))
       .returning();
 
     return updated;
@@ -1987,13 +2762,25 @@ export async function updateStockLotAdjustment(
   input: {
     qtyOnHand?: number;
     qcStatus?: string;
-  }
+  },
+  ctx?: ErpMutationContext
 ) {
   try {
-    const [existing] = await db
-      .select()
-      .from(stockLots)
-      .where(and(eq(stockLots.id, lotId), eq(stockLots.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const lotScope = companyId
+      ? and(
+          eq(stockLots.id, lotId),
+          eq(stockLots.userId, userId),
+          or(
+            eq(stockLots.companyId, companyId),
+            eq(stockLots.physicalCompanyId, companyId),
+            eq(stockLots.ownerCompanyId, companyId)
+          )
+        )
+      : and(eq(stockLots.id, lotId), eq(stockLots.userId, userId));
+
+    const [existing] = await db.select().from(stockLots).where(lotScope);
     if (!existing) throw new Error('Lot stok tidak ditemukan.');
 
     const patch: Partial<typeof stockLots.$inferInsert> = {};
@@ -2012,8 +2799,17 @@ export async function updateStockLotAdjustment(
     const [updated] = await db
       .update(stockLots)
       .set(patch)
-      .where(and(eq(stockLots.id, lotId), eq(stockLots.userId, userId)))
+      .where(eq(stockLots.id, existing.id))
       .returning();
+
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'adjust_stock_lot',
+      entityType: 'stock_lot',
+      entityId: existing.id,
+      summary: `Penyesuaian lot ${existing.lotNumber} (qty=${updated.qtyOnHand}, qc=${updated.qcStatus})`,
+    });
 
     return updated;
   } catch (error) {
@@ -2025,36 +2821,49 @@ export async function updateStockLotAdjustment(
   }
 }
 
-export async function duplicateSalesOrder(userId: number, soId: number) {
+export async function duplicateSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) {
       throw new Error('Penawaran / Sales Order tidak ditemukan.');
     }
 
-    const allOrders = await db
-      .select({ orderNumber: salesOrders.orderNumber })
-      .from(salesOrders)
-      .where(eq(salesOrders.userId, userId));
+    let orderNumber: string;
+    if (mcReady && companyId) {
+      orderNumber = await getNextCompanySequence(db, companyId, 'SO');
+    } else {
+      const allOrders = await db
+        .select({ orderNumber: salesOrders.orderNumber })
+        .from(salesOrders)
+        .where(eq(salesOrders.userId, userId));
 
-    let maxSeq = allOrders.length;
-    for (const row of allOrders) {
-      const m = row.orderNumber.match(/(\d+)$/);
-      if (m) {
-        const n = Number(m[1]);
-        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      let maxSeq = allOrders.length;
+      for (const row of allOrders) {
+        const m = row.orderNumber.match(/(\d+)$/);
+        if (m) {
+          const n = Number(m[1]);
+          if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+        }
       }
+      orderNumber = `SO-2026-${String(maxSeq + 1).padStart(3, '0')}`;
     }
-    const orderNumber = `SO-2026-${String(maxSeq + 1).padStart(3, '0')}`;
 
     const [created] = await db
       .insert(salesOrders)
       .values({
         userId,
+        ...(companyId ? { companyId } : {}),
         orderNumber,
         clientId: existing.clientId,
         productId: existing.productId,
@@ -2081,12 +2890,19 @@ export async function duplicateSalesOrder(userId: number, soId: number) {
   }
 }
 
-export async function deleteSalesOrder(userId: number, soId: number) {
+export async function deleteSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
-    const [existing] = await db
-      .select()
-      .from(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+    const soScope = companyId
+      ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+      : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+    const [existing] = await db.select().from(salesOrders).where(soScope);
 
     if (!existing) {
       throw new Error('Penawaran / Sales Order tidak ditemukan.');
@@ -2097,10 +2913,7 @@ export async function deleteSalesOrder(userId: number, soId: number) {
       );
     }
 
-    const [deleted] = await db
-      .delete(salesOrders)
-      .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)))
-      .returning();
+    const [deleted] = await db.delete(salesOrders).where(soScope).returning();
 
     return deleted;
   } catch (error) {
@@ -2112,13 +2925,21 @@ export async function deleteSalesOrder(userId: number, soId: number) {
   }
 }
 
-export async function createInvoiceForSalesOrder(userId: number, soId: number) {
+export async function createInvoiceForSalesOrder(
+  userId: number,
+  soId: number,
+  ctx?: ErpMutationContext
+) {
   try {
+    const mcReady = isMultiCompanySchemaReady();
+    const companyId = mcReady ? ctx?.companyId ?? null : null;
+
     return await db.transaction(async (tx) => {
-      const [so] = await tx
-        .select()
-        .from(salesOrders)
-        .where(and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId)));
+      const soScope = companyId
+        ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+        : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
+
+      const [so] = await tx.select().from(salesOrders).where(soScope);
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state === 'cancelled') {
@@ -2159,11 +2980,17 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
         };
       }
 
-      const invCountRow = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(invoices)
-        .where(eq(invoices.userId, userId));
-      const invSeq = (invCountRow[0]?.count || 0) + 1;
+      let invoiceNumber: string;
+      if (mcReady && companyId) {
+        invoiceNumber = await getNextCompanySequence(tx, companyId, 'INV');
+      } else {
+        const invCountRow = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(invoices)
+          .where(eq(invoices.userId, userId));
+        const invSeq = (invCountRow[0]?.count || 0) + 1;
+        invoiceNumber = `INV-2026-${String(invSeq).padStart(3, '0')}`;
+      }
       const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
 
       const qtyText = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(
@@ -2174,7 +3001,17 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
         .insert(invoices)
         .values({
           userId,
-          invoiceNumber: `INV-2026-${String(invSeq).padStart(3, '0')}`,
+          ...(companyId
+            ? {
+                companyId,
+                createdByUserId: ctx?.actorUserId ?? userId,
+                invoiceScope:
+                  ctx?.companyRole === 'trading'
+                    ? 'trading_customer_sales'
+                    : 'shi_maklon_service',
+              }
+            : {}),
+          invoiceNumber,
           moveType: 'out_invoice',
           partnerId: so.clientId,
           salesOrderId: so.id,
@@ -2191,6 +3028,15 @@ export async function createInvoiceForSalesOrder(userId: number, soId: number) {
         .update(salesOrders)
         .set({ state: nextState })
         .where(eq(salesOrders.id, so.id));
+
+      await writeAuditLog(tx, {
+        companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'create_so_invoice',
+        entityType: 'invoice',
+        entityId: created.id,
+        summary: `Membuat faktur ${created.invoiceNumber} dari ${so.orderNumber}`,
+      });
 
       return { invoice: created, alreadyBilled: false };
     });

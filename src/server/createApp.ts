@@ -1,7 +1,21 @@
 import express from 'express';
 import dotenv from 'dotenv';
-import { pool } from '../db/index.ts';
-import { ensureDatabaseTables } from '../db/bootstrap.ts';
+import { desc, eq } from 'drizzle-orm';
+import { db, pool } from '../db/index.ts';
+import { auditLogs } from '../db/schema.ts';
+import {
+  ensureDatabaseTables,
+  getMultiCompanySchemaNotice,
+  isMultiCompanySchemaReady,
+} from '../db/bootstrap.ts';
+import {
+  listUserCompanyMatrix,
+  listWorkspaceCompanies,
+  resolveActiveCompanyContext,
+  switchUserActiveCompany,
+  updateCompanyProfile,
+  upsertUserCompanyAccess,
+} from '../db/companies.ts';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -141,6 +155,8 @@ export function createApiApp(): express.Express {
         dbConfigured: true,
         dbConnected: true,
         missingTables,
+        multiCompanyReady: isMultiCompanySchemaReady(),
+        multiCompanyNotice: getMultiCompanySchemaNotice(),
       });
     } catch (error: unknown) {
       const errObj = error as { code?: string; message?: string };
@@ -180,21 +196,44 @@ export function createApiApp(): express.Express {
     }
   });
 
+  const getMutationCtx = (req: AuthRequest) => ({
+    companyId: req.activeCompanyId ?? null,
+    companyCode: req.activeCompany?.code ?? null,
+    companyRole: req.activeCompany?.companyRole ?? null,
+    actorUserId: req.dbUser?.id ?? null,
+  });
+
   // Auth endpoints backed by PostgreSQL users & sessions
   app.get('/api/auth/me', async (req, res) => {
     try {
       const extracted = extractAuthToken(req);
       if (!extracted) {
-        return res.json({ authenticated: false, user: null });
+        return res.json({ authenticated: false, user: null, activeCompany: null, companies: [] });
       }
       const user = await getUserBySessionToken(extracted.token);
       if (!user) {
         if (extracted.source === 'cookie') {
           clearSessionCookie(res);
         }
-        return res.json({ authenticated: false, user: null });
+        return res.json({ authenticated: false, user: null, activeCompany: null, companies: [] });
       }
-      return res.json({ authenticated: true, user });
+      if (user.approvalStatus === 'approved') {
+        const companyCtx = await resolveActiveCompanyContext(
+          user,
+          null,
+          user.sessionActiveCompanyId ?? null
+        );
+        return res.json({
+          authenticated: true,
+          user: {
+            ...user,
+            activeCompanyId: companyCtx.activeCompany?.id ?? null,
+          },
+          activeCompany: companyCtx.activeCompany,
+          companies: companyCtx.companies,
+        });
+      }
+      return res.json({ authenticated: true, user, activeCompany: null, companies: [] });
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Gagal memeriksa sesi.';
       return res.status(500).json({ error: msg });
@@ -215,7 +254,16 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      return res.status(201).json({ user, token: session.token });
+      const companyCtx =
+        user.approvalStatus === 'approved'
+          ? await resolveActiveCompanyContext(user, null, null)
+          : { activeCompany: null, companies: [] };
+      return res.status(201).json({
+        user,
+        token: session.token,
+        activeCompany: companyCtx.activeCompany,
+        companies: companyCtx.companies,
+      });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
         return res.status(error.status).json({ code: error.code, error: error.message });
@@ -238,7 +286,16 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      return res.json({ user, token: session.token });
+      const companyCtx =
+        user.approvalStatus === 'approved'
+          ? await resolveActiveCompanyContext(user, null, null)
+          : { activeCompany: null, companies: [] };
+      return res.json({
+        user,
+        token: session.token,
+        activeCompany: companyCtx.activeCompany,
+        companies: companyCtx.companies,
+      });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
         return res.status(error.status).json({ code: error.code, error: error.message });
@@ -271,7 +328,16 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      return res.json({ user, token: session.token });
+      const companyCtx =
+        user.approvalStatus === 'approved'
+          ? await resolveActiveCompanyContext(user, null, null)
+          : { activeCompany: null, companies: [] };
+      return res.json({
+        user,
+        token: session.token,
+        activeCompany: companyCtx.activeCompany,
+        companies: companyCtx.companies,
+      });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
         return res.status(error.status).json({ code: error.code, error: error.message });
@@ -298,12 +364,141 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // Multi-company context & profile management routes
+  app.post(
+    '/api/auth/switch-company',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const companyId = Number(req.body?.companyId);
+        if (!Number.isInteger(companyId) || companyId <= 0) {
+          return res.status(400).json({ error: 'ID perusahaan tidak valid.' });
+        }
+        const extracted = extractAuthToken(req);
+        if (!extracted) {
+          return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
+        }
+        const result = await switchUserActiveCompany(
+          extracted.token,
+          req.dbUser!,
+          companyId
+        );
+        return res.json(result);
+      } catch (error: unknown) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : 'Gagal berpindah perusahaan aktif.';
+        return res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.get('/api/companies', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const isAdmin = req.dbUser!.role === 'admin';
+      const allCompanies = isAdmin ? await listWorkspaceCompanies(req.workspaceUserId!) : [];
+      return res.json({
+        activeCompany: req.activeCompany ?? null,
+        companies: req.allowedCompanies ?? [],
+        allCompanies,
+      });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memuat daftar perusahaan.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/companies/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const companyId = Number(req.params.id);
+      if (!Number.isInteger(companyId) || companyId <= 0) {
+        return res.status(400).json({ error: 'ID perusahaan tidak valid.' });
+      }
+      const updated = await updateCompanyProfile(req.dbUser!, companyId, req.body || {});
+      return res.json(updated);
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui profil perusahaan.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.get(
+    '/api/admin/user-companies',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const matrix = await listUserCompanyMatrix(req.workspaceUserId!);
+        return res.json(matrix);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memuat matriks akses perusahaan.';
+        return res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.put(
+    '/api/admin/users/:id/companies',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const targetId = Number(req.params.id);
+        if (!Number.isInteger(targetId) || targetId <= 0) {
+          return res.status(400).json({ error: 'ID pengguna tidak valid.' });
+        }
+        const assignments = req.body?.assignments;
+        if (!Array.isArray(assignments)) {
+          return res.status(400).json({ error: 'Daftar assignment perusahaan wajib diisi.' });
+        }
+        const matrix = await upsertUserCompanyAccess(req.dbUser!, targetId, assignments);
+        return res.json(matrix);
+      } catch (error: unknown) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui akses multi-company.';
+        return res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.get('/api/audit-logs', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      if (!isMultiCompanySchemaReady() || !req.activeCompanyId) {
+        return res.json([]);
+      }
+      const rows = await db
+        .select()
+        .from(auditLogs)
+        .where(eq(auditLogs.companyId, req.activeCompanyId))
+        .orderBy(desc(auditLogs.id))
+        .limit(100);
+      return res.json(rows);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memuat audit log.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
   // Protected ERP API routes (require valid session + Administrator approval + module access)
   app.get('/api/workspace', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const isAdmin = req.dbUser!.role === 'admin';
-      const data = await getErpWorkspace(req.workspaceUserId!, isAdmin);
-      res.json({ user: req.dbUser, ...data });
+      const data = await getErpWorkspace(req.workspaceUserId!, isAdmin, req.activeCompany);
+      res.json({
+        user: req.dbUser,
+        activeCompany: req.activeCompany ?? null,
+        companies: req.allowedCompanies ?? [],
+        ...data,
+      });
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Gagal memuat data ERP.';
       res.status(500).json({ error: msg });
@@ -319,7 +514,7 @@ export function createApiApp(): express.Express {
         if (!req.body?.name || !req.body?.partnerType) {
           return res.status(400).json({ error: 'Nama dan tipe mitra wajib diisi.' });
         }
-        const partner = await createPartner(req.workspaceUserId!, req.body);
+        const partner = await createPartner(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(partner);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan mitra.';
@@ -337,7 +532,7 @@ export function createApiApp(): express.Express {
         if (!req.body?.name || !String(req.body.name).trim()) {
           return res.status(400).json({ error: 'Nama produk wajib diisi.' });
         }
-        const product = await createProduct(req.workspaceUserId!, req.body);
+        const product = await createProduct(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(product);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan produk.';
@@ -374,7 +569,7 @@ export function createApiApp(): express.Express {
         if (!req.body?.productId || !req.body?.lotNumber) {
           return res.status(400).json({ error: 'Produk dan nomor lot wajib diisi.' });
         }
-        const lot = await addStockLot(req.workspaceUserId!, req.body);
+        const lot = await addStockLot(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(lot);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menambah stok lot.';
@@ -396,7 +591,8 @@ export function createApiApp(): express.Express {
         const updated = await updateStockLotAdjustment(
           req.workspaceUserId!,
           lotId,
-          req.body || {}
+          req.body || {},
+          getMutationCtx(req)
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -417,7 +613,7 @@ export function createApiApp(): express.Express {
             .status(400)
             .json({ error: 'Kode formula, produk jadi, dan komponen wajib diisi.' });
         }
-        const bom = await createBom(req.workspaceUserId!, req.body);
+        const bom = await createBom(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(bom);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan formula BoM.';
@@ -437,7 +633,7 @@ export function createApiApp(): express.Express {
             .status(400)
             .json({ error: 'Klien, formula BoM, dan jumlah order wajib diisi.' });
         }
-        const so = await createSalesOrder(req.workspaceUserId!, req.body);
+        const so = await createSalesOrder(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(so);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuat Sales Order.';
@@ -453,7 +649,12 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const updated = await updateDraftSalesOrder(req.workspaceUserId!, soId, req.body || {});
+        const updated = await updateDraftSalesOrder(
+          req.workspaceUserId!,
+          soId,
+          req.body || {},
+          getMutationCtx(req)
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui penawaran.';
@@ -469,7 +670,7 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const updated = await cancelSalesOrder(req.workspaceUserId!, soId);
+        const updated = await cancelSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membatalkan penawaran.';
@@ -485,7 +686,11 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const result = await confirmSalesOrderAndTriggerMto(req.workspaceUserId!, soId);
+        const result = await confirmSalesOrderAndTriggerMto(
+          req.workspaceUserId!,
+          soId,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal mengonfirmasi Sales Order.';
@@ -501,7 +706,7 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const updated = await unlockSalesOrder(req.workspaceUserId!, soId);
+        const updated = await unlockSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuka kunci Sales Order.';
@@ -517,7 +722,7 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const updated = await lockSalesOrder(req.workspaceUserId!, soId);
+        const updated = await lockSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal mengunci Sales Order.';
@@ -538,7 +743,12 @@ export function createApiApp(): express.Express {
           rawQty !== undefined && rawQty !== null && Number(rawQty) > 0
             ? Number(rawQty)
             : undefined;
-        const result = await deliverSalesOrder(req.workspaceUserId!, soId, qtyDelivered);
+        const result = await deliverSalesOrder(
+          req.workspaceUserId!,
+          soId,
+          qtyDelivered,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memvalidasi pengiriman.';
@@ -554,7 +764,11 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const created = await duplicateSalesOrder(req.workspaceUserId!, soId);
+        const created = await duplicateSalesOrder(
+          req.workspaceUserId!,
+          soId,
+          getMutationCtx(req)
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menggandakan penawaran.';
@@ -570,7 +784,11 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const result = await createInvoiceForSalesOrder(req.workspaceUserId!, soId);
+        const result = await createInvoiceForSalesOrder(
+          req.workspaceUserId!,
+          soId,
+          getMutationCtx(req)
+        );
         res.status(201).json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuat faktur penjualan.';
@@ -586,7 +804,7 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const deleted = await deleteSalesOrder(req.workspaceUserId!, soId);
+        const deleted = await deleteSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
         res.json(deleted);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus penawaran.';
@@ -610,7 +828,8 @@ export function createApiApp(): express.Express {
           req.workspaceUserId!,
           moId,
           nextStage,
-          qcNotes
+          qcNotes,
+          getMutationCtx(req)
         );
         res.json(result);
       } catch (error: unknown) {
@@ -631,15 +850,19 @@ export function createApiApp(): express.Express {
         if (!supplierId || !productId || !qty) {
           return res.status(400).json({ error: 'Vendor, bahan/produk, dan kuantitas wajib diisi.' });
         }
-        const created = await createPurchaseOrder(req.workspaceUserId!, {
-          supplierId: Number(supplierId),
-          productId: Number(productId),
-          qty: Number(qty),
-          unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
-          expectedDate: expectedDate ? String(expectedDate) : undefined,
-          sourceMoId: sourceMoId ? Number(sourceMoId) : null,
-          state,
-        });
+        const created = await createPurchaseOrder(
+          req.workspaceUserId!,
+          {
+            supplierId: Number(supplierId),
+            productId: Number(productId),
+            qty: Number(qty),
+            unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
+            expectedDate: expectedDate ? String(expectedDate) : undefined,
+            sourceMoId: sourceMoId ? Number(sourceMoId) : null,
+            state,
+          },
+          getMutationCtx(req)
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg =
@@ -659,7 +882,12 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(poId) || poId <= 0) {
           return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
         }
-        const updated = await updatePurchaseOrder(req.workspaceUserId!, poId, req.body || {});
+        const updated = await updatePurchaseOrder(
+          req.workspaceUserId!,
+          poId,
+          req.body || {},
+          getMutationCtx(req)
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.';
@@ -677,7 +905,12 @@ export function createApiApp(): express.Express {
         const poId = Number(req.params.id);
         const { state } = req.body || {};
         if (!state) return res.status(400).json({ error: 'Status PO wajib diisi.' });
-        const result = await updatePurchaseOrderState(req.workspaceUserId!, poId, state);
+        const result = await updatePurchaseOrderState(
+          req.workspaceUserId!,
+          poId,
+          state,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui PO.';
@@ -693,7 +926,11 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const poId = Number(req.params.id);
-        const result = await receivePurchaseOrder(req.workspaceUserId!, poId);
+        const result = await receivePurchaseOrder(
+          req.workspaceUserId!,
+          poId,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menerima barang PO.';
@@ -709,7 +946,12 @@ export function createApiApp(): express.Express {
     async (req: AuthRequest, res) => {
       try {
         const receiptId = Number(req.params.id);
-        const result = await receiveClientMaterial(req.workspaceUserId!, receiptId, req.body);
+        const result = await receiveClientMaterial(
+          req.workspaceUserId!,
+          receiptId,
+          req.body,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg =
@@ -731,14 +973,18 @@ export function createApiApp(): express.Express {
             .status(400)
             .json({ error: 'Tipe dokumen, mitra, deskripsi, dan nominal wajib diisi.' });
         }
-        const created = await createManualInvoice(req.workspaceUserId!, {
-          moveType,
-          partnerId: Number(partnerId),
-          description,
-          amount: Number(amount),
-          dueDate,
-          state,
-        });
+        const created = await createManualInvoice(
+          req.workspaceUserId!,
+          {
+            moveType,
+            partnerId: Number(partnerId),
+            description,
+            amount: Number(amount),
+            dueDate,
+            state,
+          },
+          getMutationCtx(req)
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuat dokumen akuntansi.';
@@ -756,7 +1002,12 @@ export function createApiApp(): express.Express {
         const invoiceId = Number(req.params.id);
         const { state } = req.body || {};
         if (!state) return res.status(400).json({ error: 'Status invoice wajib diisi.' });
-        const result = await updateInvoiceState(req.workspaceUserId!, invoiceId, state);
+        const result = await updateInvoiceState(
+          req.workspaceUserId!,
+          invoiceId,
+          state,
+          getMutationCtx(req)
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui invoice.';
@@ -776,12 +1027,16 @@ export function createApiApp(): express.Express {
         if (!code || !name || !accountType) {
           return res.status(400).json({ error: 'Kode, Nama Akun, dan Jenis wajib diisi.' });
         }
-        const created = await createChartAccount(req.workspaceUserId!, {
-          code: String(code),
-          name: String(name),
-          accountType: String(accountType),
-          allowReconcile: Boolean(allowReconcile),
-        });
+        const created = await createChartAccount(
+          req.workspaceUserId!,
+          {
+            code: String(code),
+            name: String(name),
+            accountType: String(accountType),
+            allowReconcile: Boolean(allowReconcile),
+          },
+          req.activeCompanyId
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuat akun baru.';
@@ -800,7 +1055,11 @@ export function createApiApp(): express.Express {
         if (!Array.isArray(rows) || rows.length === 0) {
           return res.status(400).json({ error: 'Daftar akun impor wajib diisi.' });
         }
-        const result = await importChartAccounts(req.workspaceUserId!, rows);
+        const result = await importChartAccounts(
+          req.workspaceUserId!,
+          rows,
+          req.activeCompanyId
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal mengimpor bagan akun.';
@@ -819,7 +1078,12 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(accountId) || accountId <= 0) {
           return res.status(400).json({ error: 'ID akun tidak valid.' });
         }
-        const updated = await updateChartAccount(req.workspaceUserId!, accountId, req.body || {});
+        const updated = await updateChartAccount(
+          req.workspaceUserId!,
+          accountId,
+          req.body || {},
+          req.activeCompanyId
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui akun.';
@@ -838,7 +1102,11 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(accountId) || accountId <= 0) {
           return res.status(400).json({ error: 'ID akun tidak valid.' });
         }
-        const deleted = await deleteChartAccount(req.workspaceUserId!, accountId);
+        const deleted = await deleteChartAccount(
+          req.workspaceUserId!,
+          accountId,
+          req.activeCompanyId
+        );
         res.json(deleted);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus akun.';
@@ -921,7 +1189,11 @@ export function createApiApp(): express.Express {
               defaultLeadDays: body.defaultLeadDays,
               autoTriggerMto: body.autoTriggerMto,
             };
-        const updated = await updateUserAndSettings(req.workspaceUserId!, safePayload);
+        const updated = await updateUserAndSettings(
+          req.workspaceUserId!,
+          safePayload,
+          req.activeCompanyId
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan pengaturan.';
@@ -939,7 +1211,11 @@ export function createApiApp(): express.Express {
         if (!req.body?.fullName || !req.body?.email || !req.body?.role) {
           return res.status(400).json({ error: 'Nama, email, dan role wajib diisi.' });
         }
-        const member = await createWorkspaceMember(req.workspaceUserId!, req.body);
+        const member = await createWorkspaceMember(
+          req.workspaceUserId!,
+          req.body,
+          req.activeCompanyId
+        );
         res.status(201).json(member);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menambah pengguna.';
@@ -956,7 +1232,8 @@ export function createApiApp(): express.Express {
       try {
         const updated = await toggleWorkspaceMember(
           req.workspaceUserId!,
-          Number(req.params.id)
+          Number(req.params.id),
+          req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -974,7 +1251,8 @@ export function createApiApp(): express.Express {
       try {
         const deleted = await deleteWorkspaceMember(
           req.workspaceUserId!,
-          Number(req.params.id)
+          Number(req.params.id),
+          req.activeCompanyId
         );
         res.json(deleted);
       } catch (error: unknown) {
@@ -993,7 +1271,11 @@ export function createApiApp(): express.Express {
         if (!req.body?.name || !req.body?.baseUrl) {
           return res.status(400).json({ error: 'Nama integrasi dan Endpoint URL wajib diisi.' });
         }
-        const created = await createExternalIntegration(req.workspaceUserId!, req.body);
+        const created = await createExternalIntegration(
+          req.workspaceUserId!,
+          req.body,
+          req.activeCompanyId
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menambah API eksternal.';
@@ -1010,7 +1292,8 @@ export function createApiApp(): express.Express {
       try {
         const updated = await toggleExternalIntegration(
           req.workspaceUserId!,
-          Number(req.params.id)
+          Number(req.params.id),
+          req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -1028,7 +1311,8 @@ export function createApiApp(): express.Express {
       try {
         const result = await testExternalIntegration(
           req.workspaceUserId!,
-          Number(req.params.id)
+          Number(req.params.id),
+          req.activeCompanyId
         );
         res.json(result);
       } catch (error: unknown) {
@@ -1046,7 +1330,8 @@ export function createApiApp(): express.Express {
       try {
         const deleted = await deleteExternalIntegration(
           req.workspaceUserId!,
-          Number(req.params.id)
+          Number(req.params.id),
+          req.activeCompanyId
         );
         res.json(deleted);
       } catch (error: unknown) {
@@ -1066,7 +1351,11 @@ export function createApiApp(): express.Express {
         if (!req.body?.title || !String(req.body.title).trim()) {
           return res.status(400).json({ error: 'Judul Titik Kontrol Kualitas wajib diisi.' });
         }
-        const created = await createQualityControlPoint(req.workspaceUserId!, req.body);
+        const created = await createQualityControlPoint(
+          req.workspaceUserId!,
+          req.body,
+          req.activeCompanyId
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg =
@@ -1089,7 +1378,8 @@ export function createApiApp(): express.Express {
         const updated = await updateQualityControlPoint(
           req.workspaceUserId!,
           qcpId,
-          req.body || {}
+          req.body || {},
+          req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -1110,7 +1400,11 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
           return res.status(400).json({ error: 'ID Titik Kontrol tidak valid.' });
         }
-        const result = await deleteQualityControlPoint(req.workspaceUserId!, qcpId);
+        const result = await deleteQualityControlPoint(
+          req.workspaceUserId!,
+          qcpId,
+          req.activeCompanyId
+        );
         res.json(result);
       } catch (error: unknown) {
         const msg =
@@ -1129,10 +1423,14 @@ export function createApiApp(): express.Express {
         if (!req.body?.title || !req.body?.productId) {
           return res.status(400).json({ error: 'Judul pemeriksaan dan produk wajib diisi.' });
         }
-        const created = await createQualityCheck(req.workspaceUserId!, {
-          ...req.body,
-          responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
-        });
+        const created = await createQualityCheck(
+          req.workspaceUserId!,
+          {
+            ...req.body,
+            responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
+          },
+          req.activeCompanyId
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg =
@@ -1148,7 +1446,7 @@ export function createApiApp(): express.Express {
     requireModule('quality', 'manufacturing', 'inventory'),
     async (req: AuthRequest, res) => {
       try {
-        const ws = await getErpWorkspace(req.workspaceUserId!, false);
+        const ws = await getErpWorkspace(req.workspaceUserId!, false, req.activeCompany);
         const result = await syncQualityChecksFromOperations(
           req.workspaceUserId!,
           {
@@ -1159,7 +1457,8 @@ export function createApiApp(): express.Express {
             salesOrders: ws.salesOrders,
             clientMaterialReceipts: ws.clientMaterialReceipts,
           },
-          req.dbUser?.displayName || req.dbUser?.email
+          req.dbUser?.displayName || req.dbUser?.email,
+          req.activeCompanyId
         );
         res.json(result);
       } catch (error: unknown) {
@@ -1181,15 +1480,20 @@ export function createApiApp(): express.Express {
         if (!['passed', 'failed', 'todo'].includes(outcome)) {
           return res.status(400).json({ error: 'Hasil evaluasi QC tidak valid.' });
         }
-        const updated = await evaluateQualityCheck(req.workspaceUserId!, checkId, {
-          outcome,
-          measureValue:
-            measureValue !== undefined && measureValue !== null && measureValue !== ''
-              ? Number(measureValue)
-              : undefined,
-          notes,
-          actorName: req.dbUser?.displayName || req.dbUser?.email,
-        });
+        const updated = await evaluateQualityCheck(
+          req.workspaceUserId!,
+          checkId,
+          {
+            outcome,
+            measureValue:
+              measureValue !== undefined && measureValue !== null && measureValue !== ''
+                ? Number(measureValue)
+                : undefined,
+            notes,
+            actorName: req.dbUser?.displayName || req.dbUser?.email,
+          },
+          req.activeCompanyId
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg =
@@ -1210,10 +1514,14 @@ export function createApiApp(): express.Express {
             .status(400)
             .json({ error: 'Judul peringatan dan produk wajib diisi.' });
         }
-        const created = await createQualityAlert(req.workspaceUserId!, {
-          ...req.body,
-          responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
-        });
+        const created = await createQualityAlert(
+          req.workspaceUserId!,
+          {
+            ...req.body,
+            responsible: req.body.responsible || req.dbUser?.displayName || req.dbUser?.email,
+          },
+          req.activeCompanyId
+        );
         res.status(201).json(created);
       } catch (error: unknown) {
         const msg =
@@ -1236,7 +1544,8 @@ export function createApiApp(): express.Express {
         const updated = await updateQualityAlert(
           req.workspaceUserId!,
           alertId,
-          req.body || {}
+          req.body || {},
+          req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -1253,7 +1562,11 @@ export function createApiApp(): express.Express {
     requireModule('quality'),
     async (req: AuthRequest, res) => {
       try {
-        const updated = await updateQualityConfig(req.workspaceUserId!, req.body || {});
+        const updated = await updateQualityConfig(
+          req.workspaceUserId!,
+          req.body || {},
+          req.activeCompanyId
+        );
         res.json(updated);
       } catch (error: unknown) {
         const msg =

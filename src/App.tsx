@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, LayoutGrid, Loader2, LogOut, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  Loader2,
+  LogOut,
+  X,
+} from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
@@ -425,13 +435,24 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
 };
 
 export default function App() {
-  const { user, loading: authLoading, logout, getToken } = useAuth();
+  const {
+    user,
+    activeCompany: authActiveCompany,
+    companies: authCompanies,
+    loading: authLoading,
+    logout,
+    getToken,
+    switchCompany,
+    refreshSession,
+  } = useAuth();
   const [activeApp, setActiveApp] = useState<OdooAppKey>('home');
   const [lastApp, setLastApp] = useState<OdooAppKey>('sales');
   const [subMenuMap, setSubMenuMap] = useState<Record<Exclude<OdooAppKey, 'home'>, string>>(
     DEFAULT_SUBMENU
   );
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
+  const [switchingCompanyId, setSwitchingCompanyId] = useState<number | null>(null);
   const [jumpMoId, setJumpMoId] = useState<number | null>(null);
   const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
@@ -445,6 +466,7 @@ export default function App() {
     const handleClickOutside = (e: MouseEvent) => {
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         setOpenDropdownId(null);
+        setCompanyMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -452,21 +474,36 @@ export default function App() {
   }, []);
 
   const effectiveUser = workspace?.user || user;
+  const currentCompany = workspace?.activeCompany ?? authActiveCompany ?? null;
+  const availableCompanies =
+    (workspace?.companies && workspace.companies.length > 0
+      ? workspace.companies
+      : authCompanies) || [];
   const isAdminUser =
     effectiveUser?.role === 'admin' && effectiveUser?.approvalStatus === 'approved';
   const isAccountApproved =
     Boolean(user) &&
     user!.approvalStatus === 'approved' &&
-    (user!.role === 'admin' || (user!.allowedModules?.length ?? 0) > 0);
+    (user!.role === 'admin' ||
+      (user!.allowedModules?.length ?? 0) > 0 ||
+      (currentCompany?.allowedModules?.length ?? 0) > 0);
 
   const canAccessApp = useCallback(
     (app: OdooAppKey): boolean => {
       if (app === 'home') return true;
       if (!effectiveUser || effectiveUser.approvalStatus !== 'approved') return false;
-      if (effectiveUser.role === 'admin') return true;
-      return (effectiveUser.allowedModules || []).includes(app);
+      if (
+        currentCompany?.companyRole === 'trading' &&
+        ['manufacturing', 'quality', 'shopfloor'].includes(app)
+      ) {
+        return false;
+      }
+      if (effectiveUser.role === 'admin' || currentCompany?.role === 'admin') return true;
+      const allowedMods =
+        currentCompany?.allowedModules ?? effectiveUser.allowedModules ?? [];
+      return allowedMods.includes(app);
     },
-    [effectiveUser]
+    [effectiveUser, currentCompany]
   );
 
   const selectApp = (app: OdooAppKey) => {
@@ -562,6 +599,31 @@ export default function App() {
     }
   };
 
+  const handleSwitchCompany = async (companyId: number) => {
+    setCompanyMenuOpen(false);
+    if (companyId === currentCompany?.id) return;
+    setSwitchingCompanyId(companyId);
+    setBusyId('switch-company');
+    setOpenDropdownId(null);
+    setModal(null);
+    try {
+      const nextCo = await switchCompany(companyId);
+      await loadWorkspace();
+      showToast(
+        'ok',
+        `Berhasil beralih ke Company Context: ${nextCo?.legalName || nextCo?.shortName || 'Perusahaan Aktif'}.`
+      );
+    } catch (err: unknown) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'Gagal berpindah perusahaan aktif.'
+      );
+    } finally {
+      setSwitchingCompanyId(null);
+      setBusyId(null);
+    }
+  };
+
   const handleUpdateProduct = async (productId: number, payload: ProductFormPayload) => {
     await runAction(
       'save-product',
@@ -598,7 +660,10 @@ export default function App() {
   const effectiveDisplayName =
     workspace?.user?.displayName || user.displayName || user.email?.split('@')[0] || 'User';
   const companyBrandName =
-    workspace?.user?.companyName || 'PT. Sentra Herbal Internasional';
+    currentCompany?.legalName ||
+    workspace?.user?.companyName ||
+    'PT. Sentra Herbal Internasional';
+  const companyShortLabel = currentCompany?.shortName || companyBrandName;
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
   const currentMenuGroups = !isHome
@@ -756,20 +821,110 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0 text-xs">
-          {!isHome && (
-            <div className="hidden lg:flex items-center gap-1.5 pr-2 mr-1 border-r border-slate-200">
-              <img
-                src="/assets/aistudio/Logo_SHI_png_2ef5be9e.png"
-                alt={companyBrandName}
-                className="h-5 w-auto object-contain"
-              />
-              <span className="text-[11px] font-semibold text-[#17331C] truncate max-w-[170px]">
-                {companyBrandName}
-              </span>
+        <div className="flex items-center gap-2.5 shrink-0 text-xs">
+          {/* Multi-Company Context Switcher */}
+          {availableCompanies.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenDropdownId(null);
+                  setCompanyMenuOpen((v) => !v);
+                }}
+                disabled={switchingCompanyId !== null}
+                title={companyBrandName}
+                className={`px-2.5 py-1 rounded-md border flex items-center gap-2 transition-colors ${
+                  currentCompany?.companyRole === 'trading'
+                    ? 'bg-teal-50/90 border-teal-300 text-teal-950 hover:bg-teal-100/80'
+                    : 'bg-emerald-50/90 border-emerald-300/90 text-[#17331C] hover:bg-emerald-100/80'
+                }`}
+              >
+                {currentCompany?.companyRole !== 'trading' ? (
+                  <img
+                    src={currentCompany?.logoUrl || '/assets/aistudio/Logo_SHI_png_2ef5be9e.png'}
+                    alt={companyBrandName}
+                    className="h-4 w-auto object-contain shrink-0"
+                  />
+                ) : (
+                  <Building2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                )}
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wide uppercase ${
+                    currentCompany?.companyRole === 'trading'
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-[#2E7D32] text-white'
+                  }`}
+                >
+                  {currentCompany?.code || 'SHI'}
+                </span>
+                <span className="hidden sm:inline font-semibold truncate max-w-[165px]">
+                  {companyShortLabel}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+              </button>
+
+              {companyMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-80 bg-white border border-slate-200 rounded-lg shadow-xl py-2 z-50">
+                  <div className="px-3.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Company Context Aktif
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      {availableCompanies.length} Perusahaan
+                    </span>
+                  </div>
+                  <div className="py-1 divide-y divide-slate-100">
+                    {availableCompanies.map((c) => {
+                      const isCurrent = c.id === currentCompany?.id;
+                      const isTrading = c.companyRole === 'trading';
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => handleSwitchCompany(c.id)}
+                          className={`w-full text-left px-3.5 py-2.5 flex items-start justify-between gap-2.5 transition-colors ${
+                            isCurrent ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  isTrading
+                                    ? 'bg-teal-100 text-teal-900'
+                                    : 'bg-emerald-100 text-emerald-900'
+                                }`}
+                              >
+                                {c.code}
+                              </span>
+                              <span className="font-semibold text-slate-900 truncate">
+                                {c.shortName}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                                {c.role}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                              {c.legalName}
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              {isTrading
+                                ? 'Trading Company (Penjualan & Pengadaan)'
+                                : 'Pabrik Manufaktur & Jasa Maklon Herbal'}
+                            </div>
+                          </div>
+                          {isCurrent && (
+                            <Check className="w-4 h-4 text-[#2E7D32] shrink-0 mt-1" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
-          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[160px]">
+          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[140px]">
             {effectiveDisplayName}
           </span>
           <div
@@ -833,6 +988,14 @@ export default function App() {
             <span>Memproses permintaan...</span>
           </div>
         </>
+      )}
+
+      {/* Admin-only non-blocking schema migration notice if DB privileges skip DDL */}
+      {isAdminUser && workspace?.multiCompanyNotice && (
+        <div className="px-5 py-2 text-xs bg-amber-50 border-b border-amber-200 text-amber-950 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>{workspace.multiCompanyNotice}</span>
+        </div>
       )}
 
       {/* Toast & Error Alerts */}
@@ -1676,6 +1839,32 @@ export default function App() {
                       method: 'DELETE',
                     }),
                   'Integrasi API eksternal dihapus.'
+                )
+              }
+              onUpdateCompanyProfile={(companyId, payload) =>
+                runAction(
+                  `company-${companyId}`,
+                  async () => {
+                    await apiRequest(`/api/companies/${companyId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    });
+                    await refreshSession();
+                  },
+                  'Profil badan hukum perusahaan berhasil diperbarui.'
+                )
+              }
+              onUpdateUserCompanies={(targetUserId, assignments) =>
+                runAction(
+                  `user-companies-${targetUserId}`,
+                  async () => {
+                    await apiRequest(`/api/admin/users/${targetUserId}/companies`, getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify({ assignments }),
+                    });
+                    await refreshSession();
+                  },
+                  'Matriks akses multi-company pengguna berhasil disimpan.'
                 )
               }
             />

@@ -1,9 +1,17 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pool } from './index.ts';
 
 let schemaReady = false;
 let schemaPromise: Promise<void> | null = null;
+let multiCompanyReady = false;
+let multiCompanySchemaMessage: string | null = null;
 
-const SCHEMA_DDL = `
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const BASE_SCHEMA_DDL = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   uid TEXT NOT NULL UNIQUE,
@@ -273,7 +281,7 @@ CREATE TABLE IF NOT EXISTS chart_of_accounts (
 );
 `;
 
-const REQUIRED_TABLES = [
+const REQUIRED_BASE_TABLES = [
   'users',
   'user_sessions',
   'partners',
@@ -293,6 +301,307 @@ const REQUIRED_TABLES = [
   'chart_of_accounts',
 ];
 
+const REQUIRED_MULTI_COMPANY_TABLES = [
+  'companies',
+  'user_companies',
+  'company_settings',
+  'company_sequences',
+  'intercompany_transactions',
+  'sales_order_lines',
+  'delivery_instructions',
+  'internal_warehouse_dos',
+  'customer_delivery_orders',
+  'purchase_requests',
+  'stock_moves',
+];
+
+export function isMultiCompanySchemaReady(): boolean {
+  return multiCompanyReady;
+}
+
+export function getMultiCompanySchemaNotice(): string | null {
+  return multiCompanySchemaMessage;
+}
+
+function isPrivilegeError(error: unknown): boolean {
+  const errObj = error as { code?: string; message?: string };
+  return (
+    errObj?.code === '42501' ||
+    (typeof errObj?.message === 'string' &&
+      (errObj.message.includes('permission denied') ||
+        errObj.message.includes('must be owner')))
+  );
+}
+
+async function applyMultiCompanyMigrationSqlIfNeeded(existingTables: Set<string>): Promise<void> {
+  const hasMissingMc = REQUIRED_MULTI_COMPANY_TABLES.some((t) => !existingTables.has(t));
+  const soColsRes = await pool.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sales_orders'`
+  );
+  const soCols = new Set(soColsRes.rows.map((r) => r.column_name));
+  const hasMissingCols = !soCols.has('company_id') || !soCols.has('trading_po_ref');
+
+  if (!hasMissingMc && !hasMissingCols) {
+    multiCompanyReady = true;
+    multiCompanySchemaMessage = null;
+    return;
+  }
+
+  try {
+    const migrationPath = path.resolve(__dirname, 'migrations', '001_multi_company_v2.sql');
+    const sqlText = await fs.readFile(migrationPath, 'utf8');
+    await pool.query(sqlText);
+    multiCompanyReady = true;
+    multiCompanySchemaMessage = null;
+  } catch (err) {
+    if (isPrivilegeError(err)) {
+      multiCompanyReady = false;
+      multiCompanySchemaMessage =
+        'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql pada SQL Editor Supabase Anda.';
+      console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function ensureMultiCompanyBaselineData(workspaceOwnerId: number): Promise<void> {
+  if (!multiCompanyReady) return;
+
+  const existingCos = await pool.query<{ id: number; code: string; company_role: string }>(
+    `SELECT id, code, company_role FROM companies WHERE workspace_owner_id = $1 OR workspace_owner_id IS NULL ORDER BY id ASC`,
+    [workspaceOwnerId]
+  );
+
+  let shiId = existingCos.rows.find((c) => c.code === 'SHI')?.id ?? null;
+  let trdId = existingCos.rows.find((c) => c.code === 'TRD')?.id ?? null;
+
+  if (!shiId) {
+    const appSet = await pool.query<{
+      company_phone: string | null;
+      company_email: string | null;
+      company_address: string | null;
+      bpom_facility_code: string | null;
+    }>(
+      `SELECT company_phone, company_email, company_address, bpom_facility_code FROM app_settings WHERE user_id = $1 LIMIT 1`,
+      [workspaceOwnerId]
+    );
+    const sRow = appSet.rows[0];
+    const ins = await pool.query<{ id: number }>(
+      `INSERT INTO companies (workspace_owner_id, code, legal_name, short_name, company_role, phone, email, address, bpom_facility_code, is_active)
+       VALUES ($1, 'SHI', 'PT Sentra Herbal Internasional', 'PT SHI', 'manufacturer_maklon', $2, $3, $4, $5, true)
+       RETURNING id`,
+      [
+        workspaceOwnerId,
+        sRow?.company_phone ?? null,
+        sRow?.company_email ?? null,
+        sRow?.company_address ?? null,
+        sRow?.bpom_facility_code ?? 'CPOBAB-ID-2026',
+      ]
+    );
+    shiId = ins.rows[0].id;
+  }
+
+  if (!trdId) {
+    // Do NOT assume/hardcode Trading legal name; use master placeholder editable by Admin from Pengaturan Perusahaan.
+    const ins = await pool.query<{ id: number }>(
+      `INSERT INTO companies (workspace_owner_id, code, legal_name, short_name, company_role, is_active)
+       VALUES ($1, 'TRD', 'Trading Company (Lengkapi Nama Badan Hukum di Pengaturan)', 'Trading Company', 'trading', true)
+       RETURNING id`,
+      [workspaceOwnerId]
+    );
+    trdId = ins.rows[0].id;
+  }
+
+  // Ensure company_settings for SHI & TRD
+  await pool.query(
+    `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
+     VALUES ($1, '#2E7D32', '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
+     ON CONFLICT (company_id) DO NOTHING`,
+    [shiId]
+  );
+  await pool.query(
+    `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
+     VALUES ($1, '#017E84', '["sales","invoicing","purchase","inventory","contacts","settings"]')
+     ON CONFLICT (company_id) DO NOTHING`,
+    [trdId]
+  );
+
+  // Ensure WH-SHI physical warehouse & standard locations
+  const whRes = await pool.query<{ id: number }>(
+    `SELECT id FROM warehouses WHERE company_id = $1 AND code = 'WH-SHI' LIMIT 1`,
+    [shiId]
+  );
+  let whId = whRes.rows[0]?.id ?? null;
+  if (!whId) {
+    const whIns = await pool.query<{ id: number }>(
+      `INSERT INTO warehouses (company_id, code, name, is_active)
+       VALUES ($1, 'WH-SHI', 'Gudang Fisik PT Sentra Herbal Internasional', true)
+       RETURNING id`,
+      [shiId]
+    );
+    whId = whIns.rows[0].id;
+  }
+
+  const locs = [
+    ['WH-SHI/Quarantine', 'Gudang Karantina QC', 'quarantine'],
+    ['WH-SHI/RM', 'Gudang Bahan Baku & Kemas', 'raw_material'],
+    ['WH-SHI/Production', 'Area Produksi / WIP', 'production'],
+    ['WH-SHI/FG', 'Gudang Barang Jadi (FG)', 'finished_goods'],
+  ] as const;
+
+  for (const [code, name, locType] of locs) {
+    const exists = await pool.query<{ id: number }>(
+      `SELECT id FROM warehouse_locations WHERE warehouse_id = $1 AND code = $2 LIMIT 1`,
+      [whId, code]
+    );
+    if (exists.rows.length === 0) {
+      await pool.query(
+        `INSERT INTO warehouse_locations (warehouse_id, company_id, code, name, location_type, is_active)
+         VALUES ($1, $2, $3, $4, $5, true)`,
+        [whId, shiId, code, name, locType]
+      );
+    }
+  }
+
+  // Ensure company_sequences for SHI & TRD (year 2026)
+  const year = new Date().getFullYear();
+  const shiTypes = ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC'];
+  const trdTypes = ['SO', 'PO', 'DO_CUST', 'INV', 'BILL', 'PAY', 'JRN'];
+
+  for (const docType of shiTypes) {
+    const prefix = docType === 'DO_INT' ? 'SHI/DO-INT' : `SHI/${docType}`;
+    await pool.query(
+      `INSERT INTO company_sequences (company_id, doc_type, prefix, fiscal_year, next_number, padding)
+       VALUES ($1, $2, $3, $4, 1, 4)
+       ON CONFLICT (company_id, doc_type, fiscal_year) DO NOTHING`,
+      [shiId, docType, prefix, year]
+    );
+  }
+
+  for (const docType of trdTypes) {
+    const prefix = docType === 'DO_CUST' ? 'TRD/DO' : `TRD/${docType}`;
+    await pool.query(
+      `INSERT INTO company_sequences (company_id, doc_type, prefix, fiscal_year, next_number, padding)
+       VALUES ($1, $2, $3, $4, 1, 4)
+       ON CONFLICT (company_id, doc_type, fiscal_year) DO NOTHING`,
+      [trdId, docType, prefix, year]
+    );
+  }
+
+  // Backfill legacy rows without company_id safely to SHI
+  const companyTables = [
+    'sales_orders',
+    'manufacturing_orders',
+    'mo_material_moves',
+    'purchase_orders',
+    'client_material_receipts',
+    'invoices',
+    'chart_of_accounts',
+    'boms',
+    'bom_lines',
+    'workspace_members',
+    'external_integrations',
+    'app_settings',
+  ];
+  for (const tbl of companyTables) {
+    await pool.query(`UPDATE ${tbl} SET company_id = $1 WHERE user_id = $2 AND company_id IS NULL`, [
+      shiId,
+      workspaceOwnerId,
+    ]);
+  }
+
+  // Backfill stock_lots ownership & physical company
+  await pool.query(
+    `UPDATE stock_lots
+     SET company_id = COALESCE(company_id, $1),
+         physical_company_id = COALESCE(physical_company_id, $1),
+         owner_company_id = COALESCE(owner_company_id, CASE WHEN warehouse_location = 'WH/Stock/Client-Consigned' THEN $2 ELSE $1 END),
+         ownership_type = CASE WHEN warehouse_location = 'WH/Stock/Client-Consigned' THEN 'trading_owned' ELSE ownership_type END
+     WHERE user_id = $3 AND (company_id IS NULL OR physical_company_id IS NULL)`,
+    [shiId, trdId, workspaceOwnerId]
+  );
+
+  // Backfill purchase_orders 5-role fields for legacy POs
+  await pool.query(
+    `UPDATE purchase_orders
+     SET created_by_company_id = COALESCE(created_by_company_id, $1),
+         buyer_company_id = COALESCE(buyer_company_id, company_id, $1),
+         owner_company_id = COALESCE(owner_company_id, company_id, $1),
+         physical_company_id = COALESCE(physical_company_id, $1)
+     WHERE user_id = $2 AND (buyer_company_id IS NULL OR physical_company_id IS NULL)`,
+    [shiId, workspaceOwnerId]
+  );
+
+  // Backfill sales_order_lines for existing SOs that don't have any line yet
+  await pool.query(
+    `INSERT INTO sales_order_lines (
+       user_id, company_id, sales_order_id, line_order, line_type, product_id, bom_id,
+       requires_manufacturing, description, uom, qty_ordered, unit_price, subtotal
+     )
+     SELECT
+       so.user_id,
+       COALESCE(so.company_id, $1),
+       so.id,
+       1,
+       'product',
+       so.product_id,
+       so.bom_id,
+       true,
+       COALESCE(p.name, 'Produk Maklon'),
+       COALESCE(p.uom, 'Unit'),
+       so.qty_ordered,
+       so.unit_price,
+       so.total_amount
+     FROM sales_orders so
+     LEFT JOIN products p ON p.id = so.product_id
+     WHERE so.user_id = $2
+       AND NOT EXISTS (SELECT 1 FROM sales_order_lines sol WHERE sol.sales_order_id = so.id)`,
+    [shiId, workspaceOwnerId]
+  );
+
+  // Backfill user_companies for approved users in this workspace
+  const usersRes = await pool.query<{
+    id: number;
+    role: string;
+    department: string;
+    approval_status: string;
+    allowed_modules_json: string;
+  }>(
+    `SELECT id, role, department, approval_status, allowed_modules_json
+     FROM users
+     WHERE (id = $1 OR workspace_owner_id = $1 OR workspace_owner_id IS NULL)
+       AND approval_status = 'approved'`,
+    [workspaceOwnerId]
+  );
+
+  for (const u of usersRes.rows) {
+    const isAdm = u.role === 'admin';
+    await pool.query(
+      `INSERT INTO user_companies (user_id, company_id, role, department, approval_level, allowed_modules_json, can_cross_company_finance, is_default, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
+       ON CONFLICT (user_id, company_id) DO NOTHING`,
+      [
+        u.id,
+        shiId,
+        u.role || 'staff',
+        u.department || 'Operasional',
+        isAdm ? 9 : 1,
+        u.allowed_modules_json || '[]',
+        isAdm,
+      ]
+    );
+    if (isAdm) {
+      await pool.query(
+        `INSERT INTO user_companies (user_id, company_id, role, department, approval_level, allowed_modules_json, can_cross_company_finance, is_default, is_active)
+         VALUES ($1, $2, 'admin', 'Administrator Multi-Company', 9, '["sales","invoicing","purchase","inventory","contacts","settings"]', true, false, true)
+         ON CONFLICT (user_id, company_id) DO NOTHING`,
+        [u.id, trdId]
+      );
+    }
+  }
+}
+
 export async function ensureDatabaseTables(): Promise<void> {
   if (schemaReady) return;
   if (!schemaPromise) {
@@ -301,10 +610,11 @@ export async function ensureDatabaseTables(): Promise<void> {
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
       );
       const existing = new Set(tblRes.rows.map((r) => r.table_name));
-      const hasMissing = REQUIRED_TABLES.some((t) => !existing.has(t));
+      const hasMissing = REQUIRED_BASE_TABLES.some((t) => !existing.has(t));
       if (hasMissing) {
-        await pool.query(SCHEMA_DDL);
+        await pool.query(BASE_SCHEMA_DDL);
       }
+
       const colRes = await pool.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'`
       );
@@ -319,6 +629,7 @@ export async function ensureDatabaseTables(): Promise<void> {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
       }
+
       const adminCheck = await pool.query<{ id: number; workspace_owner_id: number | null }>(
         `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
       );
@@ -334,7 +645,7 @@ export async function ensureDatabaseTables(): Promise<void> {
         if (firstUser.rows.length > 0) {
           rootAdminId = firstUser.rows[0].id;
           await pool.query(
-            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
+            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
             [rootAdminId]
           );
         }
@@ -346,6 +657,12 @@ export async function ensureDatabaseTables(): Promise<void> {
           [rootAdminId]
         );
       }
+
+      await applyMultiCompanyMigrationSqlIfNeeded(existing);
+      if (multiCompanyReady && rootAdminId !== null) {
+        await ensureMultiCompanyBaselineData(rootAdminId);
+      }
+
       schemaReady = true;
     })().catch((err) => {
       schemaPromise = null;

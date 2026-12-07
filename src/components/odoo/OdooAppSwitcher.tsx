@@ -161,16 +161,27 @@ export function OdooAppSwitcher({
     // fallback to defaults
   }
 
+  const activeCompany = data.activeCompany ?? null;
+  const isTradingContext = activeCompany?.companyRole === 'trading';
   const isAdmin =
     data.user?.role === 'admin' && data.user?.approvalStatus === 'approved';
-  const userAllowedSet = new Set<string>(data.user?.allowedModules || []);
+  const effectiveCompanyRole = activeCompany?.role || data.user?.role;
+  const isCompanyAdmin = isAdmin || effectiveCompanyRole === 'admin';
+  const userAllowedSet = new Set<string>(
+    activeCompany?.allowedModules?.length
+      ? activeCompany.allowedModules
+      : data.user?.allowedModules || []
+  );
   const pendingUsersCount = isAdmin
     ? (data.registeredUsers || []).filter((u) => u.approvalStatus === 'pending').length
     : 0;
 
   const apps = baseApps
     .filter((a) => {
-      const hasUserPermission = isAdmin || userAllowedSet.has(a.key);
+      if (isTradingContext && ['manufacturing', 'quality', 'shopfloor'].includes(a.key)) {
+        return false;
+      }
+      const hasUserPermission = isCompanyAdmin || userAllowedSet.has(a.key);
       if (!hasUserPermission) return false;
       return a.key === 'settings' || visibleKeys.includes(a.key);
     })
@@ -180,28 +191,66 @@ export function OdooAppSwitcher({
     }));
 
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
-  const companyTitle = data.user?.companyName || 'PT. Sentra Herbal Internasional';
+  const companyTitle =
+    activeCompany?.legalName || data.user?.companyName || 'PT. Sentra Herbal Internasional';
+  const companySubtitle = isTradingContext
+    ? 'Sistem Enterprise Resource Planning — Trading & Distribusi Produk'
+    : 'Sistem Enterprise Resource Planning — Manufaktur & Maklon Herbal';
+  const needsTradingLegalName =
+    isAdmin &&
+    isTradingContext &&
+    companyTitle.toLowerCase().includes('lengkapi nama badan hukum');
 
   return (
     <div className="min-h-[calc(100vh-48px)] relative overflow-hidden flex flex-col items-center pt-10 sm:pt-14 px-6 pb-16 bg-transparent">
       <div className="relative z-10 w-full max-w-[740px] flex flex-col items-center">
         {/* Corporate Identity Header */}
         <div className="mb-10 flex flex-col items-center text-center">
-          {!logoFailed && (
+          {!isTradingContext && !logoFailed ? (
             <img
-              src={SHI_LOGO_PATH}
+              src={activeCompany?.logoUrl || SHI_LOGO_PATH}
               alt={companyTitle}
               onError={() => setLogoFailed(true)}
               className="h-14 sm:h-16 w-auto object-contain mb-3 drop-shadow-[0_2px_6px_rgba(46,125,50,0.08)]"
             />
+          ) : (
+            <div className="h-14 w-14 rounded-2xl bg-[#0F766E] text-white font-bold text-lg flex items-center justify-center mb-3 shadow-sm">
+              {activeCompany?.code || 'TRD'}
+            </div>
           )}
+          <div className="inline-flex items-center gap-2 mb-1">
+            {activeCompany?.code && (
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase ${
+                  isTradingContext
+                    ? 'bg-teal-100 text-teal-900 border border-teal-300'
+                    : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                }`}
+              >
+                {activeCompany.code} · {isTradingContext ? 'Trading' : 'Manufaktur & Maklon'}
+              </span>
+            )}
+          </div>
           <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#17331C]">
             {companyTitle}
           </h1>
-          <p className="text-xs text-[#436449] mt-0.5">
-            Sistem Enterprise Resource Planning — Manufaktur &amp; Maklon Herbal
-          </p>
+          <p className="text-xs text-[#436449] mt-0.5">{companySubtitle}</p>
         </div>
+
+        {needsTradingLegalName && (
+          <div className="mb-5 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+            <div className="text-xs text-amber-950 leading-snug">
+              Nama badan hukum resmi <span className="font-bold">Trading Company</span> belum dilengkapi. Lengkapi di Pengaturan Umum agar dokumen PO &amp; Faktur akurat.
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectApp('settings')}
+              className="px-3 py-1.5 bg-[#0F766E] hover:bg-[#0D5F59] text-white text-[11px] font-semibold rounded-md shrink-0 transition-colors"
+            >
+              Lengkapi &rarr;
+            </button>
+          </div>
+        )}
 
         {/* Admin notification when new staff registrations await approval */}
         {isAdmin && pendingUsersCount > 0 && (

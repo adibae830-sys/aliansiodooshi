@@ -2,8 +2,11 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
+import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
   appSettings,
+  companies,
+  companySettings,
   externalIntegrations,
   users,
   workspaceMembers,
@@ -44,22 +47,22 @@ function isPrivateOrReservedIp(ip: string): boolean {
     const parts = normalized.split('.').map(Number);
     if (parts.length !== 4 || parts.some((p) => Number.isNaN(p))) return true;
     const [a, b] = parts;
-    if (a === 0) return true; // 0.0.0.0/8
-    if (a === 10) return true; // 10.0.0.0/8
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-    if (a === 127) return true; // 127.0.0.0/8 loopback
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16
-    if (a >= 224) return true; // multicast / reserved
+    if (a === 0) return true;
+    if (a === 10) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a >= 224) return true;
     return false;
   }
 
   if (net.isIPv6(normalized)) {
     if (normalized === '::' || normalized === '::1') return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA
-    if (normalized.startsWith('fe80')) return true; // link-local
-    if (normalized.startsWith('ff')) return true; // multicast
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+    if (normalized.startsWith('fe80')) return true;
+    if (normalized.startsWith('ff')) return true;
     return false;
   }
 
@@ -157,29 +160,93 @@ export async function ensureDefaultAppSettings(userId: number) {
   return row;
 }
 
+export async function ensureCompanySettingsRow(companyId: number, companyRole?: string) {
+  const [existing] = await db
+    .select()
+    .from(companySettings)
+    .where(eq(companySettings.companyId, companyId))
+    .limit(1);
+
+  if (existing) return existing;
+
+  const isTrading = companyRole === 'trading';
+  await db
+    .insert(companySettings)
+    .values({
+      companyId,
+      accentColor: isTrading ? '#017E84' : '#2E7D32',
+      visibleAppsJson: isTrading
+        ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
+        : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+    })
+    .onConflictDoNothing();
+
+  const [row] = await db
+    .select()
+    .from(companySettings)
+    .where(eq(companySettings.companyId, companyId))
+    .limit(1);
+
+  return row;
+}
+
 export async function getSettingsBundle(
   userId: number,
   preloaded?: {
     settingsRow?: typeof appSettings.$inferSelect | null;
+    companySettingsRow?: typeof companySettings.$inferSelect | null;
+    companyRow?: typeof companies.$inferSelect | null;
     members?: Array<typeof workspaceMembers.$inferSelect>;
     integrations?: Array<typeof externalIntegrations.$inferSelect>;
-  }
+  },
+  companyId?: number | null
 ) {
-  const [settings, members, integrations] = await Promise.all([
-    preloaded?.settingsRow ? Promise.resolve(preloaded.settingsRow) : ensureDefaultAppSettings(userId),
+  const mcReady = isMultiCompanySchemaReady();
+  const useCompanyScope = Boolean(mcReady && companyId);
+
+  const [baseSettings, compSettings, compRow, members, integrations] = await Promise.all([
+    preloaded?.settingsRow
+      ? Promise.resolve(preloaded.settingsRow)
+      : ensureDefaultAppSettings(userId),
+    useCompanyScope && companyId
+      ? preloaded?.companySettingsRow !== undefined
+        ? Promise.resolve(preloaded.companySettingsRow)
+        : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole)
+      : Promise.resolve(null),
+    useCompanyScope && companyId
+      ? preloaded?.companyRow !== undefined
+        ? Promise.resolve(preloaded.companyRow)
+        : db
+            .select()
+            .from(companies)
+            .where(eq(companies.id, companyId))
+            .limit(1)
+            .then((r) => r[0] ?? null)
+      : Promise.resolve(null),
     preloaded?.members
       ? Promise.resolve(preloaded.members)
       : db
           .select()
           .from(workspaceMembers)
-          .where(eq(workspaceMembers.userId, userId))
+          .where(
+            useCompanyScope && companyId
+              ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
+              : eq(workspaceMembers.userId, userId)
+          )
           .orderBy(desc(workspaceMembers.id)),
     preloaded?.integrations
       ? Promise.resolve(preloaded.integrations)
       : db
           .select()
           .from(externalIntegrations)
-          .where(eq(externalIntegrations.userId, userId))
+          .where(
+            useCompanyScope && companyId
+              ? and(
+                  eq(externalIntegrations.userId, userId),
+                  eq(externalIntegrations.companyId, companyId)
+                )
+              : eq(externalIntegrations.userId, userId)
+          )
           .orderBy(desc(externalIntegrations.id)),
   ]);
 
@@ -193,15 +260,36 @@ export async function getSettingsBundle(
       envConfigured: Boolean(item.envVarName && process.env[item.envVarName]),
     }));
 
-  // Ensure existing workspaces that still have the 8-app legacy default get 'quality' enabled
-  let normalizedSettings = settings;
+  let effectiveSettings = baseSettings;
+  if (useCompanyScope && compSettings) {
+    effectiveSettings = {
+      ...baseSettings,
+      companyId: companyId ?? baseSettings.companyId,
+      companyPhone: compRow ? compRow.phone : baseSettings.companyPhone,
+      companyEmail: compRow ? compRow.email : baseSettings.companyEmail,
+      companyAddress: compRow ? compRow.address : baseSettings.companyAddress,
+      bpomFacilityCode: compRow ? compRow.bpomFacilityCode : baseSettings.bpomFacilityCode,
+      accentColor: compSettings.accentColor,
+      uiDensity: compSettings.uiDensity,
+      showSalesSummary: compSettings.showSalesSummary,
+      visibleAppsJson: compSettings.visibleAppsJson,
+      appLabelsJson: compSettings.appLabelsJson,
+      defaultTaxRate: compSettings.defaultTaxRate,
+      defaultDpPercent: compSettings.defaultDpPercent,
+      defaultLeadDays: compSettings.defaultLeadDays,
+      autoTriggerMto: compSettings.autoTriggerMto,
+      invoiceFooterNote: compSettings.invoiceFooterNote,
+    };
+  }
+
+  let normalizedSettings = effectiveSettings;
   if (
-    settings &&
-    settings.visibleAppsJson ===
+    effectiveSettings &&
+    effectiveSettings.visibleAppsJson ===
       '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]'
   ) {
     normalizedSettings = {
-      ...settings,
+      ...effectiveSettings,
       visibleAppsJson: JSON.stringify([
         'sales',
         'invoicing',
@@ -242,9 +330,16 @@ export async function updateUserAndSettings(
     defaultLeadDays?: number;
     autoTriggerMto?: boolean;
     invoiceFooterNote?: string;
-  }
+  },
+  companyId?: number | null
 ) {
   await ensureDefaultAppSettings(userId);
+  const mcReady = isMultiCompanySchemaReady();
+  const useCompanyScope = Boolean(mcReady && companyId);
+
+  if (useCompanyScope && companyId) {
+    await ensureCompanySettingsRow(companyId);
+  }
 
   return await db.transaction(async (tx) => {
     if (input.displayName !== undefined || input.companyName !== undefined) {
@@ -253,7 +348,7 @@ export async function updateUserAndSettings(
         const cleanName = input.displayName.trim().slice(0, 80);
         if (cleanName) userPatch.displayName = cleanName;
       }
-      if (input.companyName !== undefined) {
+      if (input.companyName !== undefined && !useCompanyScope) {
         const cleanCompany = input.companyName.trim().slice(0, 120);
         if (cleanCompany) userPatch.companyName = cleanCompany;
       }
@@ -265,40 +360,63 @@ export async function updateUserAndSettings(
     const settingsPatch: Partial<typeof appSettings.$inferInsert> = {
       updatedAt: new Date(),
     };
+    const compSettingsPatch: Partial<typeof companySettings.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    const companyProfilePatch: Partial<typeof companies.$inferInsert> = {
+      updatedAt: new Date(),
+    };
 
+    if (input.companyName !== undefined && useCompanyScope && companyId) {
+      const cleanLegal = input.companyName.trim().slice(0, 140);
+      if (cleanLegal) companyProfilePatch.legalName = cleanLegal;
+    }
     if (input.companyPhone !== undefined) {
-      settingsPatch.companyPhone = input.companyPhone.trim().slice(0, 40) || null;
+      const val = input.companyPhone.trim().slice(0, 40) || null;
+      settingsPatch.companyPhone = val;
+      companyProfilePatch.phone = val;
     }
     if (input.companyEmail !== undefined) {
-      settingsPatch.companyEmail = input.companyEmail.trim().slice(0, 100) || null;
+      const val = input.companyEmail.trim().slice(0, 100) || null;
+      settingsPatch.companyEmail = val;
+      companyProfilePatch.email = val;
     }
     if (input.companyAddress !== undefined) {
-      settingsPatch.companyAddress = input.companyAddress.trim().slice(0, 250) || null;
+      const val = input.companyAddress.trim().slice(0, 250) || null;
+      settingsPatch.companyAddress = val;
+      companyProfilePatch.address = val;
     }
     if (input.bpomFacilityCode !== undefined) {
-      settingsPatch.bpomFacilityCode = input.bpomFacilityCode.trim().slice(0, 60) || null;
+      const val = input.bpomFacilityCode.trim().slice(0, 60) || null;
+      settingsPatch.bpomFacilityCode = val;
+      companyProfilePatch.bpomFacilityCode = val;
     }
     if (input.accentColor !== undefined) {
       if (!/^#[0-9A-Fa-f]{6}$/.test(input.accentColor)) {
         throw new Error('Format warna tema tidak valid.');
       }
       settingsPatch.accentColor = input.accentColor;
+      compSettingsPatch.accentColor = input.accentColor;
     }
     if (input.uiDensity !== undefined) {
       if (input.uiDensity !== 'compact' && input.uiDensity !== 'comfortable') {
         throw new Error('Pilihan kepadatan tampilan tidak valid.');
       }
       settingsPatch.uiDensity = input.uiDensity;
+      compSettingsPatch.uiDensity = input.uiDensity;
     }
     if (input.showSalesSummary !== undefined) {
       settingsPatch.showSalesSummary = Boolean(input.showSalesSummary);
+      compSettingsPatch.showSalesSummary = Boolean(input.showSalesSummary);
     }
     if (Array.isArray(input.visibleApps)) {
       const filtered = input.visibleApps.filter((a): a is string =>
         (ALLOWED_APPS as readonly string[]).includes(a)
       );
       if (!filtered.includes('settings')) filtered.push('settings');
-      settingsPatch.visibleAppsJson = JSON.stringify(Array.from(new Set(filtered)));
+      const json = JSON.stringify(Array.from(new Set(filtered)));
+      settingsPatch.visibleAppsJson = json;
+      compSettingsPatch.visibleAppsJson = json;
     }
     if (input.appLabels && typeof input.appLabels === 'object') {
       const cleanLabels: Record<string, string> = {};
@@ -308,28 +426,53 @@ export async function updateUserAndSettings(
           cleanLabels[key] = val.trim().slice(0, 32);
         }
       }
-      settingsPatch.appLabelsJson = JSON.stringify(cleanLabels);
+      const json = JSON.stringify(cleanLabels);
+      settingsPatch.appLabelsJson = json;
+      compSettingsPatch.appLabelsJson = json;
     }
     if (input.defaultTaxRate !== undefined) {
-      settingsPatch.defaultTaxRate = Math.min(30, Math.max(0, Math.round(input.defaultTaxRate)));
+      const val = Math.min(30, Math.max(0, Math.round(input.defaultTaxRate)));
+      settingsPatch.defaultTaxRate = val;
+      compSettingsPatch.defaultTaxRate = val;
     }
     if (input.defaultDpPercent !== undefined) {
-      settingsPatch.defaultDpPercent = Math.min(
-        100,
-        Math.max(0, Math.round(input.defaultDpPercent))
-      );
+      const val = Math.min(100, Math.max(0, Math.round(input.defaultDpPercent)));
+      settingsPatch.defaultDpPercent = val;
+      compSettingsPatch.defaultDpPercent = val;
     }
     if (input.defaultLeadDays !== undefined) {
-      settingsPatch.defaultLeadDays = Math.min(
-        180,
-        Math.max(1, Math.round(input.defaultLeadDays))
-      );
+      const val = Math.min(180, Math.max(1, Math.round(input.defaultLeadDays)));
+      settingsPatch.defaultLeadDays = val;
+      compSettingsPatch.defaultLeadDays = val;
     }
     if (input.autoTriggerMto !== undefined) {
       settingsPatch.autoTriggerMto = Boolean(input.autoTriggerMto);
+      compSettingsPatch.autoTriggerMto = Boolean(input.autoTriggerMto);
     }
     if (input.invoiceFooterNote !== undefined) {
-      settingsPatch.invoiceFooterNote = input.invoiceFooterNote.trim().slice(0, 300) || null;
+      const val = input.invoiceFooterNote.trim().slice(0, 300) || null;
+      settingsPatch.invoiceFooterNote = val;
+      compSettingsPatch.invoiceFooterNote = val;
+    }
+
+    if (useCompanyScope && companyId) {
+      if (Object.keys(companyProfilePatch).length > 1) {
+        await tx
+          .update(companies)
+          .set(companyProfilePatch)
+          .where(eq(companies.id, companyId));
+      }
+      const [updatedCompSettings] = await tx
+        .update(companySettings)
+        .set(compSettingsPatch)
+        .where(eq(companySettings.companyId, companyId))
+        .returning();
+
+      const [comp] = await tx.select().from(companies).where(eq(companies.id, companyId)).limit(1);
+      if (comp?.code === 'SHI') {
+        await tx.update(appSettings).set(settingsPatch).where(eq(appSettings.userId, userId));
+      }
+      return updatedCompSettings;
     }
 
     const [updated] = await tx
@@ -350,9 +493,10 @@ export async function createWorkspaceMember(
     role: string;
     department: string;
     allowedModules?: string[];
-  }
+  },
+  companyId?: number | null
 ) {
-  const validRoles = ['admin', 'sales', 'manufacturing', 'warehouse', 'accounting'];
+  const validRoles = ['admin', 'sales', 'manufacturing', 'qc', 'warehouse', 'accounting'];
   if (!validRoles.includes(input.role)) {
     throw new Error('Role pengguna tidak valid.');
   }
@@ -365,10 +509,12 @@ export async function createWorkspaceMember(
     ? input.allowedModules.filter((m) => (ALLOWED_APPS as readonly string[]).includes(m))
     : ['sales', 'manufacturing', 'shopfloor', 'inventory', 'purchase', 'invoicing', 'contacts'];
 
+  const mcReady = isMultiCompanySchemaReady();
   const [member] = await db
     .insert(workspaceMembers)
     .values({
       userId,
+      ...(mcReady && companyId ? { companyId } : {}),
       fullName: input.fullName.trim().slice(0, 80),
       email,
       role: input.role,
@@ -381,28 +527,48 @@ export async function createWorkspaceMember(
   return member;
 }
 
-export async function toggleWorkspaceMember(userId: number, memberId: number) {
-  const [existing] = await db
-    .select()
-    .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId)));
+export async function toggleWorkspaceMember(
+  userId: number,
+  memberId: number,
+  companyId?: number | null
+) {
+  const whereClause =
+    isMultiCompanySchemaReady() && companyId
+      ? and(
+          eq(workspaceMembers.id, memberId),
+          eq(workspaceMembers.userId, userId),
+          eq(workspaceMembers.companyId, companyId)
+        )
+      : and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId));
+
+  const [existing] = await db.select().from(workspaceMembers).where(whereClause);
 
   if (!existing) throw new Error('Akun pengguna tidak ditemukan.');
 
   const [updated] = await db
     .update(workspaceMembers)
     .set({ isActive: !existing.isActive })
-    .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId)))
+    .where(whereClause)
     .returning();
 
   return updated;
 }
 
-export async function deleteWorkspaceMember(userId: number, memberId: number) {
-  const [deleted] = await db
-    .delete(workspaceMembers)
-    .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId)))
-    .returning();
+export async function deleteWorkspaceMember(
+  userId: number,
+  memberId: number,
+  companyId?: number | null
+) {
+  const whereClause =
+    isMultiCompanySchemaReady() && companyId
+      ? and(
+          eq(workspaceMembers.id, memberId),
+          eq(workspaceMembers.userId, userId),
+          eq(workspaceMembers.companyId, companyId)
+        )
+      : and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId));
+
+  const [deleted] = await db.delete(workspaceMembers).where(whereClause).returning();
 
   if (!deleted) throw new Error('Akun pengguna tidak ditemukan.');
   return deleted;
@@ -420,7 +586,8 @@ export async function createExternalIntegration(
     customHeaderName?: string;
     customHeaderValue?: string;
     triggerEvent: string;
-  }
+  },
+  companyId?: number | null
 ) {
   const safeUrl = await assertSafeExternalUrl(input.baseUrl);
   const validCategories = ['webhook', 'whatsapp', 'bpom', 'payment', 'shipping', 'custom_api'];
@@ -451,10 +618,12 @@ export async function createExternalIntegration(
     customHeaderName = 'X-Api-Key';
   }
 
+  const mcReady = isMultiCompanySchemaReady();
   const [created] = await db
     .insert(externalIntegrations)
     .values({
       userId,
+      ...(mcReady && companyId ? { companyId } : {}),
       name: input.name.trim().slice(0, 80),
       category: input.category,
       baseUrl: safeUrl.toString(),
@@ -475,11 +644,21 @@ export async function createExternalIntegration(
   return created;
 }
 
-export async function toggleExternalIntegration(userId: number, id: number) {
-  const [existing] = await db
-    .select()
-    .from(externalIntegrations)
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
+export async function toggleExternalIntegration(
+  userId: number,
+  id: number,
+  companyId?: number | null
+) {
+  const whereClause =
+    isMultiCompanySchemaReady() && companyId
+      ? and(
+          eq(externalIntegrations.id, id),
+          eq(externalIntegrations.userId, userId),
+          eq(externalIntegrations.companyId, companyId)
+        )
+      : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
+
+  const [existing] = await db.select().from(externalIntegrations).where(whereClause);
 
   if (
     !existing ||
@@ -492,17 +671,27 @@ export async function toggleExternalIntegration(userId: number, id: number) {
   const [updated] = await db
     .update(externalIntegrations)
     .set({ isActive: !existing.isActive })
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)))
+    .where(whereClause)
     .returning();
 
   return updated;
 }
 
-export async function deleteExternalIntegration(userId: number, id: number) {
-  const [existing] = await db
-    .select()
-    .from(externalIntegrations)
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
+export async function deleteExternalIntegration(
+  userId: number,
+  id: number,
+  companyId?: number | null
+) {
+  const whereClause =
+    isMultiCompanySchemaReady() && companyId
+      ? and(
+          eq(externalIntegrations.id, id),
+          eq(externalIntegrations.userId, userId),
+          eq(externalIntegrations.companyId, companyId)
+        )
+      : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
+
+  const [existing] = await db.select().from(externalIntegrations).where(whereClause);
   if (
     !existing ||
     existing.category === '__internal_qc__' ||
@@ -510,20 +699,27 @@ export async function deleteExternalIntegration(userId: number, id: number) {
   ) {
     throw new Error('Integrasi API tidak ditemukan.');
   }
-  const [deleted] = await db
-    .delete(externalIntegrations)
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)))
-    .returning();
+  const [deleted] = await db.delete(externalIntegrations).where(whereClause).returning();
 
   if (!deleted) throw new Error('Integrasi API tidak ditemukan.');
   return deleted;
 }
 
-export async function testExternalIntegration(userId: number, id: number) {
-  const [integration] = await db
-    .select()
-    .from(externalIntegrations)
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
+export async function testExternalIntegration(
+  userId: number,
+  id: number,
+  companyId?: number | null
+) {
+  const whereClause =
+    isMultiCompanySchemaReady() && companyId
+      ? and(
+          eq(externalIntegrations.id, id),
+          eq(externalIntegrations.userId, userId),
+          eq(externalIntegrations.companyId, companyId)
+        )
+      : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
+
+  const [integration] = await db.select().from(externalIntegrations).where(whereClause);
 
   if (
     !integration ||
@@ -603,7 +799,7 @@ export async function testExternalIntegration(userId: number, id: number) {
       lastTestStatus: statusText,
       lastTestedAt: new Date(),
     })
-    .where(and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId)));
+    .where(whereClause);
 
   return { ok, statusCode, statusText };
 }

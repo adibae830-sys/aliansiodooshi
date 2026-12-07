@@ -9,6 +9,10 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core';
 
+// ============================================================================
+// CORE AUTH & MULTI-COMPANY ARCHITECTURE
+// ============================================================================
+
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
@@ -24,27 +28,150 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const companies = pgTable('companies', {
+  id: serial('id').primaryKey(),
+  workspaceOwnerId: integer('workspace_owner_id'),
+  code: text('code').notNull(), // 'SHI' | 'TRD'
+  legalName: text('legal_name').notNull(),
+  shortName: text('short_name').notNull(),
+  companyRole: text('company_role').notNull().default('manufacturer_maklon'), // 'manufacturer_maklon' | 'trading'
+  npwp: text('npwp'),
+  phone: text('phone'),
+  email: text('email'),
+  address: text('address'),
+  bpomFacilityCode: text('bpom_facility_code'),
+  logoUrl: text('logo_url'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const userSessions = pgTable('user_sessions', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   tokenHash: text('token_hash').notNull().unique(),
+  activeCompanyId: integer('active_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   rememberDevice: boolean('remember_device').notNull().default(true),
   expiresAt: timestamp('expires_at').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+export const userCompanies = pgTable('user_companies', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  role: text('role').notNull().default('staff'),
+  department: text('department').notNull().default('Operasional'),
+  approvalLevel: integer('approval_level').notNull().default(0), // 0=Staff, 1=Lead, 2=Manager, 3=Finance/Director, 9=Admin
+  allowedModulesJson: text('allowed_modules_json').notNull().default('[]'),
+  allowedActionsJson: text('allowed_actions_json').notNull().default('{}'),
+  canCrossCompanyFinance: boolean('can_cross_company_finance').notNull().default(false),
+  isDefault: boolean('is_default').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const companySettings = pgTable('company_settings', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  accentColor: text('accent_color').notNull().default('#2E7D32'),
+  uiDensity: text('ui_density').notNull().default('compact'),
+  showSalesSummary: boolean('show_sales_summary').notNull().default(true),
+  visibleAppsJson: text('visible_apps_json')
+    .notNull()
+    .default(
+      '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
+    ),
+  appLabelsJson: text('app_labels_json').notNull().default('{}'),
+  defaultTaxRate: integer('default_tax_rate').notNull().default(11),
+  defaultDpPercent: integer('default_dp_percent').notNull().default(50),
+  defaultLeadDays: integer('default_lead_days').notNull().default(14),
+  autoTriggerMto: boolean('auto_trigger_mto').notNull().default(true),
+  invoiceFooterNote: text('invoice_footer_note'),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const companySequences = pgTable('company_sequences', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  docType: text('doc_type').notNull(), // 'SO' | 'PR' | 'PO' | 'MO' | 'PICK' | 'DI' | 'DO_INT' | 'DO_CUST' | 'INV' | 'BILL' | 'PAY' | 'JRN'
+  prefix: text('prefix').notNull(), // e.g. 'SHI/SO' | 'TRD/SO'
+  fiscalYear: integer('fiscal_year').notNull().default(2026),
+  nextNumber: integer('next_number').notNull().default(1),
+  padding: integer('padding').notNull().default(4),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const intercompanyTransactions = pgTable('intercompany_transactions', {
+  id: serial('id').primaryKey(),
+  icNumber: text('ic_number').notNull(),
+  sourceCompanyId: integer('source_company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  sourceDocType: text('source_doc_type').notNull(), // 'po_maklon' | 'service_invoice' | 'internal_do'
+  sourceDocId: integer('source_doc_id').notNull(),
+  sourceDocNumber: text('source_doc_number').notNull(),
+  targetCompanyId: integer('target_company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  targetDocType: text('target_doc_type').notNull(), // 'sales_order' | 'intercompany_bill' | 'customer_do'
+  targetDocId: integer('target_doc_id'),
+  targetDocNumber: text('target_doc_number'),
+  amount: integer('amount').notNull().default(0),
+  taxAmount: integer('tax_amount').notNull().default(0),
+  currency: text('currency').notNull().default('IDR'),
+  status: text('status').notNull().default('pending'), // 'pending' | 'synced' | 'posted' | 'paid' | 'cancelled'
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const auditLogs = pgTable('audit_logs', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'set null' }),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  action: text('action').notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: integer('entity_id'),
+  summary: text('summary').notNull(),
+  beforeJson: text('before_json'),
+  afterJson: text('after_json'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// MASTER DATA (SUPPORTS COMPANY-SPECIFIC OR SHARED VISIBILITY)
+// ============================================================================
 
 export const partners = pgTable('partners', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'set null' }),
+  isShared: boolean('is_shared').notNull().default(true),
+  isTradingEntity: boolean('is_trading_entity').notNull().default(false),
+  linkedCompanyId: integer('linked_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   name: text('name').notNull(),
-  partnerType: text('partner_type').notNull(), // 'client' | 'supplier' | 'both'
+  partnerType: text('partner_type').notNull(), // 'client' | 'supplier' | 'both' | 'trading_company' | 'customer'
   phone: text('phone'),
   email: text('email'),
   city: text('city'),
+  address: text('address'),
+  npwp: text('npwp'),
   bpomRegPrefix: text('bpom_reg_prefix'),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
@@ -55,22 +182,27 @@ export const products = pgTable('products', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'set null' }),
+  isShared: boolean('is_shared').notNull().default(true),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   sku: text('sku').notNull(),
   name: text('name').notNull(),
   category: text('category').notNull(), // 'finished_good' | 'raw_material' | 'packaging'
-  ownership: text('ownership').notNull(), // 'factory' | 'client_consigned'
+  ownership: text('ownership').notNull(), // 'factory' | 'client_consigned' | 'trading_owned'
   ownerPartnerId: integer('owner_partner_id').references(() => partners.id, {
     onDelete: 'set null',
   }),
-  uom: text('uom').notNull(), // 'kg' | 'gram' | 'liter' | 'ml' | 'pcs' | 'botol' | 'Unit'
+  uom: text('uom').notNull(),
   unitCost: integer('unit_cost').notNull().default(0),
   salePrice: integer('sale_price').notNull().default(0),
   minStock: numeric('min_stock', { precision: 12, scale: 2 }).notNull().default('0'),
   requiresLot: boolean('requires_lot').notNull().default(true),
-  productType: text('product_type').notNull().default('goods'), // 'goods' | 'service' | 'combo'
+  productType: text('product_type').notNull().default('goods'),
   canSell: boolean('can_sell').notNull().default(true),
   canPurchase: boolean('can_purchase').notNull().default(true),
-  invoicePolicy: text('invoice_policy').notNull().default('ordered'), // 'ordered' | 'delivered'
+  invoicePolicy: text('invoice_policy').notNull().default('ordered'),
   trackInventory: boolean('track_inventory').notNull().default(true),
   salesTaxRate: integer('sales_tax_rate').notNull().default(12),
   purchaseTaxRate: integer('purchase_tax_rate').notNull().default(12),
@@ -79,7 +211,7 @@ export const products = pgTable('products', {
   internalNotes: text('internal_notes'),
   salesNotes: text('sales_notes'),
   purchaseNotes: text('purchase_notes'),
-  purchaseControlPolicy: text('purchase_control_policy').notNull().default('received'), // 'ordered' | 'received'
+  purchaseControlPolicy: text('purchase_control_policy').notNull().default('received'),
   weight: numeric('weight', { precision: 10, scale: 2 }).notNull().default('0'),
   volume: numeric('volume', { precision: 10, scale: 2 }).notNull().default('0'),
   deliveryLeadDays: integer('delivery_lead_days').notNull().default(0),
@@ -92,32 +224,109 @@ export const products = pgTable('products', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// ============================================================================
+// INVENTORY WAREHOUSE, OWNERSHIP & LOT TRACEABILITY
+// ============================================================================
+
+export const warehouses = pgTable('warehouses', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  code: text('code').notNull(), // 'WH-SHI'
+  name: text('name').notNull(),
+  address: text('address'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const warehouseLocations = pgTable('warehouse_locations', {
+  id: serial('id').primaryKey(),
+  warehouseId: integer('warehouse_id')
+    .references(() => warehouses.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  code: text('code').notNull(), // 'WH-SHI/Quarantine', 'WH-SHI/RM', 'WH-SHI/Production', 'WH-SHI/FG'
+  name: text('name').notNull(),
+  locationType: text('location_type').notNull(), // 'quarantine' | 'raw_material' | 'production' | 'finished_goods' | 'scrap'
+  isActive: boolean('is_active').notNull().default(true),
+});
+
 export const stockLots = pgTable('stock_lots', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }), // Physical manager company (SHI)
+  physicalCompanyId: integer('physical_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  ownershipType: text('ownership_type').notNull().default('shi_owned'), // 'shi_owned' | 'trading_owned' | 'customer_owned'
+  warehouseId: integer('warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+  locationId: integer('location_id').references(() => warehouseLocations.id, {
+    onDelete: 'set null',
+  }),
+  stockStatus: text('stock_status').notNull().default('available'), // 'quarantine' | 'available' | 'reserved' | 'conditional_sort' | 'rejected'
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
   lotNumber: text('lot_number').notNull(),
-  warehouseLocation: text('warehouse_location').notNull(), // 'WH/Stock/Factory' | 'WH/Stock/Client-Consigned' | 'WH/Finished-Goods'
+  warehouseLocation: text('warehouse_location').notNull(),
   ownerPartnerId: integer('owner_partner_id').references(() => partners.id, {
     onDelete: 'set null',
   }),
   qtyOnHand: numeric('qty_on_hand', { precision: 12, scale: 2 }).notNull().default('0'),
   qtyReserved: numeric('qty_reserved', { precision: 12, scale: 2 }).notNull().default('0'),
   expiryDate: text('expiry_date'),
-  qcStatus: text('qc_status').notNull().default('passed'), // 'pending' | 'passed' | 'rejected'
+  qcStatus: text('qc_status').notNull().default('passed'),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+export const stockMoves = pgTable('stock_moves', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  physicalCompanyId: integer('physical_company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  fromLocation: text('from_location').notNull(),
+  toLocation: text('to_location').notNull(),
+  qty: numeric('qty', { precision: 12, scale: 3 }).notNull(),
+  stockStatus: text('stock_status').notNull().default('available'),
+  sourceDocType: text('source_doc_type').notNull(), // 'po_receipt' | 'qc_decision' | 'component_picking' | 'fg_receipt_transfer' | 'internal_warehouse_do' | 'adjustment'
+  sourceDocId: integer('source_doc_id'),
+  sourceDocNumber: text('source_doc_number'),
+  actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// FORMULATION (BOM)
+// ============================================================================
 
 export const boms = pgTable('boms', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  isShared: boolean('is_shared').notNull().default(true),
   code: text('code').notNull(),
+  version: text('version').notNull().default('v1.0'),
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
@@ -125,8 +334,8 @@ export const boms = pgTable('boms', {
     onDelete: 'set null',
   }),
   batchSize: numeric('batch_size', { precision: 12, scale: 2 }).notNull().default('100'),
-  dosageForm: text('dosage_form').notNull(), // 'Kapsul' | 'Sirup' | 'Teh Celup' | 'Serbuk Instan' | 'Minyak Balur'
-  bpomStatus: text('bpom_status').notNull().default('Terdaftar'), // 'Draft R&D' | 'Uji Stabilitas' | 'Terdaftar'
+  dosageForm: text('dosage_form').notNull(),
+  bpomStatus: text('bpom_status').notNull().default('Terdaftar'),
   maklonFeePerUnit: integer('maklon_fee_per_unit').notNull().default(0),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
@@ -137,6 +346,7 @@ export const bomLines = pgTable('bom_lines', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   bomId: integer('bom_id')
     .references(() => boms.id, { onDelete: 'cascade' })
     .notNull(),
@@ -144,18 +354,32 @@ export const bomLines = pgTable('bom_lines', {
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
   qtyPerBatch: numeric('qty_per_batch', { precision: 12, scale: 3 }).notNull(),
-  supplySource: text('supply_source').notNull(), // 'factory_stock' | 'client_provided'
+  supplySource: text('supply_source').notNull(), // 'factory_stock' | 'client_provided' | 'trading_owned'
 });
+
+// ============================================================================
+// SALES ORDERS, LINES, DELIVERY INSTRUCTIONS & 2-LAYER DELIVERY ORDERS
+// ============================================================================
 
 export const salesOrders = pgTable('sales_orders', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   orderNumber: text('order_number').notNull(),
   clientId: integer('client_id')
     .references(() => partners.id, { onDelete: 'cascade' })
     .notNull(),
+  tradingCompanyId: integer('trading_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  finalCustomerId: integer('final_customer_id').references(() => partners.id, {
+    onDelete: 'set null',
+  }),
+  tradingPoRef: text('trading_po_ref'),
+  customerOrderRef: text('customer_order_ref'),
+  sourceIntercompanyPoId: integer('source_intercompany_po_id'),
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
@@ -167,22 +391,227 @@ export const salesOrders = pgTable('sales_orders', {
   dpPercent: integer('dp_percent').notNull().default(50),
   dpPaid: boolean('dp_paid').notNull().default(false),
   totalAmount: integer('total_amount').notNull(),
-  state: text('state').notNull().default('draft'), // 'draft' | 'confirmed' | 'locked' | 'in_production' | 'ready' | 'delivered' | 'delivered_unlocked' | 'invoiced' | 'invoiced_unlocked' | 'cancelled'
+  state: text('state').notNull().default('draft'),
+  deliveryStatus: text('delivery_status').notNull().default('nothing'), // 'nothing' | 'partial' | 'full'
+  invoiceStatus: text('invoice_status').notNull().default('no'), // 'no' | 'to_invoice' | 'partial' | 'invoiced'
   orderDate: text('order_date').notNull(),
   commitmentDate: text('commitment_date').notNull(),
+  expiryDate: text('expiry_date'),
+  quotationSentAt: timestamp('quotation_sent_at'),
+  paymentTerm: text('payment_term'),
+  shippingPolicy: text('shipping_policy').default('asap'),
+  salespersonUserId: integer('salesperson_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+export const salesOrderLines = pgTable('sales_order_lines', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  salesOrderId: integer('sales_order_id')
+    .references(() => salesOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  lineOrder: integer('line_order').notNull().default(1),
+  lineType: text('line_type').notNull().default('product'), // 'product' | 'section' | 'note'
+  productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
+  bomId: integer('bom_id').references(() => boms.id, { onDelete: 'set null' }),
+  requiresManufacturing: boolean('requires_manufacturing').notNull().default(true),
+  description: text('description').notNull(),
+  uom: text('uom').notNull().default('Unit'),
+  qtyOrdered: numeric('qty_ordered', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyInstructed: numeric('qty_instructed', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyDelivered: numeric('qty_delivered', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyInvoiced: numeric('qty_invoiced', { precision: 12, scale: 2 }).notNull().default('0'),
+  maklonFeePerUnit: integer('maklon_fee_per_unit').notNull().default(0),
+  unitPrice: integer('unit_price').notNull().default(0),
+  taxRate: integer('tax_rate').notNull().default(0),
+  subtotal: integer('subtotal').notNull().default(0),
+  scheduleTargetDate: text('schedule_target_date'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const salesOrderLogs = pgTable('sales_order_logs', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  salesOrderId: integer('sales_order_id')
+    .references(() => salesOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorUserId: integer('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+  authorName: text('author_name').notNull(),
+  kind: text('kind').notNull().default('note'), // 'note' | 'message' | 'system'
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const deliveryInstructions = pgTable('delivery_instructions', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  diNumber: text('di_number').notNull(),
+  salesOrderId: integer('sales_order_id')
+    .references(() => salesOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  tradingCompanyId: integer('trading_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  customerId: integer('customer_id').references(() => partners.id, { onDelete: 'set null' }),
+  shippingAddress: text('shipping_address').notNull(),
+  recipientName: text('recipient_name'),
+  recipientPhone: text('recipient_phone'),
+  requestedShipDate: text('requested_ship_date').notNull(),
+  status: text('status').notNull().default('draft'), // 'draft' | 'sent_to_warehouse' | 'in_progress' | 'completed' | 'cancelled'
+  instructionNotes: text('instruction_notes'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  sentAt: timestamp('sent_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const deliveryInstructionLines = pgTable('delivery_instruction_lines', {
+  id: serial('id').primaryKey(),
+  deliveryInstructionId: integer('delivery_instruction_id')
+    .references(() => deliveryInstructions.id, { onDelete: 'cascade' })
+    .notNull(),
+  soLineId: integer('so_line_id')
+    .references(() => salesOrderLines.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  preferredLotId: integer('preferred_lot_id').references(() => stockLots.id, {
+    onDelete: 'set null',
+  }),
+  preferredBatchNumber: text('preferred_batch_number'),
+  qtyInstructed: numeric('qty_instructed', { precision: 12, scale: 2 }).notNull(),
+  qtyFulfilled: numeric('qty_fulfilled', { precision: 12, scale: 2 }).notNull().default('0'),
+});
+
+// Decision 3A Layer 1: Internal Warehouse DO (SHI) — ONLY point that deducts physical stock
+export const internalWarehouseDos = pgTable('internal_warehouse_dos', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  doNumber: text('do_number').notNull(),
+  salesOrderId: integer('sales_order_id')
+    .references(() => salesOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  deliveryInstructionId: integer('delivery_instruction_id').references(
+    () => deliveryInstructions.id,
+    { onDelete: 'set null' }
+  ),
+  customerId: integer('customer_id').references(() => partners.id, { onDelete: 'set null' }),
+  shippingAddress: text('shipping_address'),
+  status: text('status').notNull().default('draft'), // 'draft' | 'picking' | 'ready' | 'done' | 'cancelled'
+  stockDeducted: boolean('stock_deducted').notNull().default(false),
+  scheduledDate: text('scheduled_date').notNull(),
+  validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  validatedAt: timestamp('validated_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const internalWarehouseDoLines = pgTable('internal_warehouse_do_lines', {
+  id: serial('id').primaryKey(),
+  internalDoId: integer('internal_do_id')
+    .references(() => internalWarehouseDos.id, { onDelete: 'cascade' })
+    .notNull(),
+  soLineId: integer('so_line_id').references(() => salesOrderLines.id, {
+    onDelete: 'set null',
+  }),
+  diLineId: integer('di_line_id').references(() => deliveryInstructionLines.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  batchNumber: text('batch_number'),
+  qtyPlanned: numeric('qty_planned', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyIssuedActual: numeric('qty_issued_actual', { precision: 12, scale: 2 })
+    .notNull()
+    .default('0'),
+});
+
+// Decision 3A Layer 2: Official Customer Delivery Order / Surat Jalan (Trading -> Customer, NEVER deducts stock)
+export const customerDeliveryOrders = pgTable('customer_delivery_orders', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // TRD
+  suratJalanNumber: text('surat_jalan_number').notNull(),
+  tradingSalesOrderId: integer('trading_sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  internalWarehouseDoId: integer('internal_warehouse_do_id')
+    .references(() => internalWarehouseDos.id, { onDelete: 'restrict' })
+    .notNull(),
+  customerId: integer('customer_id').references(() => partners.id, { onDelete: 'set null' }),
+  shippingAddress: text('shipping_address').notNull(),
+  carrierName: text('carrier_name'),
+  driverName: text('driver_name'),
+  vehiclePlate: text('vehicle_plate'),
+  trackingNumber: text('tracking_number'),
+  trackingStatus: text('tracking_status').notNull().default('preparing'), // 'preparing' | 'dispatched' | 'in_transit' | 'delivered_to_customer'
+  stockImpact: text('stock_impact').notNull().default('none'), // ALWAYS 'none'
+  issuedByUserId: integer('issued_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  issuedAt: timestamp('issued_at').defaultNow(),
+  deliveredToCustomerAt: timestamp('delivered_to_customer_at'),
+  notes: text('notes'),
+});
+
+export const customerDeliveryOrderLines = pgTable('customer_delivery_order_lines', {
+  id: serial('id').primaryKey(),
+  customerDoId: integer('customer_do_id')
+    .references(() => customerDeliveryOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  internalDoLineId: integer('internal_do_line_id').references(() => internalWarehouseDoLines.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  batchNumber: text('batch_number'),
+  qtyDelivered: numeric('qty_delivered', { precision: 12, scale: 2 }).notNull(),
+});
+
+// ============================================================================
+// MANUFACTURING, COMPONENT PICKING & PRODUCTION OUTPUT (DECISION 1A)
+// ============================================================================
 
 export const manufacturingOrders = pgTable('manufacturing_orders', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
   moNumber: text('mo_number').notNull(),
   salesOrderId: integer('sales_order_id').references(() => salesOrders.id, {
     onDelete: 'set null',
   }),
+  salesOrderLineId: integer('sales_order_line_id').references(() => salesOrderLines.id, {
+    onDelete: 'set null',
+  }),
+  splitSequence: integer('split_sequence').notNull().default(1),
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
@@ -195,8 +624,8 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   qtyToProduce: numeric('qty_to_produce', { precision: 12, scale: 2 }).notNull(),
   qtyProduced: numeric('qty_produced', { precision: 12, scale: 2 }).notNull().default('0'),
   batchLotNumber: text('batch_lot_number').notNull(),
-  stage: text('stage').notNull().default('material_check'), // 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done'
-  materialStatus: text('material_status').notNull().default('checking'), // 'ready' | 'waiting_po' | 'waiting_client_material' | 'waiting_both'
+  stage: text('stage').notNull().default('material_check'),
+  materialStatus: text('material_status').notNull().default('checking'),
   qcNotes: text('qc_notes'),
   scheduledDate: text('scheduled_date').notNull(),
   completedAt: timestamp('completed_at'),
@@ -208,18 +637,151 @@ export const moMaterialMoves = pgTable('mo_material_moves', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   moId: integer('mo_id')
     .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
     .notNull(),
   componentId: integer('component_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
-  supplySource: text('supply_source').notNull(), // 'factory_stock' | 'client_provided'
+  supplySource: text('supply_source').notNull(),
   qtyRequired: numeric('qty_required', { precision: 12, scale: 3 }).notNull(),
   qtyAvailable: numeric('qty_available', { precision: 12, scale: 3 }).notNull().default('0'),
   qtyConsumed: numeric('qty_consumed', { precision: 12, scale: 3 }).notNull().default('0'),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
-  status: text('status').notNull().default('pending'), // 'ready' | 'shortage_po' | 'shortage_client' | 'consumed'
+  status: text('status').notNull().default('pending'),
+});
+
+export const componentPickingRequests = pgTable('component_picking_requests', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  pickNumber: text('pick_number').notNull(),
+  salesOrderId: integer('sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  moId: integer('mo_id')
+    .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  status: text('status').notNull().default('waiting_warehouse'), // 'waiting_warehouse' | 'partially_picked' | 'done' | 'cancelled'
+  validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  validatedAt: timestamp('validated_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const componentPickingLines = pgTable('component_picking_lines', {
+  id: serial('id').primaryKey(),
+  pickingRequestId: integer('picking_request_id')
+    .references(() => componentPickingRequests.id, { onDelete: 'cascade' })
+    .notNull(),
+  componentId: integer('component_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  qtyRequested: numeric('qty_requested', { precision: 12, scale: 3 }).notNull(),
+  qtyPickedActual: numeric('qty_picked_actual', { precision: 12, scale: 3 })
+    .notNull()
+    .default('0'),
+});
+
+export const productionOutputs = pgTable('production_outputs', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  moId: integer('mo_id')
+    .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  leaderUserId: integer('leader_user_id').references(() => users.id, { onDelete: 'set null' }),
+  actualQtyProduced: numeric('actual_qty_produced', { precision: 12, scale: 2 }).notNull(),
+  rejectQty: numeric('reject_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  batchLotNumber: text('batch_lot_number').notNull(),
+  expiryDate: text('expiry_date'),
+  notes: text('notes'),
+  validatedAt: timestamp('validated_at').defaultNow(),
+});
+
+export const fgReceiptTransfers = pgTable('fg_receipt_transfers', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // TRD (Decision 1A)
+  transferNumber: text('transfer_number').notNull(),
+  moId: integer('mo_id')
+    .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  productionOutputId: integer('production_output_id').references(() => productionOutputs.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotNumber: text('lot_number').notNull(),
+  expiryDate: text('expiry_date'),
+  fromLocation: text('from_location').notNull().default('WH-SHI/Production'),
+  toLocation: text('to_location').notNull().default('WH-SHI/FG'),
+  qtyExpected: numeric('qty_expected', { precision: 12, scale: 2 }).notNull(),
+  actualQtyReceived: numeric('actual_qty_received', { precision: 12, scale: 2 })
+    .notNull()
+    .default('0'),
+  status: text('status').notNull().default('pending_warehouse'), // 'pending_warehouse' | 'received'
+  receivedByUserId: integer('received_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  receivedAt: timestamp('received_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// PROCUREMENT: PURCHASE REQUESTS & 5-ACTOR PURCHASE ORDERS (DECISION 2A)
+// ============================================================================
+
+export const purchaseRequests = pgTable('purchase_requests', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  prNumber: text('pr_number').notNull(),
+  componentId: integer('component_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  componentName: text('component_name').notNull(),
+  uom: text('uom').notNull(),
+  requiredQty: numeric('required_qty', { precision: 12, scale: 3 }).notNull(),
+  availableQty: numeric('available_qty', { precision: 12, scale: 3 }).notNull().default('0'),
+  reservedQty: numeric('reserved_qty', { precision: 12, scale: 3 }).notNull().default('0'),
+  shortageQty: numeric('shortage_qty', { precision: 12, scale: 3 }).notNull(),
+  tradingOwnerId: integer('trading_owner_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  salesOrderId: integer('sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  sourceMoId: integer('source_mo_id').references(() => manufacturingOrders.id, {
+    onDelete: 'set null',
+  }),
+  requiredDate: text('required_date').notNull(),
+  approvalStatus: text('approval_status').notNull().default('pending_approval'), // 'draft' | 'pending_approval' | 'approved' | 'rejected' | 'consolidated' | 'converted_to_po' | 'cancelled'
+  consolidatedBatchId: text('consolidated_batch_id'),
+  convertedPoId: integer('converted_po_id'),
+  approvedByUserId: integer('approved_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  approvedAt: timestamp('approved_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 export const purchaseOrders = pgTable('purchase_orders', {
@@ -227,6 +789,28 @@ export const purchaseOrders = pgTable('purchase_orders', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }), // Legal buyer company (TRD for vendor procurement)
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdByCompanyId: integer('created_by_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // SHI Purchasing
+  buyerCompanyId: integer('buyer_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  physicalCompanyId: integer('physical_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // SHI Warehouse
+  poScope: text('po_scope').notNull().default('trading_procurement'), // 'trading_procurement' | 'intercompany_maklon' | 'shi_operational'
+  intercompanyTargetCompanyId: integer('intercompany_target_company_id').references(
+    () => companies.id,
+    { onDelete: 'set null' }
+  ),
+  sourcePrIdsJson: text('source_pr_ids_json'),
   poNumber: text('po_number').notNull(),
   supplierId: integer('supplier_id')
     .references(() => partners.id, { onDelete: 'cascade' })
@@ -240,7 +824,7 @@ export const purchaseOrders = pgTable('purchase_orders', {
   qty: numeric('qty', { precision: 12, scale: 2 }).notNull(),
   unitCost: integer('unit_cost').notNull(),
   totalCost: integer('total_cost').notNull(),
-  state: text('state').notNull().default('rfq'), // 'rfq' | 'ordered' | 'received'
+  state: text('state').notNull().default('rfq'),
   expectedDate: text('expected_date').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
@@ -250,6 +834,10 @@ export const clientMaterialReceipts = pgTable('client_material_receipts', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   receiptNumber: text('receipt_number').notNull(),
   clientId: integer('client_id')
     .references(() => partners.id, { onDelete: 'cascade' })
@@ -264,8 +852,149 @@ export const clientMaterialReceipts = pgTable('client_material_receipts', {
   qtyReceived: numeric('qty_received', { precision: 12, scale: 2 }).notNull().default('0'),
   lotNumber: text('lot_number'),
   expiryDate: text('expiry_date'),
-  state: text('state').notNull().default('waiting_client'), // 'waiting_client' | 'qc_checking' | 'received'
+  state: text('state').notNull().default('waiting_client'),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const qcInspections = pgTable('qc_inspections', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  inspectionNumber: text('inspection_number').notNull(),
+  qcStage: text('qc_stage').notNull(), // 'incoming' | 'ipc'
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  poId: integer('po_id').references(() => purchaseOrders.id, { onDelete: 'set null' }),
+  cmrId: integer('cmr_id').references(() => clientMaterialReceipts.id, { onDelete: 'set null' }),
+  decision: text('decision').notNull().default('pending'), // 'pending' | 'passed_full' | 'passed_partial' | 'rejected_full' | 'conditional_sort'
+  qtyInspected: numeric('qty_inspected', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyPassed: numeric('qty_passed', { precision: 12, scale: 2 }).notNull().default('0'),
+  qtyRejected: numeric('qty_rejected', { precision: 12, scale: 2 }).notNull().default('0'),
+  inspectorUserId: integer('inspector_user_id').references(() => users.id, { onDelete: 'set null' }),
+  notes: text('notes'),
+  inspectedAt: timestamp('inspected_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// COMPANY-ISOLATED ACCOUNTING, INVOICES, JOURNALS & PAYMENTS
+// ============================================================================
+
+export const chartOfAccounts = pgTable('chart_of_accounts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  accountType: text('account_type').notNull(),
+  allowReconcile: boolean('allow_reconcile').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const journals = pgTable('journals', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  journalType: text('journal_type').notNull(), // 'sales' | 'purchase' | 'bank' | 'cash' | 'general' | 'inventory'
+  defaultAccountId: integer('default_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const taxConfigurations = pgTable('tax_configurations', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  taxScope: text('tax_scope').notNull(), // 'sales' | 'purchase'
+  rate: numeric('rate', { precision: 5, scale: 2 }).notNull().default('11.00'),
+  taxAccountId: integer('tax_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  isActive: boolean('is_active').notNull().default(true),
+});
+
+export const fiscalPeriods = pgTable('fiscal_periods', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  year: integer('year').notNull(),
+  month: integer('month').notNull(),
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date').notNull(),
+  status: text('status').notNull().default('open'), // 'open' | 'locked' | 'closed'
+});
+
+export const bankAccounts = pgTable('bank_accounts', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  accountName: text('account_name').notNull(),
+  bankName: text('bank_name').notNull(),
+  accountNumber: text('account_number').notNull(),
+  coaAccountId: integer('coa_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  journalId: integer('journal_id').references(() => journals.id, { onDelete: 'set null' }),
+  isActive: boolean('is_active').notNull().default(true),
+});
+
+export const journalEntries = pgTable('journal_entries', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  journalId: integer('journal_id').references(() => journals.id, { onDelete: 'set null' }),
+  fiscalPeriodId: integer('fiscal_period_id').references(() => fiscalPeriods.id, {
+    onDelete: 'set null',
+  }),
+  entryNumber: text('entry_number').notNull(),
+  entryDate: text('entry_date').notNull(),
+  ref: text('ref'),
+  sourceDocType: text('source_doc_type'),
+  sourceDocId: integer('source_doc_id'),
+  intercompanyTxId: integer('intercompany_tx_id').references(() => intercompanyTransactions.id, {
+    onDelete: 'set null',
+  }),
+  state: text('state').notNull().default('draft'), // 'draft' | 'posted' | 'reversed'
+  postedByUserId: integer('posted_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  postedAt: timestamp('posted_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const journalItems = pgTable('journal_items', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  journalEntryId: integer('journal_entry_id')
+    .references(() => journalEntries.id, { onDelete: 'cascade' })
+    .notNull(),
+  accountId: integer('account_id')
+    .references(() => chartOfAccounts.id, { onDelete: 'restrict' })
+    .notNull(),
+  partnerId: integer('partner_id').references(() => partners.id, { onDelete: 'set null' }),
+  label: text('label').notNull(),
+  debit: integer('debit').notNull().default(0),
+  credit: integer('credit').notNull().default(0),
+  reconciled: boolean('reconciled').notNull().default(false),
 });
 
 export const invoices = pgTable('invoices', {
@@ -273,8 +1002,10 @@ export const invoices = pgTable('invoices', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  invoiceScope: text('invoice_scope').notNull().default('shi_maklon_service'), // 'shi_maklon_service' | 'trading_customer_sales' | 'trading_vendor_bill' | 'intercompany_maklon_bill' | 'shi_vendor_bill'
   invoiceNumber: text('invoice_number').notNull(),
-  moveType: text('move_type').notNull(), // 'out_invoice' | 'in_bill'
+  moveType: text('move_type').notNull(), // 'out_invoice' | 'in_bill' | 'out_refund' | 'in_refund'
   partnerId: integer('partner_id')
     .references(() => partners.id, { onDelete: 'cascade' })
     .notNull(),
@@ -284,12 +1015,63 @@ export const invoices = pgTable('invoices', {
   purchaseOrderId: integer('purchase_order_id').references(() => purchaseOrders.id, {
     onDelete: 'set null',
   }),
+  internalWarehouseDoId: integer('internal_warehouse_do_id').references(
+    () => internalWarehouseDos.id,
+    { onDelete: 'set null' }
+  ),
+  customerDoId: integer('customer_do_id').references(() => customerDeliveryOrders.id, {
+    onDelete: 'set null',
+  }),
+  intercompanyTxId: integer('intercompany_tx_id').references(() => intercompanyTransactions.id, {
+    onDelete: 'set null',
+  }),
+  journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  tradingPoRef: text('trading_po_ref'),
   description: text('description').notNull(),
   amount: integer('amount').notNull(),
-  state: text('state').notNull().default('draft'), // 'draft' | 'posted' | 'paid'
+  taxAmount: integer('tax_amount').notNull().default(0),
+  state: text('state').notNull().default('draft'),
   dueDate: text('due_date').notNull(),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+export const payments = pgTable('payments', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  paymentNumber: text('payment_number').notNull(),
+  paymentType: text('payment_type').notNull(), // 'inbound' | 'outbound'
+  partnerId: integer('partner_id').references(() => partners.id, { onDelete: 'set null' }),
+  journalId: integer('journal_id').references(() => journals.id, { onDelete: 'set null' }),
+  invoiceId: integer('invoice_id').references(() => invoices.id, { onDelete: 'set null' }),
+  amount: integer('amount').notNull(),
+  paymentDate: text('payment_date').notNull(),
+  reference: text('reference'),
+  intercompanyTxId: integer('intercompany_tx_id').references(() => intercompanyTransactions.id, {
+    onDelete: 'set null',
+  }),
+  journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  state: text('state').notNull().default('posted'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// LEGACY-COMPATIBLE SETTINGS, MEMBERS & INTEGRATIONS
+// ============================================================================
 
 export const appSettings = pgTable('app_settings', {
   id: serial('id').primaryKey(),
@@ -297,12 +1079,13 @@ export const appSettings = pgTable('app_settings', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull()
     .unique(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'set null' }),
   companyPhone: text('company_phone'),
   companyEmail: text('company_email'),
   companyAddress: text('company_address'),
   bpomFacilityCode: text('bpom_facility_code').default('CPOBAB-ID-2026'),
   accentColor: text('accent_color').notNull().default('#2E7D32'),
-  uiDensity: text('ui_density').notNull().default('compact'), // 'compact' | 'comfortable'
+  uiDensity: text('ui_density').notNull().default('compact'),
   showSalesSummary: boolean('show_sales_summary').notNull().default(true),
   visibleAppsJson: text('visible_apps_json')
     .notNull()
@@ -323,9 +1106,10 @@ export const workspaceMembers = pgTable('workspace_members', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   fullName: text('full_name').notNull(),
   email: text('email').notNull(),
-  role: text('role').notNull().default('sales'), // 'admin' | 'sales' | 'manufacturing' | 'warehouse' | 'accounting'
+  role: text('role').notNull().default('sales'),
   department: text('department').notNull().default('Sales Maklon'),
   isActive: boolean('is_active').notNull().default(true),
   allowedModulesJson: text('allowed_modules_json')
@@ -339,40 +1123,42 @@ export const externalIntegrations = pgTable('external_integrations', {
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  category: text('category').notNull().default('webhook'), // 'webhook' | 'whatsapp' | 'bpom' | 'payment' | 'shipping' | 'custom_api'
+  category: text('category').notNull().default('webhook'),
   baseUrl: text('base_url').notNull(),
-  httpMethod: text('http_method').notNull().default('POST'), // 'GET' | 'POST' | 'PUT'
-  authType: text('auth_type').notNull().default('none'), // 'none' | 'bearer_env' | 'header_env'
+  httpMethod: text('http_method').notNull().default('POST'),
+  authType: text('auth_type').notNull().default('none'),
   envVarName: text('env_var_name'),
   customHeaderName: text('custom_header_name'),
   customHeaderValue: text('custom_header_value'),
-  triggerEvent: text('trigger_event').notNull().default('manual'), // 'manual' | 'so.confirmed' | 'mo.done' | 'cmr.received' | 'invoice.posted'
+  triggerEvent: text('trigger_event').notNull().default('manual'),
   isActive: boolean('is_active').notNull().default(true),
   lastTestStatus: text('last_test_status'),
   lastTestedAt: timestamp('last_tested_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
-export const chartOfAccounts = pgTable('chart_of_accounts', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  code: text('code').notNull(),
-  name: text('name').notNull(),
-  accountType: text('account_type').notNull(),
-  allowReconcile: boolean('allow_reconcile').notNull().default(false),
-  createdAt: timestamp('created_at').defaultNow(),
-});
+// ============================================================================
+// DRIZZLE RELATIONS
+// ============================================================================
 
-// Relations
 export const usersRelations = relations(users, ({ many }) => ({
   partners: many(partners),
   products: many(products),
   boms: many(boms),
   salesOrders: many(salesOrders),
   manufacturingOrders: many(manufacturingOrders),
+  userCompanies: many(userCompanies),
+}));
+
+export const companiesRelations = relations(companies, ({ many, one }) => ({
+  userCompanies: many(userCompanies),
+  settings: one(companySettings, {
+    fields: [companies.id],
+    references: [companySettings.companyId],
+  }),
+  sequences: many(companySequences),
 }));
 
 export const bomsRelations = relations(boms, ({ one, many }) => ({
@@ -398,10 +1184,21 @@ export const bomLinesRelations = relations(bomLines, ({ one }) => ({
   }),
 }));
 
+export const salesOrdersRelations = relations(salesOrders, ({ many }) => ({
+  lines: many(salesOrderLines),
+  manufacturingOrders: many(manufacturingOrders),
+  deliveryInstructions: many(deliveryInstructions),
+  internalWarehouseDos: many(internalWarehouseDos),
+}));
+
 export const manufacturingOrdersRelations = relations(manufacturingOrders, ({ one, many }) => ({
   salesOrder: one(salesOrders, {
     fields: [manufacturingOrders.salesOrderId],
     references: [salesOrders.id],
+  }),
+  salesOrderLine: one(salesOrderLines, {
+    fields: [manufacturingOrders.salesOrderLineId],
+    references: [salesOrderLines.id],
   }),
   product: one(products, {
     fields: [manufacturingOrders.productId],

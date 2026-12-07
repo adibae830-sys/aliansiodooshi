@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
-import { userSessions, users } from './schema.ts';
+import { db, pool } from './index.ts';
+import { companies, userCompanies, userSessions, users } from './schema.ts';
+import { isMultiCompanySchemaReady } from './bootstrap.ts';
 
 export const ALL_ERP_MODULES = [
   'sales',
@@ -28,6 +29,8 @@ export interface PublicDbUser {
   approvalStatus: 'approved' | 'pending' | 'rejected' | string;
   allowedModules: string[];
   workspaceOwnerId: number | null;
+  sessionActiveCompanyId?: number | null;
+  activeCompanyId?: number | null;
 }
 
 export interface RegisteredCompanyUser extends PublicDbUser {
@@ -332,12 +335,25 @@ export async function createUserSession(
   const maxAgeSec = rememberDevice ? 30 * 24 * 60 * 60 : 12 * 60 * 60;
   const expiresAt = new Date(Date.now() + maxAgeSec * 1000);
 
-  await db.insert(userSessions).values({
-    userId,
-    tokenHash,
-    rememberDevice,
-    expiresAt,
-  });
+  let defaultCompanyId: number | null = null;
+  if (isMultiCompanySchemaReady()) {
+    const [uc] = await db
+      .select({ companyId: userCompanies.companyId, isDefault: userCompanies.isDefault })
+      .from(userCompanies)
+      .where(and(eq(userCompanies.userId, userId), eq(userCompanies.isActive, true)))
+      .orderBy(desc(userCompanies.isDefault), asc(userCompanies.companyId))
+      .limit(1);
+    defaultCompanyId = uc?.companyId ?? null;
+  }
+
+  await pool.query(
+    isMultiCompanySchemaReady()
+      ? `INSERT INTO user_sessions (user_id, token_hash, active_company_id, remember_device, expires_at) VALUES ($1, $2, $3, $4, $5)`
+      : `INSERT INTO user_sessions (user_id, token_hash, remember_device, expires_at) VALUES ($1, $2, $3, $4)`,
+    isMultiCompanySchemaReady()
+      ? [userId, tokenHash, defaultCompanyId, rememberDevice, expiresAt]
+      : [userId, tokenHash, rememberDevice, expiresAt]
+  );
 
   return { token, expiresAt, maxAgeSec };
 }
@@ -345,26 +361,30 @@ export async function createUserSession(
 export async function getUserBySessionToken(token: string): Promise<PublicDbUser | null> {
   if (!token || token.length < 32) return null;
   const tokenHash = hashSessionToken(token);
+
+  const selectFields = {
+    id: users.id,
+    uid: users.uid,
+    email: users.email,
+    displayName: users.displayName,
+    companyName: users.companyName,
+    role: users.role,
+    department: users.department,
+    approvalStatus: users.approvalStatus,
+    allowedModulesJson: users.allowedModulesJson,
+    workspaceOwnerId: users.workspaceOwnerId,
+    ...(isMultiCompanySchemaReady() ? { activeCompanyId: userSessions.activeCompanyId } : {}),
+  };
+
   const rows = await db
-    .select({
-      id: users.id,
-      uid: users.uid,
-      email: users.email,
-      displayName: users.displayName,
-      companyName: users.companyName,
-      role: users.role,
-      department: users.department,
-      approvalStatus: users.approvalStatus,
-      allowedModulesJson: users.allowedModulesJson,
-      workspaceOwnerId: users.workspaceOwnerId,
-    })
+    .select(selectFields)
     .from(userSessions)
     .innerJoin(users, eq(userSessions.userId, users.id))
     .where(and(eq(userSessions.tokenHash, tokenHash), gt(userSessions.expiresAt, new Date())))
     .limit(1);
 
   if (!rows[0]) return null;
-  const row = rows[0];
+  const row = rows[0] as typeof rows[0] & { activeCompanyId?: number | null };
   return {
     id: row.id,
     uid: row.uid,
@@ -379,6 +399,7 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
         ? parseAllowedModules(row.allowedModulesJson, row.role)
         : [],
     workspaceOwnerId: row.workspaceOwnerId ?? null,
+    sessionActiveCompanyId: row.activeCompanyId ?? null,
   };
 }
 
@@ -513,6 +534,52 @@ export async function updateUserAccess(
     })
     .where(eq(users.id, targetUserId))
     .returning();
+
+  // Sync default SHI user_companies entry when multi-company schema is ready
+  if (isMultiCompanySchemaReady()) {
+    const [shiCompany] = await db
+      .select({ id: companies.id })
+      .from(companies)
+      .where(
+        and(
+          eq(companies.code, 'SHI'),
+          or(eq(companies.workspaceOwnerId, workspaceId), isNull(companies.workspaceOwnerId))
+        )
+      )
+      .limit(1);
+
+    if (shiCompany) {
+      if (input.approvalStatus === 'approved') {
+        await db
+          .insert(userCompanies)
+          .values({
+            userId: targetUserId,
+            companyId: shiCompany.id,
+            role: input.role,
+            department: cleanDept,
+            approvalLevel: input.role === 'admin' ? 9 : 1,
+            allowedModulesJson: JSON.stringify(effectiveModules),
+            isDefault: true,
+            isActive: true,
+          })
+          .onConflictDoUpdate({
+            target: [userCompanies.userId, userCompanies.companyId],
+            set: {
+              role: input.role,
+              department: cleanDept,
+              approvalLevel: input.role === 'admin' ? 9 : 1,
+              allowedModulesJson: JSON.stringify(effectiveModules),
+              isActive: true,
+            },
+          });
+      } else {
+        await db
+          .update(userCompanies)
+          .set({ isActive: false })
+          .where(eq(userCompanies.userId, targetUserId));
+      }
+    }
+  }
 
   return {
     ...toPublicUser(updated),

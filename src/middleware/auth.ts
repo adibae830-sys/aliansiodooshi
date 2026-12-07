@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { getUserBySessionToken, PublicDbUser } from '../db/users.ts';
+import { AuthFlowError, getUserBySessionToken, PublicDbUser } from '../db/users.ts';
+import { CompanyAccessInfo, resolveActiveCompanyContext } from '../db/companies.ts';
 
 export const SESSION_COOKIE_NAME = 'shi_session';
 
@@ -7,6 +8,10 @@ export interface AuthRequest extends Request {
   dbUser?: PublicDbUser;
   workspaceUserId?: number;
   sessionToken?: string;
+  activeCompanyId?: number;
+  activeCompany?: CompanyAccessInfo;
+  allowedCompanies?: CompanyAccessInfo[];
+  allowedCompanyIds?: number[];
 }
 
 export function extractAuthToken(
@@ -40,6 +45,13 @@ export function extractAuthToken(
   }
 
   return null;
+}
+
+export function extractRequestedCompanyId(req: Request): number | null {
+  const raw = req.headers['x-company-id'];
+  if (!raw || typeof raw !== 'string') return null;
+  const parsed = Number(raw.trim());
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function isTrustedSameOriginRequest(req: Request): boolean {
@@ -138,11 +150,32 @@ export const requireAuth = async (
         error: 'Unauthorized: Sesi tidak valid atau akun belum terdaftar. Silakan masuk kembali.',
       });
     }
+
     req.dbUser = dbUser;
     req.workspaceUserId = dbUser.workspaceOwnerId ?? dbUser.id;
     req.sessionToken = extracted.token;
+
+    if (dbUser.approvalStatus === 'approved') {
+      const requestedCompanyId = extractRequestedCompanyId(req);
+      const ctx = await resolveActiveCompanyContext(
+        dbUser,
+        requestedCompanyId,
+        dbUser.sessionActiveCompanyId ?? null
+      );
+      req.allowedCompanies = ctx.companies;
+      req.allowedCompanyIds = ctx.allowedCompanyIds;
+      if (ctx.activeCompany) {
+        req.activeCompany = ctx.activeCompany;
+        req.activeCompanyId = ctx.activeCompany.id;
+        req.dbUser.activeCompanyId = ctx.activeCompany.id;
+      }
+    }
+
     next();
   } catch (error) {
+    if (error instanceof AuthFlowError) {
+      return res.status(error.status).json({ code: error.code, error: error.message });
+    }
     console.error('Database error in requireAuth:', error);
     return res.status(500).json({ error: formatDbAuthError(error) });
   }
@@ -166,6 +199,12 @@ export const requireApproved = (
           : 'Akun Anda masih menunggu persetujuan Administrator untuk membuka akses modul.',
     });
   }
+  if (!req.activeCompany) {
+    return res.status(403).json({
+      code: 'NO_COMPANY_ASSIGNED',
+      error: 'Akun Anda belum memiliki akses perusahaan aktif (user_companies). Hubungi Administrator.',
+    });
+  }
   next();
 };
 
@@ -181,6 +220,23 @@ export function requireModule(...allowedModules: string[]) {
         error: 'Akun Anda belum disetujui Administrator.',
       });
     }
+
+    const activeCo = req.activeCompany;
+    if (activeCo) {
+      if (activeCo.role === 'admin' || user.role === 'admin') {
+        return next();
+      }
+      const companyMods = new Set(activeCo.allowedModules || []);
+      const hasAccess = allowedModules.some((m) => companyMods.has(m));
+      if (!hasAccess) {
+        return res.status(403).json({
+          code: 'COMPANY_MODULE_FORBIDDEN',
+          error: `Anda tidak memiliki hak akses modul ini di perusahaan ${activeCo.shortName}.`,
+        });
+      }
+      return next();
+    }
+
     if (user.role === 'admin') {
       return next();
     }
@@ -190,6 +246,51 @@ export function requireModule(...allowedModules: string[]) {
       return res.status(403).json({
         code: 'MODULE_FORBIDDEN',
         error: 'Anda tidak memiliki hak akses modul sesuai job desk untuk melakukan aksi ini.',
+      });
+    }
+    next();
+  };
+}
+
+export function requirePermission(
+  moduleKey: string,
+  actionKey?: string,
+  minApprovalLevel = 0
+) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const user = req.dbUser;
+    const activeCo = req.activeCompany;
+    if (!user || !activeCo) {
+      return res.status(401).json({ error: 'Unauthorized: Konteks perusahaan aktif tidak ditemukan.' });
+    }
+    if (user.approvalStatus !== 'approved') {
+      return res.status(403).json({
+        code: 'ACCOUNT_PENDING_APPROVAL',
+        error: 'Akun Anda belum disetujui Administrator.',
+      });
+    }
+    if (activeCo.role === 'admin' || user.role === 'admin') {
+      return next();
+    }
+    if (!activeCo.allowedModules.includes(moduleKey)) {
+      return res.status(403).json({
+        code: 'COMPANY_MODULE_FORBIDDEN',
+        error: `Akses modul ${moduleKey} tidak tersedia untuk Anda di ${activeCo.shortName}.`,
+      });
+    }
+    if (actionKey) {
+      const actions = activeCo.allowedActions?.[moduleKey] || [];
+      if (!actions.includes(actionKey)) {
+        return res.status(403).json({
+          code: 'ACTION_FORBIDDEN',
+          error: `Peran Anda di ${activeCo.shortName} tidak diizinkan menjalankan aksi "${actionKey}".`,
+        });
+      }
+    }
+    if (activeCo.approvalLevel < minApprovalLevel) {
+      return res.status(403).json({
+        code: 'APPROVAL_LEVEL_REQUIRED',
+        error: `Aksi ini memerlukan level persetujuan minimal ${minApprovalLevel} pada perusahaan ${activeCo.shortName}.`,
       });
     }
     next();

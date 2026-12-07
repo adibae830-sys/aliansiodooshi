@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
+import { setActiveCompanyHeaderId } from '../lib/api';
+import { CompanyAccessInfo } from '../types/erp';
 
 export interface AuthUser {
   id: number;
@@ -13,16 +15,21 @@ export interface AuthUser {
   approvalStatus: 'approved' | 'pending' | 'rejected' | string;
   allowedModules: string[];
   workspaceOwnerId: number | null;
+  sessionActiveCompanyId?: number | null;
+  activeCompanyId?: number | null;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
+  activeCompany: CompanyAccessInfo | null;
+  companies: CompanyAccessInfo[];
   loading: boolean;
   authError: string | null;
   authErrorCode: string | null;
   authNotice: string | null;
   clearAuthMessages: () => void;
   refreshSession: () => Promise<AuthUser | null>;
+  switchCompany: (companyId: number) => Promise<CompanyAccessInfo | null>;
   signInWithGoogle: (
     mode?: 'login' | 'register',
     rememberDevice?: boolean
@@ -65,11 +72,24 @@ function translateFirebasePopupError(error: unknown, fallback: string): string {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeCompany, setActiveCompany] = useState<CompanyAccessInfo | null>(null);
+  const [companies, setCompanies] = useState<CompanyAccessInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+
+  const applyCompanyContext = (
+    nextActive: CompanyAccessInfo | null | undefined,
+    nextList: CompanyAccessInfo[] | null | undefined
+  ) => {
+    const resolvedActive = nextActive ?? null;
+    const resolvedList = Array.isArray(nextList) ? nextList : [];
+    setActiveCompany(resolvedActive);
+    setCompanies(resolvedList);
+    setActiveCompanyHeaderId(resolvedActive?.id ?? null);
+  };
 
   useEffect(() => {
     let active = true;
@@ -83,6 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json().catch(() => ({}));
         if (active && res.ok && data?.authenticated && data?.user) {
           setUser(data.user as AuthUser);
+          applyCompanyContext(data.activeCompany, data.companies);
         }
       } catch {
         // Keep unauthenticated state if session check fails
@@ -111,15 +132,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok && data?.authenticated && data?.user) {
         const nextUser = data.user as AuthUser;
         setUser(nextUser);
+        applyCompanyContext(data.activeCompany, data.companies);
         return nextUser;
       }
       if (res.ok && data?.authenticated === false) {
         setUser(null);
+        applyCompanyContext(null, []);
       }
       return null;
     } catch {
       return null;
     }
+  };
+
+  const switchCompany = async (companyId: number): Promise<CompanyAccessInfo | null> => {
+    const token = tokenRef.current;
+    const res = await fetch('/api/auth/switch-company', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ companyId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal berpindah perusahaan aktif.');
+    }
+    applyCompanyContext(data.activeCompany, data.companies);
+    return (data.activeCompany as CompanyAccessInfo) ?? null;
   };
 
   const clearAuthMessages = () => {
@@ -158,6 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
       setUser(data.user as AuthUser);
+      applyCompanyContext(data.activeCompany, data.companies);
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -199,6 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
       setUser(data.user as AuthUser);
+      applyCompanyContext(data.activeCompany, data.companies);
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -240,6 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
       setUser(data.user as AuthUser);
+      applyCompanyContext(data.activeCompany, data.companies);
       return true;
     } catch (error: unknown) {
       await signOut(auth).catch(() => {});
@@ -266,6 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = tokenRef.current;
     tokenRef.current = null;
     setUser(null);
+    applyCompanyContext(null, []);
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -289,12 +336,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        activeCompany,
+        companies,
         loading,
         authError,
         authErrorCode,
         authNotice,
         clearAuthMessages,
         refreshSession,
+        switchCompany,
         signInWithGoogle,
         signInWithEmail,
         registerWithEmail,

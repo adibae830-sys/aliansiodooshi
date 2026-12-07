@@ -1,0 +1,647 @@
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { db, pool } from './index.ts';
+import {
+  auditLogs,
+  companies,
+  companySequences,
+  companySettings,
+  userCompanies,
+  userSessions,
+  users,
+} from './schema.ts';
+import { ensureMultiCompanyBaselineData, isMultiCompanySchemaReady } from './bootstrap.ts';
+import { ALL_ERP_MODULES, AuthFlowError, hashSessionToken, parseAllowedModules, PublicDbUser } from './users.ts';
+
+export interface CompanyAccessInfo {
+  id: number;
+  code: string;
+  legalName: string;
+  shortName: string;
+  companyRole: 'manufacturer_maklon' | 'trading' | string;
+  npwp: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  bpomFacilityCode: string | null;
+  logoUrl: string | null;
+  isActive: boolean;
+  role: string;
+  department: string;
+  approvalLevel: number;
+  allowedModules: string[];
+  allowedActions: Record<string, string[]>;
+  canCrossCompanyFinance: boolean;
+  isDefault: boolean;
+}
+
+export interface CompanyMatrixRow {
+  id: number;
+  userId: number;
+  companyId: number;
+  companyCode: string;
+  companyShortName: string;
+  role: string;
+  department: string;
+  approvalLevel: number;
+  allowedModules: string[];
+  allowedActions: Record<string, string[]>;
+  canCrossCompanyFinance: boolean;
+  isDefault: boolean;
+  isActive: boolean;
+}
+
+function parseAllowedActions(raw: string | null | undefined): Record<string, string[]> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) {
+        out[k] = v.filter((item): item is string => typeof item === 'string');
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function defaultActionsForRole(role: string): Record<string, string[]> {
+  switch (role) {
+    case 'admin':
+      return {
+        sales: ['view', 'create', 'edit', 'confirm', 'lock_unlock', 'create_di', 'create_draft_invoice', 'cancel'],
+        purchase: ['view', 'create_pr', 'approve_pr', 'consolidate_pr', 'create_po', 'confirm_po'],
+        inventory: ['view', 'receive', 'qc_quarantine_move', 'pick_component', 'receive_fg', 'validate_do', 'adjust_stock'],
+        manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
+        quality: ['view', 'inspect_incoming', 'inspect_ipc', 'manage_alerts'],
+        invoicing: ['view', 'create_draft', 'post_invoice', 'register_payment', 'manage_coa', 'close_period'],
+        contacts: ['view', 'create', 'edit'],
+        settings: ['view', 'edit', 'manage_companies', 'manage_users'],
+      };
+    case 'sales':
+      return {
+        sales: ['view', 'create', 'edit', 'confirm', 'lock_unlock', 'create_di', 'create_draft_invoice', 'cancel'],
+        contacts: ['view', 'create', 'edit'],
+      };
+    case 'warehouse':
+      return {
+        inventory: ['view', 'receive', 'qc_quarantine_move', 'pick_component', 'receive_fg', 'validate_do', 'adjust_stock'],
+        purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po'],
+        contacts: ['view'],
+      };
+    case 'manufacturing':
+      return {
+        manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
+        quality: ['view', 'inspect_ipc'],
+        shopfloor: ['view', 'produce'],
+      };
+    case 'qc':
+      return {
+        quality: ['view', 'inspect_incoming', 'inspect_ipc', 'manage_alerts'],
+        inventory: ['view', 'qc_quarantine_move'],
+      };
+    case 'accounting':
+      return {
+        invoicing: ['view', 'create_draft', 'post_invoice', 'register_payment', 'manage_coa'],
+        contacts: ['view', 'create', 'edit'],
+      };
+    default:
+      return {};
+  }
+}
+
+export async function listUserCompaniesForUser(
+  user: PublicDbUser
+): Promise<CompanyAccessInfo[]> {
+  if (!isMultiCompanySchemaReady()) {
+    return [
+      {
+        id: 1,
+        code: 'SHI',
+        legalName: user.companyName || 'PT Sentra Herbal Internasional',
+        shortName: 'PT SHI',
+        companyRole: 'manufacturer_maklon',
+        npwp: null,
+        phone: null,
+        email: null,
+        address: null,
+        bpomFacilityCode: 'CPOBAB-ID-2026',
+        logoUrl: '/assets/aistudio/Logo_SHI_png_2ef5be9e.png',
+        isActive: true,
+        role: user.role,
+        department: user.department,
+        approvalLevel: user.role === 'admin' ? 9 : 1,
+        allowedModules: user.allowedModules,
+        allowedActions: defaultActionsForRole(user.role),
+        canCrossCompanyFinance: user.role === 'admin',
+        isDefault: true,
+      },
+    ];
+  }
+
+  const workspaceOwnerId = user.workspaceOwnerId ?? user.id;
+  await ensureMultiCompanyBaselineData(workspaceOwnerId);
+
+  const rows = await db
+    .select({
+      company: companies,
+      access: userCompanies,
+    })
+    .from(userCompanies)
+    .innerJoin(companies, eq(userCompanies.companyId, companies.id))
+    .where(
+      and(
+        eq(userCompanies.userId, user.id),
+        eq(userCompanies.isActive, true),
+        eq(companies.isActive, true)
+      )
+    )
+    .orderBy(asc(companies.id));
+
+  return rows.map(({ company, access }) => {
+    const parsedActions = parseAllowedActions(access.allowedActionsJson);
+    const effectiveActions =
+      Object.keys(parsedActions).length > 0 ? parsedActions : defaultActionsForRole(access.role);
+
+    return {
+      id: company.id,
+      code: company.code,
+      legalName: company.legalName,
+      shortName: company.shortName,
+      companyRole: company.companyRole,
+      npwp: company.npwp ?? null,
+      phone: company.phone ?? null,
+      email: company.email ?? null,
+      address: company.address ?? null,
+      bpomFacilityCode: company.bpomFacilityCode ?? null,
+      logoUrl: company.logoUrl ?? null,
+      isActive: company.isActive,
+      role: access.role,
+      department: access.department,
+      approvalLevel: access.approvalLevel,
+      allowedModules: parseAllowedModules(access.allowedModulesJson, access.role),
+      allowedActions: effectiveActions,
+      canCrossCompanyFinance: access.canCrossCompanyFinance,
+      isDefault: access.isDefault,
+    };
+  });
+}
+
+export async function resolveActiveCompanyContext(
+  user: PublicDbUser,
+  requestedCompanyId?: number | null,
+  sessionActiveCompanyId?: number | null
+): Promise<{
+  companies: CompanyAccessInfo[];
+  activeCompany: CompanyAccessInfo | null;
+  allowedCompanyIds: number[];
+}> {
+  const userCompanyList = await listUserCompaniesForUser(user);
+  const allowedCompanyIds = userCompanyList.map((c) => c.id);
+
+  if (requestedCompanyId !== undefined && requestedCompanyId !== null) {
+    const matched = userCompanyList.find((c) => c.id === requestedCompanyId);
+    if (!matched) {
+      throw new AuthFlowError(
+        'COMPANY_ACCESS_DENIED',
+        403,
+        'Anda tidak memiliki akses ke perusahaan yang dipilih pada akun ini.'
+      );
+    }
+    return {
+      companies: userCompanyList,
+      activeCompany: matched,
+      allowedCompanyIds,
+    };
+  }
+
+  const fromSession = sessionActiveCompanyId
+    ? userCompanyList.find((c) => c.id === sessionActiveCompanyId)
+    : undefined;
+  const fromDefault = userCompanyList.find((c) => c.isDefault);
+  const activeCompany = fromSession || fromDefault || userCompanyList[0] || null;
+
+  return {
+    companies: userCompanyList,
+    activeCompany,
+    allowedCompanyIds,
+  };
+}
+
+export async function switchUserActiveCompany(
+  sessionToken: string,
+  user: PublicDbUser,
+  targetCompanyId: number
+): Promise<{ activeCompany: CompanyAccessInfo; companies: CompanyAccessInfo[] }> {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Migrasi Multi-Company V2 belum diterapkan di database.'
+    );
+  }
+
+  const resolved = await resolveActiveCompanyContext(user, targetCompanyId, null);
+  if (!resolved.activeCompany) {
+    throw new AuthFlowError(
+      'COMPANY_ACCESS_DENIED',
+      403,
+      'Perusahaan tidak ditemukan atau Anda tidak memiliki akses.'
+    );
+  }
+
+  const tokenHash = hashSessionToken(sessionToken);
+  await db
+    .update(userSessions)
+    .set({ activeCompanyId: resolved.activeCompany.id })
+    .where(eq(userSessions.tokenHash, tokenHash));
+
+  await writeAuditLog(db, {
+    companyId: resolved.activeCompany.id,
+    userId: user.id,
+    action: 'switch_company',
+    entityType: 'company',
+    entityId: resolved.activeCompany.id,
+    summary: `Berpindah Company Context ke ${resolved.activeCompany.legalName} (${resolved.activeCompany.code})`,
+  });
+
+  return {
+    activeCompany: resolved.activeCompany,
+    companies: resolved.companies,
+  };
+}
+
+export async function listWorkspaceCompanies(workspaceOwnerId: number) {
+  if (!isMultiCompanySchemaReady()) return [];
+  await ensureMultiCompanyBaselineData(workspaceOwnerId);
+
+  return db
+    .select()
+    .from(companies)
+    .where(
+      or(
+        eq(companies.workspaceOwnerId, workspaceOwnerId),
+        isNull(companies.workspaceOwnerId)
+      )
+    )
+    .orderBy(asc(companies.id));
+}
+
+export async function updateCompanyProfile(
+  adminUser: PublicDbUser,
+  companyId: number,
+  input: {
+    legalName?: string;
+    shortName?: string;
+    npwp?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+    bpomFacilityCode?: string | null;
+    isActive?: boolean;
+  }
+) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Tabel companies belum tersedia di database.'
+    );
+  }
+
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const [existing] = await db
+    .select()
+    .from(companies)
+    .where(
+      and(
+        eq(companies.id, companyId),
+        or(
+          eq(companies.workspaceOwnerId, workspaceOwnerId),
+          isNull(companies.workspaceOwnerId)
+        )
+      )
+    )
+    .limit(1);
+
+  if (!existing) {
+    throw new AuthFlowError('COMPANY_NOT_FOUND', 404, 'Data perusahaan tidak ditemukan.');
+  }
+
+  const patch: Partial<typeof companies.$inferInsert> = {
+    updatedAt: new Date(),
+  };
+
+  if (input.legalName !== undefined) {
+    const clean = input.legalName.trim().slice(0, 140);
+    if (!clean) throw new AuthFlowError('INVALID_LEGAL_NAME', 400, 'Nama badan hukum wajib diisi.');
+    patch.legalName = clean;
+  }
+  if (input.shortName !== undefined) {
+    const clean = input.shortName.trim().slice(0, 60);
+    if (clean) patch.shortName = clean;
+  }
+  if (input.npwp !== undefined) patch.npwp = input.npwp?.trim().slice(0, 40) || null;
+  if (input.phone !== undefined) patch.phone = input.phone?.trim().slice(0, 40) || null;
+  if (input.email !== undefined) patch.email = input.email?.trim().slice(0, 100) || null;
+  if (input.address !== undefined) patch.address = input.address?.trim().slice(0, 250) || null;
+  if (input.bpomFacilityCode !== undefined) {
+    patch.bpomFacilityCode = input.bpomFacilityCode?.trim().slice(0, 60) || null;
+  }
+  if (input.isActive !== undefined) {
+    patch.isActive = Boolean(input.isActive);
+  }
+
+  const [updated] = await db
+    .update(companies)
+    .set(patch)
+    .where(eq(companies.id, companyId))
+    .returning();
+
+  await writeAuditLog(db, {
+    companyId: updated.id,
+    userId: adminUser.id,
+    action: 'update_company',
+    entityType: 'company',
+    entityId: updated.id,
+    summary: `Memperbarui profil perusahaan ${updated.code}: ${updated.legalName}`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated),
+  });
+
+  return updated;
+}
+
+export async function listUserCompanyMatrix(workspaceOwnerId: number): Promise<CompanyMatrixRow[]> {
+  if (!isMultiCompanySchemaReady()) return [];
+  await ensureMultiCompanyBaselineData(workspaceOwnerId);
+
+  const rows = await db
+    .select({
+      access: userCompanies,
+      company: companies,
+      user: users,
+    })
+    .from(userCompanies)
+    .innerJoin(companies, eq(userCompanies.companyId, companies.id))
+    .innerJoin(users, eq(userCompanies.userId, users.id))
+    .where(
+      or(
+        eq(users.id, workspaceOwnerId),
+        eq(users.workspaceOwnerId, workspaceOwnerId),
+        isNull(users.workspaceOwnerId)
+      )
+    )
+    .orderBy(asc(userCompanies.userId), asc(companies.id));
+
+  return rows.map(({ access, company }) => ({
+    id: access.id,
+    userId: access.userId,
+    companyId: company.id,
+    companyCode: company.code,
+    companyShortName: company.shortName,
+    role: access.role,
+    department: access.department,
+    approvalLevel: access.approvalLevel,
+    allowedModules: parseAllowedModules(access.allowedModulesJson, access.role),
+    allowedActions: parseAllowedActions(access.allowedActionsJson),
+    canCrossCompanyFinance: access.canCrossCompanyFinance,
+    isDefault: access.isDefault,
+    isActive: access.isActive,
+  }));
+}
+
+export async function upsertUserCompanyAccess(
+  adminUser: PublicDbUser,
+  targetUserId: number,
+  assignments: Array<{
+    companyId: number;
+    isActive: boolean;
+    role: string;
+    department: string;
+    approvalLevel?: number;
+    allowedModules: string[];
+    allowedActions?: Record<string, string[]>;
+    canCrossCompanyFinance?: boolean;
+    isDefault?: boolean;
+  }>
+) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Tabel user_companies belum tersedia di database.'
+    );
+  }
+  if (adminUser.role !== 'admin' || adminUser.approvalStatus !== 'approved') {
+    throw new AuthFlowError('ADMIN_REQUIRED', 403, 'Hanya Administrator yang dapat mengatur akses multi-company.');
+  }
+
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const workspaceCompanies = await listWorkspaceCompanies(workspaceOwnerId);
+  const validCompanyIds = new Set(workspaceCompanies.map((c) => c.id));
+  const allowedModSet = new Set<string>(ALL_ERP_MODULES);
+
+  await db.transaction(async (tx) => {
+    const activeAssignments = assignments.filter((a) => a.isActive && validCompanyIds.has(a.companyId));
+    if (activeAssignments.length === 0) {
+      throw new AuthFlowError(
+        'COMPANY_REQUIRED',
+        400,
+        'Pilih minimal satu perusahaan aktif untuk pengguna.'
+      );
+    }
+
+    let hasDefault = activeAssignments.some((a) => a.isDefault);
+
+    for (let i = 0; i < assignments.length; i += 1) {
+      const item = assignments[i];
+      if (!validCompanyIds.has(item.companyId)) continue;
+
+      const cleanModules =
+        item.role === 'admin'
+          ? [...ALL_ERP_MODULES]
+          : Array.from(new Set((item.allowedModules || []).filter((m) => allowedModSet.has(m))));
+      const actions =
+        item.allowedActions && Object.keys(item.allowedActions).length > 0
+          ? item.allowedActions
+          : defaultActionsForRole(item.role);
+      const isDefault = item.isActive && (item.isDefault || (!hasDefault && activeAssignments[0]?.companyId === item.companyId));
+      if (isDefault) hasDefault = true;
+
+      const [existing] = await tx
+        .select()
+        .from(userCompanies)
+        .where(
+          and(
+            eq(userCompanies.userId, targetUserId),
+            eq(userCompanies.companyId, item.companyId)
+          )
+        )
+        .limit(1);
+
+      if (existing) {
+        await tx
+          .update(userCompanies)
+          .set({
+            isActive: Boolean(item.isActive),
+            role: item.role || 'staff',
+            department: (item.department || 'Operasional').trim().slice(0, 60),
+            approvalLevel: Math.max(0, Math.min(9, Math.round(item.approvalLevel ?? (item.role === 'admin' ? 9 : 1)))),
+            allowedModulesJson: JSON.stringify(cleanModules),
+            allowedActionsJson: JSON.stringify(actions),
+            canCrossCompanyFinance: Boolean(item.canCrossCompanyFinance),
+            isDefault: Boolean(isDefault),
+          })
+          .where(eq(userCompanies.id, existing.id));
+      } else if (item.isActive) {
+        await tx.insert(userCompanies).values({
+          userId: targetUserId,
+          companyId: item.companyId,
+          role: item.role || 'staff',
+          department: (item.department || 'Operasional').trim().slice(0, 60),
+          approvalLevel: Math.max(0, Math.min(9, Math.round(item.approvalLevel ?? (item.role === 'admin' ? 9 : 1)))),
+          allowedModulesJson: JSON.stringify(cleanModules),
+          allowedActionsJson: JSON.stringify(actions),
+          canCrossCompanyFinance: Boolean(item.canCrossCompanyFinance),
+          isDefault: Boolean(isDefault),
+          isActive: true,
+        });
+      }
+    }
+  });
+
+  await writeAuditLog(db, {
+    companyId: adminUser.activeCompanyId ?? null,
+    userId: adminUser.id,
+    action: 'update_user_companies',
+    entityType: 'user',
+    entityId: targetUserId,
+    summary: `Memperbarui akses multi-company untuk user #${targetUserId}`,
+    afterJson: JSON.stringify(assignments),
+  });
+
+  return listUserCompanyMatrix(workspaceOwnerId);
+}
+
+export async function getNextCompanySequence(
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  companyId: number,
+  docType: string,
+  fiscalYear = new Date().getFullYear()
+): Promise<string> {
+  const [companyRow] = await txOrDb
+    .select({ code: companies.code })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .limit(1);
+
+  const companyCode = companyRow?.code || 'SHI';
+  const defaultPrefix =
+    docType === 'DO_INT'
+      ? `${companyCode}/DO-INT`
+      : docType === 'DO_CUST'
+        ? `${companyCode}/DO`
+        : `${companyCode}/${docType}`;
+
+  const [existing] = await txOrDb
+    .select()
+    .from(companySequences)
+    .where(
+      and(
+        eq(companySequences.companyId, companyId),
+        eq(companySequences.docType, docType),
+        eq(companySequences.fiscalYear, fiscalYear)
+      )
+    )
+    .limit(1);
+
+  if (!existing) {
+    const [inserted] = await txOrDb
+      .insert(companySequences)
+      .values({
+        companyId,
+        docType,
+        prefix: defaultPrefix,
+        fiscalYear,
+        nextNumber: 2,
+        padding: 4,
+      })
+      .returning();
+
+    const seqNum = String(1).padStart(inserted.padding, '0');
+    return `${inserted.prefix}/${fiscalYear}/${seqNum}`;
+  }
+
+  const [updated] = await txOrDb
+    .update(companySequences)
+    .set({
+      nextNumber: sql`${companySequences.nextNumber} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(eq(companySequences.id, existing.id))
+    .returning();
+
+  const usedNum = Math.max(1, (updated.nextNumber ?? 2) - 1);
+  return `${updated.prefix}/${fiscalYear}/${String(usedNum).padStart(updated.padding, '0')}`;
+}
+
+export async function writeAuditLog(
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  input: {
+    companyId: number | null;
+    userId: number | null;
+    action: string;
+    entityType: string;
+    entityId?: number | null;
+    summary: string;
+    beforeJson?: string | null;
+    afterJson?: string | null;
+  }
+) {
+  if (!isMultiCompanySchemaReady()) return;
+  try {
+    await txOrDb.insert(auditLogs).values({
+      companyId: input.companyId,
+      userId: input.userId,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId ?? null,
+      summary: input.summary.slice(0, 500),
+      beforeJson: input.beforeJson ?? null,
+      afterJson: input.afterJson ?? null,
+    });
+  } catch (err) {
+    console.warn('Non-blocking audit log write warning:', err);
+  }
+}
+
+export async function withCompanyDbContext<T>(
+  userId: number,
+  activeCompanyId: number,
+  allowedCompanyIds: number[],
+  fn: (client: import('pg').PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `SELECT set_config('app.current_user_id', $1, true),
+              set_config('app.active_company_id', $2, true),
+              set_config('app.allowed_company_ids', $3, true)`,
+      [String(userId), String(activeCompanyId), allowedCompanyIds.join(',')]
+    );
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export { companySettings };

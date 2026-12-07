@@ -15,9 +15,24 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { ErpWorkspace, RegisteredCompanyUser } from '../../types/erp';
+import {
+  CompanyProfile,
+  ErpWorkspace,
+  RegisteredCompanyUser,
+} from '../../types/erp';
 
 export type SettingsSubMenu = 'general' | 'users' | 'appearance' | 'integrations';
+
+export interface UserCompanyAssignmentDraft {
+  companyId: number;
+  isActive: boolean;
+  role: string;
+  department: string;
+  approvalLevel: number;
+  allowedModules: string[];
+  canCrossCompanyFinance: boolean;
+  isDefault: boolean;
+}
 
 interface OdooSettingsViewProps {
   data: ErpWorkspace;
@@ -62,6 +77,14 @@ interface OdooSettingsViewProps {
     statusText: string;
   }>;
   onDeleteIntegration: (id: number) => Promise<void>;
+  onUpdateCompanyProfile?: (
+    companyId: number,
+    payload: Partial<CompanyProfile>
+  ) => Promise<void>;
+  onUpdateUserCompanies?: (
+    userId: number,
+    assignments: UserCompanyAssignmentDraft[]
+  ) => Promise<void>;
 }
 
 const THEME_PRESETS = [
@@ -163,6 +186,8 @@ export function OdooSettingsView({
   onToggleIntegration,
   onTestIntegration,
   onDeleteIntegration,
+  onUpdateCompanyProfile,
+  onUpdateUserCompanies,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
   const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
@@ -226,6 +251,25 @@ export function OdooSettingsView({
   >({});
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<number | null>(null);
 
+  // Multi-company profiles & user-company matrix drafts
+  const [companyDrafts, setCompanyDrafts] = useState<
+    Record<
+      number,
+      {
+        legalName: string;
+        shortName: string;
+        npwp: string;
+        phone: string;
+        email: string;
+        address: string;
+        bpomFacilityCode: string;
+      }
+    >
+  >({});
+  const [companyMatrixDrafts, setCompanyMatrixDrafts] = useState<
+    Record<number, Record<number, UserCompanyAssignmentDraft>>
+  >({});
+
   useEffect(() => {
     setDisplayName(data.user.displayName || '');
     setCompanyName(data.user.companyName || '');
@@ -246,6 +290,22 @@ export function OdooSettingsView({
   }, [data.user.displayName, data.user.companyName, s]);
 
   useEffect(() => {
+    const nextCompanies: typeof companyDrafts = {};
+    for (const c of data.allCompanies || []) {
+      nextCompanies[c.id] = {
+        legalName: c.legalName || '',
+        shortName: c.shortName || '',
+        npwp: c.npwp || '',
+        phone: c.phone || '',
+        email: c.email || '',
+        address: c.address || '',
+        bpomFacilityCode: c.bpomFacilityCode || '',
+      };
+    }
+    setCompanyDrafts(nextCompanies);
+  }, [data.allCompanies]);
+
+  useEffect(() => {
     const nextDrafts: Record<
       number,
       { role: string; department: string; allowedModules: string[] }
@@ -258,7 +318,47 @@ export function OdooSettingsView({
       };
     }
     setUserDrafts(nextDrafts);
-  }, [data.registeredUsers]);
+
+    const nextMatrix: Record<number, Record<number, UserCompanyAssignmentDraft>> = {};
+    const allCos = data.allCompanies || [];
+    const matrixRows = data.userCompanyMatrix || [];
+    for (const u of data.registeredUsers || []) {
+      const perUser: Record<number, UserCompanyAssignmentDraft> = {};
+      for (const c of allCos) {
+        const match = matrixRows.find((r) => r.userId === u.id && r.companyId === c.id);
+        if (match) {
+          perUser[c.id] = {
+            companyId: c.id,
+            isActive: match.isActive,
+            role: match.role || 'staff',
+            department: match.department || 'Operasional',
+            approvalLevel: match.approvalLevel ?? 1,
+            allowedModules: [...(match.allowedModules || [])],
+            canCrossCompanyFinance: Boolean(match.canCrossCompanyFinance),
+            isDefault: Boolean(match.isDefault),
+          };
+        } else {
+          perUser[c.id] = {
+            companyId: c.id,
+            isActive: false,
+            role: u.role || 'staff',
+            department: u.department || 'Operasional',
+            approvalLevel: u.role === 'admin' ? 9 : 1,
+            allowedModules:
+              c.companyRole === 'trading'
+                ? (u.allowedModules || []).filter(
+                    (m) => !['manufacturing', 'quality', 'shopfloor'].includes(m)
+                  )
+                : [...(u.allowedModules || [])],
+            canCrossCompanyFinance: false,
+            isDefault: false,
+          };
+        }
+      }
+      nextMatrix[u.id] = perUser;
+    }
+    setCompanyMatrixDrafts(nextMatrix);
+  }, [data.registeredUsers, data.allCompanies, data.userCompanyMatrix]);
 
   const getDraftForUser = (u: RegisteredCompanyUser) =>
     userDrafts[u.id] || {
@@ -620,6 +720,213 @@ export function OdooSettingsView({
                   </div>
                 </div>
               </div>
+              {isAdmin && (data.allCompanies || []).length > 0 && onUpdateCompanyProfile && (
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4">
+                  <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Profil Badan Hukum Multi-Company (PT SHI &amp; Trading Company)
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Nama badan hukum Trading Company wajib diisi sesuai entitas hukum resmi untuk penomoran PO Vendor, Surat Jalan Customer, dan Faktur Pajak.
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                      Arsitektur Multi-Company V2
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {(data.allCompanies || []).map((c) => {
+                      const draft = companyDrafts[c.id] || {
+                        legalName: c.legalName,
+                        shortName: c.shortName,
+                        npwp: c.npwp || '',
+                        phone: c.phone || '',
+                        email: c.email || '',
+                        address: c.address || '',
+                        bpomFacilityCode: c.bpomFacilityCode || '',
+                      };
+                      const isTrading = c.companyRole === 'trading';
+                      const needsOfficialName =
+                        isTrading &&
+                        draft.legalName.toLowerCase().includes('lengkapi nama badan hukum');
+                      const isCoBusy = busyId === `company-${c.id}`;
+
+                      return (
+                        <div
+                          key={c.id}
+                          className={`border rounded-lg p-4 space-y-3 text-xs ${
+                            needsOfficialName
+                              ? 'border-amber-300 bg-amber-50/30'
+                              : 'border-slate-200 bg-slate-50/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  isTrading
+                                    ? 'bg-teal-700 text-white'
+                                    : 'bg-[#2E7D32] text-white'
+                                }`}
+                              >
+                                {c.code}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {isTrading
+                                  ? 'Perusahaan Trading & Distribusi'
+                                  : 'Perusahaan Manufaktur & Maklon'}
+                              </span>
+                            </div>
+                            {needsOfficialName && (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
+                                Lengkapi Badan Hukum
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="sm:col-span-2">
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Nama Badan Hukum Resmi
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.legalName}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, legalName: e.target.value },
+                                  }))
+                                }
+                                placeholder={
+                                  isTrading
+                                    ? 'Contoh: PT Sentra Niaga Herbal'
+                                    : 'PT Sentra Herbal Internasional'
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Nama Pendek (Header)
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.shortName}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, shortName: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                NPWP Badan Hukum
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.npwp}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, npwp: e.target.value },
+                                  }))
+                                }
+                                placeholder="00.000.000.0-000.000"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Telepon Resmi
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.phone}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, phone: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Email Resmi
+                              </label>
+                              <input
+                                type="email"
+                                value={draft.email}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, email: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            {!isTrading && (
+                              <div className="sm:col-span-2">
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  Kode Fasilitas CPOBAB / BPOM
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.bpomFacilityCode}
+                                  onChange={(e) =>
+                                    setCompanyDrafts((prev) => ({
+                                      ...prev,
+                                      [c.id]: { ...draft, bpomFacilityCode: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                />
+                              </div>
+                            )}
+                            <div className="sm:col-span-2">
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Alamat Badan Hukum
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.address}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: { ...draft, address: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              disabled={isCoBusy || !draft.legalName.trim()}
+                              onClick={() => onUpdateCompanyProfile(c.id, draft)}
+                              className="px-3 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                              style={{ backgroundColor: isTrading ? '#0F766E' : accentColor }}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              {isCoBusy ? 'Menyimpan...' : `Simpan Profil ${c.code}`}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -927,6 +1234,240 @@ export function OdooSettingsView({
                               </div>
                             </div>
                           )}
+
+                          {!isSelf &&
+                            isApproved &&
+                            (data.allCompanies || []).length > 0 &&
+                            onUpdateUserCompanies && (
+                              <div className="bg-emerald-50/40 border border-emerald-200/80 rounded-lg p-3.5 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-[11px] font-bold text-slate-800">
+                                      Hak Akses Multi-Company (PT SHI &amp; Trading Company)
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      Atur akses per perusahaan, role konteks, level persetujuan, dan izin finance lintas perusahaan.
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === `user-companies-${u.id}`}
+                                    onClick={() => {
+                                      const perUser = companyMatrixDrafts[u.id] || {};
+                                      const list = (data.allCompanies || [])
+                                        .map((c) => perUser[c.id])
+                                        .filter((item): item is UserCompanyAssignmentDraft =>
+                                          Boolean(item)
+                                        );
+                                      onUpdateUserCompanies(u.id, list);
+                                    }}
+                                    className="px-3 py-1.5 bg-[#0F766E] hover:bg-[#0D5F59] text-white rounded text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <Save className="w-3 h-3" />
+                                    {busyId === `user-companies-${u.id}`
+                                      ? 'Menyimpan...'
+                                      : 'Simpan Akses Multi-Company'}
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                  {(data.allCompanies || []).map((c) => {
+                                    const assign = companyMatrixDrafts[u.id]?.[c.id];
+                                    if (!assign) return null;
+                                    const isTrading = c.companyRole === 'trading';
+                                    const updateAssign = (
+                                      patch: Partial<UserCompanyAssignmentDraft>
+                                    ) => {
+                                      setCompanyMatrixDrafts((prev) => {
+                                        const userMap = { ...(prev[u.id] || {}) };
+                                        if (patch.isDefault) {
+                                          for (const key of Object.keys(userMap)) {
+                                            const cid = Number(key);
+                                            userMap[cid] = {
+                                              ...userMap[cid],
+                                              isDefault: false,
+                                            };
+                                          }
+                                        }
+                                        userMap[c.id] = {
+                                          ...(userMap[c.id] || assign),
+                                          ...patch,
+                                        };
+                                        return { ...prev, [u.id]: userMap };
+                                      });
+                                    };
+
+                                    return (
+                                      <div
+                                        key={c.id}
+                                        className={`border rounded p-3 space-y-2.5 bg-white ${
+                                          assign.isActive
+                                            ? 'border-emerald-300'
+                                            : 'border-slate-200 opacity-75'
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <label className="inline-flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+                                            <input
+                                              type="checkbox"
+                                              checked={assign.isActive}
+                                              onChange={(e) =>
+                                                updateAssign({ isActive: e.target.checked })
+                                              }
+                                              className="accent-[#2E7D32]"
+                                            />
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                isTrading
+                                                  ? 'bg-teal-100 text-teal-900'
+                                                  : 'bg-emerald-100 text-emerald-900'
+                                              }`}
+                                            >
+                                              {c.code}
+                                            </span>
+                                            <span>{c.shortName}</span>
+                                          </label>
+
+                                          {assign.isActive && (
+                                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
+                                              <input
+                                                type="radio"
+                                                name={`default-co-${u.id}`}
+                                                checked={assign.isDefault}
+                                                onChange={() => updateAssign({ isDefault: true })}
+                                                className="accent-[#2E7D32]"
+                                              />
+                                              <span>Default</span>
+                                            </label>
+                                          )}
+                                        </div>
+
+                                        {assign.isActive && (
+                                          <div className="space-y-2 pt-1 border-t border-slate-100">
+                                            <div className="grid grid-cols-2 gap-2">
+                                              <div>
+                                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                                  Role di {c.code}
+                                                </label>
+                                                <select
+                                                  value={assign.role}
+                                                  onChange={(e) => {
+                                                    const nextR = e.target.value;
+                                                    const preset = JOB_DESK_PRESETS[nextR];
+                                                    updateAssign({
+                                                      role: nextR,
+                                                      department: preset
+                                                        ? preset.department
+                                                        : assign.department,
+                                                      allowedModules: preset
+                                                        ? isTrading
+                                                          ? preset.modules.filter(
+                                                              (m) =>
+                                                                ![
+                                                                  'manufacturing',
+                                                                  'quality',
+                                                                  'shopfloor',
+                                                                ].includes(m)
+                                                            )
+                                                          : [...preset.modules]
+                                                        : assign.allowedModules,
+                                                    });
+                                                  }}
+                                                  className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
+                                                >
+                                                  {Object.entries(JOB_DESK_PRESETS).map(
+                                                    ([rk, rv]) => (
+                                                      <option key={rk} value={rk}>
+                                                        {rv.label}
+                                                      </option>
+                                                    )
+                                                  )}
+                                                </select>
+                                              </div>
+                                              <div>
+                                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                                  Level Persetujuan
+                                                </label>
+                                                <select
+                                                  value={assign.approvalLevel}
+                                                  onChange={(e) =>
+                                                    updateAssign({
+                                                      approvalLevel: Number(e.target.value),
+                                                    })
+                                                  }
+                                                  className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
+                                                >
+                                                  <option value={0}>0 · Staff</option>
+                                                  <option value={1}>1 · Supervisor / Lead</option>
+                                                  <option value={2}>2 · Manager</option>
+                                                  <option value={3}>3 · Finance / Direktur</option>
+                                                  <option value={9}>9 · Administrator</option>
+                                                </select>
+                                              </div>
+                                            </div>
+
+                                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                                              <input
+                                                type="checkbox"
+                                                checked={assign.canCrossCompanyFinance}
+                                                onChange={(e) =>
+                                                  updateAssign({
+                                                    canCrossCompanyFinance: e.target.checked,
+                                                  })
+                                                }
+                                                className="accent-[#0F766E]"
+                                              />
+                                              <span>
+                                                Izin proses akuntansi / vendor bill lintas perusahaan
+                                              </span>
+                                            </label>
+
+                                            <div className="flex flex-wrap gap-x-3 gap-y-1">
+                                              {ACCESSIBLE_MODULES.filter(
+                                                (m) =>
+                                                  !isTrading ||
+                                                  !['manufacturing', 'quality', 'shopfloor'].includes(
+                                                    m.key
+                                                  )
+                                              ).map((m) => {
+                                                const modChecked =
+                                                  assign.role === 'admin' ||
+                                                  assign.allowedModules.includes(m.key);
+                                                return (
+                                                  <label
+                                                    key={m.key}
+                                                    className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer"
+                                                  >
+                                                    <input
+                                                      type="checkbox"
+                                                      disabled={assign.role === 'admin'}
+                                                      checked={modChecked}
+                                                      onChange={() => {
+                                                        const exists =
+                                                          assign.allowedModules.includes(m.key);
+                                                        updateAssign({
+                                                          allowedModules: exists
+                                                            ? assign.allowedModules.filter(
+                                                                (k) => k !== m.key
+                                                              )
+                                                            : [...assign.allowedModules, m.key],
+                                                        });
+                                                      }}
+                                                      className="accent-[#2E7D32]"
+                                                    />
+                                                    <span>{appLabels[m.key] || m.defaultLabel}</span>
+                                                  </label>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                         </div>
                       );
                     })}

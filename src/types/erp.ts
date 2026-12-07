@@ -9,6 +9,95 @@ export interface ErpUser {
   approvalStatus: 'approved' | 'pending' | 'rejected' | string;
   allowedModules: string[];
   workspaceOwnerId: number | null;
+  sessionActiveCompanyId?: number | null;
+  activeCompanyId?: number | null;
+}
+
+export interface CompanyProfile {
+  id: number;
+  workspaceOwnerId: number | null;
+  code: string;
+  legalName: string;
+  shortName: string;
+  companyRole: 'manufacturer_maklon' | 'trading' | string;
+  npwp: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  bpomFacilityCode: string | null;
+  logoUrl: string | null;
+  isActive: boolean;
+}
+
+export interface CompanyAccessInfo {
+  id: number;
+  code: string;
+  legalName: string;
+  shortName: string;
+  companyRole: 'manufacturer_maklon' | 'trading' | string;
+  npwp: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  bpomFacilityCode: string | null;
+  logoUrl: string | null;
+  isActive: boolean;
+  role: string;
+  department: string;
+  approvalLevel: number;
+  allowedModules: string[];
+  allowedActions: Record<string, string[]>;
+  canCrossCompanyFinance: boolean;
+  isDefault: boolean;
+}
+
+export interface CompanyMatrixRow {
+  id: number;
+  userId: number;
+  companyId: number;
+  companyCode: string;
+  companyShortName: string;
+  role: string;
+  department: string;
+  approvalLevel: number;
+  allowedModules: string[];
+  allowedActions: Record<string, string[]>;
+  canCrossCompanyFinance: boolean;
+  isDefault: boolean;
+  isActive: boolean;
+}
+
+export interface WarehouseInfo {
+  id: number;
+  companyId: number;
+  code: string;
+  name: string;
+  address: string | null;
+  isActive: boolean;
+}
+
+export interface WarehouseLocationInfo {
+  id: number;
+  warehouseId: number;
+  companyId: number;
+  code: string;
+  name: string;
+  locationType: string;
+  isQuarantine: boolean;
+  isActive: boolean;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  companyId: number | null;
+  userId: number | null;
+  action: string;
+  entityType: string;
+  entityId: number | null;
+  summary: string;
+  beforeJson: string | null;
+  afterJson: string | null;
+  createdAt: string | null;
 }
 
 export interface RegisteredCompanyUser extends ErpUser {
@@ -30,10 +119,13 @@ export interface Partner {
 export interface Product {
   id: number;
   userId: number;
+  companyId?: number | null;
+  isShared?: boolean;
+  ownerCompanyId?: number | null;
   sku: string;
   name: string;
   category: 'finished_good' | 'raw_material' | 'packaging' | string;
-  ownership: 'factory' | 'client_consigned' | string;
+  ownership: 'factory' | 'client_consigned' | 'trading_owned' | string;
   ownerPartnerId: number | null;
   uom: string;
   unitCost: number;
@@ -80,6 +172,11 @@ export interface Product {
 export interface StockLot {
   id: number;
   userId: number;
+  companyId?: number | null;
+  physicalCompanyId?: number | null;
+  ownerCompanyId?: number | null;
+  ownershipType?: string | null;
+  stockStatus?: string | null;
   productId: number;
   lotNumber: string;
   warehouseLocation: string;
@@ -115,8 +212,11 @@ export interface BomLine {
 export interface SalesOrder {
   id: number;
   userId: number;
+  companyId?: number | null;
   orderNumber: string;
   clientId: number;
+  tradingPoRef?: string | null;
+  customerOrderRef?: string | null;
   productId: number;
   bomId: number;
   qtyOrdered: string;
@@ -165,6 +265,12 @@ export interface MoMaterialMove {
 export interface PurchaseOrder {
   id: number;
   userId: number;
+  companyId?: number | null;
+  buyerCompanyId?: number | null;
+  ownerCompanyId?: number | null;
+  physicalCompanyId?: number | null;
+  createdByCompanyId?: number | null;
+  poScope?: string | null;
   poNumber: string;
   supplierId: number;
   sourceMoId: number | null;
@@ -358,6 +464,23 @@ export interface QualityBundle {
 
 export interface ErpWorkspace {
   user: ErpUser;
+  activeCompany?: CompanyAccessInfo | null;
+  companies?: CompanyAccessInfo[];
+  allCompanies?: CompanyProfile[];
+  userCompanyMatrix?: CompanyMatrixRow[];
+  warehouses?: WarehouseInfo[];
+  warehouseLocations?: WarehouseLocationInfo[];
+  salesOrderLines?: Array<Record<string, unknown>>;
+  purchaseRequests?: Array<Record<string, unknown>>;
+  deliveryInstructions?: Array<Record<string, unknown>>;
+  internalWarehouseDos?: Array<Record<string, unknown>>;
+  customerDeliveryOrders?: Array<Record<string, unknown>>;
+  stockMoves?: Array<Record<string, unknown>>;
+  fgReceiptTransfers?: Array<Record<string, unknown>>;
+  intercompanyTransactions?: Array<Record<string, unknown>>;
+  auditLogs?: AuditLogEntry[];
+  multiCompanySchemaReady?: boolean;
+  multiCompanyNotice?: string | null;
   partners: Partner[];
   products: Product[];
   stockLots: StockLot[];

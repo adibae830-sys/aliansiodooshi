@@ -1,5 +1,6 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
+import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { chartOfAccounts } from './schema.ts';
 
 export const ACCOUNT_TYPES = [
@@ -129,16 +130,36 @@ const DEFAULT_INDONESIAN_COA: Array<{
   { code: '99999999', name: 'Akun Transfer Likuiditas', accountType: 'Aktiva Lancar', allowReconcile: true },
 ];
 
-export async function ensureDefaultChartOfAccounts(userId: number) {
+function coaScopeWhere(userId: number, companyId?: number | null) {
+  if (isMultiCompanySchemaReady() && companyId) {
+    return and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.companyId, companyId));
+  }
+  return eq(chartOfAccounts.userId, userId);
+}
+
+export async function ensureDefaultChartOfAccounts(
+  userId: number,
+  companyId?: number | null
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  const scopedWhere =
+    mcReady && companyId
+      ? and(
+          eq(chartOfAccounts.userId, userId),
+          or(eq(chartOfAccounts.companyId, companyId), isNull(chartOfAccounts.companyId))
+        )
+      : eq(chartOfAccounts.userId, userId);
+
   const countRow = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(chartOfAccounts)
-    .where(eq(chartOfAccounts.userId, userId));
+    .where(scopedWhere);
 
   if ((countRow[0]?.count || 0) === 0) {
     await db.insert(chartOfAccounts).values(
       DEFAULT_INDONESIAN_COA.map((acc) => ({
         userId,
+        ...(mcReady && companyId ? { companyId } : {}),
         code: acc.code,
         name: acc.name,
         accountType: acc.accountType,
@@ -148,22 +169,23 @@ export async function ensureDefaultChartOfAccounts(userId: number) {
   }
 }
 
-export async function listChartOfAccounts(userId: number) {
+export async function listChartOfAccounts(userId: number, companyId?: number | null) {
+  const whereClause = coaScopeWhere(userId, companyId);
   const existing = await db
     .select()
     .from(chartOfAccounts)
-    .where(eq(chartOfAccounts.userId, userId))
+    .where(whereClause)
     .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
 
   if (existing.length > 0) {
     return existing;
   }
 
-  await ensureDefaultChartOfAccounts(userId);
+  await ensureDefaultChartOfAccounts(userId, companyId);
   return db
     .select()
     .from(chartOfAccounts)
-    .where(eq(chartOfAccounts.userId, userId))
+    .where(whereClause)
     .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
 }
 
@@ -174,7 +196,8 @@ export async function createChartAccount(
     name: string;
     accountType: string;
     allowReconcile?: boolean;
-  }
+  },
+  companyId?: number | null
 ) {
   const code = input.code.trim().slice(0, 24);
   const name = input.name.trim().slice(0, 120);
@@ -184,10 +207,11 @@ export async function createChartAccount(
     throw new Error('Kode, Nama Akun, dan Jenis Akun wajib diisi.');
   }
 
+  const mcReady = isMultiCompanySchemaReady();
   const [duplicate] = await db
     .select({ id: chartOfAccounts.id })
     .from(chartOfAccounts)
-    .where(and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.code, code)));
+    .where(and(coaScopeWhere(userId, companyId), eq(chartOfAccounts.code, code)));
 
   if (duplicate) {
     throw new Error(`Kode akun ${code} sudah terdaftar.`);
@@ -200,6 +224,7 @@ export async function createChartAccount(
     .insert(chartOfAccounts)
     .values({
       userId,
+      ...(mcReady && companyId ? { companyId } : {}),
       code,
       name,
       accountType,
@@ -218,12 +243,13 @@ export async function updateChartAccount(
     name?: string;
     accountType?: string;
     allowReconcile?: boolean;
-  }
+  },
+  companyId?: number | null
 ) {
   const [existing] = await db
     .select()
     .from(chartOfAccounts)
-    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)));
+    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)));
 
   if (!existing) {
     throw new Error('Akun tidak ditemukan.');
@@ -242,7 +268,7 @@ export async function updateChartAccount(
     const [duplicate] = await db
       .select({ id: chartOfAccounts.id })
       .from(chartOfAccounts)
-      .where(and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.code, nextCode)));
+      .where(and(coaScopeWhere(userId, companyId), eq(chartOfAccounts.code, nextCode)));
     if (duplicate) {
       throw new Error(`Kode akun ${nextCode} sudah digunakan akun lain.`);
     }
@@ -263,7 +289,7 @@ export async function updateChartAccount(
       accountType: nextType,
       allowReconcile: nextReconcile,
     })
-    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)))
+    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
     .returning();
 
   return updated;
@@ -276,16 +302,16 @@ export async function importChartAccounts(
     name: string;
     accountType?: string;
     allowReconcile?: boolean;
-  }>
+  }>,
+  companyId?: number | null
 ) {
   if (!Array.isArray(rows) || rows.length === 0) {
     throw new Error('Tidak ada baris akun valid untuk diimpor.');
   }
 
-  const existingRows = await db
-    .select()
-    .from(chartOfAccounts)
-    .where(eq(chartOfAccounts.userId, userId));
+  const mcReady = isMultiCompanySchemaReady();
+  const whereClause = coaScopeWhere(userId, companyId);
+  const existingRows = await db.select().from(chartOfAccounts).where(whereClause);
   const byCode = new Map(existingRows.map((r) => [r.code, r]));
 
   let inserted = 0;
@@ -305,11 +331,12 @@ export async function importChartAccounts(
         await tx
           .update(chartOfAccounts)
           .set({ name, accountType, allowReconcile })
-          .where(and(eq(chartOfAccounts.id, match.id), eq(chartOfAccounts.userId, userId)));
+          .where(and(eq(chartOfAccounts.id, match.id), whereClause));
         updated += 1;
       } else {
         await tx.insert(chartOfAccounts).values({
           userId,
+          ...(mcReady && companyId ? { companyId } : {}),
           code,
           name,
           accountType,
@@ -318,6 +345,7 @@ export async function importChartAccounts(
         byCode.set(code, {
           id: -1,
           userId,
+          companyId: companyId ?? null,
           code,
           name,
           accountType,
@@ -332,10 +360,14 @@ export async function importChartAccounts(
   return { inserted, updated };
 }
 
-export async function deleteChartAccount(userId: number, accountId: number) {
+export async function deleteChartAccount(
+  userId: number,
+  accountId: number,
+  companyId?: number | null
+) {
   const [deleted] = await db
     .delete(chartOfAccounts)
-    .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.userId, userId)))
+    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
     .returning();
 
   if (!deleted) {
