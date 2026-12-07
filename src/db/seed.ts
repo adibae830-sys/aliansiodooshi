@@ -79,7 +79,7 @@ export async function ensureStarterData(userId: number) {
             notes: 'Supplier botol HDPE food-grade & cangkang kapsul halal.',
           },
         ])
-        .returning();
+        .returning({ id: partners.id });
 
       // 2. Products (Finished Goods, Factory Raw Materials, Client-Consigned Materials, Packaging)
       const [
@@ -241,7 +241,7 @@ export async function ensureStarterData(userId: number) {
             requiresLot: true,
           },
         ])
-        .returning();
+        .returning({ id: products.id });
 
       // 3. Stock Lots (Separate Factory vs Client-Consigned locations)
       const [lotKny, lotCps, lotHbt, lotBtl, lotLbl, lotJhm, lotMdu] = await tx
@@ -325,7 +325,7 @@ export async function ensureStarterData(userId: number) {
             qcStatus: 'passed',
           },
         ])
-        .returning();
+        .returning({ id: stockLots.id });
 
       // 4. Bills of Materials (Formulasi Herbal per 100 unit)
       const [bomKunyit, bomJahe, bomKelor] = await tx
@@ -365,7 +365,7 @@ export async function ensureStarterData(userId: number) {
             notes: '100% bahan serbuk daun kelor disediakan pabrik.',
           },
         ])
-        .returning();
+        .returning({ id: boms.id });
 
       await tx.insert(bomLines).values([
         // BoM Kunyit (mix pabrik + klien)
@@ -473,7 +473,7 @@ export async function ensureStarterData(userId: number) {
             notes: 'Klik Konfirmasi Order untuk melihat sistem otomatis membuat MO, PO Ekstrak Jahe, dan permintaan Madu Titipan Klien.',
           },
         ])
-        .returning();
+        .returning({ id: salesOrders.id });
 
       // 6. Active Manufacturing Order for SO-2026-001
       const [moActive] = await tx
@@ -495,7 +495,7 @@ export async function ensureStarterData(userId: number) {
             scheduledDate: '2026-12-04',
           },
         ])
-        .returning();
+        .returning({ id: manufacturingOrders.id });
 
       await tx.insert(moMaterialMoves).values([
         {

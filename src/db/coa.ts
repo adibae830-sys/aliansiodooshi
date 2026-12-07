@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
+import { LEGACY_COA_COLS, normalizeLegacyCoa } from './legacyColumns.ts';
 import { chartOfAccounts } from './schema.ts';
 
 export const ACCOUNT_TYPES = [
@@ -170,23 +171,30 @@ export async function ensureDefaultChartOfAccounts(
 }
 
 export async function listChartOfAccounts(userId: number, companyId?: number | null) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause = coaScopeWhere(userId, companyId);
-  const existing = await db
-    .select()
-    .from(chartOfAccounts)
-    .where(whereClause)
-    .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
+  const selectCoa = async () =>
+    mcReady
+      ? db
+          .select()
+          .from(chartOfAccounts)
+          .where(whereClause)
+          .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id))
+      : (
+          await db
+            .select(LEGACY_COA_COLS)
+            .from(chartOfAccounts)
+            .where(whereClause)
+            .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id))
+        ).map(normalizeLegacyCoa);
 
+  const existing = await selectCoa();
   if (existing.length > 0) {
     return existing;
   }
 
   await ensureDefaultChartOfAccounts(userId, companyId);
-  return db
-    .select()
-    .from(chartOfAccounts)
-    .where(whereClause)
-    .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
+  return selectCoa();
 }
 
 export async function createChartAccount(
@@ -220,17 +228,34 @@ export async function createChartAccount(
   const allowReconcile =
     accountType === 'Bank dan Tunai' ? false : Boolean(input.allowReconcile);
 
-  const [created] = await db
-    .insert(chartOfAccounts)
-    .values({
-      userId,
-      ...(mcReady && companyId ? { companyId } : {}),
-      code,
-      name,
-      accountType,
-      allowReconcile,
-    })
-    .returning();
+  const created = mcReady
+    ? (
+        await db
+          .insert(chartOfAccounts)
+          .values({
+            userId,
+            ...(companyId ? { companyId } : {}),
+            code,
+            name,
+            accountType,
+            allowReconcile,
+          })
+          .returning()
+      )[0]
+    : normalizeLegacyCoa(
+        (
+          await db
+            .insert(chartOfAccounts)
+            .values({
+              userId,
+              code,
+              name,
+              accountType,
+              allowReconcile,
+            })
+            .returning(LEGACY_COA_COLS)
+        )[0]
+      );
 
   return created;
 }
@@ -246,10 +271,18 @@ export async function updateChartAccount(
   },
   companyId?: number | null
 ) {
-  const [existing] = await db
-    .select()
-    .from(chartOfAccounts)
-    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)));
+  const mcReady = isMultiCompanySchemaReady();
+  const [existing] = mcReady
+    ? await db
+        .select()
+        .from(chartOfAccounts)
+        .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+    : (
+        await db
+          .select(LEGACY_COA_COLS)
+          .from(chartOfAccounts)
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+      ).map(normalizeLegacyCoa);
 
   if (!existing) {
     throw new Error('Akun tidak ditemukan.');
@@ -281,16 +314,33 @@ export async function updateChartAccount(
         ? Boolean(input.allowReconcile)
         : existing.allowReconcile;
 
-  const [updated] = await db
-    .update(chartOfAccounts)
-    .set({
-      code: nextCode,
-      name: nextName,
-      accountType: nextType,
-      allowReconcile: nextReconcile,
-    })
-    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
-    .returning();
+  const updated = mcReady
+    ? (
+        await db
+          .update(chartOfAccounts)
+          .set({
+            code: nextCode,
+            name: nextName,
+            accountType: nextType,
+            allowReconcile: nextReconcile,
+          })
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .returning()
+      )[0]
+    : normalizeLegacyCoa(
+        (
+          await db
+            .update(chartOfAccounts)
+            .set({
+              code: nextCode,
+              name: nextName,
+              accountType: nextType,
+              allowReconcile: nextReconcile,
+            })
+            .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+            .returning(LEGACY_COA_COLS)
+        )[0]
+      );
 
   return updated;
 }
@@ -311,7 +361,11 @@ export async function importChartAccounts(
 
   const mcReady = isMultiCompanySchemaReady();
   const whereClause = coaScopeWhere(userId, companyId);
-  const existingRows = await db.select().from(chartOfAccounts).where(whereClause);
+  const existingRows = mcReady
+    ? await db.select().from(chartOfAccounts).where(whereClause)
+    : (await db.select(LEGACY_COA_COLS).from(chartOfAccounts).where(whereClause)).map(
+        normalizeLegacyCoa
+      );
   const byCode = new Map(existingRows.map((r) => [r.code, r]));
 
   let inserted = 0;
@@ -365,10 +419,20 @@ export async function deleteChartAccount(
   accountId: number,
   companyId?: number | null
 ) {
-  const [deleted] = await db
-    .delete(chartOfAccounts)
-    .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
-    .returning();
+  const mcReady = isMultiCompanySchemaReady();
+  const deleted = mcReady
+    ? (
+        await db
+          .delete(chartOfAccounts)
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .returning()
+      )[0]
+    : (
+        await db
+          .delete(chartOfAccounts)
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .returning(LEGACY_COA_COLS)
+      ).map(normalizeLegacyCoa)[0];
 
   if (!deleted) {
     throw new Error('Akun tidak ditemukan.');

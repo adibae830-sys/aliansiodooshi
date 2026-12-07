@@ -6,6 +6,36 @@ import {
   isMultiCompanySchemaReady,
 } from './bootstrap.ts';
 import {
+  LEGACY_APP_SETTINGS_COLS,
+  LEGACY_BOM_COLS,
+  LEGACY_BOM_LINE_COLS,
+  LEGACY_CMR_COLS,
+  LEGACY_EXTERNAL_INTEGRATION_COLS,
+  LEGACY_INVOICE_COLS,
+  LEGACY_MO_COLS,
+  LEGACY_MO_MOVE_COLS,
+  LEGACY_PARTNER_COLS,
+  LEGACY_PO_COLS,
+  LEGACY_PRODUCT_COLS,
+  LEGACY_SALES_ORDER_COLS,
+  LEGACY_STOCK_LOT_COLS,
+  LEGACY_WORKSPACE_MEMBER_COLS,
+  normalizeLegacyAppSettings,
+  normalizeLegacyBom,
+  normalizeLegacyBomLine,
+  normalizeLegacyCmr,
+  normalizeLegacyExternalIntegration,
+  normalizeLegacyInvoice,
+  normalizeLegacyMo,
+  normalizeLegacyMoMove,
+  normalizeLegacyPartner,
+  normalizeLegacyPo,
+  normalizeLegacyProduct,
+  normalizeLegacySalesOrder,
+  normalizeLegacyStockLot,
+  normalizeLegacyWorkspaceMember,
+} from './legacyColumns.ts';
+import {
   CompanyAccessInfo,
   getNextCompanySequence,
   listUserCompanyMatrix,
@@ -161,18 +191,32 @@ async function readProductMetaMap(
   userId: number,
   preloadedIntegrations?: Array<typeof externalIntegrations.$inferSelect>
 ): Promise<{ rowId: number | null; map: Record<string, ProductExtendedMeta> }> {
+  const mcReady = isMultiCompanySchemaReady();
   const rows = preloadedIntegrations
     ? preloadedIntegrations.filter((r) => r.category === PRODUCT_META_CATEGORY)
-    : await db
-        .select()
-        .from(externalIntegrations)
-        .where(
-          and(
-            eq(externalIntegrations.userId, userId),
-            eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
+    : mcReady
+      ? await db
+          .select()
+          .from(externalIntegrations)
+          .where(
+            and(
+              eq(externalIntegrations.userId, userId),
+              eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
+            )
           )
-        )
-        .limit(1);
+          .limit(1)
+      : (
+          await db
+            .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+            .from(externalIntegrations)
+            .where(
+              and(
+                eq(externalIntegrations.userId, userId),
+                eq(externalIntegrations.category, PRODUCT_META_CATEGORY)
+              )
+            )
+            .limit(1)
+        ).map(normalizeLegacyExternalIntegration);
 
   if (!rows[0]) return { rowId: null, map: {} };
   try {
@@ -234,163 +278,253 @@ export async function getErpWorkspace(
     const companyId = mcReady && activeCompany ? activeCompany.id : null;
 
     const fetchAll = () =>
-      Promise.all([
-        db
-          .select()
-          .from(partners)
-          .where(
-            companyId
-              ? and(
-                  eq(partners.userId, userId),
-                  or(
-                    eq(partners.companyId, companyId),
-                    eq(partners.isShared, true),
-                    isNull(partners.companyId)
-                  )
-                )
-              : eq(partners.userId, userId)
-          )
-          .orderBy(desc(partners.id)),
-        db
-          .select()
-          .from(products)
-          .where(
-            companyId
-              ? and(
-                  eq(products.userId, userId),
-                  or(
-                    eq(products.companyId, companyId),
-                    eq(products.isShared, true),
-                    isNull(products.companyId)
-                  )
-                )
-              : eq(products.userId, userId)
-          )
-          .orderBy(desc(products.id)),
-        db
-          .select()
-          .from(stockLots)
-          .where(
-            companyId
-              ? and(
-                  eq(stockLots.userId, userId),
-                  or(
-                    eq(stockLots.companyId, companyId),
-                    eq(stockLots.physicalCompanyId, companyId),
-                    eq(stockLots.ownerCompanyId, companyId)
-                  )
-                )
-              : eq(stockLots.userId, userId)
-          )
-          .orderBy(desc(stockLots.id)),
-        db
-          .select()
-          .from(boms)
-          .where(
-            companyId
-              ? and(
-                  eq(boms.userId, userId),
-                  or(
-                    eq(boms.companyId, companyId),
-                    eq(boms.isShared, true),
-                    isNull(boms.companyId)
-                  )
-                )
-              : eq(boms.userId, userId)
-          )
-          .orderBy(desc(boms.id)),
-        db.select().from(bomLines).where(eq(bomLines.userId, userId)),
-        db
-          .select()
-          .from(salesOrders)
-          .where(
-            companyId
-              ? and(eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
-              : eq(salesOrders.userId, userId)
-          )
-          .orderBy(desc(salesOrders.id)),
-        db
-          .select()
-          .from(manufacturingOrders)
-          .where(
-            companyId
-              ? and(
-                  eq(manufacturingOrders.userId, userId),
-                  eq(manufacturingOrders.companyId, companyId)
-                )
-              : eq(manufacturingOrders.userId, userId)
-          )
-          .orderBy(desc(manufacturingOrders.id)),
-        db
-          .select()
-          .from(moMaterialMoves)
-          .where(
-            companyId
-              ? and(
-                  eq(moMaterialMoves.userId, userId),
-                  eq(moMaterialMoves.companyId, companyId)
-                )
-              : eq(moMaterialMoves.userId, userId)
-          ),
-        db
-          .select()
-          .from(purchaseOrders)
-          .where(
-            companyId
-              ? and(
-                  eq(purchaseOrders.userId, userId),
-                  or(
-                    eq(purchaseOrders.companyId, companyId),
-                    eq(purchaseOrders.buyerCompanyId, companyId),
-                    eq(purchaseOrders.physicalCompanyId, companyId),
-                    eq(purchaseOrders.createdByCompanyId, companyId)
-                  )
-                )
-              : eq(purchaseOrders.userId, userId)
-          )
-          .orderBy(desc(purchaseOrders.id)),
-        db
-          .select()
-          .from(clientMaterialReceipts)
-          .where(
-            companyId
-              ? and(
-                  eq(clientMaterialReceipts.userId, userId),
-                  or(
-                    eq(clientMaterialReceipts.companyId, companyId),
-                    eq(clientMaterialReceipts.ownerCompanyId, companyId)
-                  )
-                )
-              : eq(clientMaterialReceipts.userId, userId)
-          )
-          .orderBy(desc(clientMaterialReceipts.id)),
-        db
-          .select()
-          .from(invoices)
-          .where(
-            companyId
-              ? and(eq(invoices.userId, userId), eq(invoices.companyId, companyId))
-              : eq(invoices.userId, userId)
-          )
-          .orderBy(desc(invoices.id)),
-        db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1),
-        db
-          .select()
-          .from(workspaceMembers)
-          .where(
-            companyId
-              ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
-              : eq(workspaceMembers.userId, userId)
-          )
-          .orderBy(desc(workspaceMembers.id)),
-        db
-          .select()
-          .from(externalIntegrations)
-          .where(eq(externalIntegrations.userId, userId))
-          .orderBy(desc(externalIntegrations.id)),
-        listChartOfAccounts(userId, companyId),
-        includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
-      ]);
+      mcReady
+        ? Promise.all([
+            db
+              .select()
+              .from(partners)
+              .where(
+                companyId
+                  ? and(
+                      eq(partners.userId, userId),
+                      or(
+                        eq(partners.companyId, companyId),
+                        eq(partners.isShared, true),
+                        isNull(partners.companyId)
+                      )
+                    )
+                  : eq(partners.userId, userId)
+              )
+              .orderBy(desc(partners.id)),
+            db
+              .select()
+              .from(products)
+              .where(
+                companyId
+                  ? and(
+                      eq(products.userId, userId),
+                      or(
+                        eq(products.companyId, companyId),
+                        eq(products.isShared, true),
+                        isNull(products.companyId)
+                      )
+                    )
+                  : eq(products.userId, userId)
+              )
+              .orderBy(desc(products.id)),
+            db
+              .select()
+              .from(stockLots)
+              .where(
+                companyId
+                  ? and(
+                      eq(stockLots.userId, userId),
+                      or(
+                        eq(stockLots.companyId, companyId),
+                        eq(stockLots.physicalCompanyId, companyId),
+                        eq(stockLots.ownerCompanyId, companyId)
+                      )
+                    )
+                  : eq(stockLots.userId, userId)
+              )
+              .orderBy(desc(stockLots.id)),
+            db
+              .select()
+              .from(boms)
+              .where(
+                companyId
+                  ? and(
+                      eq(boms.userId, userId),
+                      or(
+                        eq(boms.companyId, companyId),
+                        eq(boms.isShared, true),
+                        isNull(boms.companyId)
+                      )
+                    )
+                  : eq(boms.userId, userId)
+              )
+              .orderBy(desc(boms.id)),
+            db.select().from(bomLines).where(eq(bomLines.userId, userId)),
+            db
+              .select()
+              .from(salesOrders)
+              .where(
+                companyId
+                  ? and(eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+                  : eq(salesOrders.userId, userId)
+              )
+              .orderBy(desc(salesOrders.id)),
+            db
+              .select()
+              .from(manufacturingOrders)
+              .where(
+                companyId
+                  ? and(
+                      eq(manufacturingOrders.userId, userId),
+                      eq(manufacturingOrders.companyId, companyId)
+                    )
+                  : eq(manufacturingOrders.userId, userId)
+              )
+              .orderBy(desc(manufacturingOrders.id)),
+            db
+              .select()
+              .from(moMaterialMoves)
+              .where(
+                companyId
+                  ? and(
+                      eq(moMaterialMoves.userId, userId),
+                      eq(moMaterialMoves.companyId, companyId)
+                    )
+                  : eq(moMaterialMoves.userId, userId)
+              ),
+            db
+              .select()
+              .from(purchaseOrders)
+              .where(
+                companyId
+                  ? and(
+                      eq(purchaseOrders.userId, userId),
+                      or(
+                        eq(purchaseOrders.companyId, companyId),
+                        eq(purchaseOrders.buyerCompanyId, companyId),
+                        eq(purchaseOrders.physicalCompanyId, companyId),
+                        eq(purchaseOrders.createdByCompanyId, companyId)
+                      )
+                    )
+                  : eq(purchaseOrders.userId, userId)
+              )
+              .orderBy(desc(purchaseOrders.id)),
+            db
+              .select()
+              .from(clientMaterialReceipts)
+              .where(
+                companyId
+                  ? and(
+                      eq(clientMaterialReceipts.userId, userId),
+                      or(
+                        eq(clientMaterialReceipts.companyId, companyId),
+                        eq(clientMaterialReceipts.ownerCompanyId, companyId)
+                      )
+                    )
+                  : eq(clientMaterialReceipts.userId, userId)
+              )
+              .orderBy(desc(clientMaterialReceipts.id)),
+            db
+              .select()
+              .from(invoices)
+              .where(
+                companyId
+                  ? and(eq(invoices.userId, userId), eq(invoices.companyId, companyId))
+                  : eq(invoices.userId, userId)
+              )
+              .orderBy(desc(invoices.id)),
+            db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1),
+            db
+              .select()
+              .from(workspaceMembers)
+              .where(
+                companyId
+                  ? and(
+                      eq(workspaceMembers.userId, userId),
+                      eq(workspaceMembers.companyId, companyId)
+                    )
+                  : eq(workspaceMembers.userId, userId)
+              )
+              .orderBy(desc(workspaceMembers.id)),
+            db
+              .select()
+              .from(externalIntegrations)
+              .where(eq(externalIntegrations.userId, userId))
+              .orderBy(desc(externalIntegrations.id)),
+            listChartOfAccounts(userId, companyId),
+            includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+          ])
+        : Promise.all([
+            db
+              .select(LEGACY_PARTNER_COLS)
+              .from(partners)
+              .where(eq(partners.userId, userId))
+              .orderBy(desc(partners.id))
+              .then((rows) => rows.map(normalizeLegacyPartner)),
+            db
+              .select(LEGACY_PRODUCT_COLS)
+              .from(products)
+              .where(eq(products.userId, userId))
+              .orderBy(desc(products.id))
+              .then((rows) => rows.map(normalizeLegacyProduct)),
+            db
+              .select(LEGACY_STOCK_LOT_COLS)
+              .from(stockLots)
+              .where(eq(stockLots.userId, userId))
+              .orderBy(desc(stockLots.id))
+              .then((rows) => rows.map(normalizeLegacyStockLot)),
+            db
+              .select(LEGACY_BOM_COLS)
+              .from(boms)
+              .where(eq(boms.userId, userId))
+              .orderBy(desc(boms.id))
+              .then((rows) => rows.map(normalizeLegacyBom)),
+            db
+              .select(LEGACY_BOM_LINE_COLS)
+              .from(bomLines)
+              .where(eq(bomLines.userId, userId))
+              .then((rows) => rows.map(normalizeLegacyBomLine)),
+            db
+              .select(LEGACY_SALES_ORDER_COLS)
+              .from(salesOrders)
+              .where(eq(salesOrders.userId, userId))
+              .orderBy(desc(salesOrders.id))
+              .then((rows) => rows.map(normalizeLegacySalesOrder)),
+            db
+              .select(LEGACY_MO_COLS)
+              .from(manufacturingOrders)
+              .where(eq(manufacturingOrders.userId, userId))
+              .orderBy(desc(manufacturingOrders.id))
+              .then((rows) => rows.map(normalizeLegacyMo)),
+            db
+              .select(LEGACY_MO_MOVE_COLS)
+              .from(moMaterialMoves)
+              .where(eq(moMaterialMoves.userId, userId))
+              .then((rows) => rows.map(normalizeLegacyMoMove)),
+            db
+              .select(LEGACY_PO_COLS)
+              .from(purchaseOrders)
+              .where(eq(purchaseOrders.userId, userId))
+              .orderBy(desc(purchaseOrders.id))
+              .then((rows) => rows.map(normalizeLegacyPo)),
+            db
+              .select(LEGACY_CMR_COLS)
+              .from(clientMaterialReceipts)
+              .where(eq(clientMaterialReceipts.userId, userId))
+              .orderBy(desc(clientMaterialReceipts.id))
+              .then((rows) => rows.map(normalizeLegacyCmr)),
+            db
+              .select(LEGACY_INVOICE_COLS)
+              .from(invoices)
+              .where(eq(invoices.userId, userId))
+              .orderBy(desc(invoices.id))
+              .then((rows) => rows.map(normalizeLegacyInvoice)),
+            db
+              .select(LEGACY_APP_SETTINGS_COLS)
+              .from(appSettings)
+              .where(eq(appSettings.userId, userId))
+              .limit(1)
+              .then((rows) => rows.map(normalizeLegacyAppSettings)),
+            db
+              .select(LEGACY_WORKSPACE_MEMBER_COLS)
+              .from(workspaceMembers)
+              .where(eq(workspaceMembers.userId, userId))
+              .orderBy(desc(workspaceMembers.id))
+              .then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
+            db
+              .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+              .from(externalIntegrations)
+              .where(eq(externalIntegrations.userId, userId))
+              .orderBy(desc(externalIntegrations.id))
+              .then((rows) => rows.map(normalizeLegacyExternalIntegration)),
+            listChartOfAccounts(userId, companyId),
+            includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+          ]);
 
     let results = await fetchAll();
     if (results[0].length === 0) {
@@ -668,20 +802,22 @@ export async function createPartner(
   try {
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady ? ctx?.companyId ?? null : null;
-    const [row] = await db
-      .insert(partners)
-      .values({
-        userId,
-        ...(companyId ? { companyId, isShared: input.isShared ?? true } : {}),
-        name: input.name.trim(),
-        partnerType: input.partnerType,
-        phone: input.phone?.trim() || null,
-        email: input.email?.trim() || null,
-        city: input.city?.trim() || null,
-        bpomRegPrefix: input.bpomRegPrefix?.trim() || null,
-        notes: input.notes?.trim() || null,
-      })
-      .returning();
+    const partnerValues = {
+      userId,
+      ...(companyId ? { companyId, isShared: input.isShared ?? true } : {}),
+      name: input.name.trim(),
+      partnerType: input.partnerType,
+      phone: input.phone?.trim() || null,
+      email: input.email?.trim() || null,
+      city: input.city?.trim() || null,
+      bpomRegPrefix: input.bpomRegPrefix?.trim() || null,
+      notes: input.notes?.trim() || null,
+    };
+    const [row] = mcReady
+      ? await db.insert(partners).values(partnerValues).returning()
+      : (await db.insert(partners).values(partnerValues).returning(LEGACY_PARTNER_COLS)).map(
+          normalizeLegacyPartner
+        );
 
     await writeAuditLog(db, {
       companyId,
@@ -765,52 +901,54 @@ export async function createProduct(
     const trackInventory = input.trackInventory !== undefined ? Boolean(input.trackInventory) : true;
 
     return await db.transaction(async (tx) => {
-      const [product] = await tx
-        .insert(products)
-        .values({
-          userId,
-          ...(companyId ? { companyId, isShared: true, ownerCompanyId: companyId } : {}),
-          sku: cleanSku,
-          name: input.name.trim(),
-          category,
-          ownership,
-          ownerPartnerId: ownership === 'client_consigned' ? input.ownerPartnerId || null : null,
-          uom: input.uom || 'Unit',
-          unitCost:
-            ownership === 'client_consigned'
-              ? 0
-              : Math.max(0, Math.round(Number(input.unitCost || 0))),
-          salePrice: Math.max(0, Math.round(Number(input.salePrice || 0))),
-          minStock: String(Math.max(0, Number(input.minStock || 0))),
-          requiresLot: trackInventory,
-          productType: input.productType || 'goods',
-          canSell: input.canSell !== undefined ? Boolean(input.canSell) : true,
-          canPurchase: input.canPurchase !== undefined ? Boolean(input.canPurchase) : true,
-          invoicePolicy: input.invoicePolicy || 'ordered',
-          trackInventory,
-          salesTaxRate:
-            input.salesTaxRate !== undefined ? Math.max(0, Math.round(Number(input.salesTaxRate))) : 12,
-          purchaseTaxRate:
-            input.purchaseTaxRate !== undefined
-              ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
-              : 12,
-          barcode: input.barcode?.trim() || null,
-          tags: input.tags?.trim() || null,
-          internalNotes: input.internalNotes?.trim() || null,
-          salesNotes: input.salesNotes?.trim() || null,
-          purchaseNotes: input.purchaseNotes?.trim() || null,
-          purchaseControlPolicy: input.purchaseControlPolicy || 'received',
-          weight: String(Math.max(0, Number(input.weight || 0)).toFixed(2)),
-          volume: String(Math.max(0, Number(input.volume || 0)).toFixed(2)),
-          deliveryLeadDays: Math.max(0, Math.round(Number(input.deliveryLeadDays || 0))),
-          receiptDescription: input.receiptDescription?.trim() || null,
-          deliveryDescription: input.deliveryDescription?.trim() || null,
-          incomeAccount: input.incomeAccount?.trim() || null,
-          expenseAccount: input.expenseAccount?.trim() || null,
-          efakturCode: input.efakturCode?.trim() || '000000 - Barang',
-          isFavorite: Boolean(input.isFavorite),
-        })
-        .returning();
+      const productValues = {
+        userId,
+        ...(companyId ? { companyId, isShared: true, ownerCompanyId: companyId } : {}),
+        sku: cleanSku,
+        name: input.name.trim(),
+        category,
+        ownership,
+        ownerPartnerId: ownership === 'client_consigned' ? input.ownerPartnerId || null : null,
+        uom: input.uom || 'Unit',
+        unitCost:
+          ownership === 'client_consigned'
+            ? 0
+            : Math.max(0, Math.round(Number(input.unitCost || 0))),
+        salePrice: Math.max(0, Math.round(Number(input.salePrice || 0))),
+        minStock: String(Math.max(0, Number(input.minStock || 0))),
+        requiresLot: trackInventory,
+        productType: input.productType || 'goods',
+        canSell: input.canSell !== undefined ? Boolean(input.canSell) : true,
+        canPurchase: input.canPurchase !== undefined ? Boolean(input.canPurchase) : true,
+        invoicePolicy: input.invoicePolicy || 'ordered',
+        trackInventory,
+        salesTaxRate:
+          input.salesTaxRate !== undefined ? Math.max(0, Math.round(Number(input.salesTaxRate))) : 12,
+        purchaseTaxRate:
+          input.purchaseTaxRate !== undefined
+            ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
+            : 12,
+        barcode: input.barcode?.trim() || null,
+        tags: input.tags?.trim() || null,
+        internalNotes: input.internalNotes?.trim() || null,
+        salesNotes: input.salesNotes?.trim() || null,
+        purchaseNotes: input.purchaseNotes?.trim() || null,
+        purchaseControlPolicy: input.purchaseControlPolicy || 'received',
+        weight: String(Math.max(0, Number(input.weight || 0)).toFixed(2)),
+        volume: String(Math.max(0, Number(input.volume || 0)).toFixed(2)),
+        deliveryLeadDays: Math.max(0, Math.round(Number(input.deliveryLeadDays || 0))),
+        receiptDescription: input.receiptDescription?.trim() || null,
+        deliveryDescription: input.deliveryDescription?.trim() || null,
+        incomeAccount: input.incomeAccount?.trim() || null,
+        expenseAccount: input.expenseAccount?.trim() || null,
+        efakturCode: input.efakturCode?.trim() || '000000 - Barang',
+        isFavorite: Boolean(input.isFavorite),
+      };
+      const [product] = mcReady
+        ? await tx.insert(products).values(productValues).returning()
+        : (await tx.insert(products).values(productValues).returning(LEGACY_PRODUCT_COLS)).map(
+            normalizeLegacyProduct
+          );
 
       if (input.initialQty && Number(input.initialQty) > 0) {
         const location =
@@ -886,10 +1024,18 @@ export async function createProduct(
 
 export async function updateProduct(userId: number, productId: number, input: Partial<ProductInput>) {
   try {
-    const [existing] = await db
-      .select()
-      .from(products)
-      .where(and(eq(products.id, productId), eq(products.userId, userId)));
+    const mcReady = isMultiCompanySchemaReady();
+    const [existing] = mcReady
+      ? await db
+          .select()
+          .from(products)
+          .where(and(eq(products.id, productId), eq(products.userId, userId)))
+      : (
+          await db
+            .select(LEGACY_PRODUCT_COLS)
+            .from(products)
+            .where(and(eq(products.id, productId), eq(products.userId, userId)))
+        ).map(normalizeLegacyProduct);
 
     if (!existing) {
       throw new Error('Produk tidak ditemukan.');
@@ -899,98 +1045,108 @@ export async function updateProduct(userId: number, productId: number, input: Pa
     const nextTrack =
       input.trackInventory !== undefined ? Boolean(input.trackInventory) : existing.trackInventory;
 
-    const [updated] = await db
-      .update(products)
-      .set({
-        sku: input.sku !== undefined && input.sku.trim() ? input.sku.trim().toUpperCase() : existing.sku,
-        name: input.name !== undefined && input.name.trim() ? input.name.trim() : existing.name,
-        category: input.category ?? existing.category,
-        ownership: nextOwnership,
-        ownerPartnerId:
-          nextOwnership === 'client_consigned'
-            ? input.ownerPartnerId !== undefined
-              ? input.ownerPartnerId
-              : existing.ownerPartnerId
-            : null,
-        uom: input.uom ?? existing.uom,
-        unitCost:
-          nextOwnership === 'client_consigned'
-            ? 0
-            : input.unitCost !== undefined
-              ? Math.max(0, Math.round(Number(input.unitCost)))
-              : existing.unitCost,
-        salePrice:
-          input.salePrice !== undefined
-            ? Math.max(0, Math.round(Number(input.salePrice)))
-            : existing.salePrice,
-        minStock:
-          input.minStock !== undefined
-            ? String(Math.max(0, Number(input.minStock)))
-            : existing.minStock,
-        requiresLot: nextTrack,
-        productType: input.productType ?? existing.productType,
-        canSell: input.canSell !== undefined ? Boolean(input.canSell) : existing.canSell,
-        canPurchase:
-          input.canPurchase !== undefined ? Boolean(input.canPurchase) : existing.canPurchase,
-        invoicePolicy: input.invoicePolicy ?? existing.invoicePolicy,
-        trackInventory: nextTrack,
-        salesTaxRate:
-          input.salesTaxRate !== undefined
-            ? Math.max(0, Math.round(Number(input.salesTaxRate)))
-            : existing.salesTaxRate,
-        purchaseTaxRate:
-          input.purchaseTaxRate !== undefined
-            ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
-            : existing.purchaseTaxRate,
-        barcode: input.barcode !== undefined ? input.barcode?.trim() || null : existing.barcode,
-        tags: input.tags !== undefined ? input.tags?.trim() || null : existing.tags,
-        internalNotes:
-          input.internalNotes !== undefined
-            ? input.internalNotes?.trim() || null
-            : existing.internalNotes,
-        salesNotes:
-          input.salesNotes !== undefined ? input.salesNotes?.trim() || null : existing.salesNotes,
-        purchaseNotes:
-          input.purchaseNotes !== undefined
-            ? input.purchaseNotes?.trim() || null
-            : existing.purchaseNotes,
-        purchaseControlPolicy: input.purchaseControlPolicy ?? existing.purchaseControlPolicy,
-        weight:
-          input.weight !== undefined
-            ? String(Math.max(0, Number(input.weight)).toFixed(2))
-            : existing.weight,
-        volume:
-          input.volume !== undefined
-            ? String(Math.max(0, Number(input.volume)).toFixed(2))
-            : existing.volume,
-        deliveryLeadDays:
-          input.deliveryLeadDays !== undefined
-            ? Math.max(0, Math.round(Number(input.deliveryLeadDays)))
-            : existing.deliveryLeadDays,
-        receiptDescription:
-          input.receiptDescription !== undefined
-            ? input.receiptDescription?.trim() || null
-            : existing.receiptDescription,
-        deliveryDescription:
-          input.deliveryDescription !== undefined
-            ? input.deliveryDescription?.trim() || null
-            : existing.deliveryDescription,
-        incomeAccount:
-          input.incomeAccount !== undefined
-            ? input.incomeAccount?.trim() || null
-            : existing.incomeAccount,
-        expenseAccount:
-          input.expenseAccount !== undefined
-            ? input.expenseAccount?.trim() || null
-            : existing.expenseAccount,
-        efakturCode:
-          input.efakturCode !== undefined
-            ? input.efakturCode?.trim() || '000000 - Barang'
-            : existing.efakturCode,
-        isFavorite: input.isFavorite !== undefined ? Boolean(input.isFavorite) : existing.isFavorite,
-      })
-      .where(and(eq(products.id, productId), eq(products.userId, userId)))
-      .returning();
+    const productPatch = {
+      sku: input.sku !== undefined && input.sku.trim() ? input.sku.trim().toUpperCase() : existing.sku,
+      name: input.name !== undefined && input.name.trim() ? input.name.trim() : existing.name,
+      category: input.category ?? existing.category,
+      ownership: nextOwnership,
+      ownerPartnerId:
+        nextOwnership === 'client_consigned'
+          ? input.ownerPartnerId !== undefined
+            ? input.ownerPartnerId
+            : existing.ownerPartnerId
+          : null,
+      uom: input.uom ?? existing.uom,
+      unitCost:
+        nextOwnership === 'client_consigned'
+          ? 0
+          : input.unitCost !== undefined
+            ? Math.max(0, Math.round(Number(input.unitCost)))
+            : existing.unitCost,
+      salePrice:
+        input.salePrice !== undefined
+          ? Math.max(0, Math.round(Number(input.salePrice)))
+          : existing.salePrice,
+      minStock:
+        input.minStock !== undefined
+          ? String(Math.max(0, Number(input.minStock)))
+          : existing.minStock,
+      requiresLot: nextTrack,
+      productType: input.productType ?? existing.productType,
+      canSell: input.canSell !== undefined ? Boolean(input.canSell) : existing.canSell,
+      canPurchase:
+        input.canPurchase !== undefined ? Boolean(input.canPurchase) : existing.canPurchase,
+      invoicePolicy: input.invoicePolicy ?? existing.invoicePolicy,
+      trackInventory: nextTrack,
+      salesTaxRate:
+        input.salesTaxRate !== undefined
+          ? Math.max(0, Math.round(Number(input.salesTaxRate)))
+          : existing.salesTaxRate,
+      purchaseTaxRate:
+        input.purchaseTaxRate !== undefined
+          ? Math.max(0, Math.round(Number(input.purchaseTaxRate)))
+          : existing.purchaseTaxRate,
+      barcode: input.barcode !== undefined ? input.barcode?.trim() || null : existing.barcode,
+      tags: input.tags !== undefined ? input.tags?.trim() || null : existing.tags,
+      internalNotes:
+        input.internalNotes !== undefined
+          ? input.internalNotes?.trim() || null
+          : existing.internalNotes,
+      salesNotes:
+        input.salesNotes !== undefined ? input.salesNotes?.trim() || null : existing.salesNotes,
+      purchaseNotes:
+        input.purchaseNotes !== undefined
+          ? input.purchaseNotes?.trim() || null
+          : existing.purchaseNotes,
+      purchaseControlPolicy: input.purchaseControlPolicy ?? existing.purchaseControlPolicy,
+      weight:
+        input.weight !== undefined
+          ? String(Math.max(0, Number(input.weight)).toFixed(2))
+          : existing.weight,
+      volume:
+        input.volume !== undefined
+          ? String(Math.max(0, Number(input.volume)).toFixed(2))
+          : existing.volume,
+      deliveryLeadDays:
+        input.deliveryLeadDays !== undefined
+          ? Math.max(0, Math.round(Number(input.deliveryLeadDays)))
+          : existing.deliveryLeadDays,
+      receiptDescription:
+        input.receiptDescription !== undefined
+          ? input.receiptDescription?.trim() || null
+          : existing.receiptDescription,
+      deliveryDescription:
+        input.deliveryDescription !== undefined
+          ? input.deliveryDescription?.trim() || null
+          : existing.deliveryDescription,
+      incomeAccount:
+        input.incomeAccount !== undefined
+          ? input.incomeAccount?.trim() || null
+          : existing.incomeAccount,
+      expenseAccount:
+        input.expenseAccount !== undefined
+          ? input.expenseAccount?.trim() || null
+          : existing.expenseAccount,
+      efakturCode:
+        input.efakturCode !== undefined
+          ? input.efakturCode?.trim() || '000000 - Barang'
+          : existing.efakturCode,
+      isFavorite: input.isFavorite !== undefined ? Boolean(input.isFavorite) : existing.isFavorite,
+    };
+
+    const [updated] = mcReady
+      ? await db
+          .update(products)
+          .set(productPatch)
+          .where(and(eq(products.id, productId), eq(products.userId, userId)))
+          .returning()
+      : (
+          await db
+            .update(products)
+            .set(productPatch)
+            .where(and(eq(products.id, productId), eq(products.userId, userId)))
+            .returning(LEGACY_PRODUCT_COLS)
+        ).map(normalizeLegacyProduct);
 
     const metaPatch: ProductExtendedMeta = {
       ...(input.canExpense !== undefined ? { canExpense: Boolean(input.canExpense) } : {}),
@@ -1054,10 +1210,17 @@ export async function addStockLot(
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady ? ctx?.companyId ?? null : null;
 
-    const [product] = await db
-      .select()
-      .from(products)
-      .where(and(eq(products.id, input.productId), eq(products.userId, userId)));
+    const [product] = mcReady
+      ? await db
+          .select()
+          .from(products)
+          .where(and(eq(products.id, input.productId), eq(products.userId, userId)))
+      : (
+          await db
+            .select(LEGACY_PRODUCT_COLS)
+            .from(products)
+            .where(and(eq(products.id, input.productId), eq(products.userId, userId)))
+        ).map(normalizeLegacyProduct);
 
     if (!product) {
       throw new Error('Produk tidak ditemukan.');
@@ -1070,31 +1233,33 @@ export async function addStockLot(
           ? 'WH/Stock/Client-Consigned'
           : 'WH/Stock/Factory';
 
-    const [lot] = await db
-      .insert(stockLots)
-      .values({
-        userId,
-        ...(companyId
-          ? {
-              companyId,
-              physicalCompanyId: companyId,
-              ownerCompanyId: companyId,
-              ownershipType: ctx?.companyRole === 'trading' ? 'trading_owned' : 'shi_owned',
-            }
-          : {}),
-        productId: product.id,
-        lotNumber: input.lotNumber.trim(),
-        warehouseLocation,
-        ownerPartnerId:
-          product.ownership === 'client_consigned'
-            ? input.ownerPartnerId || product.ownerPartnerId || null
-            : null,
-        qtyOnHand: String(Math.max(0, input.qtyOnHand)),
-        qtyReserved: '0.00',
-        expiryDate: input.expiryDate || addYearsDate(2),
-        qcStatus: input.qcStatus || 'passed',
-      })
-      .returning();
+    const lotValues = {
+      userId,
+      ...(companyId
+        ? {
+            companyId,
+            physicalCompanyId: companyId,
+            ownerCompanyId: companyId,
+            ownershipType: ctx?.companyRole === 'trading' ? 'trading_owned' : 'shi_owned',
+          }
+        : {}),
+      productId: product.id,
+      lotNumber: input.lotNumber.trim(),
+      warehouseLocation,
+      ownerPartnerId:
+        product.ownership === 'client_consigned'
+          ? input.ownerPartnerId || product.ownerPartnerId || null
+          : null,
+      qtyOnHand: String(Math.max(0, input.qtyOnHand)),
+      qtyReserved: '0.00',
+      expiryDate: input.expiryDate || addYearsDate(2),
+      qcStatus: input.qcStatus || 'passed',
+    };
+    const [lot] = mcReady
+      ? await db.insert(stockLots).values(lotValues).returning()
+      : (await db.insert(stockLots).values(lotValues).returning(LEGACY_STOCK_LOT_COLS)).map(
+          normalizeLegacyStockLot
+        );
 
     await writeAuditLog(db, {
       companyId,
@@ -1136,21 +1301,23 @@ export async function createBom(
     const companyId = mcReady ? ctx?.companyId ?? null : null;
 
     return await db.transaction(async (tx) => {
-      const [bom] = await tx
-        .insert(boms)
-        .values({
-          userId,
-          ...(companyId ? { companyId, isShared: true } : {}),
-          code: input.code.trim().toUpperCase(),
-          productId: input.productId,
-          clientId: input.clientId || null,
-          batchSize: String(Math.max(1, input.batchSize)),
-          dosageForm: input.dosageForm,
-          bpomStatus: input.bpomStatus,
-          maklonFeePerUnit: Math.max(0, Math.round(input.maklonFeePerUnit || 0)),
-          notes: input.notes?.trim() || null,
-        })
-        .returning();
+      const bomValues = {
+        userId,
+        ...(companyId ? { companyId, isShared: true } : {}),
+        code: input.code.trim().toUpperCase(),
+        productId: input.productId,
+        clientId: input.clientId || null,
+        batchSize: String(Math.max(1, input.batchSize)),
+        dosageForm: input.dosageForm,
+        bpomStatus: input.bpomStatus,
+        maklonFeePerUnit: Math.max(0, Math.round(input.maklonFeePerUnit || 0)),
+        notes: input.notes?.trim() || null,
+      };
+      const [bom] = mcReady
+        ? await tx.insert(boms).values(bomValues).returning()
+        : (await tx.insert(boms).values(bomValues).returning(LEGACY_BOM_COLS)).map(
+            normalizeLegacyBom
+          );
 
       if (input.lines.length > 0) {
         await tx.insert(bomLines).values(
@@ -1201,20 +1368,31 @@ export async function createSalesOrder(
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady ? ctx?.companyId ?? null : null;
 
-    const [bom] = await db
-      .select()
-      .from(boms)
-      .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)));
+    const [bom] = mcReady
+      ? await db
+          .select()
+          .from(boms)
+          .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)))
+      : (
+          await db
+            .select(LEGACY_BOM_COLS)
+            .from(boms)
+            .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)))
+        ).map(normalizeLegacyBom);
 
     if (!bom) {
       throw new Error('Formula BoM tidak ditemukan.');
     }
 
-    const [prod] = await db
-      .select()
-      .from(products)
-      .where(eq(products.id, bom.productId))
-      .limit(1);
+    const [prod] = mcReady
+      ? await db.select().from(products).where(eq(products.id, bom.productId)).limit(1)
+      : (
+          await db
+            .select(LEGACY_PRODUCT_COLS)
+            .from(products)
+            .where(eq(products.id, bom.productId))
+            .limit(1)
+        ).map(normalizeLegacyProduct);
 
     let orderNumber: string;
     if (mcReady && companyId) {
@@ -1232,28 +1410,31 @@ export async function createSalesOrder(
     const unitPrice = Math.max(0, Math.round(input.unitPrice));
     const totalAmount = Math.round(qty * unitPrice);
 
-    const [so] = await db
-      .insert(salesOrders)
-      .values({
-        userId,
-        ...(companyId ? { companyId } : {}),
-        orderNumber,
-        clientId: input.clientId,
-        ...(input.tradingPoRef ? { tradingPoRef: input.tradingPoRef.trim() } : {}),
-        ...(input.customerOrderRef ? { customerOrderRef: input.customerOrderRef.trim() } : {}),
-        productId: bom.productId,
-        bomId: bom.id,
-        qtyOrdered: String(qty),
-        unitPrice,
-        dpPercent: Math.min(100, Math.max(0, Math.round(input.dpPercent))),
-        dpPaid: false,
-        totalAmount,
-        state: 'draft',
-        orderDate: todayDate(),
-        commitmentDate: input.commitmentDate || addDaysDate(14),
-        notes: stripDoQtyTag(input.notes?.trim()),
-      })
-      .returning();
+    const soValues = {
+      userId,
+      ...(companyId ? { companyId } : {}),
+      orderNumber,
+      clientId: input.clientId,
+      ...(mcReady && input.tradingPoRef ? { tradingPoRef: input.tradingPoRef.trim() } : {}),
+      ...(mcReady && input.customerOrderRef ? { customerOrderRef: input.customerOrderRef.trim() } : {}),
+      productId: bom.productId,
+      bomId: bom.id,
+      qtyOrdered: String(qty),
+      unitPrice,
+      dpPercent: Math.min(100, Math.max(0, Math.round(input.dpPercent))),
+      dpPaid: false,
+      totalAmount,
+      state: 'draft',
+      orderDate: todayDate(),
+      commitmentDate: input.commitmentDate || addDaysDate(14),
+      notes: stripDoQtyTag(input.notes?.trim()),
+    };
+
+    const [so] = mcReady
+      ? await db.insert(salesOrders).values(soValues).returning()
+      : (await db.insert(salesOrders).values(soValues).returning(LEGACY_SALES_ORDER_COLS)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (mcReady && companyId) {
       await db.insert(salesOrderLines).values({
@@ -1311,7 +1492,11 @@ export async function updateDraftSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state !== 'draft') {
@@ -1321,10 +1506,17 @@ export async function updateDraftSalesOrder(
     let nextProductId = existing.productId;
     let nextBomId = existing.bomId;
     if (input.bomId && input.bomId !== existing.bomId) {
-      const [bom] = await db
-        .select()
-        .from(boms)
-        .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)));
+      const [bom] = mcReady
+        ? await db
+            .select()
+            .from(boms)
+            .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)))
+        : (
+            await db
+              .select(LEGACY_BOM_COLS)
+              .from(boms)
+              .where(and(eq(boms.id, input.bomId), eq(boms.userId, userId)))
+          ).map(normalizeLegacyBom);
       if (!bom) throw new Error('Formula BoM tidak ditemukan.');
       nextBomId = bom.id;
       nextProductId = bom.productId;
@@ -1340,27 +1532,32 @@ export async function updateDraftSalesOrder(
         : existing.unitPrice;
     const totalAmount = Math.round(qty * unitPrice);
 
-    const [updated] = await db
-      .update(salesOrders)
-      .set({
-        clientId: input.clientId ?? existing.clientId,
-        bomId: nextBomId,
-        productId: nextProductId,
-        qtyOrdered: String(qty),
-        unitPrice,
-        dpPercent:
-          input.dpPercent !== undefined
-            ? Math.min(100, Math.max(0, Math.round(input.dpPercent)))
-            : existing.dpPercent,
-        totalAmount,
-        commitmentDate: input.commitmentDate ?? existing.commitmentDate,
-        notes:
-          input.notes !== undefined
-            ? stripDoQtyTag(input.notes.trim())
-            : existing.notes,
-      })
-      .where(soScope)
-      .returning();
+    const soUpdateSet = {
+      clientId: input.clientId ?? existing.clientId,
+      bomId: nextBomId,
+      productId: nextProductId,
+      qtyOrdered: String(qty),
+      unitPrice,
+      dpPercent:
+        input.dpPercent !== undefined
+          ? Math.min(100, Math.max(0, Math.round(input.dpPercent)))
+          : existing.dpPercent,
+      totalAmount,
+      commitmentDate: input.commitmentDate ?? existing.commitmentDate,
+      notes:
+        input.notes !== undefined
+          ? stripDoQtyTag(input.notes.trim())
+          : existing.notes,
+    };
+    const [updated] = mcReady
+      ? await db.update(salesOrders).set(soUpdateSet).where(soScope).returning()
+      : (
+          await db
+            .update(salesOrders)
+            .set(soUpdateSet)
+            .where(soScope)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     return enrichSalesOrder(updated);
   } catch (error) {
@@ -1384,7 +1581,11 @@ export async function cancelSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (DELIVERED_SO_STATES.has(existing.state)) {
@@ -1394,11 +1595,19 @@ export async function cancelSalesOrder(
       throw new Error('Order berstatus Locked. Klik Buka Kunci (Unlock) terlebih dahulu sebelum membatalkan.');
     }
 
-    const [updated] = await db
-      .update(salesOrders)
-      .set({ state: 'cancelled' })
-      .where(soScope)
-      .returning();
+    const [updated] = mcReady
+      ? await db
+          .update(salesOrders)
+          .set({ state: 'cancelled' })
+          .where(soScope)
+          .returning()
+      : (
+          await db
+            .update(salesOrders)
+            .set({ state: 'cancelled' })
+            .where(soScope)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     await writeAuditLog(db, {
       companyId,
@@ -1426,16 +1635,30 @@ async function getAvailableLotsForComponent(
   supplySource: string,
   clientId: number
 ) {
-  const lots = await tx
-    .select()
-    .from(stockLots)
-    .where(
-      and(
-        eq(stockLots.userId, userId),
-        eq(stockLots.productId, componentId),
-        eq(stockLots.qcStatus, 'passed')
-      )
-    );
+  const mcReady = isMultiCompanySchemaReady();
+  const lots = mcReady
+    ? await tx
+        .select()
+        .from(stockLots)
+        .where(
+          and(
+            eq(stockLots.userId, userId),
+            eq(stockLots.productId, componentId),
+            eq(stockLots.qcStatus, 'passed')
+          )
+        )
+    : (
+        await tx
+          .select(LEGACY_STOCK_LOT_COLS)
+          .from(stockLots)
+          .where(
+            and(
+              eq(stockLots.userId, userId),
+              eq(stockLots.productId, componentId),
+              eq(stockLots.qcStatus, 'passed')
+            )
+          )
+      ).map(normalizeLegacyStockLot);
 
   return lots.filter((lot) => {
     const avail = Number(lot.qtyOnHand) - Number(lot.qtyReserved);
@@ -1484,20 +1707,35 @@ async function recalculateWaitingMosForProduct(
   userId: number,
   componentId: number
 ) {
-  const shortageMoves = await tx
-    .select()
-    .from(moMaterialMoves)
-    .where(and(eq(moMaterialMoves.userId, userId), eq(moMaterialMoves.componentId, componentId)));
+  const mcReady = isMultiCompanySchemaReady();
+  const shortageMoves = mcReady
+    ? await tx
+        .select()
+        .from(moMaterialMoves)
+        .where(and(eq(moMaterialMoves.userId, userId), eq(moMaterialMoves.componentId, componentId)))
+    : (
+        await tx
+          .select(LEGACY_MO_MOVE_COLS)
+          .from(moMaterialMoves)
+          .where(and(eq(moMaterialMoves.userId, userId), eq(moMaterialMoves.componentId, componentId)))
+      ).map(normalizeLegacyMoMove);
 
   const affectedMoIds = new Set<number>();
 
   for (const move of shortageMoves) {
     if (move.status !== 'shortage_po' && move.status !== 'shortage_client') continue;
 
-    const [mo] = await tx
-      .select()
-      .from(manufacturingOrders)
-      .where(and(eq(manufacturingOrders.id, move.moId), eq(manufacturingOrders.userId, userId)));
+    const [mo] = mcReady
+      ? await tx
+          .select()
+          .from(manufacturingOrders)
+          .where(and(eq(manufacturingOrders.id, move.moId), eq(manufacturingOrders.userId, userId)))
+      : (
+          await tx
+            .select(LEGACY_MO_COLS)
+            .from(manufacturingOrders)
+            .where(and(eq(manufacturingOrders.id, move.moId), eq(manufacturingOrders.userId, userId)))
+        ).map(normalizeLegacyMo);
 
     if (!mo || mo.stage !== 'material_check') continue;
 
@@ -1538,10 +1776,17 @@ async function recalculateWaitingMosForProduct(
   }
 
   for (const moId of affectedMoIds) {
-    const moves = await tx
-      .select()
-      .from(moMaterialMoves)
-      .where(eq(moMaterialMoves.moId, moId));
+    const moves = mcReady
+      ? await tx
+          .select()
+          .from(moMaterialMoves)
+          .where(eq(moMaterialMoves.moId, moId))
+      : (
+          await tx
+            .select(LEGACY_MO_MOVE_COLS)
+            .from(moMaterialMoves)
+            .where(eq(moMaterialMoves.moId, moId))
+        ).map(normalizeLegacyMoMove);
 
     const hasPoShortage = moves.some((m) => m.status === 'shortage_po');
     const hasClientShortage = moves.some((m) => m.status === 'shortage_client');
@@ -1572,35 +1817,68 @@ export async function confirmSalesOrderAndTriggerMto(
         ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
         : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-      const [so] = await tx.select().from(salesOrders).where(soScope);
+      const [so] = mcReady
+        ? await tx.select().from(salesOrders).where(soScope)
+        : (await tx.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+            normalizeLegacySalesOrder
+          );
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state !== 'draft') {
         throw new Error('Sales Order sudah dikonfirmasi sebelumnya.');
       }
 
-      const [bom] = await tx
-        .select()
-        .from(boms)
-        .where(and(eq(boms.id, so.bomId), eq(boms.userId, userId)));
+      const [bom] = mcReady
+        ? await tx
+            .select()
+            .from(boms)
+            .where(and(eq(boms.id, so.bomId), eq(boms.userId, userId)))
+        : (
+            await tx
+              .select(LEGACY_BOM_COLS)
+              .from(boms)
+              .where(and(eq(boms.id, so.bomId), eq(boms.userId, userId)))
+          ).map(normalizeLegacyBom);
       if (!bom) throw new Error('Formula BoM tidak ditemukan.');
 
-      const [fgProduct] = await tx
-        .select()
-        .from(products)
-        .where(and(eq(products.id, so.productId), eq(products.userId, userId)));
+      const [fgProduct] = mcReady
+        ? await tx
+            .select()
+            .from(products)
+            .where(and(eq(products.id, so.productId), eq(products.userId, userId)))
+        : (
+            await tx
+              .select(LEGACY_PRODUCT_COLS)
+              .from(products)
+              .where(and(eq(products.id, so.productId), eq(products.userId, userId)))
+          ).map(normalizeLegacyProduct);
 
-      const lines = await tx
-        .select()
-        .from(bomLines)
-        .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
+      const lines = mcReady
+        ? await tx
+            .select()
+            .from(bomLines)
+            .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)))
+        : (
+            await tx
+              .select(LEGACY_BOM_LINE_COLS)
+              .from(bomLines)
+              .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)))
+          ).map(normalizeLegacyBomLine);
 
       // 1. Update SO state directly to Locked
-      const [updatedSo] = await tx
-        .update(salesOrders)
-        .set({ state: 'locked', notes: stripDoQtyTag(so.notes) })
-        .where(eq(salesOrders.id, so.id))
-        .returning();
+      const [updatedSo] = mcReady
+        ? await tx
+            .update(salesOrders)
+            .set({ state: 'locked', notes: stripDoQtyTag(so.notes) })
+            .where(eq(salesOrders.id, so.id))
+            .returning()
+        : (
+            await tx
+              .update(salesOrders)
+              .set({ state: 'locked', notes: stripDoQtyTag(so.notes) })
+              .where(eq(salesOrders.id, so.id))
+              .returning(LEGACY_SALES_ORDER_COLS)
+          ).map(normalizeLegacySalesOrder);
 
       // Lookup TRD company if multi-company ready (Decision 1A & 2A)
       let trdCompanyId: number | null = null;
@@ -1628,34 +1906,46 @@ export async function confirmSalesOrderAndTriggerMto(
       const skuSlug = (fgProduct?.sku || 'HRB').split('-')[1] || 'HRB';
       const batchLotNumber = `BATCH-${skuSlug}-2612-${String(moSeq).padStart(2, '0')}`;
 
-      const [mo] = await tx
-        .insert(manufacturingOrders)
-        .values({
-          userId,
-          ...(companyId
-            ? { companyId, ownerCompanyId: trdCompanyId ?? companyId }
-            : {}),
-          moNumber,
-          salesOrderId: so.id,
-          productId: so.productId,
-          bomId: so.bomId,
-          clientId: so.clientId,
-          qtyToProduce: so.qtyOrdered,
-          qtyProduced: '0.00',
-          batchLotNumber,
-          stage: 'material_check',
-          materialStatus: 'checking',
-          qcNotes: 'Pemeriksaan otomatis ketersediaan bahan baku pabrik & titipan klien.',
-          scheduledDate: addDaysDate(2),
-        })
-        .returning();
+      const moValues = {
+        userId,
+        ...(companyId
+          ? { companyId, ownerCompanyId: trdCompanyId ?? companyId }
+          : {}),
+        moNumber,
+        salesOrderId: so.id,
+        productId: so.productId,
+        bomId: so.bomId,
+        clientId: so.clientId,
+        qtyToProduce: so.qtyOrdered,
+        qtyProduced: '0.00',
+        batchLotNumber,
+        stage: 'material_check',
+        materialStatus: 'checking',
+        qcNotes: 'Pemeriksaan otomatis ketersediaan bahan baku pabrik & titipan klien.',
+        scheduledDate: addDaysDate(2),
+      };
+      const [mo] = mcReady
+        ? await tx.insert(manufacturingOrders).values(moValues).returning()
+        : (
+            await tx
+              .insert(manufacturingOrders)
+              .values(moValues)
+              .returning(LEGACY_MO_COLS)
+          ).map(normalizeLegacyMo);
 
       // 4. Explode BoM lines & check factory vs client-consigned stock
       const scale = Number(so.qtyOrdered) / Math.max(1, Number(bom.batchSize));
-      const supplierRows = await tx
-        .select()
-        .from(partners)
-        .where(eq(partners.userId, userId));
+      const supplierRows = mcReady
+        ? await tx
+            .select()
+            .from(partners)
+            .where(eq(partners.userId, userId))
+        : (
+            await tx
+              .select(LEGACY_PARTNER_COLS)
+              .from(partners)
+              .where(eq(partners.userId, userId))
+          ).map(normalizeLegacyPartner);
       const defaultSupplier =
         supplierRows.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both') ||
         supplierRows[0];
@@ -1677,10 +1967,17 @@ export async function confirmSalesOrderAndTriggerMto(
 
       for (const line of lines) {
         const qtyRequired = Number((Number(line.qtyPerBatch) * scale).toFixed(3));
-        const [comp] = await tx
-          .select()
-          .from(products)
-          .where(eq(products.id, line.componentId));
+        const [comp] = mcReady
+          ? await tx
+              .select()
+              .from(products)
+              .where(eq(products.id, line.componentId))
+          : (
+              await tx
+                .select(LEGACY_PRODUCT_COLS)
+                .from(products)
+                .where(eq(products.id, line.componentId))
+            ).map(normalizeLegacyProduct);
 
         const matchingLots = await getAvailableLotsForComponent(
           tx,
@@ -1801,11 +2098,19 @@ export async function confirmSalesOrderAndTriggerMto(
       else if (hasPoShortage) materialStatus = 'waiting_po';
       else if (hasClientShortage) materialStatus = 'waiting_client_material';
 
-      const [finalMo] = await tx
-        .update(manufacturingOrders)
-        .set({ materialStatus })
-        .where(eq(manufacturingOrders.id, mo.id))
-        .returning();
+      const [finalMo] = mcReady
+        ? await tx
+            .update(manufacturingOrders)
+            .set({ materialStatus })
+            .where(eq(manufacturingOrders.id, mo.id))
+            .returning()
+        : (
+            await tx
+              .update(manufacturingOrders)
+              .set({ materialStatus })
+              .where(eq(manufacturingOrders.id, mo.id))
+              .returning(LEGACY_MO_COLS)
+          ).map(normalizeLegacyMo);
 
       await writeAuditLog(tx, {
         companyId,
@@ -1843,7 +2148,11 @@ export async function unlockSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state === 'draft' || existing.state === 'cancelled') {
@@ -1858,11 +2167,19 @@ export async function unlockSalesOrder(
           : existing.state === 'invoiced'
             ? 'invoiced_unlocked'
             : existing.state;
-    const [updated] = await db
-      .update(salesOrders)
-      .set({ state: nextState })
-      .where(soScope)
-      .returning();
+    const [updated] = mcReady
+      ? await db
+          .update(salesOrders)
+          .set({ state: nextState })
+          .where(soScope)
+          .returning()
+      : (
+          await db
+            .update(salesOrders)
+            .set({ state: nextState })
+            .where(soScope)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     return enrichSalesOrder(updated);
   } catch (error) {
@@ -1886,7 +2203,11 @@ export async function lockSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) throw new Error('Sales Order tidak ditemukan.');
     if (existing.state === 'draft' || existing.state === 'cancelled') {
@@ -1903,11 +2224,19 @@ export async function lockSalesOrder(
           : existing.state === 'invoiced_unlocked'
             ? 'invoiced'
             : existing.state;
-    const [updated] = await db
-      .update(salesOrders)
-      .set({ state: nextState })
-      .where(soScope)
-      .returning();
+    const [updated] = mcReady
+      ? await db
+          .update(salesOrders)
+          .set({ state: nextState })
+          .where(soScope)
+          .returning()
+      : (
+          await db
+            .update(salesOrders)
+            .set({ state: nextState })
+            .where(soScope)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     return enrichSalesOrder(updated);
   } catch (error) {
@@ -1948,11 +2277,19 @@ export async function updatePurchaseOrderState(
         )
       : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
 
-    const [po] = await db
-      .update(purchaseOrders)
-      .set({ state: nextState })
-      .where(poScope)
-      .returning();
+    const [po] = mcReady
+      ? await db
+          .update(purchaseOrders)
+          .set({ state: nextState })
+          .where(poScope)
+          .returning()
+      : (
+          await db
+            .update(purchaseOrders)
+            .set({ state: nextState })
+            .where(poScope)
+            .returning(LEGACY_PO_COLS)
+        ).map(normalizeLegacyPo);
     if (!po) throw new Error('Purchase Order tidak ditemukan.');
     return po;
   } catch (error) {
@@ -1984,18 +2321,32 @@ export async function receivePurchaseOrder(
           )
         : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
 
-      const [po] = await tx.select().from(purchaseOrders).where(poScope);
+      const [po] = mcReady
+        ? await tx.select().from(purchaseOrders).where(poScope)
+        : (await tx.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScope)).map(normalizeLegacyPo);
 
       if (!po) throw new Error('Purchase Order tidak ditemukan.');
       if (po.state === 'received') return po;
 
-      const [updatedPo] = await tx
-        .update(purchaseOrders)
-        .set({ state: 'received' })
-        .where(eq(purchaseOrders.id, po.id))
-        .returning();
+      const [updatedPo] = mcReady
+        ? await tx
+            .update(purchaseOrders)
+            .set({ state: 'received' })
+            .where(eq(purchaseOrders.id, po.id))
+            .returning()
+        : (
+            await tx
+              .update(purchaseOrders)
+              .set({ state: 'received' })
+              .where(eq(purchaseOrders.id, po.id))
+              .returning(LEGACY_PO_COLS)
+          ).map(normalizeLegacyPo);
 
-      const [prod] = await tx.select().from(products).where(eq(products.id, po.productId));
+      const [prod] = mcReady
+        ? await tx.select().from(products).where(eq(products.id, po.productId))
+        : (await tx.select(LEGACY_PRODUCT_COLS).from(products).where(eq(products.id, po.productId))).map(
+            normalizeLegacyProduct
+          );
       const lotCode = `LOT-${(prod?.sku || 'RM').slice(-3)}-${Date.now().toString().slice(-5)}`;
       const physicalCoId = po.physicalCompanyId ?? companyId;
       const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? companyId;
@@ -2098,7 +2449,11 @@ export async function receiveClientMaterial(
           )
         : and(eq(clientMaterialReceipts.id, receiptId), eq(clientMaterialReceipts.userId, userId));
 
-      const [cmr] = await tx.select().from(clientMaterialReceipts).where(cmrScope);
+      const [cmr] = mcReady
+        ? await tx.select().from(clientMaterialReceipts).where(cmrScope)
+        : (await tx.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where(cmrScope)).map(
+            normalizeLegacyCmr
+          );
 
       if (!cmr) throw new Error('Penerimaan bahan titipan klien tidak ditemukan.');
       if (cmr.state === 'received') return cmr;
@@ -2107,16 +2462,29 @@ export async function receiveClientMaterial(
         input?.lotNumber?.trim() || `CLI-${Date.now().toString().slice(-6)}`;
       const expiryDate = input?.expiryDate || addYearsDate(2);
 
-      const [updatedCmr] = await tx
-        .update(clientMaterialReceipts)
-        .set({
-          state: 'received',
-          qtyReceived: cmr.qtyExpected,
-          lotNumber,
-          expiryDate,
-        })
-        .where(eq(clientMaterialReceipts.id, cmr.id))
-        .returning();
+      const [updatedCmr] = mcReady
+        ? await tx
+            .update(clientMaterialReceipts)
+            .set({
+              state: 'received',
+              qtyReceived: cmr.qtyExpected,
+              lotNumber,
+              expiryDate,
+            })
+            .where(eq(clientMaterialReceipts.id, cmr.id))
+            .returning()
+        : (
+            await tx
+              .update(clientMaterialReceipts)
+              .set({
+                state: 'received',
+                qtyReceived: cmr.qtyExpected,
+                lotNumber,
+                expiryDate,
+              })
+              .where(eq(clientMaterialReceipts.id, cmr.id))
+              .returning(LEGACY_CMR_COLS)
+          ).map(normalizeLegacyCmr);
 
       await tx.insert(stockLots).values({
         userId,
@@ -2167,14 +2535,25 @@ export async function advanceManufacturingStage(
           )
         : and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.userId, userId));
 
-      const [mo] = await tx.select().from(manufacturingOrders).where(moScope);
+      const [mo] = mcReady
+        ? await tx.select().from(manufacturingOrders).where(moScope)
+        : (await tx.select(LEGACY_MO_COLS).from(manufacturingOrders).where(moScope)).map(
+            normalizeLegacyMo
+          );
 
       if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
 
-      const moves = await tx
-        .select()
-        .from(moMaterialMoves)
-        .where(eq(moMaterialMoves.moId, mo.id));
+      const moves = mcReady
+        ? await tx
+            .select()
+            .from(moMaterialMoves)
+            .where(eq(moMaterialMoves.moId, mo.id))
+        : (
+            await tx
+              .select(LEGACY_MO_MOVE_COLS)
+              .from(moMaterialMoves)
+              .where(eq(moMaterialMoves.moId, mo.id))
+          ).map(normalizeLegacyMoMove);
 
       if (mo.stage === 'material_check' && nextStage !== 'material_check') {
         const hasShortage = moves.some(
@@ -2190,12 +2569,21 @@ export async function advanceManufacturingStage(
           if (move.status === 'consumed') continue;
           const reqQty = Number(move.qtyRequired);
 
-          const candidateLots = await tx
-            .select()
-            .from(stockLots)
-            .where(
-              and(eq(stockLots.userId, userId), eq(stockLots.productId, move.componentId))
-            );
+          const candidateLots = mcReady
+            ? await tx
+                .select()
+                .from(stockLots)
+                .where(
+                  and(eq(stockLots.userId, userId), eq(stockLots.productId, move.componentId))
+                )
+            : (
+                await tx
+                  .select(LEGACY_STOCK_LOT_COLS)
+                  .from(stockLots)
+                  .where(
+                    and(eq(stockLots.userId, userId), eq(stockLots.productId, move.componentId))
+                  )
+              ).map(normalizeLegacyStockLot);
 
           let toDeduct = reqQty;
           for (const lot of candidateLots) {
@@ -2270,10 +2658,17 @@ export async function advanceManufacturingStage(
         });
 
         if (mo.salesOrderId) {
-          const [linkedSo] = await tx
-            .select()
-            .from(salesOrders)
-            .where(eq(salesOrders.id, mo.salesOrderId));
+          const [linkedSo] = mcReady
+            ? await tx
+                .select()
+                .from(salesOrders)
+                .where(eq(salesOrders.id, mo.salesOrderId))
+            : (
+                await tx
+                  .select(LEGACY_SALES_ORDER_COLS)
+                  .from(salesOrders)
+                  .where(eq(salesOrders.id, mo.salesOrderId))
+              ).map(normalizeLegacySalesOrder);
           if (linkedSo && linkedSo.state === 'in_production') {
             await tx
               .update(salesOrders)
@@ -2283,11 +2678,19 @@ export async function advanceManufacturingStage(
         }
       }
 
-      const [updatedMo] = await tx
-        .update(manufacturingOrders)
-        .set(updateValues)
-        .where(eq(manufacturingOrders.id, mo.id))
-        .returning();
+      const [updatedMo] = mcReady
+        ? await tx
+            .update(manufacturingOrders)
+            .set(updateValues)
+            .where(eq(manufacturingOrders.id, mo.id))
+            .returning()
+        : (
+            await tx
+              .update(manufacturingOrders)
+              .set(updateValues)
+              .where(eq(manufacturingOrders.id, mo.id))
+              .returning(LEGACY_MO_COLS)
+          ).map(normalizeLegacyMo);
 
       await writeAuditLog(tx, {
         companyId,
@@ -2325,7 +2728,11 @@ export async function deliverSalesOrder(
         ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
         : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-      const [so] = await tx.select().from(salesOrders).where(soScope);
+      const [so] = mcReady
+        ? await tx.select().from(salesOrders).where(soScope)
+        : (await tx.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+            normalizeLegacySalesOrder
+          );
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state === 'draft' || so.state === 'cancelled') {
@@ -2345,16 +2752,16 @@ export async function deliverSalesOrder(
       const shipDelta = Math.max(0, targetDelivered - prevDelivered);
 
       if (shipDelta > 0) {
-        const fgLots = await tx
-          .select()
-          .from(stockLots)
-          .where(
-            and(
-              eq(stockLots.userId, userId),
-              eq(stockLots.productId, so.productId),
-              eq(stockLots.warehouseLocation, 'WH/Finished-Goods')
-            )
-          );
+        const fgWhere = and(
+          eq(stockLots.userId, userId),
+          eq(stockLots.productId, so.productId),
+          eq(stockLots.warehouseLocation, 'WH/Finished-Goods')
+        );
+        const fgLots = mcReady
+          ? await tx.select().from(stockLots).where(fgWhere)
+          : (await tx.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(fgWhere)).map(
+              normalizeLegacyStockLot
+            );
 
         let remainingToShip = shipDelta;
         for (const lot of fgLots) {
@@ -2376,14 +2783,25 @@ export async function deliverSalesOrder(
           : LOCKED_SO_STATES.has(so.state)
             ? 'delivered'
             : 'delivered_unlocked';
-      const [updatedSo] = await tx
-        .update(salesOrders)
-        .set({
-          state: nextState,
-          notes: attachDoQtyNote(so.notes, targetDelivered),
-        })
-        .where(eq(salesOrders.id, so.id))
-        .returning();
+      const [updatedSo] = mcReady
+        ? await tx
+            .update(salesOrders)
+            .set({
+              state: nextState,
+              notes: attachDoQtyNote(so.notes, targetDelivered),
+            })
+            .where(eq(salesOrders.id, so.id))
+            .returning()
+        : (
+            await tx
+              .update(salesOrders)
+              .set({
+                state: nextState,
+                notes: attachDoQtyNote(so.notes, targetDelivered),
+              })
+              .where(eq(salesOrders.id, so.id))
+              .returning(LEGACY_SALES_ORDER_COLS)
+          ).map(normalizeLegacySalesOrder);
 
       await writeAuditLog(tx, {
         companyId,
@@ -2419,11 +2837,19 @@ export async function updateInvoiceState(
       : and(eq(invoices.id, invoiceId), eq(invoices.userId, userId));
 
     return await db.transaction(async (tx) => {
-      const [inv] = await tx
-        .update(invoices)
-        .set({ state })
-        .where(invScope)
-        .returning();
+      const [inv] = mcReady
+        ? await tx
+            .update(invoices)
+            .set({ state })
+            .where(invScope)
+            .returning()
+        : (
+            await tx
+              .update(invoices)
+              .set({ state })
+              .where(invScope)
+              .returning(LEGACY_INVOICE_COLS)
+          ).map(normalizeLegacyInvoice);
 
       if (!inv) throw new Error('Invoice tidak ditemukan.');
 
@@ -2499,35 +2925,40 @@ export async function createManualInvoice(
       invoiceNumber = `${prefixMap[input.moveType]}-${String(seq).padStart(3, '0')}`;
     }
 
-    const [created] = await db
-      .insert(invoices)
-      .values({
-        userId,
-        ...(companyId
-          ? {
-              companyId,
-              createdByUserId: ctx?.actorUserId ?? userId,
-              invoiceScope:
-                input.moveType === 'in_bill' || input.moveType === 'in_refund'
-                  ? ctx?.companyRole === 'trading'
-                    ? 'trading_vendor_bill'
-                    : 'shi_vendor_bill'
-                  : ctx?.companyRole === 'trading'
-                    ? 'trading_customer_sales'
-                    : 'shi_maklon_service',
-            }
-          : {}),
-        invoiceNumber,
-        moveType: input.moveType,
-        partnerId: input.partnerId,
-        salesOrderId: null,
-        purchaseOrderId: null,
-        description: input.description.trim(),
-        amount: Math.max(0, Math.round(input.amount)),
-        state: input.state === 'posted' ? 'posted' : 'draft',
-        dueDate: input.dueDate || addDaysDate(14),
-      })
-      .returning();
+    const manualInvValues = {
+      userId,
+      ...(companyId
+        ? {
+            companyId,
+            createdByUserId: ctx?.actorUserId ?? userId,
+            invoiceScope:
+              input.moveType === 'in_bill' || input.moveType === 'in_refund'
+                ? ctx?.companyRole === 'trading'
+                  ? 'trading_vendor_bill'
+                  : 'shi_vendor_bill'
+                : ctx?.companyRole === 'trading'
+                  ? 'trading_customer_sales'
+                  : 'shi_maklon_service',
+          }
+        : {}),
+      invoiceNumber,
+      moveType: input.moveType,
+      partnerId: input.partnerId,
+      salesOrderId: null,
+      purchaseOrderId: null,
+      description: input.description.trim(),
+      amount: Math.max(0, Math.round(input.amount)),
+      state: input.state === 'posted' ? 'posted' : 'draft',
+      dueDate: input.dueDate || addDaysDate(14),
+    };
+    const [created] = mcReady
+      ? await db.insert(invoices).values(manualInvValues).returning()
+      : (
+          await db
+            .insert(invoices)
+            .values(manualInvValues)
+            .returning(LEGACY_INVOICE_COLS)
+        ).map(normalizeLegacyInvoice);
 
     await writeAuditLog(db, {
       companyId,
@@ -2565,16 +2996,30 @@ export async function createPurchaseOrder(
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady ? ctx?.companyId ?? null : null;
 
-    const [supplier] = await db
-      .select()
-      .from(partners)
-      .where(and(eq(partners.id, input.supplierId), eq(partners.userId, userId)));
+    const [supplier] = mcReady
+      ? await db
+          .select()
+          .from(partners)
+          .where(and(eq(partners.id, input.supplierId), eq(partners.userId, userId)))
+      : (
+          await db
+            .select(LEGACY_PARTNER_COLS)
+            .from(partners)
+            .where(and(eq(partners.id, input.supplierId), eq(partners.userId, userId)))
+        ).map(normalizeLegacyPartner);
     if (!supplier) throw new Error('Vendor tidak ditemukan.');
 
-    const [product] = await db
-      .select()
-      .from(products)
-      .where(and(eq(products.id, input.productId), eq(products.userId, userId)));
+    const [product] = mcReady
+      ? await db
+          .select()
+          .from(products)
+          .where(and(eq(products.id, input.productId), eq(products.userId, userId)))
+      : (
+          await db
+            .select(LEGACY_PRODUCT_COLS)
+            .from(products)
+            .where(and(eq(products.id, input.productId), eq(products.userId, userId)))
+        ).map(normalizeLegacyProduct);
     if (!product) throw new Error('Produk / bahan baku tidak ditemukan.');
 
     let validMoId: number | null = null;
@@ -2627,32 +3072,37 @@ export async function createPurchaseOrder(
     const initialState =
       input.state && validInitialStates.includes(input.state) ? input.state : 'rfq';
 
-    const [created] = await db
-      .insert(purchaseOrders)
-      .values({
-        userId,
-        ...(companyId
-          ? {
-              companyId: buyerCompanyId,
-              createdByUserId: ctx?.actorUserId ?? userId,
-              createdByCompanyId: companyId,
-              buyerCompanyId,
-              ownerCompanyId: buyerCompanyId,
-              physicalCompanyId,
-              poScope: 'trading_procurement',
-            }
-          : {}),
-        poNumber,
-        supplierId: supplier.id,
-        sourceMoId: validMoId,
-        productId: product.id,
-        qty: qtyNum.toFixed(2),
-        unitCost,
-        totalCost,
-        state: initialState,
-        expectedDate: input.expectedDate || addDaysDate(5),
-      })
-      .returning();
+    const poValues = {
+      userId,
+      ...(companyId
+        ? {
+            companyId: buyerCompanyId,
+            createdByUserId: ctx?.actorUserId ?? userId,
+            createdByCompanyId: companyId,
+            buyerCompanyId,
+            ownerCompanyId: buyerCompanyId,
+            physicalCompanyId,
+            poScope: 'trading_procurement',
+          }
+        : {}),
+      poNumber,
+      supplierId: supplier.id,
+      sourceMoId: validMoId,
+      productId: product.id,
+      qty: qtyNum.toFixed(2),
+      unitCost,
+      totalCost,
+      state: initialState,
+      expectedDate: input.expectedDate || addDaysDate(5),
+    };
+    const [created] = mcReady
+      ? await db.insert(purchaseOrders).values(poValues).returning()
+      : (
+          await db
+            .insert(purchaseOrders)
+            .values(poValues)
+            .returning(LEGACY_PO_COLS)
+        ).map(normalizeLegacyPo);
 
     await writeAuditLog(db, {
       companyId: companyId ?? buyerCompanyId,
@@ -2702,7 +3152,9 @@ export async function updatePurchaseOrder(
         )
       : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
 
-    const [existing] = await db.select().from(purchaseOrders).where(poScope);
+    const [existing] = mcReady
+      ? await db.select().from(purchaseOrders).where(poScope)
+      : (await db.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScope)).map(normalizeLegacyPo);
     if (!existing) throw new Error('Purchase Order tidak ditemukan.');
 
     const nextSupplierId = input.supplierId ?? existing.supplierId;
@@ -2732,19 +3184,28 @@ export async function updatePurchaseOrder(
         : existing.unitCost;
     const nextTotalCost = Math.round(nextQty * nextUnitCost);
 
-    const [updated] = await db
-      .update(purchaseOrders)
-      .set({
-        supplierId: nextSupplierId,
-        productId: nextProductId,
-        qty: nextQty.toFixed(2),
-        unitCost: nextUnitCost,
-        totalCost: nextTotalCost,
-        expectedDate: input.expectedDate ?? existing.expectedDate,
-        sourceMoId: input.sourceMoId !== undefined ? input.sourceMoId : existing.sourceMoId,
-      })
-      .where(eq(purchaseOrders.id, existing.id))
-      .returning();
+    const poUpdateSet = {
+      supplierId: nextSupplierId,
+      productId: nextProductId,
+      qty: nextQty.toFixed(2),
+      unitCost: nextUnitCost,
+      totalCost: nextTotalCost,
+      expectedDate: input.expectedDate ?? existing.expectedDate,
+      sourceMoId: input.sourceMoId !== undefined ? input.sourceMoId : existing.sourceMoId,
+    };
+    const [updated] = mcReady
+      ? await db
+          .update(purchaseOrders)
+          .set(poUpdateSet)
+          .where(eq(purchaseOrders.id, existing.id))
+          .returning()
+      : (
+          await db
+            .update(purchaseOrders)
+            .set(poUpdateSet)
+            .where(eq(purchaseOrders.id, existing.id))
+            .returning(LEGACY_PO_COLS)
+        ).map(normalizeLegacyPo);
 
     return updated;
   } catch (error) {
@@ -2780,7 +3241,11 @@ export async function updateStockLotAdjustment(
         )
       : and(eq(stockLots.id, lotId), eq(stockLots.userId, userId));
 
-    const [existing] = await db.select().from(stockLots).where(lotScope);
+    const [existing] = mcReady
+      ? await db.select().from(stockLots).where(lotScope)
+      : (await db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(lotScope)).map(
+          normalizeLegacyStockLot
+        );
     if (!existing) throw new Error('Lot stok tidak ditemukan.');
 
     const patch: Partial<typeof stockLots.$inferInsert> = {};
@@ -2796,11 +3261,19 @@ export async function updateStockLotAdjustment(
       patch.qcStatus = input.qcStatus;
     }
 
-    const [updated] = await db
-      .update(stockLots)
-      .set(patch)
-      .where(eq(stockLots.id, existing.id))
-      .returning();
+    const [updated] = mcReady
+      ? await db
+          .update(stockLots)
+          .set(patch)
+          .where(eq(stockLots.id, existing.id))
+          .returning()
+      : (
+          await db
+            .update(stockLots)
+            .set(patch)
+            .where(eq(stockLots.id, existing.id))
+            .returning(LEGACY_STOCK_LOT_COLS)
+        ).map(normalizeLegacyStockLot);
 
     await writeAuditLog(db, {
       companyId,
@@ -2833,7 +3306,11 @@ export async function duplicateSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) {
       throw new Error('Penawaran / Sales Order tidak ditemukan.');
@@ -2859,26 +3336,31 @@ export async function duplicateSalesOrder(
       orderNumber = `SO-2026-${String(maxSeq + 1).padStart(3, '0')}`;
     }
 
-    const [created] = await db
-      .insert(salesOrders)
-      .values({
-        userId,
-        ...(companyId ? { companyId } : {}),
-        orderNumber,
-        clientId: existing.clientId,
-        productId: existing.productId,
-        bomId: existing.bomId,
-        qtyOrdered: existing.qtyOrdered,
-        unitPrice: existing.unitPrice,
-        dpPercent: existing.dpPercent,
-        dpPaid: false,
-        totalAmount: existing.totalAmount,
-        state: 'draft',
-        orderDate: todayDate(),
-        commitmentDate: existing.commitmentDate || addDaysDate(14),
-        notes: stripDoQtyTag(existing.notes),
-      })
-      .returning();
+    const dupValues = {
+      userId,
+      ...(companyId ? { companyId } : {}),
+      orderNumber,
+      clientId: existing.clientId,
+      productId: existing.productId,
+      bomId: existing.bomId,
+      qtyOrdered: existing.qtyOrdered,
+      unitPrice: existing.unitPrice,
+      dpPercent: existing.dpPercent,
+      dpPaid: false,
+      totalAmount: existing.totalAmount,
+      state: 'draft',
+      orderDate: todayDate(),
+      commitmentDate: existing.commitmentDate || addDaysDate(14),
+      notes: stripDoQtyTag(existing.notes),
+    };
+    const [created] = mcReady
+      ? await db.insert(salesOrders).values(dupValues).returning()
+      : (
+          await db
+            .insert(salesOrders)
+            .values(dupValues)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     return enrichSalesOrder(created);
   } catch (error) {
@@ -2902,7 +3384,11 @@ export async function deleteSalesOrder(
       ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
       : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-    const [existing] = await db.select().from(salesOrders).where(soScope);
+    const [existing] = mcReady
+      ? await db.select().from(salesOrders).where(soScope)
+      : (await db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+          normalizeLegacySalesOrder
+        );
 
     if (!existing) {
       throw new Error('Penawaran / Sales Order tidak ditemukan.');
@@ -2913,7 +3399,14 @@ export async function deleteSalesOrder(
       );
     }
 
-    const [deleted] = await db.delete(salesOrders).where(soScope).returning();
+    const [deleted] = mcReady
+      ? await db.delete(salesOrders).where(soScope).returning()
+      : (
+          await db
+            .delete(salesOrders)
+            .where(soScope)
+            .returning(LEGACY_SALES_ORDER_COLS)
+        ).map(normalizeLegacySalesOrder);
 
     return deleted;
   } catch (error) {
@@ -2939,7 +3432,11 @@ export async function createInvoiceForSalesOrder(
         ? and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
         : and(eq(salesOrders.id, soId), eq(salesOrders.userId, userId));
 
-      const [so] = await tx.select().from(salesOrders).where(soScope);
+      const [so] = mcReady
+        ? await tx.select().from(salesOrders).where(soScope)
+        : (await tx.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where(soScope)).map(
+            normalizeLegacySalesOrder
+          );
 
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state === 'cancelled') {
@@ -2955,16 +3452,16 @@ export async function createInvoiceForSalesOrder(
         );
       }
 
-      const existingInvoices = await tx
-        .select()
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.userId, userId),
-            eq(invoices.salesOrderId, so.id),
-            eq(invoices.moveType, 'out_invoice')
-          )
-        );
+      const invWhere = and(
+        eq(invoices.userId, userId),
+        eq(invoices.salesOrderId, so.id),
+        eq(invoices.moveType, 'out_invoice')
+      );
+      const existingInvoices = mcReady
+        ? await tx.select().from(invoices).where(invWhere)
+        : (await tx.select(LEGACY_INVOICE_COLS).from(invoices).where(invWhere)).map(
+            normalizeLegacyInvoice
+          );
 
       const billableTotal = Math.min(
         so.totalAmount,
@@ -2991,37 +3488,46 @@ export async function createInvoiceForSalesOrder(
         const invSeq = (invCountRow[0]?.count || 0) + 1;
         invoiceNumber = `INV-2026-${String(invSeq).padStart(3, '0')}`;
       }
-      const [prod] = await tx.select().from(products).where(eq(products.id, so.productId));
+      const [prod] = mcReady
+        ? await tx.select().from(products).where(eq(products.id, so.productId))
+        : (await tx.select(LEGACY_PRODUCT_COLS).from(products).where(eq(products.id, so.productId))).map(
+            normalizeLegacyProduct
+          );
 
       const qtyText = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(
         deliveredQty
       );
 
-      const [created] = await tx
-        .insert(invoices)
-        .values({
-          userId,
-          ...(companyId
-            ? {
-                companyId,
-                createdByUserId: ctx?.actorUserId ?? userId,
-                invoiceScope:
-                  ctx?.companyRole === 'trading'
-                    ? 'trading_customer_sales'
-                    : 'shi_maklon_service',
-              }
-            : {}),
-          invoiceNumber,
-          moveType: 'out_invoice',
-          partnerId: so.clientId,
-          salesOrderId: so.id,
-          purchaseOrderId: null,
-          description: `Faktur Penjualan ${prod?.name || ''} (${qtyText} ${prod?.uom || 'Unit'} Terkirim - ${so.orderNumber})`,
-          amount: remainingBill,
-          state: 'posted',
-          dueDate: addDaysDate(7),
-        })
-        .returning();
+      const soInvValues = {
+        userId,
+        ...(companyId
+          ? {
+              companyId,
+              createdByUserId: ctx?.actorUserId ?? userId,
+              invoiceScope:
+                ctx?.companyRole === 'trading'
+                  ? 'trading_customer_sales'
+                  : 'shi_maklon_service',
+            }
+          : {}),
+        invoiceNumber,
+        moveType: 'out_invoice',
+        partnerId: so.clientId,
+        salesOrderId: so.id,
+        purchaseOrderId: null,
+        description: `Faktur Penjualan ${prod?.name || ''} (${qtyText} ${prod?.uom || 'Unit'} Terkirim - ${so.orderNumber})`,
+        amount: remainingBill,
+        state: 'posted',
+        dueDate: addDaysDate(7),
+      };
+      const [created] = mcReady
+        ? await tx.insert(invoices).values(soInvValues).returning()
+        : (
+            await tx
+              .insert(invoices)
+              .values(soInvValues)
+              .returning(LEGACY_INVOICE_COLS)
+          ).map(normalizeLegacyInvoice);
 
       const nextState = LOCKED_SO_STATES.has(so.state) ? 'invoiced' : 'invoiced_unlocked';
       await tx

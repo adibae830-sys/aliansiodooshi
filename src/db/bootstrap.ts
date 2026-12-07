@@ -339,7 +339,12 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables: Set<string>
     `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sales_orders'`
   );
   const soCols = new Set(soColsRes.rows.map((r) => r.column_name));
-  const hasMissingCols = !soCols.has('company_id') || !soCols.has('trading_po_ref');
+  const coaColsRes = await pool.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'chart_of_accounts'`
+  );
+  const coaCols = new Set(coaColsRes.rows.map((r) => r.column_name));
+  const hasMissingCols =
+    !soCols.has('company_id') || !soCols.has('trading_po_ref') || !coaCols.has('company_id');
 
   if (!hasMissingMc && !hasMissingCols) {
     multiCompanyReady = true;

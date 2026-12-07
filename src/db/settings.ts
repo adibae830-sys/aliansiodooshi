@@ -4,6 +4,14 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
+  LEGACY_APP_SETTINGS_COLS,
+  LEGACY_EXTERNAL_INTEGRATION_COLS,
+  LEGACY_WORKSPACE_MEMBER_COLS,
+  normalizeLegacyAppSettings,
+  normalizeLegacyExternalIntegration,
+  normalizeLegacyWorkspaceMember,
+} from './legacyColumns.ts';
+import {
   appSettings,
   companies,
   companySettings,
@@ -138,24 +146,30 @@ function validateEnvVarName(envVarName?: string | null): string | null {
 }
 
 export async function ensureDefaultAppSettings(userId: number) {
-  const [existing] = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, userId));
+  const mcReady = isMultiCompanySchemaReady();
+  const [existing] = mcReady
+    ? await db.select().from(appSettings).where(eq(appSettings.userId, userId))
+    : (
+        await db
+          .select(LEGACY_APP_SETTINGS_COLS)
+          .from(appSettings)
+          .where(eq(appSettings.userId, userId))
+      ).map(normalizeLegacyAppSettings);
 
   if (existing) {
     return existing;
   }
 
-  await db
-    .insert(appSettings)
-    .values({ userId })
-    .onConflictDoNothing();
+  await db.insert(appSettings).values({ userId }).onConflictDoNothing();
 
-  const [row] = await db
-    .select()
-    .from(appSettings)
-    .where(eq(appSettings.userId, userId));
+  const [row] = mcReady
+    ? await db.select().from(appSettings).where(eq(appSettings.userId, userId))
+    : (
+        await db
+          .select(LEGACY_APP_SETTINGS_COLS)
+          .from(appSettings)
+          .where(eq(appSettings.userId, userId))
+      ).map(normalizeLegacyAppSettings);
 
   return row;
 }
@@ -225,29 +239,43 @@ export async function getSettingsBundle(
       : Promise.resolve(null),
     preloaded?.members
       ? Promise.resolve(preloaded.members)
-      : db
-          .select()
-          .from(workspaceMembers)
-          .where(
-            useCompanyScope && companyId
-              ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
-              : eq(workspaceMembers.userId, userId)
-          )
-          .orderBy(desc(workspaceMembers.id)),
+      : mcReady
+        ? db
+            .select()
+            .from(workspaceMembers)
+            .where(
+              useCompanyScope && companyId
+                ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
+                : eq(workspaceMembers.userId, userId)
+            )
+            .orderBy(desc(workspaceMembers.id))
+        : db
+            .select(LEGACY_WORKSPACE_MEMBER_COLS)
+            .from(workspaceMembers)
+            .where(eq(workspaceMembers.userId, userId))
+            .orderBy(desc(workspaceMembers.id))
+            .then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
     preloaded?.integrations
       ? Promise.resolve(preloaded.integrations)
-      : db
-          .select()
-          .from(externalIntegrations)
-          .where(
-            useCompanyScope && companyId
-              ? and(
-                  eq(externalIntegrations.userId, userId),
-                  eq(externalIntegrations.companyId, companyId)
-                )
-              : eq(externalIntegrations.userId, userId)
-          )
-          .orderBy(desc(externalIntegrations.id)),
+      : mcReady
+        ? db
+            .select()
+            .from(externalIntegrations)
+            .where(
+              useCompanyScope && companyId
+                ? and(
+                    eq(externalIntegrations.userId, userId),
+                    eq(externalIntegrations.companyId, companyId)
+                  )
+                : eq(externalIntegrations.userId, userId)
+            )
+            .orderBy(desc(externalIntegrations.id))
+        : db
+            .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+            .from(externalIntegrations)
+            .where(eq(externalIntegrations.userId, userId))
+            .orderBy(desc(externalIntegrations.id))
+            .then((rows) => rows.map(normalizeLegacyExternalIntegration)),
   ]);
 
   const sanitizedIntegrations = integrations
@@ -475,11 +503,19 @@ export async function updateUserAndSettings(
       return updatedCompSettings;
     }
 
-    const [updated] = await tx
-      .update(appSettings)
-      .set(settingsPatch)
-      .where(eq(appSettings.userId, userId))
-      .returning();
+    const [updated] = mcReady
+      ? await tx
+          .update(appSettings)
+          .set(settingsPatch)
+          .where(eq(appSettings.userId, userId))
+          .returning()
+      : (
+          await tx
+            .update(appSettings)
+            .set(settingsPatch)
+            .where(eq(appSettings.userId, userId))
+            .returning(LEGACY_APP_SETTINGS_COLS)
+        ).map(normalizeLegacyAppSettings);
 
     return updated;
   });
@@ -510,19 +546,25 @@ export async function createWorkspaceMember(
     : ['sales', 'manufacturing', 'shopfloor', 'inventory', 'purchase', 'invoicing', 'contacts'];
 
   const mcReady = isMultiCompanySchemaReady();
-  const [member] = await db
-    .insert(workspaceMembers)
-    .values({
-      userId,
-      ...(mcReady && companyId ? { companyId } : {}),
-      fullName: input.fullName.trim().slice(0, 80),
-      email,
-      role: input.role,
-      department: (input.department || 'Umum').trim().slice(0, 60),
-      isActive: true,
-      allowedModulesJson: JSON.stringify(modules),
-    })
-    .returning();
+  const memberValues = {
+    userId,
+    ...(mcReady && companyId ? { companyId } : {}),
+    fullName: input.fullName.trim().slice(0, 80),
+    email,
+    role: input.role,
+    department: (input.department || 'Umum').trim().slice(0, 60),
+    isActive: true,
+    allowedModulesJson: JSON.stringify(modules),
+  };
+
+  const [member] = mcReady
+    ? await db.insert(workspaceMembers).values(memberValues).returning()
+    : (
+        await db
+          .insert(workspaceMembers)
+          .values(memberValues)
+          .returning(LEGACY_WORKSPACE_MEMBER_COLS)
+      ).map(normalizeLegacyWorkspaceMember);
 
   return member;
 }
@@ -532,8 +574,9 @@ export async function toggleWorkspaceMember(
   memberId: number,
   companyId?: number | null
 ) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause =
-    isMultiCompanySchemaReady() && companyId
+    mcReady && companyId
       ? and(
           eq(workspaceMembers.id, memberId),
           eq(workspaceMembers.userId, userId),
@@ -541,15 +584,30 @@ export async function toggleWorkspaceMember(
         )
       : and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId));
 
-  const [existing] = await db.select().from(workspaceMembers).where(whereClause);
+  const [existing] = mcReady
+    ? await db.select().from(workspaceMembers).where(whereClause)
+    : (
+        await db
+          .select(LEGACY_WORKSPACE_MEMBER_COLS)
+          .from(workspaceMembers)
+          .where(whereClause)
+      ).map(normalizeLegacyWorkspaceMember);
 
   if (!existing) throw new Error('Akun pengguna tidak ditemukan.');
 
-  const [updated] = await db
-    .update(workspaceMembers)
-    .set({ isActive: !existing.isActive })
-    .where(whereClause)
-    .returning();
+  const [updated] = mcReady
+    ? await db
+        .update(workspaceMembers)
+        .set({ isActive: !existing.isActive })
+        .where(whereClause)
+        .returning()
+    : (
+        await db
+          .update(workspaceMembers)
+          .set({ isActive: !existing.isActive })
+          .where(whereClause)
+          .returning(LEGACY_WORKSPACE_MEMBER_COLS)
+      ).map(normalizeLegacyWorkspaceMember);
 
   return updated;
 }
@@ -559,8 +617,9 @@ export async function deleteWorkspaceMember(
   memberId: number,
   companyId?: number | null
 ) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause =
-    isMultiCompanySchemaReady() && companyId
+    mcReady && companyId
       ? and(
           eq(workspaceMembers.id, memberId),
           eq(workspaceMembers.userId, userId),
@@ -568,7 +627,14 @@ export async function deleteWorkspaceMember(
         )
       : and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.userId, userId));
 
-  const [deleted] = await db.delete(workspaceMembers).where(whereClause).returning();
+  const [deleted] = mcReady
+    ? await db.delete(workspaceMembers).where(whereClause).returning()
+    : (
+        await db
+          .delete(workspaceMembers)
+          .where(whereClause)
+          .returning(LEGACY_WORKSPACE_MEMBER_COLS)
+      ).map(normalizeLegacyWorkspaceMember);
 
   if (!deleted) throw new Error('Akun pengguna tidak ditemukan.');
   return deleted;
@@ -619,27 +685,33 @@ export async function createExternalIntegration(
   }
 
   const mcReady = isMultiCompanySchemaReady();
-  const [created] = await db
-    .insert(externalIntegrations)
-    .values({
-      userId,
-      ...(mcReady && companyId ? { companyId } : {}),
-      name: input.name.trim().slice(0, 80),
-      category: input.category,
-      baseUrl: safeUrl.toString(),
-      httpMethod: input.httpMethod,
-      authType: input.authType,
-      envVarName,
-      customHeaderName,
-      customHeaderValue:
-        input.authType === 'header_env'
-          ? null
-          : input.customHeaderValue?.trim().slice(0, 120) || null,
-      triggerEvent: input.triggerEvent,
-      isActive: true,
-      lastTestStatus: 'Belum diuji',
-    })
-    .returning();
+  const integrationValues = {
+    userId,
+    ...(mcReady && companyId ? { companyId } : {}),
+    name: input.name.trim().slice(0, 80),
+    category: input.category,
+    baseUrl: safeUrl.toString(),
+    httpMethod: input.httpMethod,
+    authType: input.authType,
+    envVarName,
+    customHeaderName,
+    customHeaderValue:
+      input.authType === 'header_env'
+        ? null
+        : input.customHeaderValue?.trim().slice(0, 120) || null,
+    triggerEvent: input.triggerEvent,
+    isActive: true,
+    lastTestStatus: 'Belum diuji',
+  };
+
+  const [created] = mcReady
+    ? await db.insert(externalIntegrations).values(integrationValues).returning()
+    : (
+        await db
+          .insert(externalIntegrations)
+          .values(integrationValues)
+          .returning(LEGACY_EXTERNAL_INTEGRATION_COLS)
+      ).map(normalizeLegacyExternalIntegration);
 
   return created;
 }
@@ -649,8 +721,9 @@ export async function toggleExternalIntegration(
   id: number,
   companyId?: number | null
 ) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause =
-    isMultiCompanySchemaReady() && companyId
+    mcReady && companyId
       ? and(
           eq(externalIntegrations.id, id),
           eq(externalIntegrations.userId, userId),
@@ -658,7 +731,14 @@ export async function toggleExternalIntegration(
         )
       : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
 
-  const [existing] = await db.select().from(externalIntegrations).where(whereClause);
+  const [existing] = mcReady
+    ? await db.select().from(externalIntegrations).where(whereClause)
+    : (
+        await db
+          .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+          .from(externalIntegrations)
+          .where(whereClause)
+      ).map(normalizeLegacyExternalIntegration);
 
   if (
     !existing ||
@@ -668,11 +748,19 @@ export async function toggleExternalIntegration(
     throw new Error('Integrasi API tidak ditemukan.');
   }
 
-  const [updated] = await db
-    .update(externalIntegrations)
-    .set({ isActive: !existing.isActive })
-    .where(whereClause)
-    .returning();
+  const [updated] = mcReady
+    ? await db
+        .update(externalIntegrations)
+        .set({ isActive: !existing.isActive })
+        .where(whereClause)
+        .returning()
+    : (
+        await db
+          .update(externalIntegrations)
+          .set({ isActive: !existing.isActive })
+          .where(whereClause)
+          .returning(LEGACY_EXTERNAL_INTEGRATION_COLS)
+      ).map(normalizeLegacyExternalIntegration);
 
   return updated;
 }
@@ -682,8 +770,9 @@ export async function deleteExternalIntegration(
   id: number,
   companyId?: number | null
 ) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause =
-    isMultiCompanySchemaReady() && companyId
+    mcReady && companyId
       ? and(
           eq(externalIntegrations.id, id),
           eq(externalIntegrations.userId, userId),
@@ -691,7 +780,14 @@ export async function deleteExternalIntegration(
         )
       : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
 
-  const [existing] = await db.select().from(externalIntegrations).where(whereClause);
+  const [existing] = mcReady
+    ? await db.select().from(externalIntegrations).where(whereClause)
+    : (
+        await db
+          .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+          .from(externalIntegrations)
+          .where(whereClause)
+      ).map(normalizeLegacyExternalIntegration);
   if (
     !existing ||
     existing.category === '__internal_qc__' ||
@@ -699,7 +795,14 @@ export async function deleteExternalIntegration(
   ) {
     throw new Error('Integrasi API tidak ditemukan.');
   }
-  const [deleted] = await db.delete(externalIntegrations).where(whereClause).returning();
+  const [deleted] = mcReady
+    ? await db.delete(externalIntegrations).where(whereClause).returning()
+    : (
+        await db
+          .delete(externalIntegrations)
+          .where(whereClause)
+          .returning(LEGACY_EXTERNAL_INTEGRATION_COLS)
+      ).map(normalizeLegacyExternalIntegration);
 
   if (!deleted) throw new Error('Integrasi API tidak ditemukan.');
   return deleted;
@@ -710,8 +813,9 @@ export async function testExternalIntegration(
   id: number,
   companyId?: number | null
 ) {
+  const mcReady = isMultiCompanySchemaReady();
   const whereClause =
-    isMultiCompanySchemaReady() && companyId
+    mcReady && companyId
       ? and(
           eq(externalIntegrations.id, id),
           eq(externalIntegrations.userId, userId),
@@ -719,7 +823,14 @@ export async function testExternalIntegration(
         )
       : and(eq(externalIntegrations.id, id), eq(externalIntegrations.userId, userId));
 
-  const [integration] = await db.select().from(externalIntegrations).where(whereClause);
+  const [integration] = mcReady
+    ? await db.select().from(externalIntegrations).where(whereClause)
+    : (
+        await db
+          .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+          .from(externalIntegrations)
+          .where(whereClause)
+      ).map(normalizeLegacyExternalIntegration);
 
   if (
     !integration ||

@@ -2,6 +2,10 @@ import { and, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
+  LEGACY_EXTERNAL_INTEGRATION_COLS,
+  normalizeLegacyExternalIntegration,
+} from './legacyColumns.ts';
+import {
   externalIntegrations,
   manufacturingOrders,
   stockLots,
@@ -345,22 +349,35 @@ async function readOrSeedQualityStore(
           r.category === QC_STORE_CATEGORY &&
           (!useCompanyScope || r.companyId === companyId)
       )
-    : await db
-        .select()
-        .from(externalIntegrations)
-        .where(
-          useCompanyScope && companyId
-            ? and(
+    : mcReady
+      ? await db
+          .select()
+          .from(externalIntegrations)
+          .where(
+            useCompanyScope && companyId
+              ? and(
+                  eq(externalIntegrations.userId, userId),
+                  eq(externalIntegrations.companyId, companyId),
+                  eq(externalIntegrations.category, QC_STORE_CATEGORY)
+                )
+              : and(
+                  eq(externalIntegrations.userId, userId),
+                  eq(externalIntegrations.category, QC_STORE_CATEGORY)
+                )
+          )
+          .limit(1)
+      : (
+          await db
+            .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+            .from(externalIntegrations)
+            .where(
+              and(
                 eq(externalIntegrations.userId, userId),
-                eq(externalIntegrations.companyId, companyId),
                 eq(externalIntegrations.category, QC_STORE_CATEGORY)
               )
-            : and(
-                eq(externalIntegrations.userId, userId),
-                eq(externalIntegrations.category, QC_STORE_CATEGORY)
-              )
-        )
-        .limit(1);
+            )
+            .limit(1)
+        ).map(normalizeLegacyExternalIntegration);
 
   if (existingRows[0]) {
     let parsed: Partial<QualityBundle> = {};
@@ -373,24 +390,28 @@ async function readOrSeedQualityStore(
   }
 
   const initial = buildInitialQualityBundle(ctx);
-  const [inserted] = await db
-    .insert(externalIntegrations)
-    .values({
-      userId,
-      ...(useCompanyScope && companyId ? { companyId } : {}),
-      name: QC_STORE_NAME,
-      category: QC_STORE_CATEGORY,
-      baseUrl: 'internal://qc',
-      httpMethod: 'POST',
-      authType: 'none',
-      envVarName: null,
-      customHeaderName: 'X-Internal-Store',
-      customHeaderValue: JSON.stringify(initial),
-      triggerEvent: 'manual',
-      isActive: true,
-      lastTestStatus: 'Active',
-    })
-    .returning();
+  const insertValues = {
+    userId,
+    ...(useCompanyScope && companyId ? { companyId } : {}),
+    name: QC_STORE_NAME,
+    category: QC_STORE_CATEGORY,
+    baseUrl: 'internal://qc',
+    httpMethod: 'POST',
+    authType: 'none',
+    envVarName: null,
+    customHeaderName: 'X-Internal-Store',
+    customHeaderValue: JSON.stringify(initial),
+    triggerEvent: 'manual',
+    isActive: true,
+    lastTestStatus: 'Active',
+  };
+
+  const [inserted] = mcReady
+    ? await db.insert(externalIntegrations).values(insertValues).returning()
+    : await db
+        .insert(externalIntegrations)
+        .values(insertValues)
+        .returning({ id: externalIntegrations.id });
 
   return { rowId: inserted.id, bundle: initial };
 }
