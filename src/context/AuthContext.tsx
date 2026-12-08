@@ -93,12 +93,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
     (async () => {
       try {
         const res = await fetch('/api/auth/me', {
           method: 'GET',
           credentials: 'include',
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
         if (active && res.ok && data?.authenticated && data?.user) {
@@ -106,14 +110,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           applyCompanyContext(data.activeCompany, data.companies);
         }
       } catch {
-        // Keep unauthenticated state if session check fails
+        // Keep unauthenticated state if session check fails or times out
       } finally {
+        window.clearTimeout(timeoutId);
         if (active) setLoading(false);
       }
     })();
 
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, []);
 
