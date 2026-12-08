@@ -81,6 +81,8 @@ export interface ErpMutationContext {
   companyCode?: string | null;
   companyRole?: string | null;
   actorUserId?: number | null;
+  canCrossCompanyFinance?: boolean;
+  isCrossCompanyFinanceSession?: boolean;
 }
 
 function addYearsDate(years: number): string {
@@ -2770,7 +2772,8 @@ export async function deliverSalesOrder(
 
       const shipDelta = Math.max(0, targetDelivered - prevDelivered);
 
-      if (shipDelta > 0) {
+      const isTradingCustomerDo = ctx?.companyRole === 'trading';
+      if (shipDelta > 0 && !isTradingCustomerDo) {
         const fgWhere = and(
           eq(stockLots.userId, userId),
           eq(stockLots.productId, so.productId),
@@ -2825,10 +2828,17 @@ export async function deliverSalesOrder(
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
-        action: 'deliver_sales_order',
+        action: isTradingCustomerDo ? 'validate_customer_do_trading' : 'deliver_sales_order',
         entityType: 'sales_order',
         entityId: so.id,
-        summary: `Validasi pengiriman DO untuk ${so.orderNumber} (${targetDelivered} unit)`,
+        summary: isTradingCustomerDo
+          ? `Validasi Surat Jalan Customer Trading untuk ${so.orderNumber} (${targetDelivered} unit, stock_impact=none)`
+          : `Validasi pengiriman DO Internal Gudang SHI untuk ${so.orderNumber} (${targetDelivered} unit)`,
+        afterJson: JSON.stringify({
+          orderNumber: so.orderNumber,
+          qtyDelivered: targetDelivered,
+          stockImpact: isTradingCustomerDo ? 'none' : 'physical_deduct',
+        }),
       });
 
       return enrichSalesOrder(updatedSo);
@@ -2879,13 +2889,31 @@ export async function updateInvoiceState(
           .where(eq(salesOrders.id, inv.salesOrderId));
       }
 
+      const isCrossCo = Boolean(ctx?.isCrossCompanyFinanceSession);
+      const auditAction =
+        isCrossCo
+          ? 'cross_company_finance_invoice'
+          : state === 'posted'
+            ? 'post_invoice'
+            : state === 'paid'
+              ? 'register_payment'
+              : 'update_invoice_state';
+
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
-        action: 'update_invoice_state',
+        action: auditAction,
         entityType: 'invoice',
         entityId: inv.id,
-        summary: `Mengubah status ${inv.invoiceNumber} menjadi ${state}`,
+        summary: isCrossCo
+          ? `[Cross-Company Finance] Mengubah status ${inv.invoiceNumber} menjadi ${state}`
+          : `Mengubah status ${inv.invoiceNumber} menjadi ${state}`,
+        afterJson: JSON.stringify({
+          invoiceNumber: inv.invoiceNumber,
+          state,
+          moveType: inv.moveType,
+          crossCompanyFinance: isCrossCo,
+        }),
       });
 
       return inv;
@@ -2979,13 +3007,23 @@ export async function createManualInvoice(
             .returning(LEGACY_INVOICE_COLS)
         ).map(normalizeLegacyInvoice);
 
+    const isCrossCo = Boolean(ctx?.isCrossCompanyFinanceSession);
     await writeAuditLog(db, {
       companyId,
       userId: ctx?.actorUserId ?? userId,
-      action: 'create_invoice',
+      action: isCrossCo ? 'cross_company_finance_create_bill' : 'create_invoice',
       entityType: 'invoice',
       entityId: created.id,
-      summary: `Membuat dokumen akuntansi ${created.invoiceNumber} senilai Rp ${created.amount.toLocaleString('id-ID')}`,
+      summary: isCrossCo
+        ? `[Cross-Company Finance] Membuat dokumen akuntansi ${created.invoiceNumber} senilai Rp ${created.amount.toLocaleString('id-ID')}`
+        : `Membuat dokumen akuntansi ${created.invoiceNumber} senilai Rp ${created.amount.toLocaleString('id-ID')}`,
+      afterJson: JSON.stringify({
+        invoiceNumber: created.invoiceNumber,
+        moveType: created.moveType,
+        amount: created.amount,
+        state: created.state,
+        crossCompanyFinance: isCrossCo,
+      }),
     });
 
     return created;

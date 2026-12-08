@@ -71,48 +71,320 @@ function parseAllowedActions(raw: string | null | undefined): Record<string, str
   }
 }
 
-export function defaultActionsForRole(role: string): Record<string, string[]> {
+export const MODULE_ACTION_CATALOG: Record<
+  string,
+  Array<{ key: string; label: string }>
+> = {
+  sales: [
+    { key: 'view', label: 'Lihat SO & Penawaran' },
+    { key: 'create', label: 'Buat SO / Duplikat' },
+    { key: 'edit', label: 'Edit SO Draft' },
+    { key: 'confirm', label: 'Konfirmasi SO' },
+    { key: 'lock_unlock', label: 'Kunci / Buka Kunci SO' },
+    { key: 'create_di', label: 'Buat Delivery Instruction' },
+    { key: 'create_do', label: 'Buat Surat Jalan' },
+    { key: 'validate_do', label: 'Validasi Customer DO' },
+    { key: 'create_draft_invoice', label: 'Buat Draft Faktur' },
+    { key: 'cancel', label: 'Batalkan / Hapus Draft SO' },
+  ],
+  purchase: [
+    { key: 'view', label: 'Lihat PR & PO' },
+    { key: 'create_pr', label: 'Buat Purchase Request' },
+    { key: 'approve_pr', label: 'Approve Purchase Request' },
+    { key: 'consolidate_pr', label: 'Konsolidasi PR ke PO' },
+    { key: 'create_po', label: 'Buat RFQ / PO Vendor' },
+    { key: 'edit_po', label: 'Edit Draft PO' },
+    { key: 'confirm_po', label: 'Konfirmasi Order PO' },
+    { key: 'receive', label: 'Terima Barang PO (Gudang)' },
+    { key: 'cancel', label: 'Batalkan PO' },
+  ],
+  inventory: [
+    { key: 'view', label: 'Lihat Stok & Lot' },
+    { key: 'receive', label: 'Terima Barang / Bahan Klien' },
+    { key: 'qc_quarantine_move', label: 'Pindah Status Karantina QC' },
+    { key: 'pick_component', label: 'Picking Komponen MO' },
+    { key: 'receive_fg', label: 'Terima Hasil Jadi (FG)' },
+    { key: 'validate_do', label: 'Validasi Internal DO Gudang' },
+    { key: 'adjust_stock', label: 'Penyesuaian / Opname Stok' },
+  ],
+  manufacturing: [
+    { key: 'view', label: 'Lihat Manufacturing Order' },
+    { key: 'create_mo', label: 'Buat MO & Formula BoM' },
+    { key: 'produce', label: 'Jalankan Produksi / Stage' },
+    { key: 'complete_output', label: 'Catat Output Aktual' },
+    { key: 'validate_mo', label: 'Validasi Selesai MO (Leader)' },
+    { key: 'cancel_mo', label: 'Batalkan MO' },
+  ],
+  quality: [
+    { key: 'view', label: 'Lihat QC & CPOBAB' },
+    { key: 'inspect_incoming', label: 'Inspeksi Bahan Datang' },
+    { key: 'inspect_ipc', label: 'Inspeksi IPC Produksi' },
+    { key: 'decide', label: 'Putuskan Release / Reject Lot' },
+    { key: 'manage_alerts', label: 'Kelola Quality Alert' },
+    { key: 'manage_config', label: 'Kelola Control Point & Konfigurasi' },
+  ],
+  shopfloor: [
+    { key: 'view', label: 'Lihat Shop Floor' },
+    { key: 'produce', label: 'Input Progres Operator' },
+  ],
+  invoicing: [
+    { key: 'view', label: 'Lihat Invoice, Bill & Jurnal' },
+    { key: 'create_draft', label: 'Buat Draft Invoice / Bill' },
+    { key: 'post_invoice', label: 'Post Invoice / Vendor Bill' },
+    { key: 'register_payment', label: 'Catat Pembayaran / Lunas' },
+    { key: 'manage_coa', label: 'Kelola Bagan Akun (COA)' },
+    { key: 'close_period', label: 'Tutup Periode Fiskal' },
+  ],
+  contacts: [
+    { key: 'view', label: 'Lihat Mitra & Kontak' },
+    { key: 'create', label: 'Tambah Mitra Baru' },
+    { key: 'edit', label: 'Edit Data Mitra' },
+  ],
+  settings: [
+    { key: 'view', label: 'Lihat Pengaturan' },
+    { key: 'edit', label: 'Ubah Konfigurasi Perusahaan' },
+    { key: 'manage_companies', label: 'Kelola Badan Hukum' },
+    { key: 'manage_users', label: 'Kelola User & Matriks Akses' },
+  ],
+};
+
+export function defaultModulesForRoleByCompany(role: string, companyRole?: string): string[] {
+  const isTrading = companyRole === 'trading';
+  let mods: string[];
+  switch (role) {
+    case 'admin':
+      mods = [...ALL_ERP_MODULES];
+      break;
+    case 'sales':
+      mods = ['sales', 'contacts', 'inventory', 'invoicing'];
+      break;
+    case 'purchasing':
+      mods = ['purchase', 'inventory', 'contacts'];
+      break;
+    case 'manufacturing':
+      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'];
+      break;
+    case 'production_leader':
+      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'];
+      break;
+    case 'warehouse':
+      mods = ['inventory', 'purchase', 'contacts'];
+      break;
+    case 'qc':
+      mods = ['quality', 'inventory', 'manufacturing'];
+      break;
+    case 'accounting':
+      mods = ['invoicing', 'contacts', 'sales', 'purchase'];
+      break;
+    default:
+      mods = ['sales', 'inventory', 'contacts'];
+      break;
+  }
+  return isTrading
+    ? mods.filter((m) => !['manufacturing', 'quality', 'shopfloor'].includes(m))
+    : mods;
+}
+
+export function defaultActionsForRole(
+  role: string,
+  companyRole?: string
+): Record<string, string[]> {
+  const isTrading = companyRole === 'trading';
   switch (role) {
     case 'admin':
       return {
-        sales: ['view', 'create', 'edit', 'confirm', 'lock_unlock', 'create_di', 'create_draft_invoice', 'cancel'],
-        purchase: ['view', 'create_pr', 'approve_pr', 'consolidate_pr', 'create_po', 'confirm_po'],
-        inventory: ['view', 'receive', 'qc_quarantine_move', 'pick_component', 'receive_fg', 'validate_do', 'adjust_stock'],
-        manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
-        quality: ['view', 'inspect_incoming', 'inspect_ipc', 'manage_alerts'],
-        invoicing: ['view', 'create_draft', 'post_invoice', 'register_payment', 'manage_coa', 'close_period'],
+        sales: [
+          'view',
+          'create',
+          'edit',
+          'confirm',
+          'lock_unlock',
+          'create_di',
+          'create_do',
+          'validate_do',
+          'create_draft_invoice',
+          'cancel',
+        ],
+        purchase: [
+          'view',
+          'create_pr',
+          'approve_pr',
+          'consolidate_pr',
+          'create_po',
+          'edit_po',
+          'confirm_po',
+          'receive',
+          'cancel',
+        ],
+        inventory: isTrading
+          ? ['view']
+          : [
+              'view',
+              'receive',
+              'qc_quarantine_move',
+              'pick_component',
+              'receive_fg',
+              'validate_do',
+              'adjust_stock',
+            ],
+        ...(isTrading
+          ? {}
+          : {
+              manufacturing: [
+                'view',
+                'create_mo',
+                'produce',
+                'complete_output',
+                'validate_mo',
+                'cancel_mo',
+              ],
+              quality: [
+                'view',
+                'inspect_incoming',
+                'inspect_ipc',
+                'decide',
+                'manage_alerts',
+                'manage_config',
+              ],
+              shopfloor: ['view', 'produce'],
+            }),
+        invoicing: [
+          'view',
+          'create_draft',
+          'post_invoice',
+          'register_payment',
+          'manage_coa',
+          'close_period',
+        ],
         contacts: ['view', 'create', 'edit'],
         settings: ['view', 'edit', 'manage_companies', 'manage_users'],
       };
     case 'sales':
       return {
-        sales: ['view', 'create', 'edit', 'confirm', 'lock_unlock', 'create_di', 'create_draft_invoice', 'cancel'],
+        sales: isTrading
+          ? [
+              'view',
+              'create',
+              'edit',
+              'confirm',
+              'lock_unlock',
+              'create_di',
+              'create_do',
+              'validate_do',
+              'create_draft_invoice',
+              'cancel',
+            ]
+          : [
+              'view',
+              'create',
+              'edit',
+              'confirm',
+              'lock_unlock',
+              'create_di',
+              'create_draft_invoice',
+              'cancel',
+            ],
+        contacts: ['view', 'create', 'edit'],
+        inventory: ['view'],
+        invoicing: ['view'],
+      };
+    case 'purchasing':
+      return {
+        purchase: [
+          'view',
+          'create_pr',
+          'approve_pr',
+          'consolidate_pr',
+          'create_po',
+          'edit_po',
+          'confirm_po',
+          'cancel',
+        ],
+        inventory: ['view'],
         contacts: ['view', 'create', 'edit'],
       };
     case 'warehouse':
-      return {
-        inventory: ['view', 'receive', 'qc_quarantine_move', 'pick_component', 'receive_fg', 'validate_do', 'adjust_stock'],
-        purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po'],
-        contacts: ['view'],
-      };
+      return isTrading
+        ? {
+            inventory: ['view'],
+            purchase: ['view'],
+            contacts: ['view'],
+          }
+        : {
+            inventory: [
+              'view',
+              'receive',
+              'qc_quarantine_move',
+              'pick_component',
+              'receive_fg',
+              'validate_do',
+              'adjust_stock',
+            ],
+            purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po', 'receive'],
+            contacts: ['view'],
+          };
     case 'manufacturing':
-      return {
-        manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
-        quality: ['view', 'inspect_ipc'],
-        shopfloor: ['view', 'produce'],
-      };
+      return isTrading
+        ? {}
+        : {
+            manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
+            quality: ['view', 'inspect_ipc'],
+            shopfloor: ['view', 'produce'],
+            purchase: ['view', 'create_pr'],
+            inventory: ['view', 'pick_component'],
+          };
+    case 'production_leader':
+      return isTrading
+        ? {}
+        : {
+            manufacturing: [
+              'view',
+              'create_mo',
+              'produce',
+              'complete_output',
+              'validate_mo',
+              'cancel_mo',
+            ],
+            quality: ['view', 'inspect_ipc'],
+            shopfloor: ['view', 'produce'],
+            purchase: ['view', 'create_pr'],
+            inventory: ['view', 'pick_component', 'receive_fg'],
+          };
     case 'qc':
-      return {
-        quality: ['view', 'inspect_incoming', 'inspect_ipc', 'manage_alerts'],
-        inventory: ['view', 'qc_quarantine_move'],
-      };
+      return isTrading
+        ? {}
+        : {
+            quality: [
+              'view',
+              'inspect_incoming',
+              'inspect_ipc',
+              'decide',
+              'manage_alerts',
+              'manage_config',
+            ],
+            inventory: ['view', 'qc_quarantine_move'],
+            manufacturing: ['view'],
+          };
     case 'accounting':
       return {
-        invoicing: ['view', 'create_draft', 'post_invoice', 'register_payment', 'manage_coa'],
+        invoicing: [
+          'view',
+          'create_draft',
+          'post_invoice',
+          'register_payment',
+          'manage_coa',
+          'close_period',
+        ],
         contacts: ['view', 'create', 'edit'],
+        sales: ['view'],
+        purchase: ['view'],
       };
     default:
-      return {};
+      return {
+        sales: ['view'],
+        inventory: ['view'],
+        contacts: ['view'],
+      };
   }
 }
 
@@ -167,7 +439,15 @@ export async function listUserCompaniesForUser(
   return rows.map(({ company, access }) => {
     const parsedActions = parseAllowedActions(access.allowedActionsJson);
     const effectiveActions =
-      Object.keys(parsedActions).length > 0 ? parsedActions : defaultActionsForRole(access.role);
+      Object.keys(parsedActions).length > 0
+        ? parsedActions
+        : defaultActionsForRole(access.role, company.companyRole);
+
+    const parsedMods = parseAllowedModules(access.allowedModulesJson, access.role);
+    const safeModules =
+      company.companyRole === 'trading'
+        ? parsedMods.filter((m) => !['manufacturing', 'quality', 'shopfloor'].includes(m))
+        : parsedMods;
 
     return {
       id: company.id,
@@ -185,7 +465,7 @@ export async function listUserCompaniesForUser(
       role: access.role,
       department: access.department,
       approvalLevel: access.approvalLevel,
-      allowedModules: parseAllowedModules(access.allowedModulesJson, access.role),
+      allowedModules: safeModules,
       allowedActions: effectiveActions,
       canCrossCompanyFinance: access.canCrossCompanyFinance,
       isDefault: access.isDefault,
@@ -763,15 +1043,23 @@ export async function upsertUserCompanyAccess(
       const item = assignments[i];
       if (!validCompanyIds.has(item.companyId)) continue;
 
-      const cleanModules =
+      const targetCo = workspaceCompanies.find((c) => c.id === item.companyId);
+      const isTradingCo = targetCo?.companyRole === 'trading';
+      const rawModules =
         item.role === 'admin'
           ? [...ALL_ERP_MODULES]
           : Array.from(new Set((item.allowedModules || []).filter((m) => allowedModSet.has(m))));
+      const cleanModules = isTradingCo
+        ? rawModules.filter((m) => !['manufacturing', 'quality', 'shopfloor'].includes(m))
+        : rawModules;
+
       const actions =
         item.allowedActions && Object.keys(item.allowedActions).length > 0
           ? item.allowedActions
-          : defaultActionsForRole(item.role);
-      const isDefault = item.isActive && (item.isDefault || (!hasDefault && activeAssignments[0]?.companyId === item.companyId));
+          : defaultActionsForRole(item.role, targetCo?.companyRole);
+      const isDefault =
+        item.isActive &&
+        (item.isDefault || (!hasDefault && activeAssignments[0]?.companyId === item.companyId));
       if (isDefault) hasDefault = true;
 
       const [existing] = await tx
@@ -925,16 +1213,23 @@ export async function withCompanyDbContext<T>(
   userId: number,
   activeCompanyId: number,
   allowedCompanyIds: number[],
-  fn: (client: import('pg').PoolClient) => Promise<T>
+  fn: (client: import('pg').PoolClient) => Promise<T>,
+  selectedCompanyIds?: number[]
 ): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const selectedCsv = (
+      selectedCompanyIds && selectedCompanyIds.length > 0
+        ? selectedCompanyIds
+        : [activeCompanyId]
+    ).join(',');
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.active_company_id', $2, true),
-              set_config('app.allowed_company_ids', $3, true)`,
-      [String(userId), String(activeCompanyId), allowedCompanyIds.join(',')]
+              set_config('app.allowed_company_ids', $3, true),
+              set_config('app.selected_company_ids', $4, true)`,
+      [String(userId), String(activeCompanyId), allowedCompanyIds.join(','), selectedCsv]
     );
     const result = await fn(client);
     await client.query('COMMIT');

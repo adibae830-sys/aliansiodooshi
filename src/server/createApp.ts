@@ -1,7 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { desc, inArray } from 'drizzle-orm';
-import { db, pool } from '../db/index.ts';
+import { db, pool, rawDb } from '../db/index.ts';
 import { auditLogs } from '../db/schema.ts';
 import {
   ensureDatabaseTables,
@@ -17,6 +17,7 @@ import {
   switchUserActiveCompany,
   updateCompanyProfile,
   upsertUserCompanyAccess,
+  writeAuditLog,
 } from '../db/companies.ts';
 import {
   AuthRequest,
@@ -24,10 +25,13 @@ import {
   extractAuthToken,
   isTrustedSameOriginRequest,
   requireAdmin,
+  requireAnyPermission,
   requireApproved,
   requireAuth,
-  requireModule,
+  requireCompanyContext,
+  requirePermission,
   setSessionCookie,
+  withCompanyContext,
 } from '../middleware/auth.ts';
 import {
   AuthFlowError,
@@ -198,12 +202,26 @@ export function createApiApp(): express.Express {
     }
   });
 
-  const getMutationCtx = (req: AuthRequest) => ({
-    companyId: req.activeCompanyId ?? null,
-    companyCode: req.activeCompany?.code ?? null,
-    companyRole: req.activeCompany?.companyRole ?? null,
-    actorUserId: req.dbUser?.id ?? null,
-  });
+  const getMutationCtx = (req: AuthRequest) => {
+    const homeCompany =
+      req.allowedCompanies?.find((c) => c.isDefault) ?? req.allowedCompanies?.[0];
+    const isCrossCompanyFinanceSession = Boolean(
+      homeCompany &&
+        req.activeCompany &&
+        homeCompany.id !== req.activeCompany.id &&
+        homeCompany.companyRole === 'manufacturer_maklon' &&
+        req.activeCompany.companyRole === 'trading' &&
+        req.activeCompany.canCrossCompanyFinance
+    );
+    return {
+      companyId: req.activeCompanyId ?? null,
+      companyCode: req.activeCompany?.code ?? null,
+      companyRole: req.activeCompany?.companyRole ?? null,
+      actorUserId: req.dbUser?.id ?? null,
+      canCrossCompanyFinance: req.activeCompany?.canCrossCompanyFinance ?? false,
+      isCrossCompanyFinanceSession,
+    };
+  };
 
   // Auth endpoints backed by PostgreSQL users & sessions
   app.get('/api/auth/me', async (req, res) => {
@@ -292,6 +310,18 @@ export function createApiApp(): express.Express {
         user.approvalStatus === 'approved'
           ? await resolveActiveCompanyContext(user, null, null)
           : { activeCompany: null, companies: [] };
+      await writeAuditLog(rawDb, {
+        companyId: companyCtx.activeCompany?.id ?? null,
+        userId: user.id,
+        action: 'login',
+        entityType: 'user',
+        entityId: user.id,
+        summary: `Login berhasil (email/password): ${user.email}`,
+        afterJson: JSON.stringify({
+          method: 'password',
+          activeCompanyCode: companyCtx.activeCompany?.code ?? null,
+        }),
+      });
       return res.json({
         user,
         token: session.token,
@@ -334,6 +364,19 @@ export function createApiApp(): express.Express {
         user.approvalStatus === 'approved'
           ? await resolveActiveCompanyContext(user, null, null)
           : { activeCompany: null, companies: [] };
+      await writeAuditLog(rawDb, {
+        companyId: companyCtx.activeCompany?.id ?? null,
+        userId: user.id,
+        action: 'login',
+        entityType: 'user',
+        entityId: user.id,
+        summary: `Login berhasil (Google SSO): ${user.email}`,
+        afterJson: JSON.stringify({
+          method: 'google',
+          mode: authMode,
+          activeCompanyCode: companyCtx.activeCompany?.code ?? null,
+        }),
+      });
       return res.json({
         user,
         token: session.token,
@@ -397,20 +440,25 @@ export function createApiApp(): express.Express {
     }
   );
 
-  app.get('/api/companies', requireAuth, requireApproved, async (req: AuthRequest, res) => {
-    try {
-      const isAdmin = req.dbUser!.role === 'admin';
-      const allCompanies = isAdmin ? await listWorkspaceCompanies(req.workspaceUserId!) : [];
-      return res.json({
-        activeCompany: req.activeCompany ?? null,
-        companies: req.allowedCompanies ?? [],
-        allCompanies,
-      });
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Gagal memuat daftar perusahaan.';
-      return res.status(500).json({ error: msg });
-    }
-  });
+  app.get(
+    '/api/companies',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const isAdmin = req.dbUser!.role === 'admin';
+        const allCompanies = isAdmin ? await listWorkspaceCompanies(req.workspaceUserId!) : [];
+        return res.json({
+          activeCompany: req.activeCompany ?? null,
+          companies: req.allowedCompanies ?? [],
+          allCompanies,
+        });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat daftar perusahaan.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
 
   app.post('/api/companies', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
@@ -502,58 +550,74 @@ export function createApiApp(): express.Express {
     }
   );
 
-  app.get('/api/audit-logs', requireAuth, requireApproved, async (req: AuthRequest, res) => {
-    try {
-      const scopeIds =
-        req.selectedCompanyIds && req.selectedCompanyIds.length > 0
-          ? req.selectedCompanyIds
-          : req.activeCompanyId
-            ? [req.activeCompanyId]
-            : [];
-      if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
-        return res.json([]);
+  app.get(
+    '/api/audit-logs',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const scopeIds =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
+              ? [req.activeCompanyId]
+              : [];
+        if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
+          return res.json([]);
+        }
+        const rows = await db
+          .select()
+          .from(auditLogs)
+          .where(inArray(auditLogs.companyId, scopeIds))
+          .orderBy(desc(auditLogs.id))
+          .limit(100);
+        return res.json(rows);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat audit log.';
+        return res.status(500).json({ error: msg });
       }
-      const rows = await db
-        .select()
-        .from(auditLogs)
-        .where(inArray(auditLogs.companyId, scopeIds))
-        .orderBy(desc(auditLogs.id))
-        .limit(100);
-      return res.json(rows);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Gagal memuat audit log.';
-      return res.status(500).json({ error: msg });
-    }
-  });
+    })
+  );
 
-  // Protected ERP API routes (require valid session + Administrator approval + module access)
-  app.get('/api/workspace', requireAuth, requireApproved, async (req: AuthRequest, res) => {
-    try {
-      const isAdmin = req.dbUser!.role === 'admin';
-      const data = await getErpWorkspace(
-        req.workspaceUserId!,
-        isAdmin,
-        req.activeCompany,
-        req.selectedCompanyIds
-      );
-      res.json({
-        user: req.dbUser,
-        activeCompany: req.activeCompany ?? null,
-        companies: req.allowedCompanies ?? [],
-        selectedCompanyIds: req.selectedCompanyIds ?? [],
-        ...data,
-      });
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Gagal memuat data ERP.';
-      res.status(500).json({ error: msg });
-    }
-  });
+  // Protected ERP API routes (require valid session + company context + granular permission + transaction-scoped set_config)
+  app.get(
+    '/api/workspace',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const isAdmin = req.dbUser!.role === 'admin';
+        const data = await getErpWorkspace(
+          req.workspaceUserId!,
+          isAdmin,
+          req.activeCompany,
+          req.selectedCompanyIds
+        );
+        res.json({
+          user: req.dbUser,
+          activeCompany: req.activeCompany ?? null,
+          companies: req.allowedCompanies ?? [],
+          selectedCompanyIds: req.selectedCompanyIds ?? [],
+          ...data,
+        });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat data ERP.';
+        res.status(500).json({ error: msg });
+      }
+    })
+  );
 
   app.post(
     '/api/partners',
     requireAuth,
-    requireModule('contacts', 'sales', 'purchase', 'invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'contacts', action: 'create' },
+      { module: 'sales', action: 'create' },
+      { module: 'purchase', action: 'create_po' },
+      { module: 'invoicing', action: 'create_draft' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.name || !req.body?.partnerType) {
           return res.status(400).json({ error: 'Nama dan tipe mitra wajib diisi.' });
@@ -564,14 +628,21 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan mitra.';
         res.status(500).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/products',
     requireAuth,
-    requireModule('sales', 'manufacturing', 'inventory', 'purchase', 'invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'sales', action: 'create' },
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'inventory', action: 'adjust_stock' },
+      { module: 'purchase', action: 'create_po' },
+      { module: 'invoicing', action: 'create_draft' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.name || !String(req.body.name).trim()) {
           return res.status(400).json({ error: 'Nama produk wajib diisi.' });
@@ -582,14 +653,21 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan produk.';
         res.status(500).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/products/:id',
     requireAuth,
-    requireModule('sales', 'manufacturing', 'inventory', 'purchase', 'invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'sales', action: 'edit' },
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'inventory', action: 'adjust_stock' },
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'invoicing', action: 'create_draft' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const productId = Number(req.params.id);
         if (!Number.isInteger(productId) || productId <= 0) {
@@ -601,14 +679,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui produk.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/stock-lots',
     requireAuth,
-    requireModule('inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive' },
+      { module: 'inventory', action: 'adjust_stock' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.productId || !req.body?.lotNumber) {
           return res.status(400).json({ error: 'Produk dan nomor lot wajib diisi.' });
@@ -619,14 +701,19 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menambah stok lot.';
         res.status(500).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/stock-lots/:id',
     requireAuth,
-    requireModule('inventory', 'quality'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'adjust_stock' },
+      { module: 'inventory', action: 'qc_quarantine_move' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const lotId = Number(req.params.id);
         if (!Number.isInteger(lotId) || lotId <= 0) {
@@ -643,14 +730,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menyesuaikan stok lot.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/boms',
     requireAuth,
-    requireModule('manufacturing', 'sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'sales', action: 'create' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.code || !req.body?.productId || !Array.isArray(req.body?.lines)) {
           return res
@@ -663,14 +754,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan formula BoM.';
         res.status(500).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders',
     requireAuth,
-    requireModule('sales', 'manufacturing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'create'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.clientId || !req.body?.bomId || !req.body?.qtyOrdered) {
           return res
@@ -683,14 +775,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membuat Sales Order.';
         res.status(500).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/sales-orders/:id',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'edit'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const updated = await updateDraftSalesOrder(
@@ -704,14 +797,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui penawaran.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/cancel',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'cancel'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const updated = await cancelSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
@@ -720,14 +814,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membatalkan penawaran.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/confirm',
     requireAuth,
-    requireModule('sales', 'manufacturing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'confirm'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const result = await confirmSalesOrderAndTriggerMto(
@@ -740,14 +835,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal mengonfirmasi Sales Order.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/unlock',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'lock_unlock'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const updated = await unlockSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
@@ -756,14 +852,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membuka kunci Sales Order.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/lock',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'lock_unlock'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const updated = await lockSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
@@ -772,14 +869,21 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal mengunci Sales Order.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/deliver',
     requireAuth,
-    requireModule('sales', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    (req: AuthRequest, res, next) => {
+      const guard =
+        req.activeCompany?.companyRole === 'trading'
+          ? requirePermission('sales', 'validate_do')
+          : requirePermission('inventory', 'validate_do');
+      return guard(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const rawQty = req.body?.qtyDelivered;
@@ -798,14 +902,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memvalidasi pengiriman.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/duplicate',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'create'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const created = await duplicateSalesOrder(
@@ -818,14 +923,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menggandakan penawaran.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/sales-orders/:id/create-invoice',
     requireAuth,
-    requireModule('sales', 'invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'sales', action: 'create_draft_invoice' },
+      { module: 'invoicing', action: 'create_draft' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const result = await createInvoiceForSalesOrder(
@@ -838,14 +947,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membuat faktur penjualan.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.delete(
     '/api/sales-orders/:id',
     requireAuth,
-    requireModule('sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('sales', 'cancel'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
         const deleted = await deleteSalesOrder(req.workspaceUserId!, soId, getMutationCtx(req));
@@ -854,14 +964,33 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus penawaran.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/manufacturing-orders/:id/stage',
     requireAuth,
-    requireModule('manufacturing', 'shopfloor', 'quality'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    (req: AuthRequest, res, next) => {
+      const nextStage = String(req.body?.nextStage || '');
+      if (nextStage === 'done') {
+        return requirePermission('manufacturing', 'validate_mo', 1)(req, res, next);
+      }
+      if (nextStage === 'qc_check') {
+        return requireAnyPermission([
+          { module: 'manufacturing', action: 'produce' },
+          { module: 'shopfloor', action: 'produce' },
+          { module: 'quality', action: 'inspect_ipc' },
+          { module: 'quality', action: 'decide' },
+        ])(req, res, next);
+      }
+      return requireAnyPermission([
+        { module: 'manufacturing', action: 'produce' },
+        { module: 'shopfloor', action: 'produce' },
+        { module: 'quality', action: 'decide' },
+      ])(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const moId = Number(req.params.id);
         const { nextStage, qcNotes } = req.body || {};
@@ -880,14 +1009,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memajukan tahap produksi.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/purchase-orders',
     requireAuth,
-    requireModule('purchase', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'create_po' },
+      { module: 'purchase', action: 'create_pr' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const { supplierId, productId, qty, unitCost, expectedDate, sourceMoId, state } =
           req.body || {};
@@ -913,14 +1046,18 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal membuat Permintaan Penawaran / PO.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/purchase-orders/:id',
     requireAuth,
-    requireModule('purchase'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'purchase', action: 'create_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const poId = Number(req.params.id);
         if (!Number.isInteger(poId) || poId <= 0) {
@@ -937,14 +1074,27 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/purchase-orders/:id/state',
     requireAuth,
-    requireModule('purchase'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    (req: AuthRequest, res, next) => {
+      const nextState = String(req.body?.state || '');
+      if (nextState === 'ordered') {
+        return requirePermission('purchase', 'confirm_po')(req, res, next);
+      }
+      if (nextState === 'cancelled') {
+        return requirePermission('purchase', 'cancel')(req, res, next);
+      }
+      return requireAnyPermission([
+        { module: 'purchase', action: 'edit_po' },
+        { module: 'purchase', action: 'create_po' },
+      ])(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const poId = Number(req.params.id);
         const { state } = req.body || {};
@@ -960,14 +1110,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui PO.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/purchase-orders/:id/receive',
     requireAuth,
-    requireModule('purchase', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive' },
+      { module: 'purchase', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const poId = Number(req.params.id);
         const result = await receivePurchaseOrder(
@@ -980,14 +1134,15 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menerima barang PO.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/client-receipts/:id/receive',
     requireAuth,
-    requireModule('inventory', 'purchase'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'receive'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const receiptId = Number(req.params.id);
         const result = await receiveClientMaterial(
@@ -1002,14 +1157,21 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal menerima bahan titipan klien.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/invoices',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    (req: AuthRequest, res, next) => {
+      const targetState = String(req.body?.state || 'draft');
+      const actionKey = targetState === 'posted' ? 'post_invoice' : 'create_draft';
+      return requirePermission('invoicing', actionKey, 0, {
+        requireCrossCompanyFinanceIfHomeShi: true,
+      })(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const { moveType, partnerId, description, amount, dueDate, state } = req.body || {};
         if (!moveType || !partnerId || !description || amount === undefined) {
@@ -1034,14 +1196,26 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membuat dokumen akuntansi.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/invoices/:id/state',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    (req: AuthRequest, res, next) => {
+      const nextState = String(req.body?.state || '');
+      const actionKey =
+        nextState === 'posted'
+          ? 'post_invoice'
+          : nextState === 'paid'
+            ? 'register_payment'
+            : 'create_draft';
+      return requirePermission('invoicing', actionKey, 0, {
+        requireCrossCompanyFinanceIfHomeShi: true,
+      })(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const invoiceId = Number(req.params.id);
         const { state } = req.body || {};
@@ -1057,15 +1231,18 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui invoice.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   // Chart of Accounts (Bagan Akun) routes
   app.post(
     '/api/accounts',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const { code, name, accountType, allowReconcile } = req.body || {};
         if (!code || !name || !accountType) {
@@ -1086,14 +1263,17 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal membuat akun baru.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/accounts/import',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const rows = req.body?.rows;
         if (!Array.isArray(rows) || rows.length === 0) {
@@ -1109,14 +1289,17 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal mengimpor bagan akun.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/accounts/:id',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const accountId = Number(req.params.id);
         if (!Number.isInteger(accountId) || accountId <= 0) {
@@ -1126,23 +1309,24 @@ export function createApiApp(): express.Express {
           req.workspaceUserId!,
           accountId,
           req.body || {},
-          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
-            ? req.selectedCompanyIds
-            : req.activeCompanyId
+          req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui akun.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.delete(
     '/api/accounts/:id',
     requireAuth,
-    requireModule('invoicing'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const accountId = Number(req.params.id);
         if (!Number.isInteger(accountId) || accountId <= 0) {
@@ -1151,16 +1335,14 @@ export function createApiApp(): express.Express {
         const deleted = await deleteChartAccount(
           req.workspaceUserId!,
           accountId,
-          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
-            ? req.selectedCompanyIds
-            : req.activeCompanyId
+          req.activeCompanyId
         );
         res.json(deleted);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus akun.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   // Admin: Registered Company Users Approval & Job-Desk Module Access Management
@@ -1223,12 +1405,19 @@ export function createApiApp(): express.Express {
   app.put(
     '/api/settings',
     requireAuth,
-    requireModule('settings', 'sales'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'settings', action: 'edit' },
+      { module: 'sales', action: 'edit' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const user = req.dbUser!;
+        const activeMods = req.activeCompany?.allowedModules || user.allowedModules || [];
         const hasFullSettingsAccess =
-          user.role === 'admin' || (user.allowedModules || []).includes('settings');
+          user.role === 'admin' ||
+          req.activeCompany?.role === 'admin' ||
+          activeMods.includes('settings');
         const body = req.body || {};
         const safePayload = hasFullSettingsAccess
           ? body
@@ -1247,7 +1436,7 @@ export function createApiApp(): express.Express {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan pengaturan.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
@@ -1389,12 +1578,16 @@ export function createApiApp(): express.Express {
     }
   );
 
-  // Odoo Quality Control (QC / QA CPOBAB) endpoints
+  // Odoo Quality Control (QC / QA CPOBAB) endpoints (SHI manufacturer_maklon ONLY)
   app.post(
     '/api/quality/control-points',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'quality', action: 'manage_config' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !String(req.body.title).trim()) {
           return res.status(400).json({ error: 'Judul Titik Kontrol Kualitas wajib diisi.' });
@@ -1410,14 +1603,18 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal menyimpan Titik Kontrol Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/quality/control-points/:id',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'quality', action: 'manage_config' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
@@ -1435,14 +1632,18 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal memperbarui Titik Kontrol Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.delete(
     '/api/quality/control-points/:id',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'quality', action: 'manage_config' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
@@ -1459,14 +1660,19 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal menghapus Titik Kontrol Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/quality/checks',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'quality', action: 'inspect_incoming' },
+      { module: 'quality', action: 'inspect_ipc' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
           return res.status(400).json({ error: 'Judul pemeriksaan dan produk wajib diisi.' });
@@ -1485,14 +1691,19 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal membuat Pemeriksaan Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/quality/checks/sync',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'quality', action: 'inspect_incoming' },
+      { module: 'quality', action: 'inspect_ipc' },
+      { module: 'quality', action: 'decide' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const ws = await getErpWorkspace(req.workspaceUserId!, false, req.activeCompany);
         const result = await syncQualityChecksFromOperations(
@@ -1514,14 +1725,15 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal menyinkronkan Pemeriksaan Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/quality/checks/:id/evaluate',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'decide'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const checkId = Number(req.params.id);
         const { outcome, measureValue, notes } = req.body || {};
@@ -1539,6 +1751,7 @@ export function createApiApp(): express.Express {
                 : undefined,
             notes,
             actorName: req.dbUser?.displayName || req.dbUser?.email,
+            actorUserId: req.dbUser?.id ?? null,
           },
           req.activeCompanyId
         );
@@ -1548,14 +1761,15 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal mengevaluasi Pemeriksaan Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.post(
     '/api/quality/alerts',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'manage_alerts'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
           return res
@@ -1576,14 +1790,15 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal membuat Peringatan Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.patch(
     '/api/quality/alerts/:id',
     requireAuth,
-    requireModule('quality', 'manufacturing', 'inventory'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'manage_alerts'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const alertId = Number(req.params.id);
         if (!Number.isInteger(alertId) || alertId <= 0) {
@@ -1601,14 +1816,15 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal memperbarui Peringatan Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   app.put(
     '/api/quality/config',
     requireAuth,
-    requireModule('quality'),
-    async (req: AuthRequest, res) => {
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'manage_config'),
+    withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const updated = await updateQualityConfig(
           req.workspaceUserId!,
@@ -1621,7 +1837,7 @@ export function createApiApp(): express.Express {
           error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi Kualitas.';
         res.status(400).json({ error: msg });
       }
-    }
+    })
   );
 
   return app;

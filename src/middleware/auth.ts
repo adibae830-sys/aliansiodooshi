@@ -1,6 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthFlowError, getUserBySessionToken, PublicDbUser } from '../db/users.ts';
-import { CompanyAccessInfo, resolveActiveCompanyContext } from '../db/companies.ts';
+import {
+  CompanyAccessInfo,
+  resolveActiveCompanyContext,
+  writeAuditLog,
+} from '../db/companies.ts';
+import { rawDb, runWithCompanyDbContext } from '../db/index.ts';
 
 export const SESSION_COOKIE_NAME = 'shi_session';
 
@@ -13,6 +18,17 @@ export interface AuthRequest extends Request {
   allowedCompanies?: CompanyAccessInfo[];
   allowedCompanyIds?: number[];
   selectedCompanyIds?: number[];
+}
+
+export interface CompanyContextOptions {
+  allowedCompanyRoles?: Array<'manufacturer_maklon' | 'trading'>;
+}
+
+export interface PermissionRequirement {
+  module: string;
+  action?: string;
+  minApprovalLevel?: number;
+  requireCrossCompanyFinanceIfHomeShi?: boolean;
 }
 
 export function extractAuthToken(
@@ -136,6 +152,26 @@ function formatDbAuthError(error: unknown): string {
     : 'Kesalahan koneksi database saat memverifikasi sesi.';
 }
 
+function logAccessDeniedAsync(req: AuthRequest, reason: string, detail?: Record<string, unknown>) {
+  if (!req.dbUser) return;
+  void writeAuditLog(rawDb, {
+    companyId: req.activeCompanyId ?? null,
+    userId: req.dbUser.id,
+    action: 'access_denied',
+    entityType: 'security',
+    entityId: req.activeCompanyId ?? null,
+    summary: `Akses ditolak (${req.method} ${req.path}): ${reason}`,
+    afterJson: JSON.stringify({
+      method: req.method,
+      path: req.path,
+      companyCode: req.activeCompany?.code ?? null,
+      companyRole: req.activeCompany?.companyRole ?? null,
+      userRole: req.activeCompany?.role ?? req.dbUser.role,
+      ...detail,
+    }),
+  });
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -227,6 +263,137 @@ export const requireApproved = (
   next();
 };
 
+/**
+ * Validates that the authenticated user has an active, authorized company context
+ * (`active_company_id ∈ user_companies`) and optionally enforces the legal role of the
+ * active company (`manufacturer_maklon` for SHI-only flows vs `trading` for Trading-only flows).
+ */
+export function requireCompanyContext(options?: CompanyContextOptions) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const user = req.dbUser;
+    if (!user) {
+      return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
+    }
+    if (user.approvalStatus !== 'approved') {
+      return res.status(403).json({
+        code: 'ACCOUNT_PENDING_APPROVAL',
+        error:
+          user.approvalStatus === 'rejected'
+            ? 'Akses akun Anda telah dinonaktifkan oleh Administrator.'
+            : 'Akun Anda masih menunggu persetujuan Administrator.',
+      });
+    }
+    const activeCo = req.activeCompany;
+    const activeCompanyId = req.activeCompanyId;
+    if (!activeCo || !activeCompanyId) {
+      return res.status(403).json({
+        code: 'NO_COMPANY_ASSIGNED',
+        error: 'Akun Anda belum memiliki perusahaan aktif pada user_companies.',
+      });
+    }
+    if (!activeCo.isActive) {
+      return res.status(403).json({
+        code: 'COMPANY_INACTIVE',
+        error: `Perusahaan ${activeCo.shortName} sedang berstatus nonaktif.`,
+      });
+    }
+    if (!req.allowedCompanyIds || !req.allowedCompanyIds.includes(activeCompanyId)) {
+      logAccessDeniedAsync(req, 'COMPANY_ACCESS_DENIED');
+      return res.status(403).json({
+        code: 'COMPANY_ACCESS_DENIED',
+        error: 'Anda tidak memiliki hak akses pada perusahaan aktif ini.',
+      });
+    }
+
+    if (options?.allowedCompanyRoles && options.allowedCompanyRoles.length > 0) {
+      const roleMatch = options.allowedCompanyRoles.includes(
+        activeCo.companyRole as 'manufacturer_maklon' | 'trading'
+      );
+      if (!roleMatch) {
+        logAccessDeniedAsync(req, 'COMPANY_ROLE_MISMATCH', {
+          requiredCompanyRoles: options.allowedCompanyRoles,
+        });
+        return res.status(403).json({
+          code: 'COMPANY_ROLE_MISMATCH',
+          error: `Operasi ini tidak tersedia pada entitas ${activeCo.shortName} (${activeCo.companyRole}). Silakan pindah ke perusahaan yang sesuai.`,
+        });
+      }
+    }
+
+    next();
+  };
+}
+
+function isCrossCompanyFinanceBlocked(req: AuthRequest): boolean {
+  const user = req.dbUser;
+  const activeCo = req.activeCompany;
+  if (!user || !activeCo) return true;
+  if (user.role === 'admin' || activeCo.role === 'admin') return false;
+
+  const homeCompany =
+    req.allowedCompanies?.find((c) => c.isDefault) ?? req.allowedCompanies?.[0];
+  const isShiFinanceWorkingInTrading =
+    homeCompany &&
+    homeCompany.id !== activeCo.id &&
+    homeCompany.companyRole === 'manufacturer_maklon' &&
+    activeCo.companyRole === 'trading';
+
+  if (isShiFinanceWorkingInTrading && !activeCo.canCrossCompanyFinance) {
+    return true;
+  }
+  return false;
+}
+
+function checkSinglePermission(
+  req: AuthRequest,
+  perm: PermissionRequirement
+): { ok: true } | { ok: false; code: string; message: string } {
+  const user = req.dbUser;
+  const activeCo = req.activeCompany;
+  if (!user || !activeCo) {
+    return {
+      ok: false,
+      code: 'NO_COMPANY_ASSIGNED',
+      message: 'Konteks perusahaan aktif tidak ditemukan.',
+    };
+  }
+  if (activeCo.role === 'admin' || user.role === 'admin') {
+    return { ok: true };
+  }
+  if (!activeCo.allowedModules.includes(perm.module)) {
+    return {
+      ok: false,
+      code: 'COMPANY_MODULE_FORBIDDEN',
+      message: `Akses modul ${perm.module} tidak tersedia untuk Anda di ${activeCo.shortName}.`,
+    };
+  }
+  if (perm.action) {
+    const actions = activeCo.allowedActions?.[perm.module] || [];
+    if (!actions.includes(perm.action)) {
+      return {
+        ok: false,
+        code: 'ACTION_FORBIDDEN',
+        message: `Peran Anda di ${activeCo.shortName} tidak diizinkan menjalankan aksi "${perm.action}" pada modul ${perm.module}.`,
+      };
+    }
+  }
+  if (perm.minApprovalLevel && activeCo.approvalLevel < perm.minApprovalLevel) {
+    return {
+      ok: false,
+      code: 'APPROVAL_LEVEL_REQUIRED',
+      message: `Aksi ini memerlukan level persetujuan minimal ${perm.minApprovalLevel} pada perusahaan ${activeCo.shortName}.`,
+    };
+  }
+  if (perm.requireCrossCompanyFinanceIfHomeShi && isCrossCompanyFinanceBlocked(req)) {
+    return {
+      ok: false,
+      code: 'CROSS_COMPANY_FINANCE_FORBIDDEN',
+      message: `Finance SHI memerlukan izin eksplisit "Akuntansi Lintas Perusahaan" (can_cross_company_finance) pada Company Context ${activeCo.shortName}.`,
+    };
+  }
+  return { ok: true };
+}
+
 export function requireModule(...allowedModules: string[]) {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     const user = req.dbUser;
@@ -248,6 +415,7 @@ export function requireModule(...allowedModules: string[]) {
       const companyMods = new Set(activeCo.allowedModules || []);
       const hasAccess = allowedModules.some((m) => companyMods.has(m));
       if (!hasAccess) {
+        logAccessDeniedAsync(req, 'COMPANY_MODULE_FORBIDDEN', { allowedModules });
         return res.status(403).json({
           code: 'COMPANY_MODULE_FORBIDDEN',
           error: `Anda tidak memiliki hak akses modul ini di perusahaan ${activeCo.shortName}.`,
@@ -274,8 +442,20 @@ export function requireModule(...allowedModules: string[]) {
 export function requirePermission(
   moduleKey: string,
   actionKey?: string,
-  minApprovalLevel = 0
+  minApprovalLevel = 0,
+  options?: { requireCrossCompanyFinanceIfHomeShi?: boolean }
 ) {
+  return requireAnyPermission([
+    {
+      module: moduleKey,
+      action: actionKey,
+      minApprovalLevel,
+      requireCrossCompanyFinanceIfHomeShi: options?.requireCrossCompanyFinanceIfHomeShi,
+    },
+  ]);
+}
+
+export function requireAnyPermission(requirements: PermissionRequirement[]) {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     const user = req.dbUser;
     const activeCo = req.activeCompany;
@@ -288,31 +468,114 @@ export function requirePermission(
         error: 'Akun Anda belum disetujui Administrator.',
       });
     }
-    if (activeCo.role === 'admin' || user.role === 'admin') {
-      return next();
-    }
-    if (!activeCo.allowedModules.includes(moduleKey)) {
-      return res.status(403).json({
-        code: 'COMPANY_MODULE_FORBIDDEN',
-        error: `Akses modul ${moduleKey} tidak tersedia untuk Anda di ${activeCo.shortName}.`,
-      });
-    }
-    if (actionKey) {
-      const actions = activeCo.allowedActions?.[moduleKey] || [];
-      if (!actions.includes(actionKey)) {
-        return res.status(403).json({
-          code: 'ACTION_FORBIDDEN',
-          error: `Peran Anda di ${activeCo.shortName} tidak diizinkan menjalankan aksi "${actionKey}".`,
-        });
+
+    let firstFailure: { code: string; message: string } | null = null;
+    for (const perm of requirements) {
+      const result = checkSinglePermission(req, perm);
+      if (result.ok) {
+        return next();
+      }
+      if (!firstFailure) {
+        firstFailure = result;
       }
     }
-    if (activeCo.approvalLevel < minApprovalLevel) {
+
+    logAccessDeniedAsync(req, firstFailure?.code || 'PERMISSION_DENIED', {
+      requirements,
+    });
+    return res.status(403).json({
+      code: firstFailure?.code || 'PERMISSION_DENIED',
+      error:
+        firstFailure?.message ||
+        `Anda tidak memiliki izin aksi yang diperlukan pada ${activeCo.shortName}.`,
+    });
+  };
+}
+
+export function hasCompanyPermission(
+  req: AuthRequest,
+  perm: PermissionRequirement
+): boolean {
+  return checkSinglePermission(req, perm).ok;
+}
+
+/**
+ * Wraps an async Express route handler inside a single PostgreSQL transaction
+ * initialized with `set_config('app.current_user_id', ...)`, `set_config('app.active_company_id', ...)`,
+ * `set_config('app.allowed_company_ids', ...)`, and `set_config('app.selected_company_ids', ...)`
+ * via AsyncLocalStorage (`getDb()` / `db` Proxy).
+ *
+ * Response transmission is deferred until the PostgreSQL transaction commits cleanly.
+ */
+export function withCompanyContext(
+  handler: (req: AuthRequest, res: Response) => Promise<unknown>
+) {
+  return async (req: AuthRequest, res: Response) => {
+    const user = req.dbUser;
+    const activeCompanyId = req.activeCompanyId;
+    if (!user || !activeCompanyId) {
       return res.status(403).json({
-        code: 'APPROVAL_LEVEL_REQUIRED',
-        error: `Aksi ini memerlukan level persetujuan minimal ${minApprovalLevel} pada perusahaan ${activeCo.shortName}.`,
+        code: 'COMPANY_CONTEXT_REQUIRED',
+        error: 'Konteks perusahaan aktif tidak valid.',
       });
     }
-    next();
+
+    let pendingStatus = 200;
+    let deferredJson: { hasPayload: boolean; payload: unknown } = {
+      hasPayload: false,
+      payload: undefined,
+    };
+    let deferredSend: { hasPayload: boolean; payload: unknown } = {
+      hasPayload: false,
+      payload: undefined,
+    };
+
+    const origStatus = res.status.bind(res);
+    const origJson = res.json.bind(res);
+    const origSend = res.send.bind(res);
+
+    const bufferedRes = Object.create(res) as Response;
+    bufferedRes.status = ((code: number) => {
+      pendingStatus = code;
+      return bufferedRes;
+    }) as Response['status'];
+    bufferedRes.json = ((body: unknown) => {
+      deferredJson = { hasPayload: true, payload: body };
+      return bufferedRes;
+    }) as Response['json'];
+    bufferedRes.send = ((body?: unknown) => {
+      deferredSend = { hasPayload: true, payload: body };
+      return bufferedRes;
+    }) as Response['send'];
+
+    try {
+      await runWithCompanyDbContext(
+        {
+          userId: user.id,
+          activeCompanyId,
+          allowedCompanyIds: req.allowedCompanyIds ?? [activeCompanyId],
+          selectedCompanyIds: req.selectedCompanyIds ?? [activeCompanyId],
+        },
+        async () => {
+          await handler(req, bufferedRes);
+        }
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Terjadi kesalahan server.';
+      if (!res.headersSent) {
+        return origStatus(pendingStatus >= 400 ? pendingStatus : 500).json({ error: msg });
+      }
+      return;
+    }
+
+    if (res.headersSent) return;
+    if (deferredJson.hasPayload) {
+      return origStatus(pendingStatus).json(deferredJson.payload);
+    }
+    if (deferredSend.hasPayload) {
+      return origStatus(pendingStatus).send(deferredSend.payload);
+    }
+    return origStatus(pendingStatus).end();
   };
 }
 
@@ -326,6 +589,7 @@ export const requireAdmin = (
     return res.status(401).json({ error: 'Unauthorized: Sesi tidak ditemukan.' });
   }
   if (user.approvalStatus !== 'approved' || user.role !== 'admin') {
+    logAccessDeniedAsync(req, 'ADMIN_REQUIRED');
     return res.status(403).json({
       code: 'ADMIN_REQUIRED',
       error: 'Akses ditolak: Hanya Administrator yang dapat melakukan tindakan ini.',

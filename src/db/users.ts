@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { db, pool } from './index.ts';
-import { companies, userCompanies, userSessions, users } from './schema.ts';
+import { auditLogs, companies, userCompanies, userSessions, users } from './schema.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 
 export const ALL_ERP_MODULES = [
@@ -483,7 +483,9 @@ export async function updateUserAccess(
   const validRoles = [
     'admin',
     'sales',
+    'purchasing',
     'manufacturing',
+    'production_leader',
     'warehouse',
     'accounting',
     'qc',
@@ -550,9 +552,30 @@ export async function updateUserAccess(
 
     if (shiCompany) {
       if (input.approvalStatus === 'approved') {
-        await db
-          .insert(userCompanies)
-          .values({
+        const [existingUc] = await db
+          .select({ id: userCompanies.id })
+          .from(userCompanies)
+          .where(
+            and(
+              eq(userCompanies.userId, targetUserId),
+              eq(userCompanies.companyId, shiCompany.id)
+            )
+          )
+          .limit(1);
+
+        if (existingUc) {
+          await db
+            .update(userCompanies)
+            .set({
+              role: input.role,
+              department: cleanDept,
+              approvalLevel: input.role === 'admin' ? 9 : 1,
+              allowedModulesJson: JSON.stringify(effectiveModules),
+              isActive: true,
+            })
+            .where(eq(userCompanies.id, existingUc.id));
+        } else {
+          await db.insert(userCompanies).values({
             userId: targetUserId,
             companyId: shiCompany.id,
             role: input.role,
@@ -561,23 +584,45 @@ export async function updateUserAccess(
             allowedModulesJson: JSON.stringify(effectiveModules),
             isDefault: true,
             isActive: true,
-          })
-          .onConflictDoUpdate({
-            target: [userCompanies.userId, userCompanies.companyId],
-            set: {
-              role: input.role,
-              department: cleanDept,
-              approvalLevel: input.role === 'admin' ? 9 : 1,
-              allowedModulesJson: JSON.stringify(effectiveModules),
-              isActive: true,
-            },
           });
+        }
       } else {
         await db
           .update(userCompanies)
           .set({ isActive: false })
           .where(eq(userCompanies.userId, targetUserId));
       }
+    }
+  }
+
+  if (isMultiCompanySchemaReady()) {
+    try {
+      await db.insert(auditLogs).values({
+        companyId: adminUser.activeCompanyId ?? null,
+        userId: adminUser.id,
+        action:
+          input.approvalStatus === 'approved'
+            ? 'approve_user'
+            : input.approvalStatus === 'rejected'
+              ? 'reject_user'
+              : 'update_user_access',
+        entityType: 'user',
+        entityId: targetUserId,
+        summary: `Mengubah status user ${updated.email} menjadi ${input.approvalStatus} (role: ${input.role})`,
+        beforeJson: JSON.stringify({
+          approvalStatus: target.approvalStatus,
+          role: target.role,
+          department: target.department,
+        }),
+        afterJson: JSON.stringify({
+          approvalStatus: updated.approvalStatus,
+          role: updated.role,
+          department: updated.department,
+          allowedModules: effectiveModules,
+        }),
+      });
+    } catch (err) {
+      console.warn('Non-blocking user access audit log warning:', err);
     }
   }
 

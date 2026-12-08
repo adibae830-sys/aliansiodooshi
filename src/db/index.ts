@@ -1,9 +1,20 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { sql } from 'drizzle-orm';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+}
+
+export type AppDb = NodePgDatabase<typeof schema>;
+
+export interface CompanyDbContextParams {
+  userId: number;
+  activeCompanyId: number;
+  allowedCompanyIds: number[];
+  selectedCompanyIds?: number[];
 }
 
 function cleanEnvUrl(raw?: string): string | undefined {
@@ -93,4 +104,65 @@ export const createPool = () => {
 
 export const pool = createPool();
 
-export const db = drizzle(pool, { schema });
+export const rawDb: AppDb = drizzle(pool, { schema });
+
+const dbContextStorage = new AsyncLocalStorage<AppDb>();
+
+export function getDb(): AppDb {
+  return dbContextStorage.getStore() ?? rawDb;
+}
+
+export function hasActiveCompanyDbContext(): boolean {
+  return Boolean(dbContextStorage.getStore());
+}
+
+/**
+ * Executes `fn` inside a single PostgreSQL transaction with transaction-local
+ * session GUCs (`set_config(..., true)`) so PostgreSQL RLS policies and
+ * connection poolers (PgBouncer / Supabase Transaction Pooler) stay consistent
+ * across all Drizzle queries using `getDb()` or `db`.
+ */
+export async function runWithCompanyDbContext<T>(
+  ctx: CompanyDbContextParams,
+  fn: () => Promise<T>
+): Promise<T> {
+  const existingStore = dbContextStorage.getStore();
+  if (existingStore) {
+    return fn();
+  }
+
+  const allowedCsv = Array.from(new Set(ctx.allowedCompanyIds))
+    .filter((id) => Number.isInteger(id) && id > 0)
+    .join(',');
+  const selectedIds =
+    ctx.selectedCompanyIds && ctx.selectedCompanyIds.length > 0
+      ? ctx.selectedCompanyIds
+      : [ctx.activeCompanyId];
+  const selectedCsv = Array.from(new Set(selectedIds))
+    .filter((id) => Number.isInteger(id) && id > 0)
+    .join(',');
+
+  return rawDb.transaction(async (tx) => {
+    await tx.execute(sql`
+      SELECT
+        set_config('app.current_user_id', ${String(ctx.userId)}, true),
+        set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
+        set_config('app.allowed_company_ids', ${allowedCsv}, true),
+        set_config('app.selected_company_ids', ${selectedCsv}, true)
+    `);
+    return dbContextStorage.run(tx as unknown as AppDb, fn);
+  });
+}
+
+/**
+ * Context-aware Drizzle instance: automatically resolves to the request's active
+ * company transaction (`tx` with `set_config`) when inside `runWithCompanyDbContext`,
+ * falling back to `rawDb` outside of company-scoped requests (e.g. login/bootstrap).
+ */
+export const db: AppDb = new Proxy(rawDb, {
+  get(target, prop) {
+    const active = dbContextStorage.getStore() ?? target;
+    const value = Reflect.get(active, prop, active);
+    return typeof value === 'function' ? value.bind(active) : value;
+  },
+});

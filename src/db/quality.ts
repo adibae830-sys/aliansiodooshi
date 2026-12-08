@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
+import { writeAuditLog } from './companies.ts';
 import {
   LEGACY_EXTERNAL_INTEGRATION_COLS,
   normalizeLegacyExternalIntegration,
@@ -616,6 +617,7 @@ export async function evaluateQualityCheck(
     measureValue?: number | null;
     notes?: string;
     actorName?: string;
+    actorUserId?: number | null;
   },
   companyId?: number | null
 ) {
@@ -683,6 +685,22 @@ export async function evaluateQualityCheck(
         and(eq(manufacturingOrders.id, updatedCheck.moId), eq(manufacturingOrders.userId, userId))
       );
   }
+
+  await writeAuditLog(db, {
+    companyId: companyId ?? null,
+    userId: input.actorUserId ?? userId,
+    action: 'qc_decision',
+    entityType: 'quality_check',
+    entityId: updatedCheck.id,
+    summary: `Keputusan QC ${updatedCheck.reference} (${updatedCheck.title}): ${resolvedState.toUpperCase()}`,
+    beforeJson: JSON.stringify({ state: current.state, measureValue: current.measureValue }),
+    afterJson: JSON.stringify({
+      state: updatedCheck.state,
+      measureValue: updatedCheck.measureValue,
+      lotId: updatedCheck.lotId ?? null,
+      moId: updatedCheck.moId ?? null,
+    }),
+  });
 
   return updatedCheck;
 }

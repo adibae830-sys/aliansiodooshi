@@ -30,6 +30,7 @@ export interface UserCompanyAssignmentDraft {
   department: string;
   approvalLevel: number;
   allowedModules: string[];
+  allowedActions: Record<string, string[]>;
   canCrossCompanyFinance: boolean;
   isDefault: boolean;
 }
@@ -124,44 +125,277 @@ const ACCESSIBLE_MODULES = [
   { key: 'settings', defaultLabel: 'Pengaturan' },
 ];
 
+const CLIENT_ACTION_CATALOG: Record<
+  string,
+  Array<{ key: string; label: string }>
+> = {
+  sales: [
+    { key: 'view', label: 'Lihat SO' },
+    { key: 'create', label: 'Buat SO' },
+    { key: 'edit', label: 'Edit SO' },
+    { key: 'confirm', label: 'Konfirmasi SO' },
+    { key: 'lock_unlock', label: 'Kunci/Buka SO' },
+    { key: 'create_di', label: 'Buat DI' },
+    { key: 'create_do', label: 'Buat SJ' },
+    { key: 'validate_do', label: 'Validasi DO Cust' },
+    { key: 'create_draft_invoice', label: 'Draft Faktur' },
+    { key: 'cancel', label: 'Batal/Hapus SO' },
+  ],
+  purchase: [
+    { key: 'view', label: 'Lihat PR/PO' },
+    { key: 'create_pr', label: 'Buat PR' },
+    { key: 'approve_pr', label: 'Approve PR' },
+    { key: 'consolidate_pr', label: 'Konsolidasi PR' },
+    { key: 'create_po', label: 'Buat PO' },
+    { key: 'edit_po', label: 'Edit PO' },
+    { key: 'confirm_po', label: 'Konfirmasi PO' },
+    { key: 'receive', label: 'Terima PO' },
+    { key: 'cancel', label: 'Batal PO' },
+  ],
+  inventory: [
+    { key: 'view', label: 'Lihat Stok' },
+    { key: 'receive', label: 'Terima Barang' },
+    { key: 'qc_quarantine_move', label: 'Karantina QC' },
+    { key: 'pick_component', label: 'Picking MO' },
+    { key: 'receive_fg', label: 'Terima FG' },
+    { key: 'validate_do', label: 'Validasi DO Gudang' },
+    { key: 'adjust_stock', label: 'Adjust Stok' },
+  ],
+  manufacturing: [
+    { key: 'view', label: 'Lihat MO' },
+    { key: 'create_mo', label: 'Buat MO & BoM' },
+    { key: 'produce', label: 'Produksi/Stage' },
+    { key: 'complete_output', label: 'Catat Output' },
+    { key: 'validate_mo', label: 'Validasi MO (Leader)' },
+    { key: 'cancel_mo', label: 'Batal MO' },
+  ],
+  quality: [
+    { key: 'view', label: 'Lihat QC' },
+    { key: 'inspect_incoming', label: 'Inspeksi Datang' },
+    { key: 'inspect_ipc', label: 'Inspeksi IPC' },
+    { key: 'decide', label: 'Keputusan Release/Reject' },
+    { key: 'manage_alerts', label: 'Kelola Alert' },
+    { key: 'manage_config', label: 'Konfigurasi QC' },
+  ],
+  shopfloor: [
+    { key: 'view', label: 'Lihat Shop Floor' },
+    { key: 'produce', label: 'Input Operator' },
+  ],
+  invoicing: [
+    { key: 'view', label: 'Lihat Akuntansi' },
+    { key: 'create_draft', label: 'Buat Draft' },
+    { key: 'post_invoice', label: 'Post Invoice/Bill' },
+    { key: 'register_payment', label: 'Catat Pembayaran' },
+    { key: 'manage_coa', label: 'Kelola COA' },
+    { key: 'close_period', label: 'Tutup Periode' },
+  ],
+  contacts: [
+    { key: 'view', label: 'Lihat Mitra' },
+    { key: 'create', label: 'Tambah Mitra' },
+    { key: 'edit', label: 'Edit Mitra' },
+  ],
+  settings: [
+    { key: 'view', label: 'Lihat Setting' },
+    { key: 'edit', label: 'Ubah Setting' },
+    { key: 'manage_companies', label: 'Kelola PT' },
+    { key: 'manage_users', label: 'Kelola User' },
+  ],
+};
+
+function getClientDefaultActionsForRole(
+  role: string,
+  isTrading: boolean
+): Record<string, string[]> {
+  switch (role) {
+    case 'admin':
+      return Object.fromEntries(
+        Object.entries(CLIENT_ACTION_CATALOG)
+          .filter(
+            ([k]) => !isTrading || !['manufacturing', 'quality', 'shopfloor'].includes(k)
+          )
+          .map(([k, list]) => [
+            k,
+            isTrading && k === 'inventory' ? ['view'] : list.map((a) => a.key),
+          ])
+      );
+    case 'sales':
+      return {
+        sales: isTrading
+          ? [
+              'view',
+              'create',
+              'edit',
+              'confirm',
+              'lock_unlock',
+              'create_di',
+              'create_do',
+              'validate_do',
+              'create_draft_invoice',
+              'cancel',
+            ]
+          : [
+              'view',
+              'create',
+              'edit',
+              'confirm',
+              'lock_unlock',
+              'create_di',
+              'create_draft_invoice',
+              'cancel',
+            ],
+        contacts: ['view', 'create', 'edit'],
+        inventory: ['view'],
+        invoicing: ['view'],
+      };
+    case 'purchasing':
+      return {
+        purchase: [
+          'view',
+          'create_pr',
+          'approve_pr',
+          'consolidate_pr',
+          'create_po',
+          'edit_po',
+          'confirm_po',
+          'cancel',
+        ],
+        inventory: ['view'],
+        contacts: ['view', 'create', 'edit'],
+      };
+    case 'warehouse':
+      return isTrading
+        ? { inventory: ['view'], purchase: ['view'], contacts: ['view'] }
+        : {
+            inventory: [
+              'view',
+              'receive',
+              'qc_quarantine_move',
+              'pick_component',
+              'receive_fg',
+              'validate_do',
+              'adjust_stock',
+            ],
+            purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po', 'receive'],
+            contacts: ['view'],
+          };
+    case 'manufacturing':
+      return isTrading
+        ? {}
+        : {
+            manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
+            quality: ['view', 'inspect_ipc'],
+            shopfloor: ['view', 'produce'],
+            purchase: ['view', 'create_pr'],
+            inventory: ['view', 'pick_component'],
+          };
+    case 'production_leader':
+      return isTrading
+        ? {}
+        : {
+            manufacturing: [
+              'view',
+              'create_mo',
+              'produce',
+              'complete_output',
+              'validate_mo',
+              'cancel_mo',
+            ],
+            quality: ['view', 'inspect_ipc'],
+            shopfloor: ['view', 'produce'],
+            purchase: ['view', 'create_pr'],
+            inventory: ['view', 'pick_component', 'receive_fg'],
+          };
+    case 'qc':
+      return isTrading
+        ? {}
+        : {
+            quality: [
+              'view',
+              'inspect_incoming',
+              'inspect_ipc',
+              'decide',
+              'manage_alerts',
+              'manage_config',
+            ],
+            inventory: ['view', 'qc_quarantine_move'],
+            manufacturing: ['view'],
+          };
+    case 'accounting':
+      return {
+        invoicing: [
+          'view',
+          'create_draft',
+          'post_invoice',
+          'register_payment',
+          'manage_coa',
+          'close_period',
+        ],
+        contacts: ['view', 'create', 'edit'],
+        sales: ['view'],
+        purchase: ['view'],
+      };
+    default:
+      return { sales: ['view'], inventory: ['view'], contacts: ['view'] };
+  }
+}
+
 const JOB_DESK_PRESETS: Record<
   string,
-  { label: string; department: string; modules: string[] }
+  { label: string; department: string; modules: string[]; defaultApprovalLevel: number }
 > = {
   sales: {
     label: 'Sales & Marketing',
     department: 'Sales & Maklon',
-    modules: ['sales', 'contacts'],
+    modules: ['sales', 'contacts', 'inventory', 'invoicing'],
+    defaultApprovalLevel: 1,
+  },
+  purchasing: {
+    label: 'Purchasing / Pengadaan',
+    department: 'Purchasing & Vendor',
+    modules: ['purchase', 'inventory', 'contacts'],
+    defaultApprovalLevel: 2,
   },
   manufacturing: {
-    label: 'Produksi & QC CPOBAB',
-    department: 'Produksi & QC',
-    modules: ['manufacturing', 'quality', 'shopfloor'],
+    label: 'Operator / Staff Produksi',
+    department: 'Produksi & Shop Floor',
+    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'],
+    defaultApprovalLevel: 0,
+  },
+  production_leader: {
+    label: 'Leader Produksi (Validasi MO)',
+    department: 'Produksi (Leader)',
+    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'],
+    defaultApprovalLevel: 1,
   },
   qc: {
     label: 'Quality Control (QC / QA CPOBAB)',
     department: 'Quality Control / QA',
     modules: ['quality', 'inventory', 'manufacturing'],
+    defaultApprovalLevel: 1,
   },
   warehouse: {
-    label: 'Gudang & Purchasing',
-    department: 'Gudang & Pengadaan',
+    label: 'Gudang & Logistik',
+    department: 'Gudang Fisik SHI',
     modules: ['inventory', 'purchase', 'contacts'],
+    defaultApprovalLevel: 1,
   },
   accounting: {
     label: 'Akuntansi & Keuangan',
     department: 'Keuangan & Pajak',
-    modules: ['invoicing', 'contacts'],
+    modules: ['invoicing', 'contacts', 'sales', 'purchase'],
+    defaultApprovalLevel: 3,
   },
   staff: {
-    label: 'Custom / Pilih Modul Manual',
+    label: 'Viewer / Pilih Modul Manual',
     department: 'Operasional',
-    modules: [],
+    modules: ['sales', 'inventory', 'contacts'],
+    defaultApprovalLevel: 0,
   },
   admin: {
     label: 'Administrator (Akses Penuh)',
     department: 'Administrator',
     modules: ACCESSIBLE_MODULES.map((m) => m.key),
+    defaultApprovalLevel: 9,
   },
 };
 
@@ -353,7 +587,12 @@ export function OdooSettingsView({
       const perUser: Record<number, UserCompanyAssignmentDraft> = {};
       for (const c of allCos) {
         const match = matrixRows.find((r) => r.userId === u.id && r.companyId === c.id);
+        const isTradingCo = c.companyRole === 'trading';
         if (match) {
+          const existingActions =
+            match.allowedActions && Object.keys(match.allowedActions).length > 0
+              ? match.allowedActions
+              : getClientDefaultActionsForRole(match.role || 'staff', isTradingCo);
           perUser[c.id] = {
             companyId: c.id,
             isActive: match.isActive,
@@ -361,22 +600,24 @@ export function OdooSettingsView({
             department: match.department || 'Operasional',
             approvalLevel: match.approvalLevel ?? 1,
             allowedModules: [...(match.allowedModules || [])],
+            allowedActions: existingActions,
             canCrossCompanyFinance: Boolean(match.canCrossCompanyFinance),
             isDefault: Boolean(match.isDefault),
           };
         } else {
+          const fallbackRole = u.role || 'staff';
           perUser[c.id] = {
             companyId: c.id,
             isActive: false,
-            role: u.role || 'staff',
+            role: fallbackRole,
             department: u.department || 'Operasional',
-            approvalLevel: u.role === 'admin' ? 9 : 1,
-            allowedModules:
-              c.companyRole === 'trading'
-                ? (u.allowedModules || []).filter(
-                    (m) => !['manufacturing', 'quality', 'shopfloor'].includes(m)
-                  )
-                : [...(u.allowedModules || [])],
+            approvalLevel: fallbackRole === 'admin' ? 9 : 1,
+            allowedModules: isTradingCo
+              ? (u.allowedModules || []).filter(
+                  (m) => !['manufacturing', 'quality', 'shopfloor'].includes(m)
+                )
+              : [...(u.allowedModules || [])],
+            allowedActions: getClientDefaultActionsForRole(fallbackRole, isTradingCo),
             canCrossCompanyFinance: false,
             isDefault: false,
           };
@@ -1639,17 +1880,12 @@ export function OdooSettingsView({
                                                 <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                                                   Role di {c.code}
                                                 </label>
-                                                <select
-                                                  value={assign.role}
-                                                  onChange={(e) => {
-                                                    const nextR = e.target.value;
-                                                    const preset = JOB_DESK_PRESETS[nextR];
-                                                    updateAssign({
-                                                      role: nextR,
-                                                      department: preset
-                                                        ? preset.department
-                                                        : assign.department,
-                                                      allowedModules: preset
+                                                  <select
+                                                    value={assign.role}
+                                                    onChange={(e) => {
+                                                      const nextR = e.target.value;
+                                                      const preset = JOB_DESK_PRESETS[nextR];
+                                                      const nextMods = preset
                                                         ? isTrading
                                                           ? preset.modules.filter(
                                                               (m) =>
@@ -1660,98 +1896,226 @@ export function OdooSettingsView({
                                                                 ].includes(m)
                                                             )
                                                           : [...preset.modules]
-                                                        : assign.allowedModules,
-                                                    });
-                                                  }}
-                                                  className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
-                                                >
-                                                  {Object.entries(JOB_DESK_PRESETS).map(
-                                                    ([rk, rv]) => (
-                                                      <option key={rk} value={rk}>
-                                                        {rv.label}
-                                                      </option>
-                                                    )
-                                                  )}
-                                                </select>
+                                                        : assign.allowedModules;
+                                                      updateAssign({
+                                                        role: nextR,
+                                                        department: preset
+                                                          ? preset.department
+                                                          : assign.department,
+                                                        approvalLevel: preset
+                                                          ? preset.defaultApprovalLevel
+                                                          : assign.approvalLevel,
+                                                        allowedModules: nextMods,
+                                                        allowedActions:
+                                                          getClientDefaultActionsForRole(
+                                                            nextR,
+                                                            isTrading
+                                                          ),
+                                                      });
+                                                    }}
+                                                    className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
+                                                  >
+                                                    {Object.entries(JOB_DESK_PRESETS).map(
+                                                      ([rk, rv]) => (
+                                                        <option key={rk} value={rk}>
+                                                          {rv.label}
+                                                        </option>
+                                                      )
+                                                    )}
+                                                  </select>
+                                                </div>
+                                                <div>
+                                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                                    Level Persetujuan
+                                                  </label>
+                                                  <select
+                                                    value={assign.approvalLevel}
+                                                    onChange={(e) =>
+                                                      updateAssign({
+                                                        approvalLevel: Number(e.target.value),
+                                                      })
+                                                    }
+                                                    className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
+                                                  >
+                                                    <option value={0}>0 · Staff</option>
+                                                    <option value={1}>1 · Supervisor / Lead</option>
+                                                    <option value={2}>2 · Manager</option>
+                                                    <option value={3}>3 · Finance / Direktur</option>
+                                                    <option value={9}>9 · Administrator</option>
+                                                  </select>
+                                                </div>
                                               </div>
-                                              <div>
-                                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                                                  Level Persetujuan
-                                                </label>
-                                                <select
-                                                  value={assign.approvalLevel}
+
+                                              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={assign.canCrossCompanyFinance}
                                                   onChange={(e) =>
                                                     updateAssign({
-                                                      approvalLevel: Number(e.target.value),
+                                                      canCrossCompanyFinance: e.target.checked,
                                                     })
                                                   }
-                                                  className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
-                                                >
-                                                  <option value={0}>0 · Staff</option>
-                                                  <option value={1}>1 · Supervisor / Lead</option>
-                                                  <option value={2}>2 · Manager</option>
-                                                  <option value={3}>3 · Finance / Direktur</option>
-                                                  <option value={9}>9 · Administrator</option>
-                                                </select>
+                                                  className="accent-[#0F766E]"
+                                                />
+                                                <span>
+                                                  Izin akuntansi / vendor bill lintas perusahaan (Finance SHI → Trading)
+                                                </span>
+                                              </label>
+
+                                              <div className="space-y-1.5">
+                                                <div className="flex items-center justify-between">
+                                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                                    Modul &amp; Aksi Granular ({c.code})
+                                                  </span>
+                                                  {assign.role !== 'admin' && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        updateAssign({
+                                                          allowedActions:
+                                                            getClientDefaultActionsForRole(
+                                                              assign.role,
+                                                              isTrading
+                                                            ),
+                                                        })
+                                                      }
+                                                      className="text-[10px] font-semibold text-teal-700 hover:underline"
+                                                    >
+                                                      Reset Default Aksi
+                                                    </button>
+                                                  )}
+                                                </div>
+
+                                                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                                                  {ACCESSIBLE_MODULES.filter(
+                                                    (m) =>
+                                                      !isTrading ||
+                                                      ![
+                                                        'manufacturing',
+                                                        'quality',
+                                                        'shopfloor',
+                                                      ].includes(m.key)
+                                                  ).map((m) => {
+                                                    const modChecked =
+                                                      assign.role === 'admin' ||
+                                                      assign.allowedModules.includes(m.key);
+                                                    return (
+                                                      <label
+                                                        key={m.key}
+                                                        className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer"
+                                                      >
+                                                        <input
+                                                          type="checkbox"
+                                                          disabled={assign.role === 'admin'}
+                                                          checked={modChecked}
+                                                          onChange={() => {
+                                                            const exists =
+                                                              assign.allowedModules.includes(m.key);
+                                                            const nextMods = exists
+                                                              ? assign.allowedModules.filter(
+                                                                  (k) => k !== m.key
+                                                                )
+                                                              : [...assign.allowedModules, m.key];
+                                                            const nextActions = {
+                                                              ...(assign.allowedActions || {}),
+                                                            };
+                                                            if (!exists && (!nextActions[m.key] || nextActions[m.key].length === 0)) {
+                                                              const presetActs =
+                                                                getClientDefaultActionsForRole(
+                                                                  assign.role,
+                                                                  isTrading
+                                                                )[m.key];
+                                                              nextActions[m.key] =
+                                                                presetActs && presetActs.length > 0
+                                                                  ? presetActs
+                                                                  : ['view'];
+                                                            }
+                                                            updateAssign({
+                                                              allowedModules: nextMods,
+                                                              allowedActions: nextActions,
+                                                            });
+                                                          }}
+                                                          className="accent-[#2E7D32]"
+                                                        />
+                                                        <span>
+                                                          {appLabels[m.key] || m.defaultLabel}
+                                                        </span>
+                                                      </label>
+                                                    );
+                                                  })}
+                                                </div>
+
+                                                {assign.role !== 'admin' &&
+                                                  assign.allowedModules.length > 0 && (
+                                                    <div className="mt-2 pt-2 border-t border-slate-100 space-y-2">
+                                                      {assign.allowedModules
+                                                        .filter(
+                                                          (modKey) =>
+                                                            Boolean(CLIENT_ACTION_CATALOG[modKey]) &&
+                                                            (!isTrading ||
+                                                              ![
+                                                                'manufacturing',
+                                                                'quality',
+                                                                'shopfloor',
+                                                              ].includes(modKey))
+                                                        )
+                                                        .map((modKey) => {
+                                                          const catalog =
+                                                            CLIENT_ACTION_CATALOG[modKey] || [];
+                                                          const currentActs =
+                                                            assign.allowedActions?.[modKey] || [];
+                                                          return (
+                                                            <div
+                                                              key={modKey}
+                                                              className="bg-slate-50 border border-slate-200/80 rounded px-2.5 py-1.5"
+                                                            >
+                                                              <div className="text-[10px] font-bold text-slate-700 mb-1 uppercase">
+                                                                Aksi {appLabels[modKey] || modKey}
+                                                              </div>
+                                                              <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+                                                                {catalog.map((act) => {
+                                                                  const checked =
+                                                                    currentActs.includes(act.key);
+                                                                  return (
+                                                                    <label
+                                                                      key={act.key}
+                                                                      className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer"
+                                                                    >
+                                                                      <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        onChange={() => {
+                                                                          const updatedActs = checked
+                                                                            ? currentActs.filter(
+                                                                                (a) => a !== act.key
+                                                                              )
+                                                                            : [
+                                                                                ...currentActs,
+                                                                                act.key,
+                                                                              ];
+                                                                          updateAssign({
+                                                                            allowedActions: {
+                                                                              ...(assign.allowedActions ||
+                                                                                {}),
+                                                                              [modKey]: updatedActs,
+                                                                            },
+                                                                          });
+                                                                        }}
+                                                                        className="accent-[#0F766E]"
+                                                                      />
+                                                                      <span>{act.label}</span>
+                                                                    </label>
+                                                                  );
+                                                                })}
+                                                              </div>
+                                                            </div>
+                                                          );
+                                                        })}
+                                                    </div>
+                                                  )}
                                               </div>
                                             </div>
-
-                                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                                              <input
-                                                type="checkbox"
-                                                checked={assign.canCrossCompanyFinance}
-                                                onChange={(e) =>
-                                                  updateAssign({
-                                                    canCrossCompanyFinance: e.target.checked,
-                                                  })
-                                                }
-                                                className="accent-[#0F766E]"
-                                              />
-                                              <span>
-                                                Izin proses akuntansi / vendor bill lintas perusahaan
-                                              </span>
-                                            </label>
-
-                                            <div className="flex flex-wrap gap-x-3 gap-y-1">
-                                              {ACCESSIBLE_MODULES.filter(
-                                                (m) =>
-                                                  !isTrading ||
-                                                  !['manufacturing', 'quality', 'shopfloor'].includes(
-                                                    m.key
-                                                  )
-                                              ).map((m) => {
-                                                const modChecked =
-                                                  assign.role === 'admin' ||
-                                                  assign.allowedModules.includes(m.key);
-                                                return (
-                                                  <label
-                                                    key={m.key}
-                                                    className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer"
-                                                  >
-                                                    <input
-                                                      type="checkbox"
-                                                      disabled={assign.role === 'admin'}
-                                                      checked={modChecked}
-                                                      onChange={() => {
-                                                        const exists =
-                                                          assign.allowedModules.includes(m.key);
-                                                        updateAssign({
-                                                          allowedModules: exists
-                                                            ? assign.allowedModules.filter(
-                                                                (k) => k !== m.key
-                                                              )
-                                                            : [...assign.allowedModules, m.key],
-                                                        });
-                                                      }}
-                                                      className="accent-[#2E7D32]"
-                                                    />
-                                                    <span>{appLabels[m.key] || m.defaultLabel}</span>
-                                                  </label>
-                                                );
-                                              })}
-                                            </div>
-                                          </div>
-                                        )}
+                                          )}
                                       </div>
                                     );
                                   })}
@@ -1831,11 +2195,13 @@ export function OdooSettingsView({
                           className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                         >
                           <option value="admin">Administrator</option>
-                          <option value="sales">Sales & Marketing</option>
-                          <option value="manufacturing">Produksi & QC</option>
+                          <option value="sales">Sales &amp; Marketing</option>
+                          <option value="purchasing">Purchasing / Pengadaan</option>
+                          <option value="manufacturing">Operator / Staff Produksi</option>
+                          <option value="production_leader">Leader Produksi</option>
                           <option value="qc">Quality Control (QC / QA CPOBAB)</option>
-                          <option value="warehouse">Gudang & Purchasing</option>
-                          <option value="accounting">Akuntansi</option>
+                          <option value="warehouse">Gudang &amp; Logistik</option>
+                          <option value="accounting">Akuntansi &amp; Keuangan</option>
                         </select>
                       </div>
                       <div>
@@ -1967,6 +2333,65 @@ export function OdooSettingsView({
                     )}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Riwayat Audit Keamanan &amp; Aktivitas Multi-Company
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Log append-only untuk login, switch company, persetujuan user, QC, validasi DO, dan akuntansi lintas perusahaan.
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                    {(data.auditLogs || []).length} entri terbaru
+                  </span>
+                </div>
+                <div className="max-h-72 overflow-y-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                        <th className="py-2 px-4">Waktu</th>
+                        <th className="py-2 px-4">Aksi</th>
+                        <th className="py-2 px-4">Entitas</th>
+                        <th className="py-2 px-4">Ringkasan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(data.auditLogs || []).slice(0, 30).map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50/70">
+                          <td className="py-2 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                            {log.createdAt ? new Date(log.createdAt).toLocaleString('id-ID') : '-'}
+                          </td>
+                          <td className="py-2 px-4">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                                log.action === 'access_denied'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : log.action.includes('cross_company')
+                                    ? 'bg-teal-100 text-teal-800'
+                                    : 'bg-slate-100 text-slate-800'
+                              }`}
+                            >
+                              {log.action}
+                            </span>
+                          </td>
+                          <td className="py-2 px-4 text-slate-600">{log.entityType}</td>
+                          <td className="py-2 px-4 text-slate-800">{log.summary}</td>
+                        </tr>
+                      ))}
+                      {(data.auditLogs || []).length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-slate-500">
+                            Belum ada catatan audit pada perusahaan aktif.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}

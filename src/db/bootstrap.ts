@@ -761,7 +761,12 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
     `INSERT INTO company_sequences (company_id, doc_type, prefix, fiscal_year, next_number, padding)
      SELECT u.company_id, u.doc_type, u.prefix, $4, 1, 4
      FROM UNNEST($1::int[], $2::text[], $3::text[]) AS u(company_id, doc_type, prefix)
-     ON CONFLICT (company_id, doc_type, fiscal_year) DO NOTHING`,
+     WHERE NOT EXISTS (
+       SELECT 1 FROM company_sequences cs
+       WHERE cs.company_id = u.company_id
+         AND cs.doc_type = u.doc_type
+         AND cs.fiscal_year = $4
+     )`,
     [seqCompanyIds, seqDocTypes, seqPrefixes, year]
   );
 
@@ -853,8 +858,10 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
       const queries = [
         pool.query(
           `INSERT INTO user_companies (user_id, company_id, role, department, approval_level, allowed_modules_json, can_cross_company_finance, is_default, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
-           ON CONFLICT (user_id, company_id) DO NOTHING`,
+           SELECT $1::int, $2::int, $3, $4, $5::int, $6, $7::boolean, true, true
+           WHERE NOT EXISTS (
+             SELECT 1 FROM user_companies uc WHERE uc.user_id = $1::int AND uc.company_id = $2::int
+           )`,
           [
             u.id,
             shiId,
@@ -870,8 +877,10 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
         queries.push(
           pool.query(
             `INSERT INTO user_companies (user_id, company_id, role, department, approval_level, allowed_modules_json, can_cross_company_finance, is_default, is_active)
-             VALUES ($1, $2, 'admin', 'Administrator Multi-Company', 9, '["sales","invoicing","purchase","inventory","contacts","settings"]', true, false, true)
-             ON CONFLICT (user_id, company_id) DO NOTHING`,
+             SELECT $1::int, $2::int, 'admin', 'Administrator Multi-Company', 9, '["sales","invoicing","purchase","inventory","contacts","settings"]', true, false, true
+             WHERE NOT EXISTS (
+               SELECT 1 FROM user_companies uc WHERE uc.user_id = $1::int AND uc.company_id = $2::int
+             )`,
             [u.id, trdId]
           )
         );
