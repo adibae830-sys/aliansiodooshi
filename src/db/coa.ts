@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { LEGACY_COA_COLS, normalizeLegacyCoa } from './legacyColumns.ts';
@@ -131,9 +131,22 @@ const DEFAULT_INDONESIAN_COA: Array<{
   { code: '99999999', name: 'Akun Transfer Likuiditas', accountType: 'Aktiva Lancar', allowReconcile: true },
 ];
 
-function coaScopeWhere(userId: number, companyId?: number | null) {
-  if (isMultiCompanySchemaReady() && companyId) {
-    return and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.companyId, companyId));
+function normalizeCompanyIds(companyScope?: number | number[] | null): number[] {
+  if (Array.isArray(companyScope)) {
+    return Array.from(new Set(companyScope.filter((id) => Number.isInteger(id) && id > 0)));
+  }
+  if (typeof companyScope === 'number' && Number.isInteger(companyScope) && companyScope > 0) {
+    return [companyScope];
+  }
+  return [];
+}
+
+function coaScopeWhere(userId: number, companyScope?: number | number[] | null) {
+  const ids = normalizeCompanyIds(companyScope);
+  if (isMultiCompanySchemaReady() && ids.length > 0) {
+    return ids.length === 1
+      ? and(eq(chartOfAccounts.userId, userId), eq(chartOfAccounts.companyId, ids[0]))
+      : and(eq(chartOfAccounts.userId, userId), inArray(chartOfAccounts.companyId, ids));
   }
   return eq(chartOfAccounts.userId, userId);
 }
@@ -170,9 +183,13 @@ export async function ensureDefaultChartOfAccounts(
   }
 }
 
-export async function listChartOfAccounts(userId: number, companyId?: number | null) {
+export async function listChartOfAccounts(
+  userId: number,
+  companyScope?: number | number[] | null
+) {
   const mcReady = isMultiCompanySchemaReady();
-  const whereClause = coaScopeWhere(userId, companyId);
+  const ids = normalizeCompanyIds(companyScope);
+  const whereClause = coaScopeWhere(userId, ids);
   const selectCoa = async () =>
     mcReady
       ? db
@@ -193,7 +210,7 @@ export async function listChartOfAccounts(userId: number, companyId?: number | n
     return existing;
   }
 
-  await ensureDefaultChartOfAccounts(userId, companyId);
+  await ensureDefaultChartOfAccounts(userId, ids[0] ?? null);
   return selectCoa();
 }
 
@@ -269,19 +286,19 @@ export async function updateChartAccount(
     accountType?: string;
     allowReconcile?: boolean;
   },
-  companyId?: number | null
+  companyScope?: number | number[] | null
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const [existing] = mcReady
     ? await db
         .select()
         .from(chartOfAccounts)
-        .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+        .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
     : (
         await db
           .select(LEGACY_COA_COLS)
           .from(chartOfAccounts)
-          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
       ).map(normalizeLegacyCoa);
 
   if (!existing) {
@@ -301,7 +318,7 @@ export async function updateChartAccount(
     const [duplicate] = await db
       .select({ id: chartOfAccounts.id })
       .from(chartOfAccounts)
-      .where(and(coaScopeWhere(userId, companyId), eq(chartOfAccounts.code, nextCode)));
+      .where(and(coaScopeWhere(userId, existing.companyId ?? companyScope), eq(chartOfAccounts.code, nextCode)));
     if (duplicate) {
       throw new Error(`Kode akun ${nextCode} sudah digunakan akun lain.`);
     }
@@ -324,7 +341,7 @@ export async function updateChartAccount(
             accountType: nextType,
             allowReconcile: nextReconcile,
           })
-          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
           .returning()
       )[0]
     : normalizeLegacyCoa(
@@ -337,7 +354,7 @@ export async function updateChartAccount(
               accountType: nextType,
               allowReconcile: nextReconcile,
             })
-            .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+            .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
             .returning(LEGACY_COA_COLS)
         )[0]
       );
@@ -417,20 +434,20 @@ export async function importChartAccounts(
 export async function deleteChartAccount(
   userId: number,
   accountId: number,
-  companyId?: number | null
+  companyScope?: number | number[] | null
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const deleted = mcReady
     ? (
         await db
           .delete(chartOfAccounts)
-          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
           .returning()
       )[0]
     : (
         await db
           .delete(chartOfAccounts)
-          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyId)))
+          .where(and(eq(chartOfAccounts.id, accountId), coaScopeWhere(userId, companyScope)))
           .returning(LEGACY_COA_COLS)
       ).map(normalizeLegacyCoa)[0];
 

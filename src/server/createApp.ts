@@ -1,6 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
-import { desc, eq } from 'drizzle-orm';
+import { desc, inArray } from 'drizzle-orm';
 import { db, pool } from '../db/index.ts';
 import { auditLogs } from '../db/schema.ts';
 import {
@@ -9,6 +9,8 @@ import {
   isMultiCompanySchemaReady,
 } from '../db/bootstrap.ts';
 import {
+  createWorkspaceCompany,
+  deleteWorkspaceCompany,
   listUserCompanyMatrix,
   listWorkspaceCompanies,
   resolveActiveCompanyContext,
@@ -410,6 +412,19 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.post('/api/companies', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const created = await createWorkspaceCompany(req.dbUser!, req.body || {});
+      return res.status(201).json(created);
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal menambah perusahaan baru.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
   app.patch('/api/companies/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const companyId = Number(req.params.id);
@@ -423,6 +438,23 @@ export function createApiApp(): express.Express {
         return res.status(error.status).json({ code: error.code, error: error.message });
       }
       const msg = error instanceof Error ? error.message : 'Gagal memperbarui profil perusahaan.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/companies/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const companyId = Number(req.params.id);
+      if (!Number.isInteger(companyId) || companyId <= 0) {
+        return res.status(400).json({ error: 'ID perusahaan tidak valid.' });
+      }
+      const deleted = await deleteWorkspaceCompany(req.dbUser!, companyId);
+      return res.json(deleted);
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal menghapus perusahaan.';
       return res.status(400).json({ error: msg });
     }
   });
@@ -472,13 +504,19 @@ export function createApiApp(): express.Express {
 
   app.get('/api/audit-logs', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
-      if (!isMultiCompanySchemaReady() || !req.activeCompanyId) {
+      const scopeIds =
+        req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+          ? req.selectedCompanyIds
+          : req.activeCompanyId
+            ? [req.activeCompanyId]
+            : [];
+      if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
         return res.json([]);
       }
       const rows = await db
         .select()
         .from(auditLogs)
-        .where(eq(auditLogs.companyId, req.activeCompanyId))
+        .where(inArray(auditLogs.companyId, scopeIds))
         .orderBy(desc(auditLogs.id))
         .limit(100);
       return res.json(rows);
@@ -492,11 +530,17 @@ export function createApiApp(): express.Express {
   app.get('/api/workspace', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const isAdmin = req.dbUser!.role === 'admin';
-      const data = await getErpWorkspace(req.workspaceUserId!, isAdmin, req.activeCompany);
+      const data = await getErpWorkspace(
+        req.workspaceUserId!,
+        isAdmin,
+        req.activeCompany,
+        req.selectedCompanyIds
+      );
       res.json({
         user: req.dbUser,
         activeCompany: req.activeCompany ?? null,
         companies: req.allowedCompanies ?? [],
+        selectedCompanyIds: req.selectedCompanyIds ?? [],
         ...data,
       });
     } catch (error: unknown) {
@@ -1082,7 +1126,9 @@ export function createApiApp(): express.Express {
           req.workspaceUserId!,
           accountId,
           req.body || {},
-          req.activeCompanyId
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -1105,7 +1151,9 @@ export function createApiApp(): express.Express {
         const deleted = await deleteChartAccount(
           req.workspaceUserId!,
           accountId,
-          req.activeCompanyId
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
         );
         res.json(deleted);
       } catch (error: unknown) {

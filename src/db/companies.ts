@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { db, pool } from './index.ts';
 import {
   auditLogs,
@@ -9,7 +9,11 @@ import {
   userSessions,
   users,
 } from './schema.ts';
-import { ensureMultiCompanyBaselineData, isMultiCompanySchemaReady } from './bootstrap.ts';
+import {
+  ensureMultiCompanyBaselineData,
+  invalidateCompanyBaselineCache,
+  isMultiCompanySchemaReady,
+} from './bootstrap.ts';
 import { ALL_ERP_MODULES, AuthFlowError, hashSessionToken, parseAllowedModules, PublicDbUser } from './users.ts';
 
 export interface CompanyAccessInfo {
@@ -289,12 +293,22 @@ export async function listWorkspaceCompanies(workspaceOwnerId: number) {
     .orderBy(asc(companies.id));
 }
 
+function normalizeCompanyCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 12);
+}
+
 export async function updateCompanyProfile(
   adminUser: PublicDbUser,
   companyId: number,
   input: {
+    code?: string;
     legalName?: string;
     shortName?: string;
+    companyRole?: string;
     npwp?: string | null;
     phone?: string | null;
     email?: string | null;
@@ -334,6 +348,52 @@ export async function updateCompanyProfile(
     updatedAt: new Date(),
   };
 
+  if (input.code !== undefined) {
+    const cleanCode = normalizeCompanyCode(String(input.code));
+    if (cleanCode.length < 2) {
+      throw new AuthFlowError(
+        'INVALID_COMPANY_CODE',
+        400,
+        'Kode perusahaan minimal 2 karakter (huruf/angka, contoh: SHI, HCS, BBA).'
+      );
+    }
+    if (cleanCode !== existing.code) {
+      const [dup] = await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(
+          and(
+            ne(companies.id, companyId),
+            eq(companies.code, cleanCode),
+            or(
+              eq(companies.workspaceOwnerId, workspaceOwnerId),
+              isNull(companies.workspaceOwnerId)
+            )
+          )
+        )
+        .limit(1);
+      if (dup) {
+        throw new AuthFlowError(
+          'DUPLICATE_COMPANY_CODE',
+          400,
+          `Kode perusahaan "${cleanCode}" sudah digunakan oleh entitas lain.`
+        );
+      }
+      patch.code = cleanCode;
+    }
+  }
+
+  if (input.companyRole !== undefined) {
+    if (input.companyRole !== 'manufacturer_maklon' && input.companyRole !== 'trading') {
+      throw new AuthFlowError(
+        'INVALID_COMPANY_ROLE',
+        400,
+        'Peran perusahaan harus manufacturer_maklon atau trading.'
+      );
+    }
+    patch.companyRole = input.companyRole;
+  }
+
   if (input.legalName !== undefined) {
     const clean = input.legalName.trim().slice(0, 140);
     if (!clean) throw new AuthFlowError('INVALID_LEGAL_NAME', 400, 'Nama badan hukum wajib diisi.');
@@ -372,6 +432,249 @@ export async function updateCompanyProfile(
   });
 
   return updated;
+}
+
+export async function createWorkspaceCompany(
+  adminUser: PublicDbUser,
+  input: {
+    code: string;
+    legalName: string;
+    shortName?: string;
+    companyRole?: string;
+    npwp?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+    bpomFacilityCode?: string | null;
+  }
+) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Skema Multi-Company V2 belum tersedia di database.'
+    );
+  }
+
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const cleanCode = normalizeCompanyCode(String(input.code || ''));
+  if (cleanCode.length < 2) {
+    throw new AuthFlowError(
+      'INVALID_COMPANY_CODE',
+      400,
+      'Kode perusahaan minimal 2 karakter (contoh: HCS, BBA, TRD2).'
+    );
+  }
+
+  const cleanLegalName = String(input.legalName || '').trim().slice(0, 140);
+  if (!cleanLegalName) {
+    throw new AuthFlowError('INVALID_LEGAL_NAME', 400, 'Nama badan hukum resmi wajib diisi.');
+  }
+
+  const cleanShortName = (String(input.shortName || '').trim() || cleanCode).slice(0, 60);
+  const companyRole =
+    input.companyRole === 'manufacturer_maklon' ? 'manufacturer_maklon' : 'trading';
+
+  const [duplicate] = await db
+    .select({ id: companies.id })
+    .from(companies)
+    .where(
+      and(
+        eq(companies.code, cleanCode),
+        or(
+          eq(companies.workspaceOwnerId, workspaceOwnerId),
+          isNull(companies.workspaceOwnerId)
+        )
+      )
+    )
+    .limit(1);
+
+  if (duplicate) {
+    throw new AuthFlowError(
+      'DUPLICATE_COMPANY_CODE',
+      400,
+      `Kode perusahaan "${cleanCode}" sudah terdaftar. Gunakan kode unik lain.`
+    );
+  }
+
+  const year = new Date().getFullYear();
+  const isTrading = companyRole === 'trading';
+
+  const created = await db.transaction(async (tx) => {
+    const [co] = await tx
+      .insert(companies)
+      .values({
+        workspaceOwnerId,
+        code: cleanCode,
+        legalName: cleanLegalName,
+        shortName: cleanShortName,
+        companyRole,
+        npwp: input.npwp?.trim().slice(0, 40) || null,
+        phone: input.phone?.trim().slice(0, 40) || null,
+        email: input.email?.trim().slice(0, 100) || null,
+        address: input.address?.trim().slice(0, 250) || null,
+        bpomFacilityCode: isTrading
+          ? null
+          : input.bpomFacilityCode?.trim().slice(0, 60) || 'CPOBAB-ID-2026',
+        isActive: true,
+      })
+      .returning();
+
+    await tx.insert(companySettings).values({
+      companyId: co.id,
+      accentColor: isTrading ? '#017E84' : '#2E7D32',
+      visibleAppsJson: isTrading
+        ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
+        : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+    });
+
+    const docTypes = isTrading
+      ? ['SO', 'PO', 'DO_CUST', 'INV', 'BILL', 'PAY', 'JRN']
+      : ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC'];
+
+    await tx.insert(companySequences).values(
+      docTypes.map((docType) => ({
+        companyId: co.id,
+        docType,
+        prefix:
+          docType === 'DO_INT'
+            ? `${cleanCode}/DO-INT`
+            : docType === 'DO_CUST'
+              ? `${cleanCode}/DO`
+              : `${cleanCode}/${docType}`,
+        fiscalYear: year,
+        nextNumber: 1,
+        padding: 4,
+      }))
+    );
+
+    const adminUserIds = Array.from(new Set([adminUser.id, workspaceOwnerId]));
+    const allowedMods = isTrading
+      ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
+      : JSON.stringify(ALL_ERP_MODULES);
+
+    for (const uid of adminUserIds) {
+      await tx.insert(userCompanies).values({
+        userId: uid,
+        companyId: co.id,
+        role: 'admin',
+        department: 'Administrator Multi-Company',
+        approvalLevel: 9,
+        allowedModulesJson: allowedMods,
+        allowedActionsJson: JSON.stringify(defaultActionsForRole('admin')),
+        canCrossCompanyFinance: true,
+        isDefault: false,
+        isActive: true,
+      });
+    }
+
+    return co;
+  });
+
+  invalidateCompanyBaselineCache(workspaceOwnerId);
+
+  await writeAuditLog(db, {
+    companyId: created.id,
+    userId: adminUser.id,
+    action: 'create_company',
+    entityType: 'company',
+    entityId: created.id,
+    summary: `Menambahkan perusahaan baru ${created.code}: ${created.legalName}`,
+    afterJson: JSON.stringify(created),
+  });
+
+  return created;
+}
+
+export async function deleteWorkspaceCompany(adminUser: PublicDbUser, companyId: number) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Skema Multi-Company V2 belum tersedia di database.'
+    );
+  }
+
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const allCos = await db
+    .select()
+    .from(companies)
+    .where(
+      or(
+        eq(companies.workspaceOwnerId, workspaceOwnerId),
+        isNull(companies.workspaceOwnerId)
+      )
+    )
+    .orderBy(asc(companies.id));
+
+  const target = allCos.find((c) => c.id === companyId);
+  if (!target) {
+    throw new AuthFlowError('COMPANY_NOT_FOUND', 404, 'Perusahaan tidak ditemukan.');
+  }
+
+  if (allCos.length <= 1) {
+    throw new AuthFlowError(
+      'LAST_COMPANY_FORBIDDEN',
+      400,
+      'Minimal harus ada satu perusahaan aktif dalam sistem.'
+    );
+  }
+
+  const primaryMaker = allCos.find((c) => c.companyRole === 'manufacturer_maklon');
+  if (target.code === 'SHI' || (primaryMaker && primaryMaker.id === target.id)) {
+    throw new AuthFlowError(
+      'PRIMARY_SHI_FORBIDDEN',
+      400,
+      'Perusahaan induk manufaktur PT Sentra Herbal Internasional (SHI) tidak dapat dihapus.'
+    );
+  }
+
+  // Check if any transactional/inventory records reference this company
+  const usageCheck = await pool.query<{ used_count: number }>(
+    `SELECT (
+       (SELECT COUNT(*)::int FROM sales_orders WHERE company_id = $1 OR trading_company_id = $1) +
+       (SELECT COUNT(*)::int FROM purchase_orders WHERE company_id = $1 OR buyer_company_id = $1 OR owner_company_id = $1) +
+       (SELECT COUNT(*)::int FROM manufacturing_orders WHERE company_id = $1 OR owner_company_id = $1) +
+       (SELECT COUNT(*)::int FROM invoices WHERE company_id = $1) +
+       (SELECT COUNT(*)::int FROM stock_lots WHERE company_id = $1 OR owner_company_id = $1) +
+       (SELECT COUNT(*)::int FROM journal_entries WHERE company_id = $1) +
+       (SELECT COUNT(*)::int FROM delivery_instructions WHERE company_id = $1 OR trading_company_id = $1) +
+       (SELECT COUNT(*)::int FROM purchase_requests WHERE company_id = $1 OR trading_owner_id = $1)
+     ) AS used_count`,
+    [companyId]
+  );
+  if ((usageCheck.rows[0]?.used_count ?? 0) > 0) {
+    throw new AuthFlowError(
+      'COMPANY_HAS_TRANSACTIONS',
+      400,
+      `Perusahaan "${target.shortName}" sudah memiliki data transaksi atau stok sehingga tidak dapat dihapus permanen.`
+    );
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(userSessions)
+      .set({ activeCompanyId: null })
+      .where(eq(userSessions.activeCompanyId, companyId));
+    await tx.delete(userCompanies).where(eq(userCompanies.companyId, companyId));
+    await tx.delete(companySettings).where(eq(companySettings.companyId, companyId));
+    await tx.delete(companySequences).where(eq(companySequences.companyId, companyId));
+    await tx.delete(companies).where(eq(companies.id, companyId));
+  });
+
+  invalidateCompanyBaselineCache(workspaceOwnerId);
+
+  await writeAuditLog(db, {
+    companyId: adminUser.activeCompanyId ?? null,
+    userId: adminUser.id,
+    action: 'delete_company',
+    entityType: 'company',
+    entityId: companyId,
+    summary: `Menghapus entitas perusahaan ${target.code}: ${target.legalName}`,
+    beforeJson: JSON.stringify(target),
+  });
+
+  return target;
 }
 
 export async function listUserCompanyMatrix(workspaceOwnerId: number): Promise<CompanyMatrixRow[]> {

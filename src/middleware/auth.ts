@@ -12,6 +12,7 @@ export interface AuthRequest extends Request {
   activeCompany?: CompanyAccessInfo;
   allowedCompanies?: CompanyAccessInfo[];
   allowedCompanyIds?: number[];
+  selectedCompanyIds?: number[];
 }
 
 export function extractAuthToken(
@@ -52,6 +53,16 @@ export function extractRequestedCompanyId(req: Request): number | null {
   if (!raw || typeof raw !== 'string') return null;
   const parsed = Number(raw.trim());
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function extractRequestedCompanyIds(req: Request): number[] {
+  const raw = req.headers['x-company-ids'];
+  if (!raw || typeof raw !== 'string') return [];
+  const ids = raw
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  return Array.from(new Set(ids)).slice(0, 50);
 }
 
 export function isTrustedSameOriginRequest(req: Request): boolean {
@@ -169,6 +180,14 @@ export const requireAuth = async (
         req.activeCompanyId = ctx.activeCompany.id;
         req.dbUser.activeCompanyId = ctx.activeCompany.id;
       }
+      const allowedSet = new Set(ctx.allowedCompanyIds);
+      const requestedMulti = extractRequestedCompanyIds(req).filter((id) => allowedSet.has(id));
+      req.selectedCompanyIds =
+        requestedMulti.length > 0
+          ? requestedMulti
+          : ctx.activeCompany
+            ? [ctx.activeCompany.id]
+            : [];
     }
 
     next();

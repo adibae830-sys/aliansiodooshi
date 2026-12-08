@@ -271,11 +271,27 @@ async function saveProductMetaEntry(
 export async function getErpWorkspace(
   userId: number,
   includeRegisteredUsers = false,
-  activeCompany?: CompanyAccessInfo | null
+  activeCompany?: CompanyAccessInfo | null,
+  selectedCompanyIds?: number[] | null
 ) {
   try {
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady && activeCompany ? activeCompany.id : null;
+    const targetCompanyIds = mcReady
+      ? Array.from(
+          new Set(
+            (selectedCompanyIds && selectedCompanyIds.length > 0
+              ? selectedCompanyIds
+              : companyId
+                ? [companyId]
+                : []
+            ).filter((id) => Number.isInteger(id) && id > 0)
+          )
+        )
+      : [];
+    const hasScope = targetCompanyIds.length > 0;
+    const inScope = (col: any) =>
+      targetCompanyIds.length === 1 ? eq(col, targetCompanyIds[0]) : inArray(col, targetCompanyIds);
 
     const fetchAll = () =>
       mcReady
@@ -284,11 +300,11 @@ export async function getErpWorkspace(
               .select()
               .from(partners)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(partners.userId, userId),
                       or(
-                        eq(partners.companyId, companyId),
+                        inScope(partners.companyId),
                         eq(partners.isShared, true),
                         isNull(partners.companyId)
                       )
@@ -300,11 +316,11 @@ export async function getErpWorkspace(
               .select()
               .from(products)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(products.userId, userId),
                       or(
-                        eq(products.companyId, companyId),
+                        inScope(products.companyId),
                         eq(products.isShared, true),
                         isNull(products.companyId)
                       )
@@ -316,13 +332,13 @@ export async function getErpWorkspace(
               .select()
               .from(stockLots)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(stockLots.userId, userId),
                       or(
-                        eq(stockLots.companyId, companyId),
-                        eq(stockLots.physicalCompanyId, companyId),
-                        eq(stockLots.ownerCompanyId, companyId)
+                        inScope(stockLots.companyId),
+                        inScope(stockLots.physicalCompanyId),
+                        inScope(stockLots.ownerCompanyId)
                       )
                     )
                   : eq(stockLots.userId, userId)
@@ -332,11 +348,11 @@ export async function getErpWorkspace(
               .select()
               .from(boms)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(boms.userId, userId),
                       or(
-                        eq(boms.companyId, companyId),
+                        inScope(boms.companyId),
                         eq(boms.isShared, true),
                         isNull(boms.companyId)
                       )
@@ -349,8 +365,8 @@ export async function getErpWorkspace(
               .select()
               .from(salesOrders)
               .where(
-                companyId
-                  ? and(eq(salesOrders.userId, userId), eq(salesOrders.companyId, companyId))
+                hasScope
+                  ? and(eq(salesOrders.userId, userId), inScope(salesOrders.companyId))
                   : eq(salesOrders.userId, userId)
               )
               .orderBy(desc(salesOrders.id)),
@@ -358,10 +374,13 @@ export async function getErpWorkspace(
               .select()
               .from(manufacturingOrders)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(manufacturingOrders.userId, userId),
-                      eq(manufacturingOrders.companyId, companyId)
+                      or(
+                        inScope(manufacturingOrders.companyId),
+                        inScope(manufacturingOrders.ownerCompanyId)
+                      )
                     )
                   : eq(manufacturingOrders.userId, userId)
               )
@@ -370,10 +389,10 @@ export async function getErpWorkspace(
               .select()
               .from(moMaterialMoves)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(moMaterialMoves.userId, userId),
-                      eq(moMaterialMoves.companyId, companyId)
+                      inScope(moMaterialMoves.companyId)
                     )
                   : eq(moMaterialMoves.userId, userId)
               ),
@@ -381,14 +400,14 @@ export async function getErpWorkspace(
               .select()
               .from(purchaseOrders)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(purchaseOrders.userId, userId),
                       or(
-                        eq(purchaseOrders.companyId, companyId),
-                        eq(purchaseOrders.buyerCompanyId, companyId),
-                        eq(purchaseOrders.physicalCompanyId, companyId),
-                        eq(purchaseOrders.createdByCompanyId, companyId)
+                        inScope(purchaseOrders.companyId),
+                        inScope(purchaseOrders.buyerCompanyId),
+                        inScope(purchaseOrders.physicalCompanyId),
+                        inScope(purchaseOrders.createdByCompanyId)
                       )
                     )
                   : eq(purchaseOrders.userId, userId)
@@ -398,12 +417,12 @@ export async function getErpWorkspace(
               .select()
               .from(clientMaterialReceipts)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(clientMaterialReceipts.userId, userId),
                       or(
-                        eq(clientMaterialReceipts.companyId, companyId),
-                        eq(clientMaterialReceipts.ownerCompanyId, companyId)
+                        inScope(clientMaterialReceipts.companyId),
+                        inScope(clientMaterialReceipts.ownerCompanyId)
                       )
                     )
                   : eq(clientMaterialReceipts.userId, userId)
@@ -413,8 +432,8 @@ export async function getErpWorkspace(
               .select()
               .from(invoices)
               .where(
-                companyId
-                  ? and(eq(invoices.userId, userId), eq(invoices.companyId, companyId))
+                hasScope
+                  ? and(eq(invoices.userId, userId), inScope(invoices.companyId))
                   : eq(invoices.userId, userId)
               )
               .orderBy(desc(invoices.id)),
@@ -423,10 +442,10 @@ export async function getErpWorkspace(
               .select()
               .from(workspaceMembers)
               .where(
-                companyId
+                hasScope
                   ? and(
                       eq(workspaceMembers.userId, userId),
-                      eq(workspaceMembers.companyId, companyId)
+                      inScope(workspaceMembers.companyId)
                     )
                   : eq(workspaceMembers.userId, userId)
               )
@@ -436,7 +455,7 @@ export async function getErpWorkspace(
               .from(externalIntegrations)
               .where(eq(externalIntegrations.userId, userId))
               .orderBy(desc(externalIntegrations.id)),
-            listChartOfAccounts(userId, companyId),
+            listChartOfAccounts(userId, hasScope ? targetCompanyIds : null),
             includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
           ])
         : Promise.all([
@@ -609,13 +628,13 @@ export async function getErpWorkspace(
       ),
       mcReady ? listWorkspaceCompanies(userId) : Promise.resolve([]),
       mcReady && includeRegisteredUsers ? listUserCompanyMatrix(userId) : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(salesOrderLines)
-            .where(and(eq(salesOrderLines.userId, userId), eq(salesOrderLines.companyId, companyId)))
+            .where(and(eq(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId)))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(purchaseRequests)
@@ -623,87 +642,87 @@ export async function getErpWorkspace(
               and(
                 eq(purchaseRequests.userId, userId),
                 or(
-                  eq(purchaseRequests.companyId, companyId),
-                  eq(purchaseRequests.tradingOwnerId, companyId)
+                  inScope(purchaseRequests.companyId),
+                  inScope(purchaseRequests.tradingOwnerId)
                 )
               )
             )
             .orderBy(desc(purchaseRequests.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(deliveryInstructions)
             .where(
               or(
-                eq(deliveryInstructions.companyId, companyId),
-                eq(deliveryInstructions.tradingCompanyId, companyId)
+                inScope(deliveryInstructions.companyId),
+                inScope(deliveryInstructions.tradingCompanyId)
               )
             )
             .orderBy(desc(deliveryInstructions.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(internalWarehouseDos)
             .where(
               or(
-                eq(internalWarehouseDos.companyId, companyId),
-                eq(internalWarehouseDos.ownerCompanyId, companyId)
+                inScope(internalWarehouseDos.companyId),
+                inScope(internalWarehouseDos.ownerCompanyId)
               )
             )
             .orderBy(desc(internalWarehouseDos.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(customerDeliveryOrders)
-            .where(eq(customerDeliveryOrders.companyId, companyId))
+            .where(inScope(customerDeliveryOrders.companyId))
             .orderBy(desc(customerDeliveryOrders.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(stockMoves)
             .where(
               or(
-                eq(stockMoves.companyId, companyId),
-                eq(stockMoves.physicalCompanyId, companyId),
-                eq(stockMoves.ownerCompanyId, companyId)
+                inScope(stockMoves.companyId),
+                inScope(stockMoves.physicalCompanyId),
+                inScope(stockMoves.ownerCompanyId)
               )
             )
             .orderBy(desc(stockMoves.id))
             .limit(200)
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(fgReceiptTransfers)
             .where(
               or(
-                eq(fgReceiptTransfers.companyId, companyId),
-                eq(fgReceiptTransfers.ownerCompanyId, companyId)
+                inScope(fgReceiptTransfers.companyId),
+                inScope(fgReceiptTransfers.ownerCompanyId)
               )
             )
             .orderBy(desc(fgReceiptTransfers.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(intercompanyTransactions)
             .where(
               or(
-                eq(intercompanyTransactions.sourceCompanyId, companyId),
-                eq(intercompanyTransactions.targetCompanyId, companyId)
+                inScope(intercompanyTransactions.sourceCompanyId),
+                inScope(intercompanyTransactions.targetCompanyId)
               )
             )
             .orderBy(desc(intercompanyTransactions.id))
         : Promise.resolve([]),
-      mcReady && companyId
+      mcReady && hasScope
         ? db
             .select()
             .from(auditLogs)
-            .where(eq(auditLogs.companyId, companyId))
+            .where(inScope(auditLogs.companyId))
             .orderBy(desc(auditLogs.id))
             .limit(100)
         : Promise.resolve([]),

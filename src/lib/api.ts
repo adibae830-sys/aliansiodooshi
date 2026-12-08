@@ -1,4 +1,5 @@
 let activeCompanyHeaderId: number | null = null;
+let selectedCompanyHeaderIds: number[] = [];
 
 export function setActiveCompanyHeaderId(companyId: number | null) {
   activeCompanyHeaderId =
@@ -11,6 +12,18 @@ export function getActiveCompanyHeaderId(): number | null {
   return activeCompanyHeaderId;
 }
 
+export function setSelectedCompanyHeaderIds(companyIds: number[]) {
+  selectedCompanyHeaderIds = Array.from(
+    new Set(
+      (companyIds || []).filter((id) => typeof id === 'number' && Number.isInteger(id) && id > 0)
+    )
+  );
+}
+
+export function getSelectedCompanyHeaderIds(): number[] {
+  return selectedCompanyHeaderIds;
+}
+
 export async function apiRequest<T>(
   path: string,
   getToken: () => Promise<string | null>,
@@ -21,6 +34,9 @@ export async function apiRequest<T>(
     'Content-Type': 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
     ...(activeCompanyHeaderId ? { 'X-Company-Id': String(activeCompanyHeaderId) } : {}),
+    ...(selectedCompanyHeaderIds.length > 0
+      ? { 'X-Company-Ids': selectedCompanyHeaderIds.join(',') }
+      : {}),
     ...((options?.headers as Record<string, string>) || {}),
   };
 

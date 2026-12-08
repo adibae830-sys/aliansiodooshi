@@ -466,6 +466,7 @@ export interface ErpWorkspace {
   user: ErpUser;
   activeCompany?: CompanyAccessInfo | null;
   companies?: CompanyAccessInfo[];
+  selectedCompanyIds?: number[];
   allCompanies?: CompanyProfile[];
   userCompanyMatrix?: CompanyMatrixRow[];
   warehouses?: WarehouseInfo[];

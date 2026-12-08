@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
-import { setActiveCompanyHeaderId } from '../lib/api';
+import { setActiveCompanyHeaderId, setSelectedCompanyHeaderIds } from '../lib/api';
 import { CompanyAccessInfo } from '../types/erp';
 
 export interface AuthUser {
@@ -23,6 +23,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   activeCompany: CompanyAccessInfo | null;
   companies: CompanyAccessInfo[];
+  selectedCompanyIds: number[];
   loading: boolean;
   authError: string | null;
   authErrorCode: string | null;
@@ -30,6 +31,9 @@ interface AuthContextValue {
   clearAuthMessages: () => void;
   refreshSession: () => Promise<AuthUser | null>;
   switchCompany: (companyId: number) => Promise<CompanyAccessInfo | null>;
+  toggleSelectedCompany: (companyId: number) => Promise<number[]>;
+  setSelectedCompanies: (companyIds: number[]) => number[];
+  selectAllCompanies: () => number[];
   signInWithGoogle: (
     mode?: 'login' | 'register',
     rememberDevice?: boolean
@@ -74,21 +78,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [activeCompany, setActiveCompany] = useState<CompanyAccessInfo | null>(null);
   const [companies, setCompanies] = useState<CompanyAccessInfo[]>([]);
+  const [selectedCompanyIds, setSelectedCompanyIdsState] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const selectedCompanyIdsRef = useRef<number[]>([]);
+  const userIdRef = useRef<number | null>(null);
+
+  const persistSelectedCompanies = (ids: number[], userId: number | null) => {
+    selectedCompanyIdsRef.current = ids;
+    setSelectedCompanyIdsState(ids);
+    setSelectedCompanyHeaderIds(ids);
+    if (userId) {
+      try {
+        window.localStorage.setItem(`shi_selected_companies_${userId}`, JSON.stringify(ids));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+    }
+  };
+
+  const readSavedSelectedCompanies = (userId: number | null): number[] => {
+    if (!userId) return [];
+    try {
+      const raw = window.localStorage.getItem(`shi_selected_companies_${userId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  };
 
   const applyCompanyContext = (
     nextActive: CompanyAccessInfo | null | undefined,
-    nextList: CompanyAccessInfo[] | null | undefined
+    nextList: CompanyAccessInfo[] | null | undefined,
+    explicitUserId?: number | null
   ) => {
     const resolvedActive = nextActive ?? null;
     const resolvedList = Array.isArray(nextList) ? nextList : [];
+    const targetUid = explicitUserId !== undefined ? explicitUserId : userIdRef.current;
+    userIdRef.current = targetUid ?? null;
+
     setActiveCompany(resolvedActive);
     setCompanies(resolvedList);
     setActiveCompanyHeaderId(resolvedActive?.id ?? null);
+
+    if (resolvedList.length === 0) {
+      persistSelectedCompanies([], null);
+      return;
+    }
+
+    const allowedSet = new Set(resolvedList.map((c) => c.id));
+    let candidate = selectedCompanyIdsRef.current.filter((id) => allowedSet.has(id));
+    if (candidate.length === 0) {
+      candidate = readSavedSelectedCompanies(targetUid ?? null).filter((id) => allowedSet.has(id));
+    }
+    if (candidate.length === 0) {
+      candidate = resolvedActive ? [resolvedActive.id] : [resolvedList[0].id];
+    } else if (resolvedActive && !candidate.includes(resolvedActive.id)) {
+      candidate = [...candidate, resolvedActive.id];
+    }
+    const ordered = resolvedList.map((c) => c.id).filter((id) => candidate.includes(id));
+    persistSelectedCompanies(ordered, targetUid ?? null);
   };
 
   useEffect(() => {
@@ -106,8 +162,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         const data = await res.json().catch(() => ({}));
         if (active && res.ok && data?.authenticated && data?.user) {
-          setUser(data.user as AuthUser);
-          applyCompanyContext(data.activeCompany, data.companies);
+          const authUser = data.user as AuthUser;
+          setUser(authUser);
+          applyCompanyContext(data.activeCompany, data.companies, authUser.id);
         }
       } catch {
         // Keep unauthenticated state if session check fails or times out
@@ -139,12 +196,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok && data?.authenticated && data?.user) {
         const nextUser = data.user as AuthUser;
         setUser(nextUser);
-        applyCompanyContext(data.activeCompany, data.companies);
+        applyCompanyContext(data.activeCompany, data.companies, nextUser.id);
         return nextUser;
       }
       if (res.ok && data?.authenticated === false) {
         setUser(null);
-        applyCompanyContext(null, []);
+        applyCompanyContext(null, [], null);
       }
       return null;
     } catch {
@@ -168,8 +225,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) {
       throw new Error(data?.error || 'Gagal berpindah perusahaan aktif.');
     }
-    applyCompanyContext(data.activeCompany, data.companies);
+    const nextList = Array.isArray(data.companies) ? (data.companies as CompanyAccessInfo[]) : companies;
+    const prevSelected = selectedCompanyIdsRef.current;
+    if (prevSelected.length <= 1) {
+      persistSelectedCompanies([companyId], userIdRef.current);
+    } else if (!prevSelected.includes(companyId)) {
+      const allowedSet = new Set([...prevSelected, companyId]);
+      const ordered = nextList.map((c) => c.id).filter((id) => allowedSet.has(id));
+      persistSelectedCompanies(ordered, userIdRef.current);
+    }
+    applyCompanyContext(data.activeCompany, nextList, userIdRef.current);
     return (data.activeCompany as CompanyAccessInfo) ?? null;
+  };
+
+  const setSelectedCompanies = (companyIds: number[]): number[] => {
+    const allowedSet = new Set(companies.map((c) => c.id));
+    const filtered = Array.from(new Set(companyIds.filter((id) => allowedSet.has(id))));
+    const ordered = companies.map((c) => c.id).filter((id) => filtered.includes(id));
+    const finalIds =
+      ordered.length > 0
+        ? ordered
+        : activeCompany
+          ? [activeCompany.id]
+          : companies[0]
+            ? [companies[0].id]
+            : [];
+    persistSelectedCompanies(finalIds, userIdRef.current);
+    return finalIds;
+  };
+
+  const selectAllCompanies = (): number[] => {
+    const allIds = companies.map((c) => c.id);
+    persistSelectedCompanies(allIds, userIdRef.current);
+    return allIds;
+  };
+
+  const toggleSelectedCompany = async (companyId: number): Promise<number[]> => {
+    const allowedSet = new Set(companies.map((c) => c.id));
+    if (!allowedSet.has(companyId)) return selectedCompanyIdsRef.current;
+
+    const current = selectedCompanyIdsRef.current;
+    const exists = current.includes(companyId);
+
+    if (exists) {
+      if (current.length <= 1) {
+        return current;
+      }
+      const nextIds = current.filter((id) => id !== companyId);
+      persistSelectedCompanies(nextIds, userIdRef.current);
+      if (activeCompany?.id === companyId && nextIds[0]) {
+        await switchCompany(nextIds[0]);
+      }
+      return nextIds;
+    }
+
+    const nextSet = new Set([...current, companyId]);
+    const ordered = companies.map((c) => c.id).filter((id) => nextSet.has(id));
+    persistSelectedCompanies(ordered, userIdRef.current);
+    return ordered;
   };
 
   const clearAuthMessages = () => {
@@ -207,8 +320,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
-      setUser(data.user as AuthUser);
-      applyCompanyContext(data.activeCompany, data.companies);
+      const authUser = data.user as AuthUser;
+      setUser(authUser);
+      applyCompanyContext(data.activeCompany, data.companies, authUser.id);
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -249,8 +363,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
-      setUser(data.user as AuthUser);
-      applyCompanyContext(data.activeCompany, data.companies);
+      const authUser = data.user as AuthUser;
+      setUser(authUser);
+      applyCompanyContext(data.activeCompany, data.companies, authUser.id);
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -291,8 +406,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       tokenRef.current = typeof data?.token === 'string' ? data.token : null;
-      setUser(data.user as AuthUser);
-      applyCompanyContext(data.activeCompany, data.companies);
+      const authUser = data.user as AuthUser;
+      setUser(authUser);
+      applyCompanyContext(data.activeCompany, data.companies, authUser.id);
       return true;
     } catch (error: unknown) {
       await signOut(auth).catch(() => {});
@@ -319,7 +435,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = tokenRef.current;
     tokenRef.current = null;
     setUser(null);
-    applyCompanyContext(null, []);
+    applyCompanyContext(null, [], null);
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -345,6 +461,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         activeCompany,
         companies,
+        selectedCompanyIds,
         loading,
         authError,
         authErrorCode,
@@ -352,6 +469,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearAuthMessages,
         refreshSession,
         switchCompany,
+        toggleSelectedCompany,
+        setSelectedCompanies,
+        selectAllCompanies,
         signInWithGoogle,
         signInWithEmail,
         registerWithEmail,

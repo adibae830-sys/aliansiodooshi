@@ -383,6 +383,14 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   }
 }
 
+export function invalidateCompanyBaselineCache(workspaceOwnerId?: number): void {
+  if (typeof workspaceOwnerId === 'number') {
+    ensuredBaselinePromises.delete(workspaceOwnerId);
+  } else {
+    ensuredBaselinePromises.clear();
+  }
+}
+
 export async function ensureMultiCompanyBaselineData(workspaceOwnerId: number): Promise<void> {
   if (!multiCompanyReady) return;
   const existingPromise = ensuredBaselinePromises.get(workspaceOwnerId);
@@ -396,32 +404,246 @@ export async function ensureMultiCompanyBaselineData(workspaceOwnerId: number): 
   return task;
 }
 
+async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: number): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Merge blank legal metadata from duplicate into primary if primary is missing any
+    await client.query(
+      `UPDATE companies p
+       SET npwp = COALESCE(NULLIF(p.npwp, ''), d.npwp),
+           phone = COALESCE(NULLIF(p.phone, ''), d.phone),
+           email = COALESCE(NULLIF(p.email, ''), d.email),
+           address = COALESCE(NULLIF(p.address, ''), d.address),
+           bpom_facility_code = COALESCE(NULLIF(p.bpom_facility_code, ''), d.bpom_facility_code),
+           updated_at = NOW()
+       FROM companies d
+       WHERE p.id = $1 AND d.id = $2`,
+      [primaryId, duplicateId]
+    );
+
+    // Deduplicate user_companies, company_settings, and company_sequences before reassigning
+    await client.query(
+      `DELETE FROM user_companies dup
+       WHERE dup.company_id = $2
+         AND EXISTS (
+           SELECT 1 FROM user_companies pri
+           WHERE pri.user_id = dup.user_id AND pri.company_id = $1
+         )`,
+      [primaryId, duplicateId]
+    );
+    await client.query(`UPDATE user_companies SET company_id = $1 WHERE company_id = $2`, [
+      primaryId,
+      duplicateId,
+    ]);
+
+    await client.query(
+      `DELETE FROM company_settings dup
+       WHERE dup.company_id = $2
+         AND EXISTS (SELECT 1 FROM company_settings pri WHERE pri.company_id = $1)`,
+      [primaryId, duplicateId]
+    );
+    await client.query(`UPDATE company_settings SET company_id = $1 WHERE company_id = $2`, [
+      primaryId,
+      duplicateId,
+    ]);
+
+    await client.query(
+      `DELETE FROM company_sequences dup
+       WHERE dup.company_id = $2
+         AND EXISTS (
+           SELECT 1 FROM company_sequences pri
+           WHERE pri.company_id = $1
+             AND pri.doc_type = dup.doc_type
+             AND pri.fiscal_year = dup.fiscal_year
+         )`,
+      [primaryId, duplicateId]
+    );
+    await client.query(`UPDATE company_sequences SET company_id = $1 WHERE company_id = $2`, [
+      primaryId,
+      duplicateId,
+    ]);
+
+    // Merge warehouses/locations cleanly if both companies seeded WH-SHI
+    const priWh = await client.query<{ id: number }>(
+      `SELECT id FROM warehouses WHERE company_id = $1 AND code = 'WH-SHI' LIMIT 1`,
+      [primaryId]
+    );
+    const dupWh = await client.query<{ id: number }>(
+      `SELECT id FROM warehouses WHERE company_id = $1 AND code = 'WH-SHI' LIMIT 1`,
+      [duplicateId]
+    );
+    if (priWh.rows[0] && dupWh.rows[0]) {
+      const pWhId = priWh.rows[0].id;
+      const dWhId = dupWh.rows[0].id;
+      await client.query(`UPDATE stock_lots SET warehouse_id = $1 WHERE warehouse_id = $2`, [
+        pWhId,
+        dWhId,
+      ]);
+      await client.query(
+        `UPDATE stock_lots sl
+         SET location_id = pri_loc.id
+         FROM warehouse_locations dup_loc
+         JOIN warehouse_locations pri_loc
+           ON pri_loc.warehouse_id = $1 AND pri_loc.code = dup_loc.code
+         WHERE dup_loc.warehouse_id = $2 AND sl.location_id = dup_loc.id`,
+        [pWhId, dWhId]
+      );
+      await client.query(
+        `DELETE FROM warehouse_locations dup
+         WHERE dup.warehouse_id = $2
+           AND EXISTS (
+             SELECT 1 FROM warehouse_locations pri
+             WHERE pri.warehouse_id = $1 AND pri.code = dup.code
+           )`,
+        [pWhId, dWhId]
+      );
+      await client.query(
+        `UPDATE warehouse_locations SET warehouse_id = $1, company_id = $3 WHERE warehouse_id = $2`,
+        [pWhId, dWhId, primaryId]
+      );
+      await client.query(`DELETE FROM warehouses WHERE id = $1`, [dWhId]);
+    }
+
+    // Reassign all remaining company-scoped columns
+    const fkUpdates: Array<[string, string]> = [
+      ['user_sessions', 'active_company_id'],
+      ['audit_logs', 'company_id'],
+      ['partners', 'company_id'],
+      ['partners', 'linked_company_id'],
+      ['products', 'company_id'],
+      ['products', 'owner_company_id'],
+      ['warehouses', 'company_id'],
+      ['warehouse_locations', 'company_id'],
+      ['stock_lots', 'company_id'],
+      ['stock_lots', 'physical_company_id'],
+      ['stock_lots', 'owner_company_id'],
+      ['stock_moves', 'company_id'],
+      ['stock_moves', 'physical_company_id'],
+      ['stock_moves', 'owner_company_id'],
+      ['boms', 'company_id'],
+      ['bom_lines', 'company_id'],
+      ['sales_orders', 'company_id'],
+      ['sales_orders', 'trading_company_id'],
+      ['sales_order_lines', 'company_id'],
+      ['sales_order_logs', 'company_id'],
+      ['delivery_instructions', 'company_id'],
+      ['delivery_instructions', 'trading_company_id'],
+      ['internal_warehouse_dos', 'company_id'],
+      ['internal_warehouse_dos', 'owner_company_id'],
+      ['customer_delivery_orders', 'company_id'],
+      ['manufacturing_orders', 'company_id'],
+      ['manufacturing_orders', 'owner_company_id'],
+      ['mo_material_moves', 'company_id'],
+      ['component_picking_requests', 'company_id'],
+      ['component_picking_requests', 'owner_company_id'],
+      ['production_outputs', 'company_id'],
+      ['fg_receipt_transfers', 'company_id'],
+      ['fg_receipt_transfers', 'owner_company_id'],
+      ['purchase_requests', 'company_id'],
+      ['purchase_requests', 'trading_owner_id'],
+      ['purchase_orders', 'company_id'],
+      ['purchase_orders', 'created_by_company_id'],
+      ['purchase_orders', 'buyer_company_id'],
+      ['purchase_orders', 'owner_company_id'],
+      ['purchase_orders', 'physical_company_id'],
+      ['purchase_orders', 'intercompany_target_company_id'],
+      ['client_material_receipts', 'company_id'],
+      ['client_material_receipts', 'owner_company_id'],
+      ['qc_inspections', 'company_id'],
+      ['chart_of_accounts', 'company_id'],
+      ['journals', 'company_id'],
+      ['tax_configurations', 'company_id'],
+      ['fiscal_periods', 'company_id'],
+      ['bank_accounts', 'company_id'],
+      ['journal_entries', 'company_id'],
+      ['journal_items', 'company_id'],
+      ['invoices', 'company_id'],
+      ['payments', 'company_id'],
+      ['intercompany_transactions', 'source_company_id'],
+      ['intercompany_transactions', 'target_company_id'],
+      ['app_settings', 'company_id'],
+      ['workspace_members', 'company_id'],
+      ['external_integrations', 'company_id'],
+    ];
+
+    for (const [tbl, col] of fkUpdates) {
+      await client.query(`UPDATE ${tbl} SET ${col} = $1 WHERE ${col} = $2`, [
+        primaryId,
+        duplicateId,
+      ]);
+    }
+
+    await client.query(`DELETE FROM companies WHERE id = $1`, [duplicateId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Promise<void> {
   const year = new Date().getFullYear();
 
   const fastCheck = await pool.query<{
     co_count: number;
+    shi_count: number;
     uc_count: number;
     seq_count: number;
   }>(
     `SELECT
-       (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL) AND code IN ('SHI', 'TRD')) AS co_count,
+       (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL)) AS co_count,
+       (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL) AND code = 'SHI') AS shi_count,
        (SELECT COUNT(*)::int FROM user_companies uc JOIN companies c ON c.id = uc.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND uc.user_id = $1) AS uc_count,
        (SELECT COUNT(*)::int FROM company_sequences cs JOIN companies c ON c.id = cs.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND cs.fiscal_year = $2) AS seq_count`,
     [workspaceOwnerId, year]
   );
   const fc = fastCheck.rows[0];
-  if (fc && fc.co_count >= 2 && fc.uc_count >= 1 && fc.seq_count >= 20) {
+  if (fc && fc.co_count >= 2 && fc.shi_count <= 1 && fc.uc_count >= 1 && fc.seq_count >= 20) {
     return;
   }
 
-  const existingCos = await pool.query<{ id: number; code: string; company_role: string }>(
-    `SELECT id, code, company_role FROM companies WHERE workspace_owner_id = $1 OR workspace_owner_id IS NULL ORDER BY id ASC`,
+  let existingCos = await pool.query<{
+    id: number;
+    code: string;
+    company_role: string;
+    legal_name: string;
+  }>(
+    `SELECT id, code, company_role, legal_name FROM companies WHERE workspace_owner_id = $1 OR workspace_owner_id IS NULL ORDER BY id ASC`,
     [workspaceOwnerId]
   );
 
-  let shiId = existingCos.rows.find((c) => c.code === 'SHI')?.id ?? null;
-  let trdId = existingCos.rows.find((c) => c.code === 'TRD')?.id ?? null;
+  // Safely deduplicate accidental duplicate SHI rows (while preserving distinct Trading entities)
+  const shiRows = existingCos.rows.filter(
+    (c) => c.code === 'SHI' && c.company_role === 'manufacturer_maklon'
+  );
+  if (shiRows.length > 1) {
+    const primaryShiId = shiRows[0].id;
+    for (const dup of shiRows.slice(1)) {
+      await mergeAndDeleteDuplicateCompany(primaryShiId, dup.id);
+    }
+    existingCos = await pool.query<{
+      id: number;
+      code: string;
+      company_role: string;
+      legal_name: string;
+    }>(
+      `SELECT id, code, company_role, legal_name FROM companies WHERE workspace_owner_id = $1 OR workspace_owner_id IS NULL ORDER BY id ASC`,
+      [workspaceOwnerId]
+    );
+  }
+
+  let shiId =
+    existingCos.rows.find((c) => c.code === 'SHI')?.id ??
+    existingCos.rows.find((c) => c.company_role === 'manufacturer_maklon')?.id ??
+    null;
+  let trdId =
+    existingCos.rows.find((c) => c.code === 'TRD')?.id ??
+    existingCos.rows.find((c) => c.company_role === 'trading')?.id ??
+    null;
 
   if (!shiId) {
     const appSet = await pool.query<{

@@ -77,10 +77,22 @@ interface OdooSettingsViewProps {
     statusText: string;
   }>;
   onDeleteIntegration: (id: number) => Promise<void>;
+  onCreateCompany?: (payload: {
+    code: string;
+    legalName: string;
+    shortName: string;
+    companyRole: 'trading' | 'manufacturer_maklon';
+    npwp?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    bpomFacilityCode?: string;
+  }) => Promise<void>;
   onUpdateCompanyProfile?: (
     companyId: number,
     payload: Partial<CompanyProfile>
   ) => Promise<void>;
+  onDeleteCompany?: (companyId: number) => Promise<void>;
   onUpdateUserCompanies?: (
     userId: number,
     assignments: UserCompanyAssignmentDraft[]
@@ -186,7 +198,9 @@ export function OdooSettingsView({
   onToggleIntegration,
   onTestIntegration,
   onDeleteIntegration,
+  onCreateCompany,
   onUpdateCompanyProfile,
+  onDeleteCompany,
   onUpdateUserCompanies,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
@@ -256,6 +270,7 @@ export function OdooSettingsView({
     Record<
       number,
       {
+        code: string;
         legalName: string;
         shortName: string;
         npwp: string;
@@ -266,6 +281,17 @@ export function OdooSettingsView({
       }
     >
   >({});
+  const [showNewCompany, setShowNewCompany] = useState(false);
+  const [newCoCode, setNewCoCode] = useState('');
+  const [newCoRole, setNewCoRole] = useState<'trading' | 'manufacturer_maklon'>('trading');
+  const [newCoLegalName, setNewCoLegalName] = useState('');
+  const [newCoShortName, setNewCoShortName] = useState('');
+  const [newCoNpwp, setNewCoNpwp] = useState('');
+  const [newCoPhone, setNewCoPhone] = useState('');
+  const [newCoEmail, setNewCoEmail] = useState('');
+  const [newCoAddress, setNewCoAddress] = useState('');
+  const [newCoBpom, setNewCoBpom] = useState('CPOBAB-ID-2026');
+  const [confirmDeleteCompanyId, setConfirmDeleteCompanyId] = useState<number | null>(null);
   const [companyMatrixDrafts, setCompanyMatrixDrafts] = useState<
     Record<number, Record<number, UserCompanyAssignmentDraft>>
   >({});
@@ -293,6 +319,7 @@ export function OdooSettingsView({
     const nextCompanies: typeof companyDrafts = {};
     for (const c of data.allCompanies || []) {
       nextCompanies[c.id] = {
+        code: c.code || '',
         legalName: c.legalName || '',
         shortName: c.shortName || '',
         npwp: c.npwp || '',
@@ -728,17 +755,210 @@ export function OdooSettingsView({
                         Profil Badan Hukum Multi-Company (PT SHI &amp; Trading Company)
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Nama badan hukum Trading Company wajib diisi sesuai entitas hukum resmi untuk penomoran PO Vendor, Surat Jalan Customer, dan Faktur Pajak.
+                        Nama badan hukum &amp; kode unik masing-masing entitas digunakan untuk penomoran PO Vendor, Surat Jalan Customer, dan Faktur Pajak.
                       </p>
                     </div>
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-                      Arsitektur Multi-Company V2
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                        {(data.allCompanies || []).length} Perusahaan
+                      </span>
+                      {onCreateCompany && (
+                        <button
+                          type="button"
+                          onClick={() => setShowNewCompany((v) => !v)}
+                          className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {showNewCompany ? 'Tutup Form' : 'Tambah Perusahaan'}
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {showNewCompany && onCreateCompany && (
+                    <div className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-4 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-bold text-slate-900">
+                          Tambah Entitas Perusahaan Baru (Trading / Cabang)
+                        </h3>
+                        <span className="text-[11px] text-slate-500">
+                          Otomatis terdaftar di Company Switcher &amp; Urutan Dokumen
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Kode Perusahaan (Unik)
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoCode}
+                            onChange={(e) =>
+                              setNewCoCode(
+                                e.target.value
+                                  .toUpperCase()
+                                  .replace(/[^A-Z0-9_-]/g, '')
+                                  .slice(0, 12)
+                              )
+                            }
+                            placeholder="Contoh: HCS / BBA / SNI"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono uppercase"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Nama Pendek (Header)
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoShortName}
+                            onChange={(e) => setNewCoShortName(e.target.value)}
+                            placeholder="Contoh: HCS Trading"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Peran Bisnis Entitas
+                          </label>
+                          <select
+                            value={newCoRole}
+                            onChange={(e) =>
+                              setNewCoRole(
+                                e.target.value === 'manufacturer_maklon'
+                                  ? 'manufacturer_maklon'
+                                  : 'trading'
+                              )
+                            }
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          >
+                            <option value="trading">Trading Company (Penjualan &amp; Distribusi)</option>
+                            <option value="manufacturer_maklon">Manufaktur &amp; Jasa Maklon</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Nama Badan Hukum Resmi
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoLegalName}
+                            onChange={(e) => setNewCoLegalName(e.target.value)}
+                            placeholder="Contoh: PT Herbal Cipta Sejahtera"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            NPWP Badan Hukum
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoNpwp}
+                            onChange={(e) => setNewCoNpwp(e.target.value)}
+                            placeholder="00.000.000.0-000.000"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Telepon Resmi
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoPhone}
+                            onChange={(e) => setNewCoPhone(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Email Resmi
+                          </label>
+                          <input
+                            type="email"
+                            value={newCoEmail}
+                            onChange={(e) => setNewCoEmail(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        {newCoRole === 'manufacturer_maklon' && (
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              Kode Fasilitas CPOBAB / BPOM
+                            </label>
+                            <input
+                              type="text"
+                              value={newCoBpom}
+                              onChange={(e) => setNewCoBpom(e.target.value)}
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                            />
+                          </div>
+                        )}
+                        <div className="sm:col-span-3">
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Alamat Badan Hukum
+                          </label>
+                          <input
+                            type="text"
+                            value={newCoAddress}
+                            onChange={(e) => setNewCoAddress(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowNewCompany(false)}
+                          className="px-3 py-1.5 border border-slate-300 bg-white text-slate-700 rounded font-medium"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            busyId === 'create-company' ||
+                            newCoCode.trim().length < 2 ||
+                            !newCoLegalName.trim()
+                          }
+                          onClick={async () => {
+                            await onCreateCompany({
+                              code: newCoCode.trim(),
+                              legalName: newCoLegalName.trim(),
+                              shortName: newCoShortName.trim() || newCoCode.trim(),
+                              companyRole: newCoRole,
+                              npwp: newCoNpwp.trim(),
+                              phone: newCoPhone.trim(),
+                              email: newCoEmail.trim(),
+                              address: newCoAddress.trim(),
+                              bpomFacilityCode:
+                                newCoRole === 'manufacturer_maklon' ? newCoBpom.trim() : undefined,
+                            });
+                            setNewCoCode('');
+                            setNewCoLegalName('');
+                            setNewCoShortName('');
+                            setNewCoNpwp('');
+                            setNewCoPhone('');
+                            setNewCoEmail('');
+                            setNewCoAddress('');
+                            setShowNewCompany(false);
+                          }}
+                          className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {busyId === 'create-company' ? 'Menyimpan...' : 'Simpan Perusahaan Baru'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {(data.allCompanies || []).map((c) => {
                       const draft = companyDrafts[c.id] || {
+                        code: c.code,
                         legalName: c.legalName,
                         shortName: c.shortName,
                         npwp: c.npwp || '',
@@ -752,6 +972,12 @@ export function OdooSettingsView({
                         isTrading &&
                         draft.legalName.toLowerCase().includes('lengkapi nama badan hukum');
                       const isCoBusy = busyId === `company-${c.id}`;
+                      const isDeleteBusy = busyId === `delete-company-${c.id}`;
+                      const isPrimaryShi = c.code === 'SHI' && !isTrading;
+                      const canDeleteCo =
+                        Boolean(onDeleteCompany) &&
+                        !isPrimaryShi &&
+                        (data.allCompanies || []).length > 1;
 
                       return (
                         <div
@@ -771,7 +997,7 @@ export function OdooSettingsView({
                                     : 'bg-[#2E7D32] text-white'
                                 }`}
                               >
-                                {c.code}
+                                {draft.code || c.code}
                               </span>
                               <span className="font-bold text-slate-900">
                                 {isTrading
@@ -806,6 +1032,29 @@ export function OdooSettingsView({
                                     : 'PT Sentra Herbal Internasional'
                                 }
                                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Kode Perusahaan
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.code}
+                                onChange={(e) =>
+                                  setCompanyDrafts((prev) => ({
+                                    ...prev,
+                                    [c.id]: {
+                                      ...draft,
+                                      code: e.target.value
+                                        .toUpperCase()
+                                        .replace(/[^A-Z0-9_-]/g, '')
+                                        .slice(0, 12),
+                                    },
+                                  }))
+                                }
+                                placeholder="SHI / HCS / BBA"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono uppercase"
                               />
                             </div>
                             <div>
@@ -857,7 +1106,7 @@ export function OdooSettingsView({
                                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                               />
                             </div>
-                            <div>
+                            <div className="sm:col-span-2">
                               <label className="block font-semibold text-slate-700 mb-1">
                                 Email Resmi
                               </label>
@@ -909,16 +1158,57 @@ export function OdooSettingsView({
                             </div>
                           </div>
 
-                          <div className="flex justify-end pt-1">
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <div>
+                              {canDeleteCo && onDeleteCompany && (
+                                confirmDeleteCompanyId === c.id ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={isDeleteBusy}
+                                      onClick={async () => {
+                                        await onDeleteCompany(c.id);
+                                        setConfirmDeleteCompanyId(null);
+                                      }}
+                                      className="px-2.5 py-1 bg-rose-600 text-white font-semibold rounded hover:bg-rose-700 disabled:opacity-50"
+                                    >
+                                      {isDeleteBusy ? 'Menghapus...' : 'Yakin Hapus'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteCompanyId(null)}
+                                      className="px-2 py-1 border border-slate-300 bg-white text-slate-600 rounded"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteCompanyId(c.id)}
+                                    className="px-2.5 py-1.5 text-rose-700 hover:bg-rose-50 border border-rose-200 rounded inline-flex items-center gap-1"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Hapus
+                                  </button>
+                                )
+                              )}
+                            </div>
                             <button
                               type="button"
-                              disabled={isCoBusy || !draft.legalName.trim()}
+                              disabled={
+                                isCoBusy ||
+                                !draft.legalName.trim() ||
+                                draft.code.trim().length < 2
+                              }
                               onClick={() => onUpdateCompanyProfile(c.id, draft)}
                               className="px-3 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
                               style={{ backgroundColor: isTrading ? '#0F766E' : accentColor }}
                             >
                               <Save className="w-3.5 h-3.5" />
-                              {isCoBusy ? 'Menyimpan...' : `Simpan Profil ${c.code}`}
+                              {isCoBusy
+                                ? 'Menyimpan...'
+                                : `Simpan Profil ${draft.code || c.code}`}
                             </button>
                           </div>
                         </div>
