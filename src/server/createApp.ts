@@ -1,6 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
-import { desc, inArray } from 'drizzle-orm';
+import { desc, inArray, isNull, or } from 'drizzle-orm';
 import { db, pool, rawDb } from '../db/index.ts';
 import { auditLogs } from '../db/schema.ts';
 import {
@@ -399,6 +399,17 @@ export function createApiApp(): express.Express {
         return res.status(403).json({ error: 'Forbidden: Validasi origin gagal.' });
       }
       if (extracted) {
+        const user = await getUserBySessionToken(extracted.token);
+        if (user) {
+          await writeAuditLog(rawDb, {
+            companyId: user.sessionActiveCompanyId ?? user.activeCompanyId ?? null,
+            userId: user.id,
+            action: 'logout',
+            entityType: 'user',
+            entityId: user.id,
+            summary: `Logout sesi: ${user.email}`,
+          });
+        }
         await deleteSessionByToken(extracted.token);
       }
       clearSessionCookie(res);
@@ -565,10 +576,14 @@ export function createApiApp(): express.Express {
         if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
           return res.json([]);
         }
+        const isAdmin = req.dbUser?.role === 'admin' || req.activeCompany?.role === 'admin';
+        const whereCondition = isAdmin
+          ? or(inArray(auditLogs.companyId, scopeIds), isNull(auditLogs.companyId))
+          : inArray(auditLogs.companyId, scopeIds);
         const rows = await db
           .select()
           .from(auditLogs)
-          .where(inArray(auditLogs.companyId, scopeIds))
+          .where(whereCondition)
           .orderBy(desc(auditLogs.id))
           .limit(100);
         return res.json(rows);
@@ -1256,7 +1271,8 @@ export function createApiApp(): express.Express {
             accountType: String(accountType),
             allowReconcile: Boolean(allowReconcile),
           },
-          req.activeCompanyId
+          req.activeCompanyId,
+          getMutationCtx(req)
         );
         res.status(201).json(created);
       } catch (error: unknown) {
@@ -1282,7 +1298,8 @@ export function createApiApp(): express.Express {
         const result = await importChartAccounts(
           req.workspaceUserId!,
           rows,
-          req.activeCompanyId
+          req.activeCompanyId,
+          getMutationCtx(req)
         );
         res.json(result);
       } catch (error: unknown) {
@@ -1309,7 +1326,8 @@ export function createApiApp(): express.Express {
           req.workspaceUserId!,
           accountId,
           req.body || {},
-          req.activeCompanyId
+          req.activeCompanyId,
+          getMutationCtx(req)
         );
         res.json(updated);
       } catch (error: unknown) {
@@ -1335,7 +1353,8 @@ export function createApiApp(): express.Express {
         const deleted = await deleteChartAccount(
           req.workspaceUserId!,
           accountId,
-          req.activeCompanyId
+          req.activeCompanyId,
+          getMutationCtx(req)
         );
         res.json(deleted);
       } catch (error: unknown) {

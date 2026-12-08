@@ -74,6 +74,25 @@ CREATE TRIGGER trg_customer_do_no_stock_deduction
 -- 2. HARDEN EXISTING MULTI-ACTOR RLS POLICIES (SPLIT READ vs WRITE)
 -- ============================================================================
 
+ALTER TABLE sales_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_order_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE delivery_instructions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE internal_warehouse_dos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_delivery_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE manufacturing_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE production_outputs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fg_receipt_transfers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stock_lots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stock_moves ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chart_of_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE intercompany_transactions ENABLE ROW LEVEL SECURITY;
+
 -- 2A. Stock Lots (Physical=SHI manages stock without altering Owner=TRD; Trading read-only)
 DROP POLICY IF EXISTS rls_stock_lots_select ON stock_lots;
 CREATE POLICY rls_stock_lots_select ON stock_lots FOR SELECT

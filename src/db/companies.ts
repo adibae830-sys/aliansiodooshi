@@ -549,6 +549,16 @@ export async function switchUserActiveCompany(
     entityType: 'company',
     entityId: resolved.activeCompany.id,
     summary: `Berpindah Company Context ke ${resolved.activeCompany.legalName} (${resolved.activeCompany.code})`,
+    beforeJson: JSON.stringify({
+      previousCompanyId: user.sessionActiveCompanyId ?? user.activeCompanyId ?? null,
+    }),
+    afterJson: JSON.stringify({
+      companyId: resolved.activeCompany.id,
+      code: resolved.activeCompany.code,
+      legalName: resolved.activeCompany.legalName,
+      companyRole: resolved.activeCompany.companyRole,
+      role: resolved.activeCompany.role,
+    }),
   });
 
   return {

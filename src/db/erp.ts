@@ -2202,6 +2202,17 @@ export async function unlockSalesOrder(
             .returning(LEGACY_SALES_ORDER_COLS)
         ).map(normalizeLegacySalesOrder);
 
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'unlock_sales_order',
+      entityType: 'sales_order',
+      entityId: updated.id,
+      summary: `Membuka kunci Sales Order ${updated.orderNumber} (${existing.state} -> ${updated.state})`,
+      beforeJson: JSON.stringify({ state: existing.state }),
+      afterJson: JSON.stringify({ state: updated.state }),
+    });
+
     return enrichSalesOrder(updated);
   } catch (error) {
     console.error('Database query failed in unlockSalesOrder:', error);
@@ -2259,6 +2270,17 @@ export async function lockSalesOrder(
             .returning(LEGACY_SALES_ORDER_COLS)
         ).map(normalizeLegacySalesOrder);
 
+    await writeAuditLog(db, {
+      companyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'lock_sales_order',
+      entityType: 'sales_order',
+      entityId: updated.id,
+      summary: `Mengunci Sales Order ${updated.orderNumber} (${existing.state} -> ${updated.state})`,
+      beforeJson: JSON.stringify({ state: existing.state }),
+      afterJson: JSON.stringify({ state: updated.state }),
+    });
+
     return enrichSalesOrder(updated);
   } catch (error) {
     console.error('Database query failed in lockSalesOrder:', error);
@@ -2312,6 +2334,26 @@ export async function updatePurchaseOrderState(
             .returning(LEGACY_PO_COLS)
         ).map(normalizeLegacyPo);
     if (!po) throw new Error('Purchase Order tidak ditemukan.');
+
+    await writeAuditLog(db, {
+      companyId: companyId ?? po.companyId ?? null,
+      userId: ctx?.actorUserId ?? userId,
+      action:
+        nextState === 'ordered'
+          ? 'confirm_po'
+          : nextState === 'cancelled'
+            ? 'cancel_po'
+            : 'update_po_state',
+      entityType: 'purchase_order',
+      entityId: po.id,
+      summary: `Mengubah status PO ${po.poNumber} menjadi ${nextState}`,
+      afterJson: JSON.stringify({
+        poNumber: po.poNumber,
+        state: nextState,
+        buyerCompanyId: po.buyerCompanyId ?? null,
+      }),
+    });
+
     return po;
   } catch (error) {
     console.error('Database query failed in updatePurchaseOrderState:', error);
@@ -2528,6 +2570,21 @@ export async function receiveClientMaterial(
       });
 
       await recalculateWaitingMosForProduct(tx, userId, cmr.productId);
+
+      await writeAuditLog(tx, {
+        companyId: cmr.companyId ?? companyId,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'receive_client_material',
+        entityType: 'client_material_receipt',
+        entityId: cmr.id,
+        summary: `Menerima bahan titipan klien ${cmr.receiptNumber} (${cmr.qtyExpected} unit, lot ${lotNumber})`,
+        afterJson: JSON.stringify({
+          receiptNumber: cmr.receiptNumber,
+          lotNumber,
+          qtyReceived: cmr.qtyExpected,
+        }),
+      });
+
       return updatedCmr;
     });
   } catch (error) {
@@ -3592,13 +3649,25 @@ export async function createInvoiceForSalesOrder(
         .set({ state: nextState })
         .where(eq(salesOrders.id, so.id));
 
+      const isCrossCo = Boolean(ctx?.isCrossCompanyFinanceSession);
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
-        action: 'create_so_invoice',
+        action: isCrossCo ? 'cross_company_finance_invoice' : 'post_invoice',
         entityType: 'invoice',
         entityId: created.id,
-        summary: `Membuat faktur ${created.invoiceNumber} dari ${so.orderNumber}`,
+        summary: isCrossCo
+          ? `[Cross-Company Finance] Menerbitkan & memposting faktur ${created.invoiceNumber} dari ${so.orderNumber}`
+          : `Menerbitkan & memposting faktur ${created.invoiceNumber} dari ${so.orderNumber}`,
+        afterJson: JSON.stringify({
+          invoiceNumber: created.invoiceNumber,
+          salesOrderId: so.id,
+          orderNumber: so.orderNumber,
+          amount: created.amount,
+          state: created.state,
+          sourceAction: 'create_so_invoice',
+          crossCompanyFinance: isCrossCo,
+        }),
       });
 
       return { invoice: created, alreadyBilled: false };

@@ -229,6 +229,11 @@ export const requireAuth = async (
     next();
   } catch (error) {
     if (error instanceof AuthFlowError) {
+      if (error.code === 'COMPANY_ACCESS_DENIED' && req.dbUser) {
+        logAccessDeniedAsync(req, 'COMPANY_ACCESS_DENIED', {
+          requestedCompanyId: extractRequestedCompanyId(req),
+        });
+      }
       return res.status(error.status).json({ code: error.code, error: error.message });
     }
     console.error('Database error in requireAuth:', error);

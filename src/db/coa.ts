@@ -1,8 +1,14 @@
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
+import { writeAuditLog } from './companies.ts';
 import { LEGACY_COA_COLS, normalizeLegacyCoa } from './legacyColumns.ts';
 import { chartOfAccounts } from './schema.ts';
+
+export interface CoaAuditContext {
+  actorUserId?: number | null;
+  isCrossCompanyFinanceSession?: boolean;
+}
 
 export const ACCOUNT_TYPES = [
   'Bank dan Tunai',
@@ -222,7 +228,8 @@ export async function createChartAccount(
     accountType: string;
     allowReconcile?: boolean;
   },
-  companyId?: number | null
+  companyId?: number | null,
+  auditCtx?: CoaAuditContext
 ) {
   const code = input.code.trim().slice(0, 24);
   const name = input.name.trim().slice(0, 120);
@@ -274,6 +281,22 @@ export async function createChartAccount(
         )[0]
       );
 
+  const isCrossCo = Boolean(auditCtx?.isCrossCompanyFinanceSession);
+  await writeAuditLog(db, {
+    companyId: companyId ?? null,
+    userId: auditCtx?.actorUserId ?? userId,
+    action: isCrossCo ? 'cross_company_finance_coa' : 'manage_coa_create',
+    entityType: 'chart_of_account',
+    entityId: created.id,
+    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Menambahkan akun COA ${created.code} (${created.name})`,
+    afterJson: JSON.stringify({
+      code: created.code,
+      name: created.name,
+      accountType: created.accountType,
+      crossCompanyFinance: isCrossCo,
+    }),
+  });
+
   return created;
 }
 
@@ -286,7 +309,8 @@ export async function updateChartAccount(
     accountType?: string;
     allowReconcile?: boolean;
   },
-  companyScope?: number | number[] | null
+  companyScope?: number | number[] | null,
+  auditCtx?: CoaAuditContext
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const [existing] = mcReady
@@ -359,6 +383,34 @@ export async function updateChartAccount(
         )[0]
       );
 
+  const isCrossCo = Boolean(auditCtx?.isCrossCompanyFinanceSession);
+  const targetCoId =
+    typeof companyScope === 'number'
+      ? companyScope
+      : Array.isArray(companyScope)
+        ? (companyScope[0] ?? null)
+        : (existing.companyId ?? null);
+
+  await writeAuditLog(db, {
+    companyId: targetCoId,
+    userId: auditCtx?.actorUserId ?? userId,
+    action: isCrossCo ? 'cross_company_finance_coa' : 'manage_coa_update',
+    entityType: 'chart_of_account',
+    entityId: updated.id,
+    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Memperbarui akun COA ${updated.code} (${updated.name})`,
+    beforeJson: JSON.stringify({
+      code: existing.code,
+      name: existing.name,
+      accountType: existing.accountType,
+    }),
+    afterJson: JSON.stringify({
+      code: updated.code,
+      name: updated.name,
+      accountType: updated.accountType,
+      crossCompanyFinance: isCrossCo,
+    }),
+  });
+
   return updated;
 }
 
@@ -370,7 +422,8 @@ export async function importChartAccounts(
     accountType?: string;
     allowReconcile?: boolean;
   }>,
-  companyId?: number | null
+  companyId?: number | null,
+  auditCtx?: CoaAuditContext
 ) {
   if (!Array.isArray(rows) || rows.length === 0) {
     throw new Error('Tidak ada baris akun valid untuk diimpor.');
@@ -428,13 +481,24 @@ export async function importChartAccounts(
     }
   });
 
+  const isCrossCo = Boolean(auditCtx?.isCrossCompanyFinanceSession);
+  await writeAuditLog(db, {
+    companyId: companyId ?? null,
+    userId: auditCtx?.actorUserId ?? userId,
+    action: isCrossCo ? 'cross_company_finance_coa' : 'manage_coa_import',
+    entityType: 'chart_of_account',
+    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Impor massal COA: ${inserted} ditambah, ${updated} diperbarui`,
+    afterJson: JSON.stringify({ inserted, updated, crossCompanyFinance: isCrossCo }),
+  });
+
   return { inserted, updated };
 }
 
 export async function deleteChartAccount(
   userId: number,
   accountId: number,
-  companyScope?: number | number[] | null
+  companyScope?: number | number[] | null,
+  auditCtx?: CoaAuditContext
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const deleted = mcReady
@@ -454,6 +518,29 @@ export async function deleteChartAccount(
   if (!deleted) {
     throw new Error('Akun tidak ditemukan.');
   }
+
+  const isCrossCo = Boolean(auditCtx?.isCrossCompanyFinanceSession);
+  const targetCoId =
+    typeof companyScope === 'number'
+      ? companyScope
+      : Array.isArray(companyScope)
+        ? (companyScope[0] ?? null)
+        : (deleted.companyId ?? null);
+
+  await writeAuditLog(db, {
+    companyId: targetCoId,
+    userId: auditCtx?.actorUserId ?? userId,
+    action: isCrossCo ? 'cross_company_finance_coa' : 'manage_coa_delete',
+    entityType: 'chart_of_account',
+    entityId: deleted.id,
+    summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Menghapus akun COA ${deleted.code} (${deleted.name})`,
+    beforeJson: JSON.stringify({
+      code: deleted.code,
+      name: deleted.name,
+      accountType: deleted.accountType,
+    }),
+    afterJson: JSON.stringify({ crossCompanyFinance: isCrossCo }),
+  });
 
   return deleted;
 }

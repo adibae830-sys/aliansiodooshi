@@ -663,5 +663,25 @@ export async function deleteCompanyUser(adminUser: PublicDbUser, targetUserId: n
     throw new AuthFlowError('USER_NOT_FOUND', 404, 'Akun pengguna tidak ditemukan.');
   }
 
+  if (isMultiCompanySchemaReady()) {
+    try {
+      await db.insert(auditLogs).values({
+        companyId: adminUser.activeCompanyId ?? null,
+        userId: adminUser.id,
+        action: 'delete_user',
+        entityType: 'user',
+        entityId: targetUserId,
+        summary: `Menghapus akun pengguna ${deleted.email} (${deleted.displayName})`,
+        beforeJson: JSON.stringify({
+          email: deleted.email,
+          role: deleted.role,
+          approvalStatus: deleted.approvalStatus,
+        }),
+      });
+    } catch (err) {
+      console.warn('Non-blocking user delete audit log warning:', err);
+    }
+  }
+
   return toPublicUser(deleted);
 }
