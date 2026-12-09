@@ -380,12 +380,10 @@ export const salesOrders = pgTable('sales_orders', {
   tradingPoRef: text('trading_po_ref'),
   customerOrderRef: text('customer_order_ref'),
   sourceIntercompanyPoId: integer('source_intercompany_po_id'),
-  productId: integer('product_id')
-    .references(() => products.id, { onDelete: 'cascade' })
-    .notNull(),
-  bomId: integer('bom_id')
-    .references(() => boms.id, { onDelete: 'cascade' })
-    .notNull(),
+  soScope: text('so_scope').notNull().default('shi_maklon_service'), // 'trading_customer_so' | 'shi_maklon_service'
+  planningStatus: text('planning_status').notNull().default('not_started'), // 'not_started' | 'ready_for_mo' | 'mo_created' | 'not_applicable'
+  productId: integer('product_id').references(() => products.id, { onDelete: 'cascade' }),
+  bomId: integer('bom_id').references(() => boms.id, { onDelete: 'cascade' }),
   qtyOrdered: numeric('qty_ordered', { precision: 12, scale: 2 }).notNull(),
   unitPrice: integer('unit_price').notNull(),
   dpPercent: integer('dp_percent').notNull().default(50),
@@ -422,6 +420,7 @@ export const salesOrderLines = pgTable('sales_order_lines', {
   lineType: text('line_type').notNull().default('product'), // 'product' | 'section' | 'note'
   productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
   bomId: integer('bom_id').references(() => boms.id, { onDelete: 'set null' }),
+  sourcePoLineId: integer('source_po_line_id'),
   requiresManufacturing: boolean('requires_manufacturing').notNull().default(true),
   description: text('description').notNull(),
   uom: text('uom').notNull().default('Unit'),
@@ -811,6 +810,11 @@ export const purchaseOrders = pgTable('purchase_orders', {
     { onDelete: 'set null' }
   ),
   sourcePrIdsJson: text('source_pr_ids_json'),
+  sourceSalesOrderId: integer('source_sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  vendorRef: text('vendor_ref'),
+  notes: text('notes'),
   poNumber: text('po_number').notNull(),
   supplierId: integer('supplier_id')
     .references(() => partners.id, { onDelete: 'cascade' })
@@ -818,14 +822,36 @@ export const purchaseOrders = pgTable('purchase_orders', {
   sourceMoId: integer('source_mo_id').references(() => manufacturingOrders.id, {
     onDelete: 'set null',
   }),
-  productId: integer('product_id')
-    .references(() => products.id, { onDelete: 'cascade' })
-    .notNull(),
+  productId: integer('product_id').references(() => products.id, { onDelete: 'cascade' }),
   qty: numeric('qty', { precision: 12, scale: 2 }).notNull(),
   unitCost: integer('unit_cost').notNull(),
   totalCost: integer('total_cost').notNull(),
   state: text('state').notNull().default('rfq'),
   expectedDate: text('expected_date').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const purchaseOrderLines = pgTable('purchase_order_lines', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  purchaseOrderId: integer('purchase_order_id')
+    .references(() => purchaseOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  lineOrder: integer('line_order').notNull().default(1),
+  productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
+  sourceSoLineId: integer('source_so_line_id'),
+  description: text('description').notNull(),
+  uom: text('uom').notNull().default('Unit'),
+  qtyOrdered: numeric('qty_ordered', { precision: 12, scale: 2 }).notNull().default('0'),
+  unitCost: integer('unit_cost').notNull().default(0),
+  taxRate: integer('tax_rate').notNull().default(0),
+  subtotal: integer('subtotal').notNull().default(0),
+  notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -1189,6 +1215,10 @@ export const salesOrdersRelations = relations(salesOrders, ({ many }) => ({
   manufacturingOrders: many(manufacturingOrders),
   deliveryInstructions: many(deliveryInstructions),
   internalWarehouseDos: many(internalWarehouseDos),
+}));
+
+export const purchaseOrdersRelations = relations(purchaseOrders, ({ many }) => ({
+  lines: many(purchaseOrderLines),
 }));
 
 export const manufacturingOrdersRelations = relations(manufacturingOrders, ({ one, many }) => ({

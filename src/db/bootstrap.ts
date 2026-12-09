@@ -305,6 +305,7 @@ const REQUIRED_MULTI_COMPANY_TABLES = [
   'company_sequences',
   'intercompany_transactions',
   'sales_order_lines',
+  'purchase_order_lines',
   'delivery_instructions',
   'internal_warehouse_dos',
   'customer_delivery_orders',
@@ -330,52 +331,81 @@ function isPrivilegeError(error: unknown): boolean {
   );
 }
 
+async function readMigrationSqlFile(fileName: string): Promise<string | null> {
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'src', 'db', 'migrations', fileName),
+    ...(typeof __dirname === 'string' && __dirname
+      ? [path.resolve(__dirname, 'migrations', fileName)]
+      : []),
+  ];
+  for (const candidate of candidatePaths) {
+    try {
+      return await fs.readFile(candidate, 'utf8');
+    } catch {
+      // Try next candidate path
+    }
+  }
+  return null;
+}
+
 async function applyMultiCompanyMigrationSqlIfNeeded(
   existingTables: Set<string>,
   soCols: Set<string>,
+  poCols: Set<string>,
   coaCols: Set<string>
 ): Promise<void> {
-  const hasMissingMc = REQUIRED_MULTI_COMPANY_TABLES.some((t) => !existingTables.has(t));
-  const hasMissingCols =
-    !soCols.has('company_id') || !soCols.has('trading_po_ref') || !coaCols.has('company_id');
+  const hasMissingV2 =
+    ['companies', 'user_companies', 'company_settings', 'company_sequences', 'intercompany_transactions', 'sales_order_lines', 'delivery_instructions', 'internal_warehouse_dos', 'customer_delivery_orders', 'purchase_requests', 'stock_moves'].some(
+      (t) => !existingTables.has(t)
+    ) ||
+    !soCols.has('company_id') ||
+    !soCols.has('trading_po_ref') ||
+    !coaCols.has('company_id');
 
-  if (!hasMissingMc && !hasMissingCols) {
+  const hasMissingStep3 =
+    !existingTables.has('purchase_order_lines') ||
+    !soCols.has('so_scope') ||
+    !soCols.has('planning_status') ||
+    !poCols.has('source_sales_order_id') ||
+    !poCols.has('vendor_ref');
+
+  if (!hasMissingV2 && !hasMissingStep3) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
   }
 
   try {
-    const candidatePaths = [
-      path.resolve(process.cwd(), 'src', 'db', 'migrations', '001_multi_company_v2.sql'),
-      ...(typeof __dirname === 'string' && __dirname
-        ? [path.resolve(__dirname, 'migrations', '001_multi_company_v2.sql')]
-        : []),
-    ];
-    let sqlText: string | null = null;
-    for (const candidate of candidatePaths) {
-      try {
-        sqlText = await fs.readFile(candidate, 'utf8');
-        break;
-      } catch {
-        // Try next candidate path
+    if (hasMissingV2) {
+      const sqlV2 = await readMigrationSqlFile('001_multi_company_v2.sql');
+      if (!sqlV2) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 001_multi_company_v2.sql belum diterapkan di database. Jalankan src/db/migrations/001_multi_company_v2.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
       }
+      await pool.query(sqlV2);
     }
-    if (!sqlText) {
-      multiCompanyReady = false;
-      multiCompanySchemaMessage =
-        'File migrasi 001_multi_company_v2.sql belum diterapkan di database. Jalankan src/db/migrations/001_multi_company_v2.sql pada SQL Editor Supabase Anda.';
-      console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
-      return;
+    if (hasMissingStep3) {
+      const sqlStep3 = await readMigrationSqlFile('004_step3_intercompany_so_po.sql');
+      if (!sqlStep3) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 004_step3_intercompany_so_po.sql belum diterapkan di database. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep3);
     }
-    await pool.query(sqlText);
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage =
-        'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql pada SQL Editor Supabase Anda.';
+      multiCompanySchemaMessage = hasMissingV2
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql dan 004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
+        : 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -549,6 +579,7 @@ async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: nu
       ['purchase_orders', 'owner_company_id'],
       ['purchase_orders', 'physical_company_id'],
       ['purchase_orders', 'intercompany_target_company_id'],
+      ['purchase_order_lines', 'company_id'],
       ['client_material_receipts', 'company_id'],
       ['client_material_receipts', 'owner_company_id'],
       ['qc_inspections', 'company_id'],
@@ -835,6 +866,29 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
          AND NOT EXISTS (SELECT 1 FROM sales_order_lines sol WHERE sol.sales_order_id = so.id)`,
       [shiId, workspaceOwnerId]
     ),
+    pool.query(
+      `INSERT INTO purchase_order_lines (
+         user_id, company_id, purchase_order_id, line_order, product_id,
+         description, uom, qty_ordered, unit_cost, tax_rate, subtotal
+       )
+       SELECT
+         po.user_id,
+         COALESCE(po.buyer_company_id, po.company_id, $1),
+         po.id,
+         1,
+         po.product_id,
+         COALESCE(p.name, 'Item Pembelian / Maklon'),
+         COALESCE(p.uom, 'Unit'),
+         po.qty,
+         po.unit_cost,
+         0,
+         po.total_cost
+       FROM purchase_orders po
+       LEFT JOIN products p ON p.id = po.product_id
+       WHERE po.user_id = $2
+         AND NOT EXISTS (SELECT 1 FROM purchase_order_lines pol WHERE pol.purchase_order_id = po.id)`,
+      [shiId, workspaceOwnerId]
+    ),
   ]);
 
   // Backfill user_companies for approved users in this workspace
@@ -900,7 +954,7 @@ export async function ensureDatabaseTables(): Promise<void> {
         ),
         pool.query<{ table_name: string; column_name: string }>(
           `SELECT table_name, column_name FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'chart_of_accounts')`
+           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts')`
         ),
       ]);
 
@@ -963,6 +1017,7 @@ export async function ensureDatabaseTables(): Promise<void> {
       await applyMultiCompanyMigrationSqlIfNeeded(
         existing,
         colMap.get('sales_orders') ?? new Set<string>(),
+        colMap.get('purchase_orders') ?? new Set<string>(),
         colMap.get('chart_of_accounts') ?? new Set<string>()
       );
       if (multiCompanyReady && rootAdminId !== null) {

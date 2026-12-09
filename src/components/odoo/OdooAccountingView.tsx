@@ -2082,7 +2082,7 @@ export function OdooAccountingView({
                       {po.poNumber}
                     </td>
                     <td className="py-2.5 px-4">{partnerMap.get(po.supplierId)?.name}</td>
-                    <td className="py-2.5 px-4">{productMap.get(po.productId)?.name}</td>
+                    <td className="py-2.5 px-4">{po.productId ? (productMap.get(po.productId)?.name || '-') : '-'}</td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
                       {formatIDR(po.totalCost)}
                     </td>

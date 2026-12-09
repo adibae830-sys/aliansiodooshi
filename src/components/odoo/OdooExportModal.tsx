@@ -581,8 +581,8 @@ export function OdooExportModal({
 
   const resolveFieldValue = (so: SalesOrder, fieldId: string): string => {
     const client = partnerMap.get(so.clientId);
-    const prod = productMap.get(so.productId);
-    const bom = bomMap.get(so.bomId);
+    const prod = so.productId ? productMap.get(so.productId) : undefined;
+    const bom = so.bomId ? bomMap.get(so.bomId) : undefined;
     const invs = data.invoices.filter(
       (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
     );

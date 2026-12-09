@@ -49,13 +49,16 @@ import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
   addStockLot,
   advanceManufacturingStage,
+  confirmSalesOrder,
   confirmSalesOrderAndTriggerMto,
   createBom,
   createInvoiceForSalesOrder,
+  createMaklonPoFromTradingSo,
   createPartner,
   createProduct,
   updateProduct,
   createSalesOrder,
+  createShiSalesOrderFromIntercompanyPo,
   deleteSalesOrder,
   deliverSalesOrder,
   duplicateSalesOrder,
@@ -779,16 +782,19 @@ export function createApiApp(): express.Express {
     requirePermission('sales', 'create'),
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
-        if (!req.body?.clientId || !req.body?.bomId || !req.body?.qtyOrdered) {
+        const hasLines = Array.isArray(req.body?.lines) && req.body.lines.length > 0;
+        const hasLegacySingle =
+          Boolean(req.body?.bomId || req.body?.productId) && Number(req.body?.qtyOrdered || 0) > 0;
+        if (!req.body?.clientId || (!hasLines && !hasLegacySingle)) {
           return res
             .status(400)
-            .json({ error: 'Klien, formula BoM, dan jumlah order wajib diisi.' });
+            .json({ error: 'Pelanggan dan minimal 1 baris produk / jumlah order wajib diisi.' });
         }
         const so = await createSalesOrder(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(so);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal membuat Sales Order.';
-        res.status(500).json({ error: msg });
+        res.status(400).json({ error: msg });
       }
     })
   );
@@ -840,7 +846,10 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const soId = Number(req.params.id);
-        const result = await confirmSalesOrderAndTriggerMto(
+        if (!Number.isInteger(soId) || soId <= 0) {
+          return res.status(400).json({ error: 'ID Sales Order tidak valid.' });
+        }
+        const result = await confirmSalesOrder(
           req.workspaceUserId!,
           soId,
           getMutationCtx(req)
@@ -848,6 +857,31 @@ export function createApiApp(): express.Express {
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal mengonfirmasi Sales Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/from-sales-order',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.body?.salesOrderId || req.body?.id);
+        if (!Number.isInteger(soId) || soId <= 0) {
+          return res.status(400).json({ error: 'ID Sales Order untuk pembuatan MO wajib diisi.' });
+        }
+        const result = await confirmSalesOrderAndTriggerMto(
+          req.workspaceUserId!,
+          soId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Manufacturing Order dari SO.';
         res.status(400).json({ error: msg });
       }
     })
@@ -1037,21 +1071,49 @@ export function createApiApp(): express.Express {
     ]),
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
-        const { supplierId, productId, qty, unitCost, expectedDate, sourceMoId, state } =
-          req.body || {};
-        if (!supplierId || !productId || !qty) {
-          return res.status(400).json({ error: 'Vendor, bahan/produk, dan kuantitas wajib diisi.' });
+        const {
+          supplierId,
+          productId,
+          qty,
+          unitCost,
+          expectedDate,
+          sourceMoId,
+          sourceSalesOrderId,
+          poScope,
+          intercompanyTargetCompanyId,
+          buyerCompanyId,
+          vendorRef,
+          notes,
+          state,
+          lines,
+        } = req.body || {};
+        const hasLines = Array.isArray(lines) && lines.length > 0;
+        const hasSingleItem = Boolean(productId) && Number(qty || 0) > 0;
+        const isIntercompanyMaklon = poScope === 'intercompany_maklon';
+        if ((!supplierId && !isIntercompanyMaklon) || (!hasLines && !hasSingleItem)) {
+          return res
+            .status(400)
+            .json({ error: 'Vendor dan minimal 1 baris produk / kuantitas wajib diisi.' });
         }
         const created = await createPurchaseOrder(
           req.workspaceUserId!,
           {
-            supplierId: Number(supplierId),
-            productId: Number(productId),
-            qty: Number(qty),
+            supplierId: supplierId ? Number(supplierId) : null,
+            productId: productId ? Number(productId) : null,
+            qty: qty !== undefined ? Number(qty) : undefined,
             unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
             expectedDate: expectedDate ? String(expectedDate) : undefined,
             sourceMoId: sourceMoId ? Number(sourceMoId) : null,
+            sourceSalesOrderId: sourceSalesOrderId ? Number(sourceSalesOrderId) : null,
+            poScope,
+            intercompanyTargetCompanyId: intercompanyTargetCompanyId
+              ? Number(intercompanyTargetCompanyId)
+              : null,
+            buyerCompanyId: buyerCompanyId ? Number(buyerCompanyId) : null,
+            vendorRef: vendorRef ? String(vendorRef) : null,
+            notes: notes ? String(notes) : null,
             state,
+            lines,
           },
           getMutationCtx(req)
         );
@@ -1059,6 +1121,66 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg =
           error instanceof Error ? error.message : 'Gagal membuat Permintaan Penawaran / PO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // Step 3: Trading SO -> PO Jasa Maklon ke PT SHI
+  app.post(
+    '/api/trading/sales-orders/:id/create-maklon-po',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    requireAnyPermission([
+      { module: 'purchase', action: 'create_po' },
+      { module: 'sales', action: 'confirm' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const soId = Number(req.params.id);
+        if (!Number.isInteger(soId) || soId <= 0) {
+          return res.status(400).json({ error: 'ID Sales Order Trading tidak valid.' });
+        }
+        const created = await createMaklonPoFromTradingSo(
+          req.workspaceUserId!,
+          soId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal menerbitkan PO Jasa Maklon dari SO Trading.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // Step 3: Incoming PO Jasa Maklon Trading -> Draft SO Jasa Maklon di PT SHI
+  app.post(
+    '/api/shi/intercompany-pos/:poId/create-sales-order',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('sales', 'create'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.poId);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID PO Jasa Maklon tidak valid.' });
+        }
+        const createdSo = await createShiSalesOrderFromIntercompanyPo(
+          req.workspaceUserId!,
+          poId,
+          getMutationCtx(req)
+        );
+        res.status(201).json(createdSo);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal membuat Sales Order Jasa Maklon SHI dari PO Trading.';
         res.status(400).json({ error: msg });
       }
     })

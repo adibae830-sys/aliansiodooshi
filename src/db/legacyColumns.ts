@@ -197,6 +197,8 @@ export function normalizeLegacySalesOrder(
     tradingPoRef: null,
     customerOrderRef: null,
     sourceIntercompanyPoId: null,
+    soScope: 'shi_maklon_service',
+    planningStatus: 'not_started',
     deliveryStatus: 'nothing',
     invoiceStatus: 'no',
     expiryDate: null,
@@ -289,6 +291,9 @@ export function normalizeLegacyPo(
     poScope: 'trading_procurement',
     intercompanyTargetCompanyId: null,
     sourcePrIdsJson: null,
+    sourceSalesOrderId: null,
+    vendorRef: null,
+    notes: null,
   };
 }
 

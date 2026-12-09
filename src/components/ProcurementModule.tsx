@@ -55,7 +55,7 @@ export function ProcurementModule({
             <tbody className="divide-y divide-slate-100 text-xs">
               {data.purchaseOrders.map((po) => {
                 const supplier = partnerMap.get(po.supplierId);
-                const prod = productMap.get(po.productId);
+                const prod = po.productId ? productMap.get(po.productId) : undefined;
                 const mo = po.sourceMoId ? moMap.get(po.sourceMoId) : null;
                 const st = PO_STATE_LABEL[po.state] || { label: po.state, tone: '' };
                 const isBusyOrder = busyId === `order-po-${po.id}`;

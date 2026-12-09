@@ -35,7 +35,7 @@ export function SalesModule({
     if (search.trim()) {
       const q = search.toLowerCase();
       const clientName = partnerMap.get(so.clientId)?.name.toLowerCase() || '';
-      const prodName = productMap.get(so.productId)?.name.toLowerCase() || '';
+      const prodName = (so.productId ? productMap.get(so.productId)?.name : undefined)?.toLowerCase() || '';
       if (
         !so.orderNumber.toLowerCase().includes(q) &&
         !clientName.includes(q) &&
@@ -104,8 +104,8 @@ export function SalesModule({
             <tbody className="divide-y divide-slate-100 text-xs">
               {filtered.map((so) => {
                 const client = partnerMap.get(so.clientId);
-                const prod = productMap.get(so.productId);
-                const bom = bomMap.get(so.bomId);
+                const prod = so.productId ? productMap.get(so.productId) : undefined;
+                const bom = so.bomId ? bomMap.get(so.bomId) : undefined;
                 const linkedMo = moBySo.get(so.id);
                 const stateInfo = SO_STATE_LABEL[so.state] || {
                   label: so.state,

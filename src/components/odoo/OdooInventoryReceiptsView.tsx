@@ -366,7 +366,7 @@ export function OdooInventoryReceiptsView({
         .filter((so) => so.state !== 'draft' && so.state !== 'cancelled')
         .forEach((so) => {
           const client = partnerMap.get(so.clientId);
-          const prod = productMap.get(so.productId);
+          const prod = so.productId ? productMap.get(so.productId) : undefined;
           const linkedMo = moBySoMap.get(so.id);
           const sched = so.commitmentDate || todayIso;
           const isDone = [
@@ -475,7 +475,7 @@ export function OdooInventoryReceiptsView({
       .filter((po) => po.state !== 'cancelled')
       .forEach((po) => {
         const sup = partnerMap.get(po.supplierId);
-        const prod = productMap.get(po.productId);
+        const prod = po.productId ? productMap.get(po.productId) : undefined;
         const sched = po.expectedDate || todayIso;
         const status: UnifiedReceiptRow['status'] =
           po.state === 'received'
@@ -826,7 +826,7 @@ export function OdooInventoryReceiptsView({
                 disabled={busyId === `deliver-so-${row.rawId}`}
                 onClick={() => {
                   const so = data.salesOrders.find((s) => s.id === row.rawId);
-                  const prod = so ? productMap.get(so.productId) : undefined;
+                  const prod = so?.productId ? productMap.get(so.productId) : undefined;
                   const linkedMo = moBySoMap.get(row.rawId);
                   const qtyOrd = so ? Number(so.qtyOrdered) : 1;
                   setDeliverModal({
@@ -1775,7 +1775,7 @@ export function OdooInventoryReceiptsView({
                               onClick={() => {
                                 if (r.kind === 'so') {
                                   const so = data.salesOrders.find((s) => s.id === r.rawId);
-                                  const prod = so ? productMap.get(so.productId) : undefined;
+                                  const prod = so?.productId ? productMap.get(so.productId) : undefined;
                                   const linkedMo = moBySoMap.get(r.rawId);
                                   const qtyOrd = so ? Number(so.qtyOrdered) : 1;
                                   setDeliverModal({

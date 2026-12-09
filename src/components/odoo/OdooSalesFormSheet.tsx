@@ -24,18 +24,34 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { Building2 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 
 export interface SalesOrderPayload {
   clientId: number;
-  bomId: number;
+  bomId?: number | null;
+  productId?: number | null;
   qtyOrdered: number;
   unitPrice: number;
   dpPercent: number;
   commitmentDate: string;
+  expiryDate?: string | null;
+  paymentTerm?: string | null;
+  shippingPolicy?: string | null;
+  customerOrderRef?: string | null;
   notes?: string;
+  lines?: Array<{
+    lineType: 'product' | 'section' | 'note' | string;
+    productId: number | null;
+    bomId: number | null;
+    description: string;
+    uom: string;
+    qtyOrdered: number;
+    unitPrice: number;
+    taxRate: number;
+  }>;
 }
 
 interface ColumnVisibility {
@@ -57,7 +73,8 @@ interface ColumnVisibility {
 interface OrderLineRow {
   id: string;
   kind: 'product' | 'section' | 'note';
-  bomId: number;
+  productId: number | null;
+  bomId: number | null;
   label: string;
   qty: number;
   uom: string;
@@ -87,6 +104,11 @@ interface OdooSalesFormSheetProps {
   onUnlockSo?: (soId: number) => Promise<void>;
   onLockSo?: (soId: number) => Promise<void>;
   onCreateInvoiceForSo?: (soId: number) => Promise<void>;
+  onCreateMaklonPoFromSo?: (
+    soId: number,
+    payload?: { expectedDate?: string; autoSend?: boolean; notes?: string }
+  ) => Promise<number | void>;
+  onOpenPurchaseOrder?: (poId: number) => void;
   onOpenNewPartner: () => void;
   onJumpToMo: (moId: number) => void;
   onOpenDelivery?: () => void;
@@ -156,12 +178,17 @@ export function OdooSalesFormSheet({
   onUnlockSo,
   onLockSo,
   onCreateInvoiceForSo,
+  onCreateMaklonPoFromSo,
+  onOpenPurchaseOrder,
   onOpenNewPartner,
   onJumpToMo,
   onOpenDelivery,
   onJumpToApp,
 }: OdooSalesFormSheetProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const isTradingRole =
+    data.activeCompany?.companyRole === 'trading' ||
+    (!isNew && selectedSo?.soScope === 'trading_customer_so');
 
   const clients = useMemo(
     () =>
@@ -187,6 +214,16 @@ export function OdooSalesFormSheet({
       }),
     [data.boms, productMap]
   );
+  const sellableProducts = useMemo(() => {
+    const finished = data.products.filter(
+      (p) => p.canSell !== false && (p.category === 'finished_good' || p.salePrice > 0)
+    );
+    return finished.length > 0 ? finished : data.products.filter((p) => p.canSell !== false);
+  }, [data.products]);
+  const companyMap = useMemo(() => {
+    const entries = [...(data.allCompanies || []), ...(data.companies || [])];
+    return new Map(entries.map((c) => [c.id, c]));
+  }, [data.allCompanies, data.companies]);
   const moBySo = useMemo(
     () =>
       new Map(
@@ -333,39 +370,81 @@ export function OdooSalesFormSheet({
       setCatalogOpen(false);
     } else if (selectedSo) {
       const client = partnerMap.get(selectedSo.clientId);
-      const bom = bomMap.get(selectedSo.bomId);
-      const prod = bom ? productMap.get(bom.productId) : productMap.get(selectedSo.productId);
+      const bom = selectedSo.bomId ? bomMap.get(selectedSo.bomId) : undefined;
+      const prod = bom
+        ? productMap.get(bom.productId)
+        : selectedSo.productId
+          ? productMap.get(selectedSo.productId)
+          : undefined;
       setClientId(selectedSo.clientId);
       setClientQuery(client?.name || '');
       setQuotationDate(selectedSo.orderDate);
       setCommitmentDate(selectedSo.commitmentDate);
+      setExpiryDate(selectedSo.expiryDate || addDaysIso(30));
       setNotes(selectedSo.notes || '');
       setDpPercent(selectedSo.dpPercent);
-      setPaymentTerm(selectedSo.dpPercent > 0 ? `DP ${selectedSo.dpPercent}%` : 'Langsung');
-      setTemplateBomId(selectedSo.bomId);
-      setOrderLines([
-        {
-          id: `so-main-${selectedSo.id}`,
-          kind: 'product',
-          bomId: selectedSo.bomId,
-          label: prod ? `${prod.name}` : `Formula ${bom?.code || ''}`,
-          qty: Number(selectedSo.qtyOrdered),
-          uom: prod?.uom || 'Unit',
-          unitPrice: selectedSo.unitPrice,
-          taxRate: 0,
-        },
-      ]);
+      setPaymentTerm(
+        selectedSo.paymentTerm ||
+          (selectedSo.dpPercent > 0 ? `DP ${selectedSo.dpPercent}%` : 'Langsung')
+      );
+      setShippingPolicy(
+        selectedSo.shippingPolicy || 'Secepatnya, dengan pesanan yang tertunda'
+      );
+      setClientRef(selectedSo.customerOrderRef || '');
+      setTemplateBomId(selectedSo.bomId || 0);
+
+      const persistedLines = (data.salesOrderLines || [])
+        .filter((l) => l.salesOrderId === selectedSo.id)
+        .sort((a, b) => a.lineOrder - b.lineOrder || a.id - b.id);
+
+      if (persistedLines.length > 0) {
+        setOrderLines(
+          persistedLines.map((l) => ({
+            id: `so-line-${l.id}`,
+            kind:
+              l.lineType === 'section' || l.lineType === 'note'
+                ? l.lineType
+                : 'product',
+            productId: l.productId ?? (l.bomId ? bomMap.get(l.bomId)?.productId ?? null : null),
+            bomId: l.bomId ?? null,
+            label: l.description,
+            qty: Number(l.qtyOrdered),
+            uom: l.uom || 'Unit',
+            unitPrice: l.unitPrice,
+            taxRate: l.taxRate || 0,
+          }))
+        );
+      } else {
+        setOrderLines([
+          {
+            id: `so-main-${selectedSo.id}`,
+            kind: 'product',
+            productId: selectedSo.productId ?? bom?.productId ?? null,
+            bomId: selectedSo.bomId ?? null,
+            label: prod ? `${prod.name}` : `Formula ${bom?.code || ''}`,
+            qty: Number(selectedSo.qtyOrdered),
+            uom: prod?.uom || 'Unit',
+            unitPrice: selectedSo.unitPrice,
+            taxRate: 0,
+          },
+        ]);
+      }
       setQuotationSent(false);
     }
-  }, [isNew, selectedSo?.id, partnerMap, bomMap, productMap]);
+  }, [isNew, selectedSo?.id, data.salesOrderLines, partnerMap, bomMap, productMap]);
 
   const activeClient = partnerMap.get(clientId);
   const isEditable = isNew || selectedSo?.state === 'draft';
 
   const productRows = orderLines.filter((l) => l.kind === 'product');
-  const primaryLine = productRows.find((l) => l.bomId > 0) || productRows[0];
+  const primaryLine =
+    productRows.find((l) => (l.bomId || 0) > 0 || (l.productId || 0) > 0) || productRows[0];
   const activeBom = primaryLine?.bomId ? bomMap.get(primaryLine.bomId) : undefined;
-  const activeProduct = activeBom ? productMap.get(activeBom.productId) : undefined;
+  const activeProduct = primaryLine?.productId
+    ? productMap.get(primaryLine.productId)
+    : activeBom
+      ? productMap.get(activeBom.productId)
+      : undefined;
 
   // Totals across all product rows
   const { untaxedAmount, taxAmount, grandTotal, totalCost } = useMemo(() => {
@@ -394,6 +473,9 @@ export function OdooSalesFormSheet({
         }, 0);
         const unitCost = Math.round(matPerBatch / batch + b.maklonFeePerUnit);
         cost += Math.round(line.qty * unitCost);
+      } else if (line.productId) {
+        const prod = productMap.get(line.productId);
+        cost += Math.round(line.qty * (prod?.unitCost || 0));
       }
     });
 
@@ -413,16 +495,34 @@ export function OdooSalesFormSheet({
   const isDirty = useMemo(() => {
     if (!selectedSo || selectedSo.state !== 'draft') return false;
     if (!primaryLine) return true;
+    const savedLineCount = (data.salesOrderLines || []).filter(
+      (l) => l.salesOrderId === selectedSo.id
+    ).length;
+    if (savedLineCount > 0 && savedLineCount !== orderLines.length) return true;
     return (
       clientId !== selectedSo.clientId ||
-      primaryLine.bomId !== selectedSo.bomId ||
+      (primaryLine.bomId || null) !== (selectedSo.bomId || null) ||
+      (primaryLine.productId || null) !== (selectedSo.productId || null) ||
       primaryLine.qty !== Number(selectedSo.qtyOrdered) ||
       primaryLine.unitPrice !== selectedSo.unitPrice ||
+      Math.round(grandTotal) !== selectedSo.totalAmount ||
       dpPercent !== selectedSo.dpPercent ||
       commitmentDate !== selectedSo.commitmentDate ||
+      clientRef !== (selectedSo.customerOrderRef || '') ||
       notes !== (selectedSo.notes || '')
     );
-  }, [selectedSo, primaryLine, clientId, dpPercent, commitmentDate, notes]);
+  }, [
+    selectedSo,
+    data.salesOrderLines,
+    orderLines.length,
+    primaryLine,
+    clientId,
+    grandTotal,
+    dpPercent,
+    commitmentDate,
+    clientRef,
+    notes,
+  ]);
 
   const toggleCol = (key: keyof ColumnVisibility) => {
     setCols((prev) => {
@@ -436,15 +536,20 @@ export function OdooSalesFormSheet({
     });
   };
 
-  const addProductLine = (selectedBomId = 0) => {
+  const addProductLine = (selectedBomId = 0, selectedProductId = 0) => {
     const bom = selectedBomId ? bomMap.get(selectedBomId) : undefined;
-    const prod = bom ? productMap.get(bom.productId) : undefined;
+    const prod = selectedProductId
+      ? productMap.get(selectedProductId)
+      : bom
+        ? productMap.get(bom.productId)
+        : undefined;
     setOrderLines((prev) => [
       ...prev,
       {
         id: `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind: 'product',
-        bomId: bom?.id || 0,
+        productId: prod?.id || null,
+        bomId: bom?.id || null,
         label: prod?.name || '',
         qty: bom ? Number(bom.batchSize || 1) : 1,
         uom: prod?.uom || 'Unit',
@@ -461,7 +566,8 @@ export function OdooSalesFormSheet({
       {
         id: `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind,
-        bomId: 0,
+        productId: null,
+        bomId: null,
         label:
           kind === 'section'
             ? 'Bagian Baru'
@@ -482,11 +588,32 @@ export function OdooSalesFormSheet({
         row.id === rowId
           ? {
               ...row,
-              bomId: nextBomId,
+              bomId: nextBomId || null,
+              productId: prod?.id || row.productId,
               label: prod?.name || row.label,
               uom: prod?.uom || 'Unit',
               unitPrice: prod?.salePrice || row.unitPrice,
               qty: row.qty <= 1 && bom ? Number(bom.batchSize || 1) : row.qty,
+            }
+          : row
+      )
+    );
+    setValidationError(null);
+  };
+
+  const updateLineProduct = (rowId: string, nextProductId: number) => {
+    const prod = productMap.get(nextProductId);
+    const matchingBom = data.boms.find((b) => b.productId === nextProductId);
+    setOrderLines((prev) =>
+      prev.map((row) =>
+        row.id === rowId
+          ? {
+              ...row,
+              productId: nextProductId || null,
+              bomId: isTradingRole ? null : matchingBom?.id || null,
+              label: prod?.name || row.label,
+              uom: prod?.uom || 'Unit',
+              unitPrice: prod?.salePrice || row.unitPrice,
             }
           : row
       )
@@ -499,29 +626,52 @@ export function OdooSalesFormSheet({
       setValidationError('Pilih Pelanggan terlebih dahulu sebelum menyimpan penawaran.');
       return null;
     }
-    const validLine = productRows.find((l) => l.bomId > 0);
-    if (!validLine) {
+    const validProductLines = productRows.filter(
+      (l) => (l.bomId || 0) > 0 || (l.productId || 0) > 0
+    );
+    if (validProductLines.length === 0) {
       setValidationError(
-        'Klik "Tambahkan Baris" atau "Katalog" untuk memilih minimal 1 produk/formula.'
+        isTradingRole
+          ? 'Klik "Tambahkan Baris" atau "Katalog" untuk memilih minimal 1 produk.'
+          : 'Klik "Tambahkan Baris" atau "Katalog" untuk memilih minimal 1 produk/formula.'
       );
       return null;
     }
     setValidationError(null);
 
-    const extraRows = orderLines.filter((l) => l.id !== validLine.id && l.label.trim());
-    const extraText =
-      extraRows.length > 0
-        ? `\nDetail tambahan: ${extraRows.map((r) => `${r.label}${r.kind === 'product' ? ` (${r.qty} ${r.uom})` : ''}`).join('; ')}`
-        : '';
-
+    const firstValid = validProductLines[0];
     return {
       clientId,
-      bomId: validLine.bomId,
-      qtyOrdered: Math.max(1, validLine.qty),
-      unitPrice: Math.max(0, Math.round(validLine.unitPrice)),
+      bomId: firstValid.bomId ?? null,
+      productId: firstValid.productId ?? null,
+      qtyOrdered: Math.max(
+        1,
+        validProductLines.reduce((sum, l) => sum + Number(l.qty || 0), 0)
+      ),
+      unitPrice: Math.max(0, Math.round(firstValid.unitPrice)),
       dpPercent,
       commitmentDate: commitmentDate || addDaysIso(14),
-      notes: (notes + extraText).trim() || undefined,
+      expiryDate: expiryDate || null,
+      paymentTerm: paymentTerm || null,
+      shippingPolicy: shippingPolicy || null,
+      customerOrderRef: clientRef.trim() || null,
+      notes: notes.trim() || undefined,
+      lines: orderLines
+        .filter((l) =>
+          l.kind === 'product'
+            ? (l.bomId || 0) > 0 || (l.productId || 0) > 0
+            : l.label.trim().length > 0
+        )
+        .map((l) => ({
+          lineType: l.kind,
+          productId: l.productId,
+          bomId: l.bomId,
+          description: l.label.trim() || productMap.get(l.productId || 0)?.name || 'Item',
+          uom: l.uom || 'Unit',
+          qtyOrdered: l.kind === 'product' ? Math.max(0.01, Number(l.qty || 1)) : 0,
+          unitPrice: l.kind === 'product' ? Math.max(0, Math.round(l.unitPrice || 0)) : 0,
+          taxRate: l.kind === 'product' ? Math.max(0, Math.round(l.taxRate || 0)) : 0,
+        })),
     };
   };
 
@@ -601,6 +751,11 @@ export function OdooSalesFormSheet({
   };
 
   const linkedMo = selectedSo ? moBySo.get(selectedSo.id) : undefined;
+  const linkedMaklonPos = selectedSo
+    ? data.purchaseOrders.filter(
+        (po) => po.sourceSalesOrderId === selectedSo.id && po.state !== 'cancelled'
+      )
+    : [];
   const linkedInvs = selectedSo
     ? data.invoices.filter((i) => i.salesOrderId === selectedSo.id)
     : [];
@@ -613,7 +768,11 @@ export function OdooSalesFormSheet({
       (selectedSo.isLocked || ['locked', 'delivered', 'invoiced'].includes(selectedSo.state))
   );
   const hasDeliveryOrder = Boolean(
-    !isNew && selectedSo && selectedSo.state !== 'draft' && selectedSo.state !== 'cancelled'
+    !isNew &&
+      selectedSo &&
+      selectedSo.state !== 'draft' &&
+      selectedSo.state !== 'cancelled' &&
+      (Boolean(linkedMo) || Number(selectedSo.qtyDelivered || 0) > 0)
   );
   const soDeliveredQty =
     !isNew && selectedSo
@@ -694,7 +853,7 @@ export function OdooSalesFormSheet({
           kind: 'system',
         });
       }
-      if (hasDeliveryOrder) {
+      if (selectedSo.state !== 'draft' && selectedSo.state !== 'cancelled') {
         if (isSoLocked) {
           entries.push({
             id: `locked-${selectedSo.id}`,
@@ -708,9 +867,9 @@ export function OdooSalesFormSheet({
           id: `confirmed-${selectedSo.id}`,
           author: authorName,
           time: selectedSo.orderDate,
-          body: `Quotation confirmed · Quotation → Sales Order · Delivery Order WH/OUT/${selectedSo.orderNumber}${
-            linkedMo ? ` & Manufacturing Order ${linkedMo.moNumber} (Lot ${linkedMo.batchLotNumber})` : ''
-          } dibuat`,
+          body: linkedMo
+            ? `Quotation confirmed · Sales Order dikonfirmasi · Delivery Order WH/OUT/${selectedSo.orderNumber} & Manufacturing Order ${linkedMo.moNumber} (Lot ${linkedMo.batchLotNumber}) dibuat`
+            : 'Quotation confirmed · Quotation → Sales Order (siap tindak lanjut PO Maklon / Perencanaan Produksi)',
           kind: 'system',
         });
       }
@@ -867,6 +1026,37 @@ export function OdooSalesFormSheet({
 
           {!isNew && !isEditable && selectedSo && selectedSo.state !== 'cancelled' && (
             <>
+              {isTradingRole && onCreateMaklonPoFromSo && (
+                <button
+                  type="button"
+                  disabled={busyId === `maklon-po-${selectedSo.id}`}
+                  onClick={async () => {
+                    const poId = await onCreateMaklonPoFromSo(selectedSo.id, {
+                      expectedDate: selectedSo.commitmentDate,
+                      autoSend: true,
+                    });
+                    if (poId && onOpenPurchaseOrder) {
+                      onOpenPurchaseOrder(poId);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
+                  style={{ backgroundColor: '#017E84' }}
+                >
+                  {busyId === `maklon-po-${selectedSo.id}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Factory className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {busyId === `maklon-po-${selectedSo.id}`
+                      ? 'Menerbitkan PO...'
+                      : linkedMaklonPos.length > 0
+                        ? 'Buat PO Jasa Maklon Lagi ke SHI'
+                        : 'Buat PO Jasa Maklon ke SHI'}
+                  </span>
+                </button>
+              )}
+
               {canCreateInvoice && onCreateInvoiceForSo && (
                 <button
                   type="button"
@@ -1030,9 +1220,35 @@ export function OdooSalesFormSheet({
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_400px] 2xl:grid-cols-[1fr_460px] gap-4 items-start">
         {/* Main White Odoo Form Sheet */}
         <div className="bg-white border border-slate-300 rounded shadow-xs">
-          {/* Smart Buttons Bar (Delivery, Customer Preview, Manufacturing, and Invoices ONLY when created) */}
-          {!isNew && selectedSo && (hasDeliveryOrder || linkedMo || outInvoices.length > 0) && (
+          {/* Smart Buttons Bar (Delivery, Customer Preview, Maklon PO, Manufacturing, and Invoices ONLY when created) */}
+          {!isNew &&
+            selectedSo &&
+            (hasDeliveryOrder || linkedMo || outInvoices.length > 0 || linkedMaklonPos.length > 0) && (
             <div className="border-b border-slate-200 px-6 py-2 flex flex-wrap justify-end gap-2 bg-slate-50/50 rounded-t">
+              {linkedMaklonPos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenPurchaseOrder) {
+                      onOpenPurchaseOrder(linkedMaklonPos[0].id);
+                    } else {
+                      onJumpToApp('purchase');
+                    }
+                  }}
+                  className="px-3 py-1.5 border border-[#017E84]/40 bg-[#E6F2F3]/60 hover:bg-[#E6F2F3] rounded flex items-center gap-2 text-xs"
+                >
+                  <Factory className="w-4 h-4 text-[#017E84]" />
+                  <div className="text-left">
+                    <div className="font-mono font-semibold text-slate-900 leading-none">
+                      {linkedMaklonPos.length}
+                    </div>
+                    <div className="text-[10px] text-slate-600 mt-0.5">
+                      PO Maklon ({linkedMaklonPos[0].poNumber})
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {hasDeliveryOrder && (
                 <button
                   type="button"
@@ -1104,10 +1320,90 @@ export function OdooSalesFormSheet({
           )}
 
           <div className="p-6 sm:p-8">
-            {/* Document Title */}
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-              {isNew ? 'Baru' : selectedSo?.orderNumber}
-            </h2>
+            {/* Document Title + Scope Tag */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                {isNew ? 'Baru' : selectedSo?.orderNumber}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  className={`px-2.5 py-0.5 rounded border font-semibold ${
+                    isTradingRole
+                      ? 'bg-teal-50 border-teal-200 text-teal-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  {isTradingRole ? 'Sales Order Customer (Trading)' : 'Sales Order Jasa Maklon (PT SHI)'}
+                </span>
+                {!isNew && selectedSo?.planningStatus && selectedSo.planningStatus !== 'not_applicable' && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded border font-medium ${
+                      selectedSo.planningStatus === 'mo_created'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : selectedSo.planningStatus === 'ready_for_mo'
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {selectedSo.planningStatus === 'mo_created'
+                      ? 'MO Sudah Dibuat'
+                      : selectedSo.planningStatus === 'ready_for_mo'
+                        ? 'Siap Buat MO (Step 4)'
+                        : 'Perencanaan: Draft'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Intercompany Traceability Banner on PT SHI Maklon SO */}
+            {!isNew &&
+              selectedSo &&
+              (selectedSo.tradingCompanyId ||
+                selectedSo.tradingPoRef ||
+                selectedSo.finalCustomerId ||
+                selectedSo.sourceIntercompanyPoId) && (
+                <div className="mt-4 bg-[#E6F2F3]/70 border border-[#017E84]/30 rounded px-4 py-3 text-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
+                      Entitas Trading Pemberi Maklon
+                    </div>
+                    <div className="font-semibold text-slate-900 mt-0.5 inline-flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-[#017E84]" />
+                      {selectedSo.tradingCompanyId
+                        ? companyMap.get(selectedSo.tradingCompanyId)?.legalName ||
+                          companyMap.get(selectedSo.tradingCompanyId)?.shortName ||
+                          `Company #${selectedSo.tradingCompanyId}`
+                        : '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
+                      No. PO Maklon Trading
+                    </div>
+                    <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                      {selectedSo.tradingPoRef || '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
+                      Customer Akhir (Brand Owner)
+                    </div>
+                    <div className="font-semibold text-slate-900 mt-0.5">
+                      {selectedSo.finalCustomerId
+                        ? partnerMap.get(selectedSo.finalCustomerId)?.name || '-'
+                        : '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
+                      Ref. Order Customer
+                    </div>
+                    <div className="font-mono text-slate-800 mt-0.5">
+                      {selectedSo.customerOrderRef || '-'}
+                    </div>
+                  </div>
+                </div>
+              )}
 
             {/* 2-Column Main Header Fields (empty Pelanggan & Tanggal Pengiriman when Baru) */}
             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-2.5 text-xs">
@@ -1197,6 +1493,23 @@ export function OdooSalesFormSheet({
                     </span>
                   </div>
                 )}
+
+                <div className="grid grid-cols-3 items-center gap-2">
+                  <label className="font-semibold text-slate-800">Ref. Order Customer</label>
+                  <div className="col-span-2">
+                    {isEditable ? (
+                      <input
+                        type="text"
+                        value={clientRef}
+                        onChange={(e) => setClientRef(e.target.value)}
+                        placeholder="No. PO / Referensi dari customer..."
+                        className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800 placeholder:text-slate-400"
+                      />
+                    ) : (
+                      <span className="font-mono text-slate-700">{clientRef || '-'}</span>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Right Column */}
@@ -1498,7 +1811,11 @@ export function OdooSalesFormSheet({
                         }
 
                         const rowBom = line.bomId ? bomMap.get(line.bomId) : undefined;
-                        const rowProd = rowBom ? productMap.get(rowBom.productId) : undefined;
+                        const rowProd = line.productId
+                          ? productMap.get(line.productId)
+                          : rowBom
+                            ? productMap.get(rowBom.productId)
+                            : undefined;
                         const rowGross = Math.round(line.qty * line.unitPrice);
                         const rowUntaxed =
                           taxMode === 'incl' && line.taxRate > 0
@@ -1523,25 +1840,49 @@ export function OdooSalesFormSheet({
 
                             <td className="py-2.5 pr-3 min-w-[220px]">
                               {isEditable ? (
-                                <select
-                                  value={line.bomId}
-                                  onChange={(e) =>
-                                    updateLineBom(line.id, Number(e.target.value))
-                                  }
-                                  className={`w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent font-medium ${
-                                    line.bomId ? 'text-slate-900' : 'text-slate-400'
-                                  }`}
-                                >
-                                  <option value={0}>Pilih Produk / Formula BoM...</option>
-                                  {sellableBoms.map((b) => {
-                                    const p = productMap.get(b.productId);
-                                    return (
-                                      <option key={b.id} value={b.id}>
-                                        {p?.name} ({b.code})
+                                isTradingRole ? (
+                                  <select
+                                    value={line.productId || 0}
+                                    onChange={(e) =>
+                                      updateLineProduct(line.id, Number(e.target.value))
+                                    }
+                                    className={`w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent font-medium ${
+                                      line.productId ? 'text-slate-900' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    <option value={0}>Pilih Produk Jadi (Tanpa BoM)...</option>
+                                    {sellableProducts.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        [{p.sku}] {p.name}
                                       </option>
-                                    );
-                                  })}
-                                </select>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <select
+                                    value={line.bomId || 0}
+                                    onChange={(e) => {
+                                      const val = Number(e.target.value);
+                                      updateLineBom(line.id, val);
+                                    }}
+                                    className={`w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent font-medium ${
+                                      line.bomId || line.productId ? 'text-slate-900' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    <option value={0}>
+                                      {line.productId && !line.bomId
+                                        ? `${rowProd?.name || line.label} (Pilih BoM...)`
+                                        : 'Pilih Produk / Formula BoM...'}
+                                    </option>
+                                    {sellableBoms.map((b) => {
+                                      const p = productMap.get(b.productId);
+                                      return (
+                                        <option key={b.id} value={b.id}>
+                                          {p?.name} ({b.code})
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                )
                               ) : (
                                 <div>
                                   <div className="font-medium text-slate-900">
@@ -1558,13 +1899,13 @@ export function OdooSalesFormSheet({
 
                             {cols.variant && (
                               <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                {rowBom ? `${rowBom.dosageForm} · ${line.uom}` : '-'}
+                                {rowBom ? `${rowBom.dosageForm} · ${line.uom}` : line.uom || '-'}
                               </td>
                             )}
 
                             {cols.route && (
                               <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                Manufacture (MTO)
+                                {isTradingRole ? 'Maklon ke PT SHI' : 'Manufacture (Perencanaan Terpisah)'}
                               </td>
                             )}
 
@@ -1776,7 +2117,9 @@ export function OdooSalesFormSheet({
                   <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-semibold text-slate-800">
-                        Pilih Produk & Formula BoM Maklon
+                        {isTradingRole
+                          ? 'Pilih Produk Jadi (Penjualan Customer Trading)'
+                          : 'Pilih Produk & Formula BoM Maklon'}
                       </span>
                       <button
                         type="button"
@@ -1786,7 +2129,32 @@ export function OdooSalesFormSheet({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    {sellableBoms.length === 0 ? (
+                    {isTradingRole ? (
+                      sellableProducts.length === 0 ? (
+                        <div className="text-xs text-slate-500 py-2">
+                          Belum ada produk jadi yang dapat dijual (Can be Sold).
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {sellableProducts.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                addProductLine(0, p.id);
+                                setCatalogOpen(false);
+                              }}
+                              className="p-2.5 text-left rounded border border-slate-200 bg-white hover:border-[#2E7D32] text-xs transition-colors"
+                            >
+                              <div className="font-semibold text-slate-900">{p.name}</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {p.sku} · {p.uom} · {formatIDR(p.salePrice || 0)}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )
+                    ) : sellableBoms.length === 0 ? (
                       <div className="text-xs text-slate-500 py-2">
                         Belum ada formula BoM untuk produk yang dapat dijual (Can be Sold).
                       </div>

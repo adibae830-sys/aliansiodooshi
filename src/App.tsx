@@ -458,6 +458,8 @@ export default function App() {
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
   const [switchingCompanyId, setSwitchingCompanyId] = useState<number | null>(null);
   const [jumpMoId, setJumpMoId] = useState<number | null>(null);
+  const [jumpSoId, setJumpSoId] = useState<number | null>(null);
+  const [jumpPoId, setJumpPoId] = useState<number | null>(null);
   const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -1217,9 +1219,9 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
-                  await apiRequest(`/api/sales-orders/${created.id}/confirm`, getToken, {
+                  await apiRequest('/api/manufacturing-orders/from-sales-order', getToken, {
                     method: 'POST',
-                    body: JSON.stringify({ dpPaid: true }),
+                    body: JSON.stringify({ salesOrderId: created.id, dpPaid: true }),
                   });
                 },
                 'Pesanan Manufaktur (MO) baru berhasil dibuat.'
@@ -1264,7 +1266,7 @@ export default function App() {
                     await loadWorkspace();
                     showToast(
                       'ok',
-                      'Penawaran disimpan & dikonfirmasi (Locked)! Delivery Order (DO) & Manufacturing Order (MO) otomatis dibuat.'
+                      'Penawaran disimpan & dikonfirmasi menjadi Sales Order.'
                     );
                   } else {
                     await loadWorkspace();
@@ -1312,7 +1314,7 @@ export default function App() {
                     apiRequest(`/api/sales-orders/${soId}/confirm`, getToken, {
                       method: 'POST',
                     }),
-                  'Sales Order dikonfirmasi (Locked)! Delivery Order (DO) & Manufacturing Order (MO) otomatis dibuat.'
+                  'Sales Order berhasil dikonfirmasi.'
                 )
               }
               onDeliverSo={(soId) =>
@@ -1462,6 +1464,79 @@ export default function App() {
               }
               onSelectSubMenu={(next) => setAppSubMenu('sales', next)}
               onNotify={showToast}
+              jumpSoId={jumpSoId}
+              onConsumeJumpSoId={() => setJumpSoId(null)}
+              onCreateMaklonPoFromSo={async (soId, payload) => {
+                setBusyId(`maklon-po-${soId}`);
+                try {
+                  const created = await apiRequest<{ id: number; poNumber: string }>(
+                    `/api/trading/sales-orders/${soId}/create-maklon-po`,
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload || { autoSend: true }),
+                    }
+                  );
+                  await loadWorkspace();
+                  showToast(
+                    'ok',
+                    `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onCreateShiSoFromPo={async (poId) => {
+                setBusyId(`shi-so-from-po-${poId}`);
+                try {
+                  const created = await apiRequest<{ id: number; orderNumber: string }>(
+                    `/api/shi/intercompany-pos/${poId}/create-sales-order`,
+                    getToken,
+                    { method: 'POST' }
+                  );
+                  await loadWorkspace();
+                  if (created?.id) {
+                    setJumpSoId(created.id);
+                  }
+                  showToast(
+                    'ok',
+                    `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal membuat Sales Order Jasa Maklon SHI.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onOpenPurchaseOrder={(poId) => {
+                if (!canAccessApp('purchase')) {
+                  showToast(
+                    'err',
+                    'Akses ke modul Pembelian ditutup untuk akun Anda.'
+                  );
+                  return;
+                }
+                setJumpPoId(poId);
+                setSubMenuMap((prev) => ({ ...prev, purchase: 'rfq' }));
+                setActiveApp('purchase');
+                setLastApp('purchase');
+              }}
             />
           )}
 
@@ -1763,6 +1838,50 @@ export default function App() {
               onUpdateProduct={handleUpdateProduct}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
               onJumpToApp={selectApp}
+              jumpPoId={jumpPoId}
+              onConsumeJumpPoId={() => setJumpPoId(null)}
+              onCreateShiSoFromPo={async (poId) => {
+                setBusyId(`shi-so-from-po-${poId}`);
+                try {
+                  const created = await apiRequest<{ id: number; orderNumber: string }>(
+                    `/api/shi/intercompany-pos/${poId}/create-sales-order`,
+                    getToken,
+                    { method: 'POST' }
+                  );
+                  await loadWorkspace();
+                  showToast(
+                    'ok',
+                    `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
+                  );
+                  if (created?.id && canAccessApp('sales')) {
+                    setJumpSoId(created.id);
+                    setSubMenuMap((prev) => ({ ...prev, sales: 'quotations' }));
+                    setActiveApp('sales');
+                    setLastApp('sales');
+                  }
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal membuat Sales Order Jasa Maklon SHI.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onOpenSalesOrder={(soId) => {
+                if (!canAccessApp('sales')) {
+                  showToast('err', 'Akses ke modul Penjualan ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpSoId(soId);
+                setSubMenuMap((prev) => ({ ...prev, sales: 'quotations' }));
+                setActiveApp('sales');
+                setLastApp('sales');
+              }}
             />
           )}
 

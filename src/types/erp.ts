@@ -107,11 +107,17 @@ export interface RegisteredCompanyUser extends ErpUser {
 export interface Partner {
   id: number;
   userId: number;
+  companyId?: number | null;
+  isShared?: boolean;
+  isTradingEntity?: boolean;
+  linkedCompanyId?: number | null;
   name: string;
   partnerType: 'client' | 'supplier' | 'both' | string;
   phone: string | null;
   email: string | null;
   city: string | null;
+  address?: string | null;
+  npwp?: string | null;
   bpomRegPrefix: string | null;
   notes: string | null;
 }
@@ -209,16 +215,45 @@ export interface BomLine {
   supplySource: 'factory_stock' | 'client_provided' | string;
 }
 
+export interface SalesOrderLine {
+  id: number;
+  userId: number;
+  companyId: number;
+  salesOrderId: number;
+  lineOrder: number;
+  lineType: 'product' | 'section' | 'note' | string;
+  productId: number | null;
+  bomId: number | null;
+  sourcePoLineId?: number | null;
+  requiresManufacturing: boolean;
+  description: string;
+  uom: string;
+  qtyOrdered: string;
+  qtyInstructed?: string;
+  qtyDelivered?: string;
+  qtyInvoiced?: string;
+  maklonFeePerUnit?: number;
+  unitPrice: number;
+  taxRate: number;
+  subtotal: number;
+  scheduleTargetDate?: string | null;
+}
+
 export interface SalesOrder {
   id: number;
   userId: number;
   companyId?: number | null;
   orderNumber: string;
   clientId: number;
+  tradingCompanyId?: number | null;
+  finalCustomerId?: number | null;
   tradingPoRef?: string | null;
   customerOrderRef?: string | null;
-  productId: number;
-  bomId: number;
+  sourceIntercompanyPoId?: number | null;
+  soScope?: 'trading_customer_so' | 'shi_maklon_service' | string;
+  planningStatus?: 'not_started' | 'ready_for_mo' | 'mo_created' | 'not_applicable' | string;
+  productId: number | null;
+  bomId: number | null;
   qtyOrdered: string;
   qtyDelivered?: string;
   unitPrice: number;
@@ -229,6 +264,9 @@ export interface SalesOrder {
   isLocked?: boolean;
   orderDate: string;
   commitmentDate: string;
+  expiryDate?: string | null;
+  paymentTerm?: string | null;
+  shippingPolicy?: string | null;
   notes: string | null;
 }
 
@@ -262,6 +300,23 @@ export interface MoMaterialMove {
   status: 'ready' | 'shortage_po' | 'shortage_client' | 'consumed' | string;
 }
 
+export interface PurchaseOrderLine {
+  id: number;
+  userId: number;
+  companyId: number;
+  purchaseOrderId: number;
+  lineOrder: number;
+  productId: number | null;
+  sourceSoLineId?: number | null;
+  description: string;
+  uom: string;
+  qtyOrdered: string;
+  unitCost: number;
+  taxRate: number;
+  subtotal: number;
+  notes?: string | null;
+}
+
 export interface PurchaseOrder {
   id: number;
   userId: number;
@@ -270,16 +325,38 @@ export interface PurchaseOrder {
   ownerCompanyId?: number | null;
   physicalCompanyId?: number | null;
   createdByCompanyId?: number | null;
-  poScope?: string | null;
+  poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational' | string | null;
+  intercompanyTargetCompanyId?: number | null;
+  sourceSalesOrderId?: number | null;
+  vendorRef?: string | null;
+  notes?: string | null;
   poNumber: string;
   supplierId: number;
   sourceMoId: number | null;
-  productId: number;
+  productId: number | null;
   qty: string;
   unitCost: number;
   totalCost: number;
-  state: 'rfq' | 'ordered' | 'received' | string;
+  state: 'rfq' | 'sent' | 'ordered' | 'received' | 'cancelled' | string;
   expectedDate: string;
+}
+
+export interface IntercompanyTransaction {
+  id: number;
+  icNumber: string;
+  sourceCompanyId: number;
+  targetCompanyId: number;
+  sourceDocType: string;
+  sourceDocId: number;
+  sourceDocNumber: string;
+  targetDocType: string;
+  targetDocId?: number | null;
+  targetDocNumber?: string | null;
+  amount: number;
+  taxAmount?: number;
+  currency?: string;
+  status: string;
+  createdAt?: string | null;
 }
 
 export interface ClientMaterialReceipt {
@@ -471,14 +548,15 @@ export interface ErpWorkspace {
   userCompanyMatrix?: CompanyMatrixRow[];
   warehouses?: WarehouseInfo[];
   warehouseLocations?: WarehouseLocationInfo[];
-  salesOrderLines?: Array<Record<string, unknown>>;
+  salesOrderLines?: SalesOrderLine[];
+  purchaseOrderLines?: PurchaseOrderLine[];
   purchaseRequests?: Array<Record<string, unknown>>;
   deliveryInstructions?: Array<Record<string, unknown>>;
   internalWarehouseDos?: Array<Record<string, unknown>>;
   customerDeliveryOrders?: Array<Record<string, unknown>>;
   stockMoves?: Array<Record<string, unknown>>;
   fgReceiptTransfers?: Array<Record<string, unknown>>;
-  intercompanyTransactions?: Array<Record<string, unknown>>;
+  intercompanyTransactions?: IntercompanyTransaction[];
   auditLogs?: AuditLogEntry[];
   multiCompanySchemaReady?: boolean;
   multiCompanyNotice?: string | null;

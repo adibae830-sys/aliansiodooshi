@@ -1,22 +1,30 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Building2,
   Calendar,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
+  Factory,
   FileText,
   LayoutGrid,
   List,
   Loader2,
+  Lock,
   MoreVertical,
   SlidersHorizontal,
   Upload,
   X,
 } from 'lucide-react';
-import { ErpWorkspace, PurchaseOrder } from '../../types/erp';
+import {
+  ErpWorkspace,
+  PurchaseOrder,
+  PurchaseOrderLine,
+  SalesOrder,
+} from '../../types/erp';
 import { CMR_STATE_LABEL, formatIDR, formatQty, PO_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooPurchaseFormSheet, PurchaseOrderPayload } from './OdooPurchaseFormSheet';
@@ -38,11 +46,15 @@ interface OdooPurchaseViewProps {
   data: ErpWorkspace;
   subMenu: PurchaseSubMenu;
   busyId: string | null;
+  jumpPoId?: number | null;
+  onConsumeJumpPoId?: () => void;
   onChangeSubMenu: (sub: PurchaseSubMenu) => void;
   onCreatePo: (payload: PurchaseOrderPayload) => Promise<number | void>;
   onUpdatePo: (poId: number, payload: PurchaseOrderPayload) => Promise<void>;
   onUpdatePoState: (poId: number, state: string) => Promise<void>;
   onReceivePo: (poId: number) => Promise<void>;
+  onCreateShiSoFromPo?: (poId: number) => Promise<number | void>;
+  onOpenSalesOrder?: (soId: number) => void;
   onOpenReceiveCmr: (receiptId: number) => void;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
@@ -61,11 +73,15 @@ export function OdooPurchaseView({
   data,
   subMenu,
   busyId,
+  jumpPoId,
+  onConsumeJumpPoId,
   onChangeSubMenu,
   onCreatePo,
   onUpdatePo,
   onUpdatePoState,
   onReceivePo,
+  onCreateShiSoFromPo,
+  onOpenSalesOrder,
   onOpenReceiveCmr,
   onCreateProduct,
   onUpdateProduct,
@@ -100,6 +116,16 @@ export function OdooPurchaseView({
   const [threeWayMatch, setThreeWayMatch] = useState(true);
 
   useEffect(() => {
+    if (jumpPoId) {
+      setIsCreatingNew(false);
+      setSelectedPoId(jumpPoId);
+      setViewMode('form');
+      onConsumeJumpPoId?.();
+    }
+  }, [jumpPoId]);
+
+  useEffect(() => {
+    if (jumpPoId) return;
     setViewMode('list');
     setSelectedPoId(null);
     setIsCreatingNew(false);
@@ -112,9 +138,32 @@ export function OdooPurchaseView({
     setSearch('');
   }, [subMenu]);
 
+  const isShiCompany = data.activeCompany?.companyRole === 'manufacturer_maklon';
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
+  const companyMap = useMemo(
+    () => new Map([...(data.allCompanies || []), ...(data.companies || [])].map((c) => [c.id, c])),
+    [data.allCompanies, data.companies]
+  );
+  const poLinesByPoId = useMemo(() => {
+    const map = new Map<number, PurchaseOrderLine[]>();
+    for (const line of data.purchaseOrderLines || []) {
+      const list = map.get(line.purchaseOrderId) || [];
+      list.push(line);
+      map.set(line.purchaseOrderId, list);
+    }
+    return map;
+  }, [data.purchaseOrderLines]);
+  const shiSoByIntercompanyPoId = useMemo(() => {
+    const map = new Map<number, SalesOrder>();
+    for (const so of data.salesOrders) {
+      if (so.sourceIntercompanyPoId && so.state !== 'cancelled') {
+        map.set(so.sourceIntercompanyPoId, so);
+      }
+    }
+    return map;
+  }, [data.salesOrders]);
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const buyerName = data.user.displayName || data.user.email || 'Pembeli';
   const buyerInitial = buyerName.charAt(0).toUpperCase();
@@ -203,7 +252,12 @@ export function OdooPurchaseView({
     }
 
     const vendorName = partnerMap.get(po.supplierId)?.name || '';
-    const prodName = productMap.get(po.productId)?.name || '';
+    const poLines = poLinesByPoId.get(po.id) || [];
+    const prodName =
+      (po.productId ? productMap.get(po.productId)?.name : undefined) ||
+      (poLines[0]?.productId ? productMap.get(poLines[0].productId)?.name : undefined) ||
+      poLines[0]?.description ||
+      '';
     const moNum = po.sourceMoId ? moMap.get(po.sourceMoId)?.moNumber || '' : '';
 
     for (const cf of customFilters) {
@@ -226,7 +280,8 @@ export function OdooPurchaseView({
       po.poNumber.toLowerCase().includes(q) ||
       vendorName.toLowerCase().includes(q) ||
       prodName.toLowerCase().includes(q) ||
-      moNum.toLowerCase().includes(q)
+      moNum.toLowerCase().includes(q) ||
+      (po.vendorRef || '').toLowerCase().includes(q)
     );
   });
 
@@ -234,6 +289,7 @@ export function OdooPurchaseView({
     if (!groupBy) return [{ label: '', rows: filteredPos }];
     const map = new Map<string, PurchaseOrder[]>();
     filteredPos.forEach((po) => {
+      const poLines = poLinesByPoId.get(po.id) || [];
       let label = 'Lainnya';
       if (groupBy === 'vendor') {
         label = partnerMap.get(po.supplierId)?.name || 'Vendor';
@@ -248,7 +304,10 @@ export function OdooPurchaseView({
       } else if (groupBy === 'status') {
         label = PO_STATE_LABEL[po.state]?.label || po.state;
       } else if (groupBy === 'product') {
-        label = productMap.get(po.productId)?.name || 'Produk';
+        label =
+          (po.productId ? productMap.get(po.productId)?.name : undefined) ||
+          poLines[0]?.description ||
+          'Produk';
       } else if (groupBy === 'sourceMo') {
         label = po.sourceMoId
           ? moMap.get(po.sourceMoId)?.moNumber || 'MO Terkait'
@@ -259,7 +318,15 @@ export function OdooPurchaseView({
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredPos, groupBy, buyerName, data.partners, data.products, data.manufacturingOrders]);
+  }, [
+    filteredPos,
+    groupBy,
+    buyerName,
+    data.partners,
+    data.products,
+    data.manufacturingOrders,
+    poLinesByPoId,
+  ]);
 
   const vendors = data.partners.filter((p) => {
     if (p.partnerType !== 'supplier' && p.partnerType !== 'both') return false;
@@ -904,8 +971,17 @@ export function OdooPurchaseView({
                             {!isCollapsed &&
                               grp.rows.map((po) => {
                                 const supplier = partnerMap.get(po.supplierId);
-                                const prod = productMap.get(po.productId);
+                                const prod = po.productId ? productMap.get(po.productId) : undefined;
+                                const poLines = poLinesByPoId.get(po.id) || [];
+                                const firstLineDesc =
+                                  prod?.name || poLines[0]?.description || 'Item PO';
+                                const firstLineUom = prod?.uom || poLines[0]?.uom || 'Unit';
                                 const mo = po.sourceMoId ? moMap.get(po.sourceMoId) : null;
+                                const isIcMaklon = po.poScope === 'intercompany_maklon';
+                                const buyerCo = companyMap.get(
+                                  po.buyerCompanyId ?? po.companyId ?? 0
+                                );
+                                const linkedShiSo = shiSoByIntercompanyPoId.get(po.id);
                                 const st = PO_STATE_LABEL[po.state] || {
                                   label: po.state,
                                   tone: '',
@@ -929,7 +1005,15 @@ export function OdooPurchaseView({
                                       />
                                     </td>
                                     <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
-                                      {po.poNumber}
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span>{po.poNumber}</span>
+                                        {isIcMaklon && (
+                                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-sans font-semibold text-amber-800 inline-flex items-center gap-1">
+                                            <Building2 className="w-2.5 h-2.5" />
+                                            {buyerCo?.shortName || buyerCo?.code || 'Maklon'}
+                                          </span>
+                                        )}
+                                      </div>
                                     </td>
                                     <td className="py-2.5 px-3 font-medium text-slate-900">
                                       {supplier?.name || '-'}
@@ -938,10 +1022,10 @@ export function OdooPurchaseView({
                                       <td className="py-2.5 px-3">
                                         <div className="inline-flex items-center gap-1.5 text-slate-700">
                                           <span className="w-5 h-5 rounded bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
-                                            {buyerInitial}
+                                            {buyerCo ? buyerCo.shortName.charAt(0) : buyerInitial}
                                           </span>
                                           <span className="truncate max-w-[140px]">
-                                            {buyerName}
+                                            {buyerCo ? buyerCo.shortName : buyerName}
                                           </span>
                                         </div>
                                       </td>
@@ -959,7 +1043,23 @@ export function OdooPurchaseView({
                                     )}
                                     {showActivityCol && (
                                       <td className="py-2.5 px-3 text-slate-700">
-                                        {prod?.name} ({formatQty(po.qty)} {prod?.uom})
+                                        {poLines.length > 1 ? (
+                                          <span>
+                                            {poLines[0].description}{' '}
+                                            <span className="text-[11px] font-semibold text-[#017E84]">
+                                              +{poLines.length - 1} item ({formatQty(po.qty)})
+                                            </span>
+                                          </span>
+                                        ) : (
+                                          <span>
+                                            {firstLineDesc} ({formatQty(po.qty)} {firstLineUom})
+                                          </span>
+                                        )}
+                                        {po.vendorRef && (
+                                          <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                                            · Ref: {po.vendorRef}
+                                          </span>
+                                        )}
                                         {mo ? (
                                           <span className="ml-1.5 font-mono text-[11px] text-[#017E84]">
                                             · {mo.moNumber}
@@ -981,7 +1081,37 @@ export function OdooPurchaseView({
                                       className="py-2.5 px-3 text-right whitespace-nowrap"
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      {po.state === 'rfq' || po.state === 'sent' ? (
+                                      {isShiCompany && isIcMaklon ? (
+                                        linkedShiSo ? (
+                                          onOpenSalesOrder && (
+                                            <button
+                                              onClick={() => onOpenSalesOrder(linkedShiSo.id)}
+                                              className="px-2.5 py-1 text-[11px] font-semibold rounded border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                            >
+                                              Buka {linkedShiSo.orderNumber}
+                                            </button>
+                                          )
+                                        ) : (po.state === 'sent' || po.state === 'ordered') &&
+                                          onCreateShiSoFromPo ? (
+                                          <button
+                                            disabled={busyId === `shi-so-from-po-${po.id}`}
+                                            onClick={() => onCreateShiSoFromPo(po.id)}
+                                            className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                                            style={{ backgroundColor: accentColor }}
+                                          >
+                                            {busyId === `shi-so-from-po-${po.id}` ? (
+                                              <Loader2 className="w-3 h-3 animate-spin" />
+                                            ) : (
+                                              <Factory className="w-3 h-3" />
+                                            )}
+                                            <span>Buat SO SHI</span>
+                                          </button>
+                                        ) : (
+                                          <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                                            <Lock className="w-3 h-3" /> Baca Saja
+                                          </span>
+                                        )
+                                      ) : po.state === 'rfq' || po.state === 'sent' ? (
                                         <button
                                           disabled={busyId === `order-po-${po.id}`}
                                           onClick={() => onUpdatePoState(po.id, 'ordered')}
@@ -996,7 +1126,7 @@ export function OdooPurchaseView({
                                               : 'Konfirmasi'}
                                           </span>
                                         </button>
-                                      ) : po.state === 'ordered' ? (
+                                      ) : po.state === 'ordered' && !isIcMaklon ? (
                                         <button
                                           disabled={busyId === `receive-po-${po.id}`}
                                           onClick={() => onReceivePo(po.id)}
@@ -1059,14 +1189,18 @@ export function OdooPurchaseView({
                       </div>
                       {items.map((po) => {
                         const sup = partnerMap.get(po.supplierId);
-                        const prod = productMap.get(po.productId);
+                        const prod = po.productId ? productMap.get(po.productId) : undefined;
+                        const poLines = poLinesByPoId.get(po.id) || [];
+                        const itemLabel = prod?.name || poLines[0]?.description || 'Item PO';
+                        const itemUom = prod?.uom || poLines[0]?.uom || 'Unit';
+                        const buyerCo = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
                         return (
                           <button
                             key={po.id}
                             onClick={() => openFormForPo(po)}
                             className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
                           >
-                            <div className="flex items-center justify-between text-xs">
+                            <div className="flex items-center justify-between text-xs gap-1">
                               <span className="font-mono font-semibold text-[#017E84]">
                                 {po.poNumber}
                               </span>
@@ -1076,9 +1210,14 @@ export function OdooPurchaseView({
                             </div>
                             <p className="mt-1 text-xs font-medium text-slate-900 truncate">
                               {sup?.name}
+                              {po.poScope === 'intercompany_maklon' && buyerCo
+                                ? ` (${buyerCo.shortName})`
+                                : ''}
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 truncate">
-                              {prod?.name} · {formatQty(po.qty)} {prod?.uom}
+                              {poLines.length > 1
+                                ? `${itemLabel} +${poLines.length - 1} item · ${formatQty(po.qty)}`
+                                : `${itemLabel} · ${formatQty(po.qty)} ${itemUom}`}
                             </p>
                           </button>
                         );
@@ -1107,6 +1246,8 @@ export function OdooPurchaseView({
                   onUpdatePo={onUpdatePo}
                   onUpdatePoState={onUpdatePoState}
                   onReceivePo={onReceivePo}
+                  onCreateShiSoFromPo={onCreateShiSoFromPo}
+                  onOpenSalesOrder={onOpenSalesOrder}
                   onJumpToApp={onJumpToApp}
                 />
               </div>
@@ -1356,24 +1497,31 @@ export function OdooPurchaseView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.purchaseOrders.map((po) => (
-                    <tr key={po.id}>
-                      <td className="py-2.5 px-4 font-mono text-[#017E84]">{po.poNumber}</td>
-                      <td className="py-2.5 px-4 font-medium">
-                        {partnerMap.get(po.supplierId)?.name}
-                      </td>
-                      <td className="py-2.5 px-4">{productMap.get(po.productId)?.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatQty(po.qty)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                        {formatIDR(po.totalCost)}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        {PO_STATE_LABEL[po.state]?.label || po.state}
-                      </td>
-                    </tr>
-                  ))}
+                  {data.purchaseOrders.map((po) => {
+                    const prod = po.productId ? productMap.get(po.productId) : undefined;
+                    const poLines = poLinesByPoId.get(po.id) || [];
+                    return (
+                      <tr key={po.id}>
+                        <td className="py-2.5 px-4 font-mono text-[#017E84]">{po.poNumber}</td>
+                        <td className="py-2.5 px-4 font-medium">
+                          {partnerMap.get(po.supplierId)?.name}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          {prod?.name || poLines[0]?.description || '-'}
+                          {poLines.length > 1 ? ` (+${poLines.length - 1})` : ''}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatQty(po.qty)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                          {formatIDR(po.totalCost)}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          {PO_STATE_LABEL[po.state]?.label || po.state}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart2,
+  Building2,
   Calendar,
   Check,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   CloudUpload,
   Columns3,
   Copy,
+  Factory,
   Filter,
   Layers,
   List,
@@ -98,6 +100,14 @@ interface OdooSalesViewProps {
   }) => Promise<void>;
   onSelectSubMenu?: (sub: SalesSubMenu) => void;
   onNotify: (type: 'ok' | 'err', text: string) => void;
+  jumpSoId?: number | null;
+  onConsumeJumpSoId?: () => void;
+  onCreateMaklonPoFromSo?: (
+    soId: number,
+    payload?: { expectedDate?: string; autoSend?: boolean; notes?: string }
+  ) => Promise<number | void>;
+  onCreateShiSoFromPo?: (poId: number) => Promise<number | void>;
+  onOpenPurchaseOrder?: (poId: number) => void;
 }
 
 type SalesViewMode =
@@ -306,6 +316,11 @@ export function OdooSalesView({
   onSaveSalesConfig,
   onSelectSubMenu,
   onNotify,
+  jumpSoId,
+  onConsumeJumpSoId,
+  onCreateMaklonPoFromSo,
+  onCreateShiSoFromPo,
+  onOpenPurchaseOrder,
 }: OdooSalesViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const salespersonName =
@@ -547,6 +562,17 @@ export function OdooSalesView({
     setPage(0);
   }, [subMenu]);
 
+  useEffect(() => {
+    if (!jumpSoId) return;
+    const match = data.salesOrders.find((s) => s.id === jumpSoId);
+    if (match) {
+      setIsCreatingNew(false);
+      setSelectedSoId(match.id);
+      setViewMode('form');
+      onConsumeJumpSoId?.();
+    }
+  }, [jumpSoId, data.salesOrders, onConsumeJumpSoId]);
+
   const partnerMap = useMemo(
     () => new Map(data.partners.map((p) => [p.id, p])),
     [data.partners]
@@ -555,6 +581,20 @@ export function OdooSalesView({
     () => new Map(data.products.map((p) => [p.id, p])),
     [data.products]
   );
+  const companyMap = useMemo(() => {
+    const entries = [...(data.allCompanies || []), ...(data.companies || [])];
+    return new Map(entries.map((c) => [c.id, c]));
+  }, [data.allCompanies, data.companies]);
+
+  const isShiCompany = data.activeCompany?.companyRole === 'manufacturer_maklon';
+  const incomingMaklonPos = useMemo(() => {
+    if (!isShiCompany) return [];
+    return data.purchaseOrders.filter(
+      (po) =>
+        po.poScope === 'intercompany_maklon' &&
+        (po.state === 'sent' || po.state === 'ordered')
+    );
+  }, [isShiCompany, data.purchaseOrders]);
 
   const selectedSo: SalesOrder | null =
     selectedSoId !== null
@@ -717,12 +757,12 @@ export function OdooSalesView({
   const filteredOrders = useMemo(() => {
     return data.salesOrders.filter((so) => {
       const clientName = partnerMap.get(so.clientId)?.name || '';
-      const prodName = productMap.get(so.productId)?.name || '';
+      const prodName = so.productId ? productMap.get(so.productId)?.name || '' : '';
       const stLabel = getStatusBadge(so).label;
 
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${so.orderNumber} ${clientName} ${prodName} ${stLabel}`.toLowerCase();
+        const hay = `${so.orderNumber} ${clientName} ${prodName} ${so.tradingPoRef || ''} ${so.customerOrderRef || ''} ${stLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -816,7 +856,9 @@ export function OdooSalesView({
     const map = new Map<string, SalesOrder[]>();
     pagedOrders.forEach((so) => {
       const clientName = partnerMap.get(so.clientId)?.name || 'Tanpa Pelanggan';
-      const prodName = productMap.get(so.productId)?.name || 'Produk Herbal';
+      const prodName = so.productId
+        ? productMap.get(so.productId)?.name || 'Produk Herbal'
+        : 'Produk Multi-Item';
       let label = 'Lainnya';
       if (groupBy === 'salesperson') label = salespersonName;
       else if (groupBy === 'client') label = clientName;
@@ -1014,7 +1056,7 @@ export function OdooSalesView({
         so.orderNumber,
         so.orderDate,
         partnerMap.get(so.clientId)?.name || '-',
-        productMap.get(so.productId)?.name || '-',
+        (so.productId ? productMap.get(so.productId)?.name : null) || 'Multi-Produk',
         String(so.qtyOrdered),
         String(so.totalAmount),
         getStatusBadge(so).label,
@@ -1147,7 +1189,14 @@ export function OdooSalesView({
           />
         </td>
         <td className={`${rowPad} font-mono font-semibold text-slate-900 whitespace-nowrap`}>
-          {so.orderNumber}
+          <div className="inline-flex items-center gap-1.5">
+            <span>{so.orderNumber}</span>
+            {so.tradingPoRef && (
+              <span className="px-1.5 py-0.5 rounded bg-[#E6F2F3] text-[#017E84] text-[10px] font-medium">
+                {so.tradingPoRef}
+              </span>
+            )}
+          </div>
         </td>
         {visibleCols.orderDate && (
           <td className={`${rowPad} font-mono text-slate-600 whitespace-nowrap`}>
@@ -2500,6 +2549,112 @@ export function OdooSalesView({
                   </div>
                 )}
 
+                {/* Antrean PO Jasa Maklon Masuk dari Trading (PT SHI) */}
+                {isShiCompany && incomingMaklonPos.length > 0 && (
+                  <div className="mx-4 mb-3 bg-[#E6F2F3]/75 border border-[#017E84]/35 rounded-md p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Factory className="w-4 h-4 text-[#017E84]" />
+                        <h3 className="text-xs font-bold text-slate-900">
+                          PO Jasa Maklon Masuk dari Trading ({incomingMaklonPos.length})
+                        </h3>
+                      </div>
+                      <span className="text-[11px] text-[#017E84] font-medium">
+                        Terima PO Trading → Buat Draft SO Jasa Maklon PT SHI
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                      {incomingMaklonPos.map((po) => {
+                        const buyerCo = po.buyerCompanyId
+                          ? companyMap.get(po.buyerCompanyId)
+                          : undefined;
+                        const poLines = (data.purchaseOrderLines || []).filter(
+                          (l) => l.purchaseOrderId === po.id
+                        );
+                        const itemSummary =
+                          poLines.length > 0
+                            ? poLines
+                                .map(
+                                  (l) =>
+                                    `${l.description} (${formatQty(Number(l.qtyOrdered))} ${l.uom})`
+                                )
+                                .join(', ')
+                            : `${productMap.get(po.productId ?? 0)?.name || 'Jasa Maklon'} (${formatQty(Number(po.qty))})`;
+                        const existingShiSo = data.salesOrders.find(
+                          (s) => s.sourceIntercompanyPoId === po.id && s.state !== 'cancelled'
+                        );
+                        return (
+                          <div
+                            key={po.id}
+                            className="bg-white border border-slate-200 rounded px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded bg-teal-700 text-white text-[10px] font-bold uppercase inline-flex items-center gap-1">
+                                  <Building2 className="w-2.5 h-2.5" />
+                                  {buyerCo?.code || 'TRD'}
+                                </span>
+                                <span className="font-mono font-bold text-[#017E84]">
+                                  {po.poNumber}
+                                </span>
+                                <span className="text-slate-400">·</span>
+                                <span className="text-slate-600 truncate">
+                                  {buyerCo?.legalName || 'Trading Company'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-700 truncate">
+                                {itemSummary}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                Target: {po.expectedDate} · Nilai: {formatIDR(po.totalCost)}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {onOpenPurchaseOrder && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPurchaseOrder(po.id)}
+                                  className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
+                                >
+                                  Lihat PO
+                                </button>
+                              )}
+                              {existingShiSo ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openForm(existingShiSo)}
+                                  className="px-3 py-1.5 text-[11px] font-semibold bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded whitespace-nowrap"
+                                >
+                                  Buka SO SHI ({existingShiSo.orderNumber})
+                                </button>
+                              ) : (
+                                onCreateShiSoFromPo && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === `shi-so-from-po-${po.id}`}
+                                    onClick={() => onCreateShiSoFromPo(po.id)}
+                                    className="px-3 py-1.5 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
+                                    style={{ backgroundColor: accentColor }}
+                                  >
+                                    {busyId === `shi-so-from-po-${po.id}` && (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    )}
+                                    <span>
+                                      {busyId === `shi-so-from-po-${po.id}`
+                                        ? 'Membuat SO...'
+                                        : 'Buat SO Maklon SHI'}
+                                    </span>
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Full-Width Edge-to-Edge Sales Table matching image_a5a229b2.png */}
                 <div className="flex-1 w-full bg-white border-t border-slate-200 overflow-visible">
                   <div className="overflow-x-auto w-full">
@@ -2818,7 +2973,7 @@ export function OdooSalesView({
                       </div>
                       {items.map((so) => {
                         const client = partnerMap.get(so.clientId);
-                        const prod = productMap.get(so.productId);
+                        const prod = so.productId ? productMap.get(so.productId) : undefined;
                         return (
                           <button
                             type="button"
@@ -2838,7 +2993,8 @@ export function OdooSalesView({
                               {client?.name}
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 truncate">
-                              {prod?.name} · {formatQty(so.qtyOrdered)} {prod?.uom}
+                              {prod?.name || 'Produk Multi-Item'} · {formatQty(so.qtyOrdered)}{' '}
+                              {prod?.uom || 'Unit'}
                             </p>
                           </button>
                         );
@@ -3051,6 +3207,8 @@ export function OdooSalesView({
                 onCreateInvoiceForSo={async (soId) => {
                   await onCreateInvoiceForSo([soId]);
                 }}
+                onCreateMaklonPoFromSo={onCreateMaklonPoFromSo}
+                onOpenPurchaseOrder={onOpenPurchaseOrder}
                 onOpenNewPartner={onOpenNewPartner}
                 onJumpToMo={onJumpToMo}
                 onOpenDelivery={onOpenDelivery}
@@ -3227,7 +3385,7 @@ export function OdooSalesView({
                         {partnerMap.get(so.clientId)?.name}
                       </td>
                       <td className="py-2.5 px-4 text-slate-700">
-                        {productMap.get(so.productId)?.name}
+                        {so.productId ? (productMap.get(so.productId)?.name || '-') : '-'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {formatQty(so.qtyOrdered)}
@@ -3600,7 +3758,7 @@ export function OdooSalesView({
                     <td className="py-2 px-3 font-mono font-semibold">{o.orderNumber}</td>
                     <td className="py-2 px-3">{formatShortDate(o.orderDate)}</td>
                     <td className="py-2 px-3">{partnerMap.get(o.clientId)?.name || '-'}</td>
-                    <td className="py-2 px-3">{productMap.get(o.productId)?.name || '-'}</td>
+                    <td className="py-2 px-3">{o.productId ? (productMap.get(o.productId)?.name || '-') : '-'}</td>
                     <td className="py-2 px-3 text-right font-mono">{formatQty(o.qtyOrdered)}</td>
                     <td className="py-2 px-3 text-right font-mono font-semibold">
                       {formatIDR(o.totalAmount)}

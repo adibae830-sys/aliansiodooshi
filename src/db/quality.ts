@@ -60,8 +60,8 @@ interface QcSeedContext {
     stage: string;
     qcNotes: string | null;
   }>;
-  purchaseOrders: Array<{ id: number; poNumber: string; productId: number; state: string }>;
-  salesOrders: Array<{ id: number; orderNumber: string; productId: number; state: string }>;
+  purchaseOrders: Array<{ id: number; poNumber: string; productId: number | null; state: string }>;
+  salesOrders: Array<{ id: number; orderNumber: string; productId: number | null; state: string }>;
   clientMaterialReceipts: Array<{
     id: number;
     receiptNumber: string;
@@ -193,14 +193,14 @@ function buildInitialQualityBundle(ctx?: QcSeedContext): QualityBundle {
     seq += 1;
   }
 
-  if (firstPo) {
+  if (firstPo && (firstPo.productId || rmProduct?.id || fgProduct?.id)) {
     const poDone = firstPo.state === 'received';
     checks.push({
       id: seq,
       reference: `QC${String(seq).padStart(4, '0')}`,
       title: 'Pemeriksaan Organoleptik & CoA Bahan Baku Masuk',
       controlPointId: 1,
-      productId: firstPo.productId,
+      productId: firstPo.productId ?? rmProduct?.id ?? fgProduct!.id,
       lotId: firstRmLot?.id ?? null,
       moId: null,
       poId: firstPo.id,
@@ -223,7 +223,7 @@ function buildInitialQualityBundle(ctx?: QcSeedContext): QualityBundle {
     seq += 1;
   }
 
-  if (firstSo) {
+  if (firstSo && (firstSo.productId || fgProduct?.id)) {
     const soDone = ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
       firstSo.state
     );
@@ -232,7 +232,7 @@ function buildInitialQualityBundle(ctx?: QcSeedContext): QualityBundle {
       reference: `QC${String(seq).padStart(4, '0')}`,
       title: 'Inspeksi Akhir Release Barang Jadi sebelum Pengiriman (DO)',
       controlPointId: 4,
-      productId: firstSo.productId,
+      productId: firstSo.productId ?? fgProduct!.id,
       lotId: firstFgLot?.id ?? null,
       moId: null,
       poId: null,
@@ -769,15 +769,18 @@ export async function syncQualityChecksFromOperations(
     nextId += 1;
   }
 
+  const fallbackProductId = ctx.products[0]?.id ?? 0;
+
   for (const po of ctx.purchaseOrders.filter((p) => p.state !== 'cancelled')) {
     if (existingKeys.has(`po:${po.id}`)) continue;
+    if (!po.productId && !fallbackProductId) continue;
     const poDone = po.state === 'received';
     const check: QualityCheck = {
       id: nextId,
       reference: `QC${String(nextId).padStart(4, '0')}`,
       title: qcpReceipts?.title || 'Inspeksi Bahan Baku Masuk (PO)',
       controlPointId: qcpReceipts?.id ?? null,
-      productId: po.productId,
+      productId: po.productId ?? fallbackProductId,
       lotId: null,
       moId: null,
       poId: po.id,
@@ -803,6 +806,7 @@ export async function syncQualityChecksFromOperations(
 
   for (const so of ctx.salesOrders.filter((s) => s.state !== 'draft' && s.state !== 'cancelled')) {
     if (existingKeys.has(`so:${so.id}`)) continue;
+    if (!so.productId && !fallbackProductId) continue;
     const soDone = ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
       so.state
     );
@@ -811,7 +815,7 @@ export async function syncQualityChecksFromOperations(
       reference: `QC${String(nextId).padStart(4, '0')}`,
       title: qcpDeliveries?.title || 'Release Produk Jadi Sebelum Delivery Order',
       controlPointId: qcpDeliveries?.id ?? null,
-      productId: so.productId,
+      productId: so.productId ?? fallbackProductId,
       lotId: null,
       moId: null,
       poId: null,
