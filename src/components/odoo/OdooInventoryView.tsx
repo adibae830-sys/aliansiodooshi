@@ -1,24 +1,28 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Lock,
   MoreVertical,
   Package,
+  PackageCheck,
   Play,
   Plus,
+  RotateCcw,
   Settings,
   Trash2,
   Warehouse,
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import {
-  CMR_STATE_LABEL,
+  FG_TRANSFER_STATUS_LABEL,
   formatIDR,
   formatQty,
-  MO_STAGE_LABEL,
-  SO_STATE_LABEL,
+  MATERIAL_RETURN_STATUS_LABEL,
+  PICKING_STATUS_LABEL,
 } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
@@ -28,6 +32,7 @@ import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type InventorySubMenu =
   | 'overview'
+  | 'picking_fg'
   | 'receipts'
   | 'deliveries'
   | 'manufacturing_ops'
@@ -68,11 +73,22 @@ interface OdooInventoryViewProps {
     qty: number;
     unitCost: number;
   }) => Promise<void>;
+  onPickComponent?: (
+    pickingId: number,
+    payload?: { lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>; notes?: string }
+  ) => Promise<void>;
+  onReceiveFgTransfer?: (
+    transferId: number,
+    payload?: { actualQtyReceived?: number; rejectQty?: number; notes?: string }
+  ) => Promise<void>;
+  onReceiveMaterialReturn?: (returnId: number, notes?: string) => Promise<void>;
+  onJumpToMo?: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
 const SUB_TITLES: Record<InventorySubMenu, string> = {
   overview: 'Gambaran Umum Inventaris',
+  picking_fg: 'Antrean Picking & Terima FG',
   receipts: 'Penerimaan',
   deliveries: 'Order Pengiriman',
   manufacturing_ops: 'Operasi Manufaktur',
@@ -88,7 +104,7 @@ const SUB_TITLES: Record<InventorySubMenu, string> = {
   report_move_analysis: 'Analisis Pergerakan',
   report_valuation: 'Penyesuaian Penilaian Persediaan',
   report_performance: 'Performa Gudang',
-  report_returns: 'Pengembalian',
+  report_returns: 'Pengembalian Material',
   config_settings: 'Pengaturan Inventaris',
   config_warehouses: 'Gudang (Warehouse)',
   config_operation_types: 'Tipe Operasi',
@@ -109,6 +125,10 @@ export function OdooInventoryView({
   onReceivePo,
   onDeliverSo,
   onRunReplenishmentPo,
+  onPickComponent,
+  onReceiveFgTransfer,
+  onReceiveMaterialReturn,
+  onJumpToMo,
   onJumpToApp,
 }: OdooInventoryViewProps) {
   const [locFilter, setLocFilter] = useState<string>('all');
@@ -118,6 +138,7 @@ export function OdooInventoryView({
   const [groupBy, setGroupBy] = useState('');
   const [lotEdits, setLotEdits] = useState<Record<number, string>>({});
   const [scrapQtyMap, setScrapQtyMap] = useState<Record<number, string>>({});
+  const [fgReceiveQtyMap, setFgReceiveQtyMap] = useState<Record<number, string>>({});
   const [trackLots, setTrackLots] = useState(true);
   const [multiLocations, setMultiLocations] = useState(true);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
@@ -130,6 +151,7 @@ export function OdooInventoryView({
     setGroupBy('');
     setLotEdits({});
     setScrapQtyMap({});
+    setFgReceiveQtyMap({});
     setProductFormMode('list');
     setSelectedProductId(null);
   }, [subMenu]);
@@ -137,24 +159,60 @@ export function OdooInventoryView({
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
+  const lotMap = new Map(data.stockLots.map((l) => [l.id, l]));
+  const companyMap = new Map((data.allCompanies || data.companies || []).map((c) => [c.id, c]));
+  const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
+  const componentPickings = data.componentPickingRequests || [];
+  const pickingLines = data.componentPickingLines || [];
+  const fgTransfers = data.fgReceiptTransfers || [];
+  const materialReturns = data.materialReturns || [];
+  const materialReturnLines = data.materialReturnLines || [];
+  const stockMoves = data.stockMoves || [];
+
+  const pendingPickingsCount = componentPickings.filter(
+    (p) => p.status === 'waiting_warehouse' || p.status === 'partially_picked'
+  ).length;
+  const pendingFgCount = fgTransfers.filter((f) => f.status === 'pending_warehouse').length;
+  const pendingReturnsCount = materialReturns.filter((r) => r.status === 'requested').length;
+
   const factoryLots = data.stockLots.filter(
-    (l) => l.warehouseLocation === 'WH/Stock/Factory'
+    (l) =>
+      l.warehouseLocation === 'WH/Stock/Factory' ||
+      l.warehouseLocation === 'WH-SHI/RM' ||
+      l.warehouseLocation === 'WH-SHI/Production'
   );
   const clientLots = data.stockLots.filter(
-    (l) => l.warehouseLocation === 'WH/Stock/Client-Consigned'
+    (l) =>
+      l.warehouseLocation === 'WH/Stock/Client-Consigned' ||
+      l.warehouseLocation === 'WH-SHI/Quarantine'
   );
-  const fgLots = data.stockLots.filter((l) => l.warehouseLocation === 'WH/Finished-Goods');
+  const fgLots = data.stockLots.filter(
+    (l) =>
+      l.warehouseLocation === 'WH/Finished-Goods' || l.warehouseLocation === 'WH-SHI/FG'
+  );
 
   const pendingPoReceipts = data.purchaseOrders.filter((p) => p.state !== 'received');
   const pendingCmrReceipts = data.clientMaterialReceipts.filter((c) => c.state !== 'received');
   const openDeliveries = data.salesOrders.filter((s) =>
     ['confirmed', 'locked', 'in_production', 'ready'].includes(s.state)
   );
-  const activeMos = data.manufacturingOrders.filter((m) => m.stage !== 'done');
+  const activeMos = data.manufacturingOrders.filter(
+    (m) => m.stage !== 'done' && m.stage !== 'cancelled'
+  );
 
   const overviewCards = [
+    {
+      key: 'picking_fg',
+      category: 'Gudang SHI',
+      title: 'Antrean Picking, Terima FG & Retur',
+      buttonLabel: 'Buka Antrean',
+      pendingCount: pendingPickingsCount + pendingFgCount + pendingReturnsCount,
+      countText: `${pendingPickingsCount} Pick • ${pendingFgCount} FG • ${pendingReturnsCount} Retur`,
+      bars: [48, 72, 36, 68, 52, 40],
+      action: () => onChangeSubMenu('picking_fg'),
+    },
     {
       key: 'receipts',
       category: 'Masuk',
@@ -200,7 +258,7 @@ export function OdooInventoryView({
       if (fk === 'has_waiting' && c.pendingCount <= 0) return false;
       if (fk === 'op_receipt' && c.key !== 'receipts' && c.key !== 'subcontract') return false;
       if (fk === 'op_delivery' && c.key !== 'deliveries') return false;
-      if (fk === 'op_mfg' && c.key !== 'manufacturing') return false;
+      if (fk === 'op_mfg' && c.key !== 'manufacturing' && c.key !== 'picking_fg') return false;
     }
     for (const cf of customFilters) {
       const needle = cf.value.trim().toLowerCase();
@@ -218,9 +276,24 @@ export function OdooInventoryView({
     for (const fk of activeFilters) {
       if (fk === 'on_hand' && Number(lot.qtyOnHand) <= 0) return false;
       if (fk === 'reserved' && Number(lot.qtyReserved) <= 0) return false;
-      if (fk === 'factory' && lot.warehouseLocation !== 'WH/Stock/Factory') return false;
-      if (fk === 'client' && lot.warehouseLocation !== 'WH/Stock/Client-Consigned') return false;
-      if (fk === 'fg' && lot.warehouseLocation !== 'WH/Finished-Goods') return false;
+      if (
+        fk === 'factory' &&
+        !['WH/Stock/Factory', 'WH-SHI/RM', 'WH-SHI/Production'].includes(lot.warehouseLocation)
+      ) {
+        return false;
+      }
+      if (
+        fk === 'client' &&
+        !['WH/Stock/Client-Consigned', 'WH-SHI/Quarantine'].includes(lot.warehouseLocation)
+      ) {
+        return false;
+      }
+      if (
+        fk === 'fg' &&
+        !['WH/Finished-Goods', 'WH-SHI/FG'].includes(lot.warehouseLocation)
+      ) {
+        return false;
+      }
       if (fk === 'qc_passed' && lot.qcStatus !== 'passed') return false;
       if (fk === 'qc_pending' && lot.qcStatus === 'passed') return false;
     }
@@ -428,22 +501,23 @@ export function OdooInventoryView({
       {/* Control Panel matching Odoo Inventaris Screenshots */}
       <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          {(subMenu === 'products' || subMenu === 'lots' || subMenu === 'physical_inventory') && (
-            <button
-              onClick={() => {
-                if (subMenu === 'products') {
-                  setSelectedProductId(null);
-                  setProductFormMode('new');
-                } else {
-                  onOpenAddLot();
-                }
-              }}
-              className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1 whitespace-nowrap shrink-0"
-              style={{ backgroundColor: accentColor }}
-            >
-              <Plus className="w-3.5 h-3.5" /> Baru
-            </button>
-          )}
+          {!isTradingCompany &&
+            (subMenu === 'products' || subMenu === 'lots' || subMenu === 'physical_inventory') && (
+              <button
+                onClick={() => {
+                  if (subMenu === 'products') {
+                    setSelectedProductId(null);
+                    setProductFormMode('new');
+                  } else {
+                    onOpenAddLot();
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1 whitespace-nowrap shrink-0"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Plus className="w-3.5 h-3.5" /> Baru
+              </button>
+            )}
           <div className="flex items-center gap-1">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
               {SUB_TITLES[subMenu]}
@@ -591,8 +665,19 @@ export function OdooInventoryView({
       </div>
 
       {/* BODY */}
-      <div className="p-4 sm:p-5 flex-1">
-        {/* 1. GAMBARAN UMUM INVENTARIS (Matching exact 4-card Odoo Overview screenshot) */}
+      <div className="p-4 sm:p-5 flex-1 space-y-4">
+        {isTradingCompany && (
+          <div className="bg-amber-50 border border-amber-200 rounded px-4 py-2.5 text-xs text-amber-900 flex items-center gap-2">
+            <Lock className="w-4 h-4 shrink-0 text-amber-700" />
+            <span>
+              <strong>Mode Read-Only Trading:</strong> Gudang fisik dikelola PT Sentra Herbal
+              Internasional (SHI). User Trading hanya memantau stok &amp; pergerakan miliknya
+              tanpa hak picking, penyesuaian lot, atau terima FG.
+            </span>
+          </div>
+        )}
+
+        {/* 1. GAMBARAN UMUM INVENTARIS */}
         {subMenu === 'overview' && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {overviewCards.map((card) => (
@@ -635,6 +720,456 @@ export function OdooInventoryView({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* 1B. ANTREAN PICKING KOMPONEN, TERIMA FG & RETUR MATERIAL */}
+        {subMenu === 'picking_fg' && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-slate-200 rounded p-4">
+                <div className="text-xs text-slate-500">Antrean Picking Komponen (FEFO)</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                  {pendingPickingsCount} Menunggu
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  WH-SHI/RM → WH-SHI/Production
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded p-4">
+                <div className="text-xs text-slate-500">Antrean Terima Barang Jadi (FG)</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                  {pendingFgCount} Batch
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  WH-SHI/Production → WH-SHI/FG (Owner: Trading)
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded p-4">
+                <div className="text-xs text-slate-500">Antrean Retur Sisa Material</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-sky-700">
+                  {pendingReturnsCount} Dokumen
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  WH-SHI/Production → WH-SHI/RM / Scrap
+                </div>
+              </div>
+            </div>
+
+            {/* Panel 1: Component Picking Requests */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
+                <span className="inline-flex items-center gap-2">
+                  <ArrowRightLeft className="w-4 h-4 text-amber-700" />
+                  1. Permintaan Picking Komponen Gudang (WH-SHI/RM → WH-SHI/Production)
+                </span>
+                <span className="text-[11px] font-normal text-slate-500">
+                  {componentPickings.length} Total Dokumen Picking
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">No. Picking</th>
+                      <th className="py-2.5 px-4">Ref. MO</th>
+                      <th className="py-2.5 px-4">Owner Stok</th>
+                      <th className="py-2.5 px-4">Rincian Bahan &amp; Lot FEFO</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {componentPickings
+                      .filter((pk) => {
+                        if (!search.trim()) return true;
+                        const q = search.toLowerCase();
+                        const moNum = moMap.get(pk.moId)?.moNumber?.toLowerCase() || '';
+                        return pk.pickNumber.toLowerCase().includes(q) || moNum.includes(q);
+                      })
+                      .map((pk) => {
+                        const mo = moMap.get(pk.moId);
+                        const ownerCompany = pk.ownerCompanyId
+                          ? companyMap.get(pk.ownerCompanyId)
+                          : null;
+                        const lines = pickingLines.filter((l) => l.pickingRequestId === pk.id);
+                        const st = PICKING_STATUS_LABEL[pk.status] || {
+                          label: pk.status,
+                          tone: 'text-slate-600',
+                        };
+                        const canPick =
+                          !isTradingCompany &&
+                          (pk.status === 'waiting_warehouse' || pk.status === 'partially_picked');
+                        return (
+                          <tr key={pk.id} className="hover:bg-slate-50 align-top">
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] whitespace-nowrap">
+                              {pk.pickNumber}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {mo ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToMo?.(mo.id)}
+                                  className="font-mono font-semibold text-[#714B67] hover:underline"
+                                >
+                                  {mo.moNumber}
+                                </button>
+                              ) : (
+                                `MO #${pk.moId}`
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
+                                {ownerCompany?.shortName || 'Milik Trading'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="space-y-1">
+                                {lines.map((line) => {
+                                  const comp = productMap.get(line.componentId);
+                                  const lot = line.lotId ? lotMap.get(line.lotId) : null;
+                                  return (
+                                    <div
+                                      key={line.id}
+                                      className="flex items-center justify-between gap-3 text-[11px]"
+                                    >
+                                      <span className="text-slate-800">
+                                        {comp?.name || `Komponen #${line.componentId}`}
+                                        {(line.lotNumber || lot?.lotNumber) && (
+                                          <span className="ml-1.5 font-mono text-slate-500">
+                                            ({line.lotNumber || lot?.lotNumber})
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="font-mono tabular-nums text-slate-700 shrink-0">
+                                        {formatQty(line.qtyPickedActual || 0)} /{' '}
+                                        {formatQty(line.qtyRequested)} {comp?.uom}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className={`font-semibold text-[11px] ${st.tone}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              {canPick ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `pick-comp-${pk.id}`}
+                                  onClick={() => onPickComponent?.(pk.id)}
+                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {busyId === `pick-comp-${pk.id}` && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  Pick Komponen (FEFO)
+                                </button>
+                              ) : pk.status === 'picked_by_warehouse' ? (
+                                <span className="text-[11px] text-indigo-700 font-medium">
+                                  Menunggu Konfirmasi Produksi
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    {componentPickings.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                          Belum ada permintaan picking komponen dari Produksi.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Panel 2: FG Receipt Transfers */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
+                <span className="inline-flex items-center gap-2">
+                  <PackageCheck className="w-4 h-4 text-emerald-700" />
+                  2. Serah Terima Barang Jadi Produksi → WH-SHI/FG
+                </span>
+                <span className="text-[11px] font-normal text-slate-500">
+                  {fgTransfers.length} Total Transfer FG
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">No. Transfer</th>
+                      <th className="py-2.5 px-4">Ref. MO</th>
+                      <th className="py-2.5 px-4">Produk Jadi &amp; Batch Lot</th>
+                      <th className="py-2.5 px-4">Owner</th>
+                      <th className="py-2.5 px-4 text-right">Qty Ekspektasi</th>
+                      <th className="py-2.5 px-4 text-right">Qty Diterima Gudang</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {fgTransfers
+                      .filter((fgt) => {
+                        if (!search.trim()) return true;
+                        const q = search.toLowerCase();
+                        const moNum = moMap.get(fgt.moId)?.moNumber?.toLowerCase() || '';
+                        const prodName = productMap.get(fgt.productId)?.name?.toLowerCase() || '';
+                        return (
+                          fgt.transferNumber.toLowerCase().includes(q) ||
+                          fgt.lotNumber.toLowerCase().includes(q) ||
+                          moNum.includes(q) ||
+                          prodName.includes(q)
+                        );
+                      })
+                      .map((fgt) => {
+                        const mo = moMap.get(fgt.moId);
+                        const prod = productMap.get(fgt.productId);
+                        const ownerCompany = companyMap.get(fgt.ownerCompanyId);
+                        const st = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
+                          label: fgt.status,
+                          tone: 'text-slate-600',
+                        };
+                        const qtyVal = fgReceiveQtyMap[fgt.id] ?? fgt.qtyExpected;
+                        const canReceive = !isTradingCompany && fgt.status === 'pending_warehouse';
+                        return (
+                          <tr key={fgt.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                              {fgt.transferNumber}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {mo ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToMo?.(mo.id)}
+                                  className="font-mono font-semibold text-[#714B67] hover:underline"
+                                >
+                                  {mo.moNumber}
+                                </button>
+                              ) : (
+                                `MO #${fgt.moId}`
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="font-medium text-slate-900">
+                                {prod?.name || `Produk #${fgt.productId}`}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                Lot: {fgt.lotNumber}
+                                {fgt.expiryDate ? ` • ED ${fgt.expiryDate}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium">
+                                {ownerCompany?.shortName || `Trading #${fgt.ownerCompanyId}`}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQty(fgt.qtyExpected)} {prod?.uom}
+                            </td>
+                            <td className="py-2.5 px-4 text-right">
+                              {canReceive ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.01"
+                                  value={qtyVal}
+                                  onChange={(e) =>
+                                    setFgReceiveQtyMap((prev) => ({
+                                      ...prev,
+                                      [fgt.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                                />
+                              ) : (
+                                <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                                  {formatQty(fgt.actualQtyReceived || fgt.qtyExpected)} {prod?.uom}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className={`font-semibold text-[11px] ${st.tone}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              {canReceive ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `fg-recv-${fgt.id}`}
+                                  onClick={() =>
+                                    onReceiveFgTransfer?.(fgt.id, {
+                                      actualQtyReceived:
+                                        Number(qtyVal) || Number(fgt.qtyExpected) || 0,
+                                    })
+                                  }
+                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {busyId === `fg-recv-${fgt.id}` && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  Terima ke WH-SHI/FG
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Diterima</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    {fgTransfers.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-8 text-center text-slate-400">
+                          Belum ada transfer Barang Jadi yang menunggu penerimaan gudang.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Panel 3: Material Returns */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
+                <span className="inline-flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-sky-700" />
+                  3. Retur Sisa Material Produksi → WH-SHI/RM / Scrap
+                </span>
+                <span className="text-[11px] font-normal text-slate-500">
+                  {materialReturns.length} Dokumen Retur
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">No. Retur</th>
+                      <th className="py-2.5 px-4">Ref. MO</th>
+                      <th className="py-2.5 px-4">Owner</th>
+                      <th className="py-2.5 px-4">Rute Lokasi</th>
+                      <th className="py-2.5 px-4">Daftar Sisa Material</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {materialReturns
+                      .filter((mr) => {
+                        if (!search.trim()) return true;
+                        const q = search.toLowerCase();
+                        const moNum = moMap.get(mr.moId)?.moNumber?.toLowerCase() || '';
+                        return mr.returnNumber.toLowerCase().includes(q) || moNum.includes(q);
+                      })
+                      .map((mr) => {
+                        const mo = moMap.get(mr.moId);
+                        const ownerCompany = companyMap.get(mr.ownerCompanyId);
+                        const lines = materialReturnLines.filter(
+                          (l) => l.materialReturnId === mr.id
+                        );
+                        const st = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
+                          label: mr.status,
+                          tone: 'text-slate-600',
+                        };
+                        const canReceiveReturn = !isTradingCompany && mr.status === 'requested';
+                        return (
+                          <tr key={mr.id} className="hover:bg-slate-50 align-top">
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                              {mr.returnNumber}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {mo ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToMo?.(mo.id)}
+                                  className="font-mono font-semibold text-[#714B67] hover:underline"
+                                >
+                                  {mo.moNumber}
+                                </button>
+                              ) : (
+                                `MO #${mr.moId}`
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
+                                {ownerCompany?.shortName || `Trading #${mr.ownerCompanyId}`}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
+                              {mr.fromLocation} → {mr.toLocation}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="space-y-1">
+                                {lines.map((line) => {
+                                  const comp = productMap.get(line.componentId);
+                                  return (
+                                    <div key={line.id} className="text-[11px] text-slate-700">
+                                      {comp?.name || `Komponen #${line.componentId}`}:{' '}
+                                      <span className="font-mono font-semibold">
+                                        {formatQty(line.qtyReturned)} {comp?.uom}
+                                      </span>{' '}
+                                      <span
+                                        className={
+                                          line.conditionStatus === 'damaged'
+                                            ? 'text-rose-700'
+                                            : 'text-emerald-700'
+                                        }
+                                      >
+                                        ({line.conditionStatus === 'damaged' ? 'Rusak/Scrap' : 'Baik'})
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className={`font-semibold text-[11px] ${st.tone}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              {canReceiveReturn ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `mat-ret-${mr.id}`}
+                                  onClick={() => onReceiveMaterialReturn?.(mr.id)}
+                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {busyId === `mat-ret-${mr.id}` && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  Terima Retur Material
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    {materialReturns.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-400">
+                          Belum ada pengajuan retur sisa material.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -688,21 +1223,25 @@ export function OdooInventoryView({
                             />
                           </td>
                           <td className="py-2.5 px-4 text-right">
-                            <button
-                              disabled={busyId === `adj-lot-${lot.id}`}
-                              onClick={() =>
-                                onAdjustLot(lot.id, { qtyOnHand: Number(editVal) || 0 })
-                              }
-                              className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-                              style={{ backgroundColor: accentColor }}
-                            >
-                              {busyId === `adj-lot-${lot.id}` && (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              )}
-                              <span>
-                                {busyId === `adj-lot-${lot.id}` ? 'Menyimpan...' : 'Terapkan'}
-                              </span>
-                            </button>
+                            {isTradingCompany ? (
+                              <span className="text-[11px] text-slate-400">Read-Only</span>
+                            ) : (
+                              <button
+                                disabled={busyId === `adj-lot-${lot.id}`}
+                                onClick={() =>
+                                  onAdjustLot(lot.id, { qtyOnHand: Number(editVal) || 0 })
+                                }
+                                className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                {busyId === `adj-lot-${lot.id}` && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+                                <span>
+                                  {busyId === `adj-lot-${lot.id}` ? 'Menyimpan...' : 'Terapkan'}
+                                </span>
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -755,25 +1294,29 @@ export function OdooInventoryView({
                         />
                       </td>
                       <td className="py-2.5 px-4 text-right">
-                        <button
-                          disabled={busyId === `adj-lot-${lot.id}` || Number(lot.qtyOnHand) <= 0}
-                          onClick={() => {
-                            const deduct = Math.max(0, Number(scrapVal) || 0);
-                            const next = Math.max(0, Number(lot.qtyOnHand) - deduct);
-                            onAdjustLot(lot.id, {
-                              qtyOnHand: next,
-                              qcStatus: next === 0 ? 'rejected' : lot.qcStatus,
-                            });
-                          }}
-                          className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
-                        >
-                          {busyId === `adj-lot-${lot.id}` && (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          )}
-                          <span>
-                            {busyId === `adj-lot-${lot.id}` ? 'Memproses...' : 'Buang Stok'}
-                          </span>
-                        </button>
+                        {isTradingCompany ? (
+                          <span className="text-[11px] text-slate-400">Read-Only</span>
+                        ) : (
+                          <button
+                            disabled={busyId === `adj-lot-${lot.id}` || Number(lot.qtyOnHand) <= 0}
+                            onClick={() => {
+                              const deduct = Math.max(0, Number(scrapVal) || 0);
+                              const next = Math.max(0, Number(lot.qtyOnHand) - deduct);
+                              onAdjustLot(lot.id, {
+                                qtyOnHand: next,
+                                qcStatus: next === 0 ? 'rejected' : lot.qcStatus,
+                              });
+                            }}
+                            className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
+                          >
+                            {busyId === `adj-lot-${lot.id}` && (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            )}
+                            <span>
+                              {busyId === `adj-lot-${lot.id}` ? 'Memproses...' : 'Buang Stok'}
+                            </span>
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -824,7 +1367,7 @@ export function OdooInventoryView({
                       {formatQty(row.suggestedQty)} {row.product.uom}
                     </td>
                     <td className="py-2.5 px-4 text-right">
-                      {defaultSupplier && (
+                      {!isTradingCompany && defaultSupplier ? (
                         <button
                           disabled={busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'}
                           onClick={() =>
@@ -849,6 +1392,8 @@ export function OdooInventoryView({
                               : 'Pesan Sekali'}
                           </span>
                         </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Read-Only</span>
                       )}
                     </td>
                   </tr>
@@ -861,9 +1406,14 @@ export function OdooInventoryView({
         {/* 8. NOMOR LOT / REFERENSI */}
         {subMenu === 'lots' && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {[
                 { key: 'all', label: 'Semua Lokasi' },
+                { key: 'WH-SHI/RM', label: 'WH-SHI/RM' },
+                { key: 'WH-SHI/Production', label: 'WH-SHI/Production' },
+                { key: 'WH-SHI/FG', label: 'WH-SHI/FG' },
+                { key: 'WH-SHI/Quarantine', label: 'WH-SHI/Quarantine' },
+                { key: 'WH-SHI/Scrap', label: 'WH-SHI/Scrap' },
                 { key: 'WH/Stock/Factory', label: 'WH/Stock/Factory' },
                 { key: 'WH/Stock/Client-Consigned', label: 'WH/Stock/Client-Consigned' },
                 { key: 'WH/Finished-Goods', label: 'WH/Finished-Goods' },
@@ -890,7 +1440,8 @@ export function OdooInventoryView({
                       <th className="py-2.5 px-4">Nomor Lot / Seri</th>
                       <th className="py-2.5 px-4">Produk / Bahan</th>
                       <th className="py-2.5 px-4">Lokasi Gudang</th>
-                      <th className="py-2.5 px-4">Pemilik</th>
+                      <th className="py-2.5 px-4">Owner Company / Klien</th>
+                      <th className="py-2.5 px-4">Status Stok</th>
                       <th className="py-2.5 px-4 text-right">Stok Fisik</th>
                       <th className="py-2.5 px-4 text-right">Terbooking</th>
                       <th className="py-2.5 px-4">Kedaluwarsa</th>
@@ -902,15 +1453,18 @@ export function OdooInventoryView({
                       <Fragment key={grp.label || 'all'}>
                         {groupBy && (
                           <tr className="bg-slate-50/90 font-semibold text-slate-800">
-                            <td colSpan={8} className="py-2 px-4">
+                            <td colSpan={9} className="py-2 px-4">
                               {grp.label} ({grp.rows.length})
                             </td>
                           </tr>
                         )}
                         {grp.rows.map((lot) => {
                           const prod = productMap.get(lot.productId);
-                          const owner = lot.ownerPartnerId
+                          const ownerPartner = lot.ownerPartnerId
                             ? partnerMap.get(lot.ownerPartnerId)
+                            : null;
+                          const ownerCompany = lot.ownerCompanyId
+                            ? companyMap.get(lot.ownerCompanyId)
                             : null;
                           return (
                             <tr key={lot.id} className="hover:bg-slate-50">
@@ -924,7 +1478,14 @@ export function OdooInventoryView({
                                 {lot.warehouseLocation}
                               </td>
                               <td className="py-2.5 px-4 text-slate-700">
-                                {owner ? owner.name : 'Pabrik'}
+                                {ownerCompany
+                                  ? ownerCompany.shortName
+                                  : ownerPartner
+                                    ? ownerPartner.name
+                                    : 'Pabrik'}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
+                                {lot.stockStatus || 'available'}
                               </td>
                               <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
                                 {formatQty(lot.qtyOnHand)} {prod?.uom}
@@ -1013,12 +1574,14 @@ export function OdooInventoryView({
                               className="py-2.5 px-4 text-right"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <button
-                                onClick={() => onOpenAddLot(p.id)}
-                                className="text-[#017E84] font-medium hover:underline"
-                              >
-                                + Tambah Lot
-                              </button>
+                              {!isTradingCompany && (
+                                <button
+                                  onClick={() => onOpenAddLot(p.id)}
+                                  className="text-[#017E84] font-medium hover:underline"
+                                >
+                                  + Tambah Lot
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1061,44 +1624,186 @@ export function OdooInventoryView({
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div className="bg-white border border-slate-200 rounded overflow-hidden space-y-4">
               {subMenu === 'report_moves' || subMenu === 'report_move_analysis' ? (
+                <div className="divide-y divide-slate-200">
+                  <div>
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-800">
+                      Buku Besar Pergerakan Stok Multi-Company ({stockMoves.length} Baris)
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                            <th className="py-2.5 px-4">Dokumen Sumber</th>
+                            <th className="py-2.5 px-4">Produk / Bahan</th>
+                            <th className="py-2.5 px-4">Dari Lokasi</th>
+                            <th className="py-2.5 px-4">Ke Lokasi</th>
+                            <th className="py-2.5 px-4">Owner</th>
+                            <th className="py-2.5 px-4 text-right">Qty</th>
+                            <th className="py-2.5 px-4">Status Stok</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {stockMoves
+                            .filter((sm) => {
+                              if (!search.trim()) return true;
+                              const q = search.toLowerCase();
+                              const prodName =
+                                productMap.get(sm.productId)?.name?.toLowerCase() || '';
+                              return (
+                                (sm.sourceDocNumber || '').toLowerCase().includes(q) ||
+                                prodName.includes(q) ||
+                                sm.fromLocation.toLowerCase().includes(q) ||
+                                sm.toLocation.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((sm) => {
+                              const prod = productMap.get(sm.productId);
+                              const ownerCompany = sm.ownerCompanyId
+                                ? companyMap.get(sm.ownerCompanyId)
+                                : null;
+                              return (
+                                <tr key={sm.id} className="hover:bg-slate-50">
+                                  <td className="py-2.5 px-4 font-mono text-[#017E84]">
+                                    {sm.sourceDocNumber || `${sm.sourceDocType} #${sm.sourceDocId}`}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-medium">
+                                    {prod?.name || `Produk #${sm.productId}`}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-slate-600">
+                                    {sm.fromLocation}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-slate-800">
+                                    {sm.toLocation}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-slate-700">
+                                    {ownerCompany?.shortName || 'Pabrik'}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                                    {formatQty(sm.qty)} {prod?.uom}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
+                                    {sm.stockStatus}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          {stockMoves.length === 0 && (
+                            <tr>
+                              <td colSpan={7} className="py-6 text-center text-slate-400">
+                                Belum ada catatan di stock_moves untuk perusahaan aktif.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-800">
+                      Detail Pemakaian Bahan MO ({filteredMoves.length} Baris)
+                    </div>
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                          <th className="py-2.5 px-4">Ref. MO</th>
+                          <th className="py-2.5 px-4">Komponen</th>
+                          <th className="py-2.5 px-4">Sumber Pasokan</th>
+                          <th className="py-2.5 px-4 text-right">Dibutuhkan</th>
+                          <th className="py-2.5 px-4 text-right">Dikonsumsi</th>
+                          <th className="py-2.5 px-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredMoves.map((mv) => {
+                          const prod = productMap.get(mv.componentId);
+                          const mo = moMap.get(mv.moId);
+                          return (
+                            <tr key={mv.id}>
+                              <td className="py-2.5 px-4 font-mono text-[#017E84]">
+                                {mo?.moNumber || `MO #${mv.moId}`}
+                              </td>
+                              <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
+                              <td className="py-2.5 px-4 text-slate-600">
+                                {mv.supplySource === 'client_provided'
+                                  ? 'Titipan Klien'
+                                  : mv.supplySource === 'trading_owned'
+                                    ? 'Milik Trading'
+                                    : 'Stok Pabrik'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                {formatQty(mv.qtyRequired)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                {formatQty(mv.qtyConsumed)} {prod?.uom}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono">{mv.status}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : subMenu === 'report_returns' ? (
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">No. Retur</th>
                       <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Komponen</th>
-                      <th className="py-2.5 px-4">Sumber Pasokan</th>
-                      <th className="py-2.5 px-4 text-right">Dibutuhkan</th>
-                      <th className="py-2.5 px-4 text-right">Dikonsumsi</th>
+                      <th className="py-2.5 px-4">Owner</th>
+                      <th className="py-2.5 px-4">Dari → Ke</th>
+                      <th className="py-2.5 px-4">Rincian Sisa Bahan</th>
                       <th className="py-2.5 px-4">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredMoves.map((mv) => {
-                      const prod = productMap.get(mv.componentId);
-                      const mo = moMap.get(mv.moId);
+                    {materialReturns.map((mr) => {
+                      const mo = moMap.get(mr.moId);
+                      const ownerCompany = companyMap.get(mr.ownerCompanyId);
+                      const lines = materialReturnLines.filter(
+                        (l) => l.materialReturnId === mr.id
+                      );
+                      const st = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
+                        label: mr.status,
+                        tone: 'text-slate-600',
+                      };
                       return (
-                        <tr key={mv.id}>
-                          <td className="py-2.5 px-4 font-mono text-[#017E84]">
-                            {mo?.moNumber || `MO #${mv.moId}`}
+                        <tr key={mr.id}>
+                          <td className="py-2.5 px-4 font-mono text-[#017E84] font-semibold">
+                            {mr.returnNumber}
                           </td>
-                          <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
-                          <td className="py-2.5 px-4 text-slate-600">
-                            {mv.supplySource === 'client_provided'
-                              ? 'Titipan Klien'
-                              : 'Stok Pabrik'}
+                          <td className="py-2.5 px-4 font-mono">{mo?.moNumber || `MO #${mr.moId}`}</td>
+                          <td className="py-2.5 px-4">
+                            {ownerCompany?.shortName || `Trading #${mr.ownerCompanyId}`}
                           </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatQty(mv.qtyRequired)} {prod?.uom}
+                          <td className="py-2.5 px-4 font-mono text-slate-600">
+                            {mr.fromLocation} → {mr.toLocation}
                           </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatQty(mv.qtyConsumed)} {prod?.uom}
+                          <td className="py-2.5 px-4">
+                            {lines.map((line) => {
+                              const comp = productMap.get(line.componentId);
+                              return (
+                                <div key={line.id}>
+                                  {comp?.name}: {formatQty(line.qtyReturned)} {comp?.uom} (
+                                  {line.conditionStatus})
+                                </div>
+                              );
+                            })}
                           </td>
-                          <td className="py-2.5 px-4 font-mono">{mv.status}</td>
+                          <td className={`py-2.5 px-4 font-semibold ${st.tone}`}>{st.label}</td>
                         </tr>
                       );
                     })}
+                    {materialReturns.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                          Belum ada data retur material.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               ) : (
@@ -1108,6 +1813,7 @@ export function OdooInventoryView({
                       <th className="py-2.5 px-4">Lokasi Gudang</th>
                       <th className="py-2.5 px-4">Lot</th>
                       <th className="py-2.5 px-4">Produk / Bahan</th>
+                      <th className="py-2.5 px-4">Owner</th>
                       <th className="py-2.5 px-4 text-right">Qty</th>
                       <th className="py-2.5 px-4 text-right">Nilai Valuasi</th>
                     </tr>
@@ -1117,7 +1823,7 @@ export function OdooInventoryView({
                       <Fragment key={grp.label || 'all'}>
                         {groupBy && (
                           <tr className="bg-slate-50/90 font-semibold text-slate-800">
-                            <td colSpan={5} className="py-2 px-4">
+                            <td colSpan={6} className="py-2 px-4">
                               {grp.label} ({grp.rows.length})
                             </td>
                           </tr>
@@ -1126,6 +1832,9 @@ export function OdooInventoryView({
                           const prod = productMap.get(lot.productId);
                           const isClient = prod?.ownership === 'client_consigned';
                           const val = isClient ? 0 : Number(lot.qtyOnHand) * (prod?.unitCost || 0);
+                          const ownerCompany = lot.ownerCompanyId
+                            ? companyMap.get(lot.ownerCompanyId)
+                            : null;
                           return (
                             <tr key={lot.id}>
                               <td className="py-2.5 px-4 font-mono text-slate-600">
@@ -1135,6 +1844,9 @@ export function OdooInventoryView({
                                 {lot.lotNumber}
                               </td>
                               <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
+                              <td className="py-2.5 px-4 text-slate-700">
+                                {ownerCompany?.shortName || (isClient ? 'Titipan Klien' : 'Pabrik')}
+                              </td>
                               <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                                 {formatQty(lot.qtyOnHand)} {prod?.uom}
                               </td>
@@ -1192,8 +1904,7 @@ export function OdooInventoryView({
                       Pemisahan Lokasi Stok Pabrik &amp; Titipan Klien
                     </div>
                     <div className="text-slate-500 mt-0.5">
-                      Simpan stok milik pabrik di WH/Stock/Factory dan bahan konsinyasi klien di
-                      WH/Stock/Client-Consigned.
+                      Simpan stok di lokasi WH-SHI/* dan pisahkan kepemilikan owner_company_id.
                     </div>
                   </div>
                   <input
@@ -1209,16 +1920,36 @@ export function OdooInventoryView({
             {subMenu === 'config_warehouses' && (
               <div className="divide-y divide-slate-100">
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH — Gudang Bahan Baku Pabrik</span>
-                  <span className="font-mono text-[#017E84]">WH/Stock/Factory</span>
+                  <span className="font-semibold">SHI — Gudang Bahan Baku (Raw Material)</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/RM</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH — Gudang Konsinyasi Titipan Klien</span>
-                  <span className="font-mono text-[#017E84]">WH/Stock/Client-Consigned</span>
+                  <span className="font-semibold">SHI — Area WIP Produksi</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/Production</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH — Gudang Barang Jadi Lolos QC</span>
-                  <span className="font-mono text-[#017E84]">WH/Finished-Goods</span>
+                  <span className="font-semibold">SHI — Gudang Barang Jadi Lolos QC</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/FG</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">SHI — Lokasi Karantina QC</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/Quarantine</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">SHI — Lokasi Scrap / Rusak</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/Scrap</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">WH Legacy — Gudang Bahan Baku Pabrik</span>
+                  <span className="font-mono text-slate-500">WH/Stock/Factory</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">WH Legacy — Konsinyasi Titipan Klien</span>
+                  <span className="font-mono text-slate-500">WH/Stock/Client-Consigned</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">WH Legacy — Barang Jadi</span>
+                  <span className="font-mono text-slate-500">WH/Finished-Goods</span>
                 </div>
               </div>
             )}

@@ -26,6 +26,7 @@ interface ErpModalsProps {
   }) => Promise<void>;
   onSubmitBom: (payload: {
     code: string;
+    version?: string;
     productId: number;
     clientId: number | null;
     batchSize: number;
@@ -36,7 +37,8 @@ interface ErpModalsProps {
     lines: Array<{
       componentId: number;
       qtyPerBatch: number;
-      supplySource: 'factory_stock' | 'client_provided';
+      allowancePct?: number;
+      supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
     }>;
   }) => Promise<void>;
   onSubmitProduct: (payload: {
@@ -104,6 +106,7 @@ export function ErpModals({
 
   // BoM State
   const [bomCode, setBomCode] = useState('BOM-HRB-01');
+  const [bomVersion, setBomVersion] = useState('v1.0');
   const [bomProductId, setBomProductId] = useState<number>(finishedGoods[0]?.id || 0);
   const [bomClientId, setBomClientId] = useState<string>('');
   const [bomBatchSize, setBomBatchSize] = useState<number>(100);
@@ -114,13 +117,15 @@ export function ErpModals({
     Array<{
       componentId: number;
       qtyPerBatch: number;
-      supplySource: 'factory_stock' | 'client_provided';
+      allowancePct: number;
+      supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
     }>
   >([
     {
       componentId: components[0]?.id || 0,
       qtyPerBatch: 2,
-      supplySource: 'factory_stock',
+      allowancePct: 0,
+      supplySource: 'trading_owned',
     },
   ]);
 
@@ -350,6 +355,7 @@ export function ErpModals({
                 handleWrap(() =>
                   onSubmitBom({
                     code: bomCode,
+                    version: bomVersion.trim() || 'v1.0',
                     productId: bomProductId || finishedGoods[0]?.id,
                     clientId: bomClientId ? Number(bomClientId) : null,
                     batchSize: bomBatchSize,
@@ -363,7 +369,7 @@ export function ErpModals({
               }}
               className="space-y-4 text-xs"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Kode Formula</label>
                   <input
@@ -371,6 +377,17 @@ export function ErpModals({
                     required
                     value={bomCode}
                     onChange={(e) => setBomCode(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-md font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Versi BOM</label>
+                  <input
+                    type="text"
+                    required
+                    value={bomVersion}
+                    onChange={(e) => setBomVersion(e.target.value)}
+                    placeholder="v1.0"
                     className="w-full px-3 py-2 border border-slate-200 rounded-md font-mono"
                   />
                 </div>
@@ -474,7 +491,8 @@ export function ErpModals({
                         {
                           componentId: components[0]?.id || 0,
                           qtyPerBatch: 1,
-                          supplySource: 'factory_stock',
+                          allowancePct: 0,
+                          supplySource: 'trading_owned',
                         },
                       ])
                     }
@@ -482,6 +500,14 @@ export function ErpModals({
                   >
                     <Plus className="w-3.5 h-3.5" /> Tambah Bahan
                   </button>
+                </div>
+
+                <div className="grid grid-cols-12 gap-2 text-[10px] font-semibold text-slate-500 mb-1 px-0.5">
+                  <div className="col-span-4">Komponen</div>
+                  <div className="col-span-3">Sumber / Owner</div>
+                  <div className="col-span-2 text-right">Qty/Batch</div>
+                  <div className="col-span-2 text-right">Susut (%)</div>
+                  <div className="col-span-1" />
                 </div>
 
                 <div className="space-y-2">
@@ -499,11 +525,11 @@ export function ErpModals({
                             supplySource:
                               comp?.ownership === 'client_consigned'
                                 ? 'client_provided'
-                                : 'factory_stock',
+                                : 'trading_owned',
                           };
                           setBomLines(updated);
                         }}
-                        className="col-span-5 px-2 py-1.5 border border-slate-200 rounded bg-white"
+                        className="col-span-4 px-2 py-1.5 border border-slate-200 rounded bg-white"
                       >
                         {components.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -518,11 +544,13 @@ export function ErpModals({
                           const updated = [...bomLines];
                           updated[idx].supplySource = e.target.value as
                             | 'factory_stock'
-                            | 'client_provided';
+                            | 'client_provided'
+                            | 'trading_owned';
                           setBomLines(updated);
                         }}
-                        className="col-span-4 px-2 py-1.5 border border-slate-200 rounded bg-white"
+                        className="col-span-3 px-2 py-1.5 border border-slate-200 rounded bg-white"
                       >
+                        <option value="trading_owned">Milik Trading</option>
                         <option value="factory_stock">Stok Pabrik</option>
                         <option value="client_provided">Titipan Klien</option>
                       </select>
@@ -537,7 +565,22 @@ export function ErpModals({
                           updated[idx].qtyPerBatch = Number(e.target.value);
                           setBomLines(updated);
                         }}
-                        className="col-span-2 px-2 py-1.5 border border-slate-200 rounded font-mono"
+                        className="col-span-2 px-2 py-1.5 border border-slate-200 rounded font-mono text-right"
+                      />
+
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="50"
+                        value={line.allowancePct}
+                        onChange={(e) => {
+                          const updated = [...bomLines];
+                          updated[idx].allowancePct = Math.max(0, Number(e.target.value));
+                          setBomLines(updated);
+                        }}
+                        className="col-span-2 px-2 py-1.5 border border-slate-200 rounded font-mono text-right"
+                        title="Allowance / toleransi susut %"
                       />
 
                       <button

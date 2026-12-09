@@ -108,6 +108,27 @@ interface OdooSalesFormSheetProps {
     soId: number,
     payload?: { expectedDate?: string; autoSend?: boolean; notes?: string }
   ) => Promise<number | void>;
+  onCreateMoFromSo?: (
+    soId: number,
+    payload?: {
+      plans?: Array<{
+        salesOrderLineId?: number | null;
+        productId?: number | null;
+        bomId?: number | null;
+        batches: Array<{
+          qtyToProduce: number;
+          scheduledDate: string;
+          batchLotNumber?: string;
+          notes?: string;
+        }>;
+      }>;
+      bomId?: number | null;
+      qtyToProduce?: number;
+      scheduledDate?: string;
+      batchLotNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<number | void>;
   onOpenPurchaseOrder?: (poId: number) => void;
   onOpenNewPartner: () => void;
   onJumpToMo: (moId: number) => void;
@@ -179,6 +200,7 @@ export function OdooSalesFormSheet({
   onLockSo,
   onCreateInvoiceForSo,
   onCreateMaklonPoFromSo,
+  onCreateMoFromSo,
   onOpenPurchaseOrder,
   onOpenNewPartner,
   onJumpToMo,
@@ -224,15 +246,17 @@ export function OdooSalesFormSheet({
     const entries = [...(data.allCompanies || []), ...(data.companies || [])];
     return new Map(entries.map((c) => [c.id, c]));
   }, [data.allCompanies, data.companies]);
-  const moBySo = useMemo(
-    () =>
-      new Map(
-        data.manufacturingOrders
-          .filter((m) => m.salesOrderId !== null)
-          .map((m) => [m.salesOrderId!, m])
-      ),
-    [data.manufacturingOrders]
-  );
+  const mosBySo = useMemo(() => {
+    const map = new Map<number, typeof data.manufacturingOrders>();
+    data.manufacturingOrders
+      .filter((m) => m.salesOrderId !== null && m.stage !== 'cancelled')
+      .forEach((m) => {
+        const list = map.get(m.salesOrderId!) || [];
+        list.push(m);
+        map.set(m.salesOrderId!, list);
+      });
+    return map;
+  }, [data.manufacturingOrders]);
 
   // Header & Quotation fields — EMPTY on "Baru" (Odoo standard)
   const [clientId, setClientId] = useState<number>(selectedSo?.clientId || 0);
@@ -293,6 +317,29 @@ export function OdooSalesFormSheet({
   const [chatterSearchOpen, setChatterSearchOpen] = useState(false);
   const [chatterSearch, setChatterSearch] = useState('');
   const [customLogs, setCustomLogs] = useState<ChatterEntry[]>([]);
+
+  // Step 4: SO -> MO Multi-line / Split-batch planner modal state
+  const [moPlannerOpen, setMoPlannerOpen] = useState(false);
+  const [moPlannerError, setMoPlannerError] = useState<string | null>(null);
+  const [moPlanLines, setMoPlanLines] = useState<
+    Array<{
+      salesOrderLineId: number | null;
+      productId: number | null;
+      productName: string;
+      uom: string;
+      orderedQty: number;
+      scheduledAlready: number;
+      remainingQty: number;
+      bomId: number | null;
+      batches: Array<{
+        key: string;
+        qtyToProduce: number;
+        scheduledDate: string;
+        batchLotNumber: string;
+        notes: string;
+      }>;
+    }>
+  >([]);
 
   const colMenuRef = useRef<HTMLDivElement | null>(null);
   const colMenuBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -750,7 +797,8 @@ export function OdooSalesFormSheet({
     setChatterMode('closed');
   };
 
-  const linkedMo = selectedSo ? moBySo.get(selectedSo.id) : undefined;
+  const linkedMos = selectedSo ? mosBySo.get(selectedSo.id) || [] : [];
+  const linkedMo = linkedMos[0];
   const linkedMaklonPos = selectedSo
     ? data.purchaseOrders.filter(
         (po) => po.sourceSalesOrderId === selectedSo.id && po.state !== 'cancelled'
@@ -762,6 +810,92 @@ export function OdooSalesFormSheet({
   const outInvoices = linkedInvs.filter((inv) => inv.moveType === 'out_invoice');
   const totalInvoicedAmount = outInvoices.reduce((s, inv) => s + inv.amount, 0);
 
+  const soProductLines = useMemo(() => {
+    if (!selectedSo) return [];
+    const persisted = (data.salesOrderLines || [])
+      .filter((l) => l.salesOrderId === selectedSo.id && l.lineType === 'product' && l.productId)
+      .sort((a, b) => a.lineOrder - b.lineOrder || a.id - b.id);
+    if (persisted.length > 0) return persisted;
+    return selectedSo.productId
+      ? [
+          {
+            id: 0,
+            salesOrderId: selectedSo.id,
+            lineOrder: 1,
+            lineType: 'product',
+            productId: selectedSo.productId,
+            bomId: selectedSo.bomId,
+            description: productMap.get(selectedSo.productId)?.name || 'Produk Maklon',
+            uom: productMap.get(selectedSo.productId)?.uom || 'Unit',
+            qtyOrdered: Number(selectedSo.qtyOrdered || 0),
+            unitPrice: Number(selectedSo.unitPrice || 0),
+            taxRate: 0,
+            subtotal: Number(selectedSo.totalAmount || 0),
+            requiresManufacturing: true,
+            scheduleTargetDate: selectedSo.commitmentDate || null,
+            notes: null,
+          },
+        ]
+      : [];
+  }, [selectedSo, data.salesOrderLines, productMap]);
+
+  const totalRemainingForMo = useMemo(() => {
+    if (!selectedSo) return 0;
+    return soProductLines.reduce((acc, line) => {
+      const scheduled = linkedMos
+        .filter((m) => (line.id > 0 ? m.salesOrderLineId === line.id : m.productId === line.productId))
+        .reduce((s, m) => s + Number(m.qtyToProduce || 0), 0);
+      return acc + Math.max(0, Number(line.qtyOrdered || 0) - scheduled);
+    }, 0);
+  }, [selectedSo, soProductLines, linkedMos]);
+
+  const openMoPlannerModal = () => {
+    if (!selectedSo) return;
+    setMoPlannerError(null);
+    const defaultDate = selectedSo.commitmentDate || addDaysIso(2);
+    const rows = soProductLines
+      .filter((l) => l.requiresManufacturing !== false && l.productId)
+      .map((line, idx) => {
+        const prod = line.productId ? productMap.get(line.productId) : undefined;
+        const scheduledAlready = linkedMos
+          .filter((m) => (line.id > 0 ? m.salesOrderLineId === line.id : m.productId === line.productId))
+          .reduce((s, m) => s + Number(m.qtyToProduce || 0), 0);
+        const remainingQty = Math.max(
+          0,
+          Number((Number(line.qtyOrdered || 0) - scheduledAlready).toFixed(2))
+        );
+        const preferredBom =
+          (line.bomId && bomMap.get(line.bomId)) ||
+          data.boms.find((b) => b.productId === line.productId && b.isActive !== false) ||
+          data.boms.find((b) => b.productId === line.productId);
+
+        return {
+          salesOrderLineId: line.id > 0 ? line.id : null,
+          productId: line.productId,
+          productName: prod?.name || line.description,
+          uom: line.uom || prod?.uom || 'Unit',
+          orderedQty: Number(line.qtyOrdered || 0),
+          scheduledAlready,
+          remainingQty,
+          bomId: preferredBom?.id ?? null,
+          batches:
+            remainingQty > 0
+              ? [
+                  {
+                    key: `b-${idx}-0-${Date.now()}`,
+                    qtyToProduce: remainingQty,
+                    scheduledDate: line.scheduleTargetDate || defaultDate,
+                    batchLotNumber: '',
+                    notes: '',
+                  },
+                ]
+              : [],
+        };
+      });
+    setMoPlanLines(rows);
+    setMoPlannerOpen(true);
+  };
+
   const isSoLocked = Boolean(
     !isNew &&
       selectedSo &&
@@ -772,7 +906,7 @@ export function OdooSalesFormSheet({
       selectedSo &&
       selectedSo.state !== 'draft' &&
       selectedSo.state !== 'cancelled' &&
-      (Boolean(linkedMo) || Number(selectedSo.qtyDelivered || 0) > 0)
+      (linkedMos.length > 0 || Number(selectedSo.qtyDelivered || 0) > 0)
   );
   const soDeliveredQty =
     !isNew && selectedSo
@@ -867,9 +1001,10 @@ export function OdooSalesFormSheet({
           id: `confirmed-${selectedSo.id}`,
           author: authorName,
           time: selectedSo.orderDate,
-          body: linkedMo
-            ? `Quotation confirmed · Sales Order dikonfirmasi · Delivery Order WH/OUT/${selectedSo.orderNumber} & Manufacturing Order ${linkedMo.moNumber} (Lot ${linkedMo.batchLotNumber}) dibuat`
-            : 'Quotation confirmed · Quotation → Sales Order (siap tindak lanjut PO Maklon / Perencanaan Produksi)',
+          body:
+            linkedMos.length > 0
+              ? `Quotation confirmed · Sales Order dikonfirmasi · ${linkedMos.length} Manufacturing Order (${linkedMos.map((m) => m.moNumber).join(', ')}) terjadwal`
+              : 'Quotation confirmed · Quotation → Sales Order (siap tindak lanjut PO Maklon / Perencanaan Produksi)',
           kind: 'system',
         });
       }
@@ -895,7 +1030,7 @@ export function OdooSalesFormSheet({
     isNew,
     selectedSo,
     outInvoices,
-    linkedMo,
+    linkedMos,
     quotationSent,
     activeClient?.name,
     activeProduct?.uom,
@@ -1056,6 +1191,32 @@ export function OdooSalesFormSheet({
                   </span>
                 </button>
               )}
+
+              {!isTradingRole &&
+                onCreateMoFromSo &&
+                ['confirmed', 'locked', 'in_production'].includes(selectedSo.state) &&
+                totalRemainingForMo > 0.001 && (
+                  <button
+                    type="button"
+                    disabled={busyId === `create-mo-so-${selectedSo.id}`}
+                    onClick={openMoPlannerModal}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
+                    style={{ backgroundColor: '#2E7D32' }}
+                  >
+                    {busyId === `create-mo-so-${selectedSo.id}` ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Factory className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {busyId === `create-mo-so-${selectedSo.id}`
+                        ? 'Membuat MO...'
+                        : linkedMos.length > 0
+                          ? 'Buat MO Sisa / Split Batch'
+                          : 'Buat MO / Jadwal Batch'}
+                    </span>
+                  </button>
+                )}
 
               {canCreateInvoice && onCreateInvoiceForSo && (
                 <button
@@ -1223,7 +1384,7 @@ export function OdooSalesFormSheet({
           {/* Smart Buttons Bar (Delivery, Customer Preview, Maklon PO, Manufacturing, and Invoices ONLY when created) */}
           {!isNew &&
             selectedSo &&
-            (hasDeliveryOrder || linkedMo || outInvoices.length > 0 || linkedMaklonPos.length > 0) && (
+            (hasDeliveryOrder || linkedMos.length > 0 || outInvoices.length > 0 || linkedMaklonPos.length > 0) && (
             <div className="border-b border-slate-200 px-6 py-2 flex flex-wrap justify-end gap-2 bg-slate-50/50 rounded-t">
               {linkedMaklonPos.length > 0 && (
                 <button
@@ -1301,18 +1462,20 @@ export function OdooSalesFormSheet({
                 </div>
               </button>
 
-              {linkedMo && (
+              {linkedMos.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => onJumpToMo(linkedMo.id)}
+                  onClick={() => onJumpToMo(linkedMos[0].id)}
                   className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded flex items-center gap-2 text-xs"
                 >
                   <Factory className="w-4 h-4 text-[#2E7D32]" />
                   <div className="text-left">
                     <div className="font-mono font-semibold text-slate-900 leading-none">
-                      1
+                      {linkedMos.length}
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">Manufacturing</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      Manufacturing {linkedMos.length > 1 ? `(${linkedMos.length} Batch)` : ''}
+                    </div>
                   </div>
                 </button>
               )}
@@ -1340,16 +1503,20 @@ export function OdooSalesFormSheet({
                     className={`px-2.5 py-0.5 rounded border font-medium ${
                       selectedSo.planningStatus === 'mo_created'
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : selectedSo.planningStatus === 'ready_for_mo'
-                          ? 'bg-amber-50 border-amber-200 text-amber-800'
-                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                        : selectedSo.planningStatus === 'partial_mo'
+                          ? 'bg-sky-50 border-sky-200 text-sky-800'
+                          : selectedSo.planningStatus === 'ready_for_mo'
+                            ? 'bg-amber-50 border-amber-200 text-amber-800'
+                            : 'bg-slate-100 border-slate-200 text-slate-600'
                     }`}
                   >
                     {selectedSo.planningStatus === 'mo_created'
-                      ? 'MO Sudah Dibuat'
-                      : selectedSo.planningStatus === 'ready_for_mo'
-                        ? 'Siap Buat MO (Step 4)'
-                        : 'Perencanaan: Draft'}
+                      ? 'MO Sudah Lengkap'
+                      : selectedSo.planningStatus === 'partial_mo'
+                        ? 'MO Sebagian — Buat Sisa Batch'
+                        : selectedSo.planningStatus === 'ready_for_mo'
+                          ? 'Siap Buat MO (Step 4)'
+                          : 'Perencanaan: Draft'}
                   </span>
                 )}
               </div>
@@ -2736,6 +2903,340 @@ export function OdooSalesFormSheet({
           </div>
         </div>
       </div>
+
+      {/* Step 4: Modal Perencanaan MO Multi-Line & Split Batch dari SO SHI */}
+      {moPlannerOpen && selectedSo && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => setMoPlannerOpen(false)}
+        >
+          <div
+            className="bg-white rounded-md shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Factory className="w-4 h-4 text-[#2E7D32]" />
+                  Buat Manufacturing Order (MO) — {selectedSo.orderNumber}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Pilih formula BoM aktif per baris SO dan bagi menjadi beberapa batch produksi jika diperlukan. Kebutuhan bahan & PR shortage dihitung otomatis.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoPlannerOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {moPlannerError && (
+                <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[11px]">
+                  {moPlannerError}
+                </div>
+              )}
+
+              {linkedMos.length > 0 && (
+                <div className="p-3 rounded bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                    MO Terjadwal Sebelumnya ({linkedMos.length}):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {linkedMos.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setMoPlannerOpen(false);
+                          onJumpToMo(m.id);
+                        }}
+                        className="px-2 py-1 rounded bg-white border border-slate-300 hover:border-[#2E7D32] font-mono text-[11px] text-slate-800"
+                      >
+                        {m.moNumber} ({formatQty(m.qtyToProduce)}) · {m.stage}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {moPlanLines.map((line, lIdx) => {
+                const productBoms = data.boms.filter((b) => b.productId === line.productId);
+                const plannedSum = line.batches.reduce((s, b) => s + Number(b.qtyToProduce || 0), 0);
+                return (
+                  <div
+                    key={`${line.salesOrderLineId || 'hdr'}-${lIdx}`}
+                    className="border border-slate-200 rounded p-4 space-y-3 bg-white"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="font-semibold text-slate-900 text-sm">{line.productName}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Order: {formatQty(line.orderedQty)} {line.uom} · Sudah Dijadwalkan:{' '}
+                          {formatQty(line.scheduledAlready)} · Sisa:{' '}
+                          <span className="font-semibold text-[#2E7D32]">
+                            {formatQty(line.remainingQty)} {line.uom}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] font-medium text-slate-600">BoM Aktif:</label>
+                        <select
+                          value={line.bomId || ''}
+                          onChange={(e) => {
+                            const val = e.target.value ? Number(e.target.value) : null;
+                            setMoPlanLines((prev) =>
+                              prev.map((row, idx) => (idx === lIdx ? { ...row, bomId: val } : row))
+                            );
+                          }}
+                          className="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                        >
+                          <option value="">-- Pilih BoM --</option>
+                          {productBoms.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.code} ({b.version || 'v1.0'}) {b.isActive !== false ? '★ Aktif' : `(${b.versionStatus || 'arsip'})`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {line.remainingQty <= 0 ? (
+                      <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-3 py-2">
+                        Seluruh kuantitas baris SO ini sudah dibuatkan Manufacturing Order.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-[120px_140px_150px_1fr_70px] gap-2 text-[11px] font-semibold text-slate-600 px-1">
+                          <div>Qty Batch</div>
+                          <div>Tanggal Target</div>
+                          <div>No. Lot (Opsional)</div>
+                          <div>Catatan Batch</div>
+                          <div className="text-right">Aksi</div>
+                        </div>
+                        {line.batches.map((batch, bIdx) => (
+                          <div
+                            key={batch.key}
+                            className="grid grid-cols-[120px_140px_150px_1fr_70px] gap-2 items-center"
+                          >
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={batch.qtyToProduce}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                setMoPlanLines((prev) =>
+                                  prev.map((row, idx) =>
+                                    idx === lIdx
+                                      ? {
+                                          ...row,
+                                          batches: row.batches.map((b, bi) =>
+                                            bi === bIdx ? { ...b, qtyToProduce: v } : b
+                                          ),
+                                        }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="px-2 py-1.5 border border-slate-300 rounded font-mono text-right"
+                            />
+                            <input
+                              type="date"
+                              value={batch.scheduledDate}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMoPlanLines((prev) =>
+                                  prev.map((row, idx) =>
+                                    idx === lIdx
+                                      ? {
+                                          ...row,
+                                          batches: row.batches.map((b, bi) =>
+                                            bi === bIdx ? { ...b, scheduledDate: v } : b
+                                          ),
+                                        }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="px-2 py-1.5 border border-slate-300 rounded font-mono"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Auto"
+                              value={batch.batchLotNumber}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMoPlanLines((prev) =>
+                                  prev.map((row, idx) =>
+                                    idx === lIdx
+                                      ? {
+                                          ...row,
+                                          batches: row.batches.map((b, bi) =>
+                                            bi === bIdx ? { ...b, batchLotNumber: v } : b
+                                          ),
+                                        }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="px-2 py-1.5 border border-slate-300 rounded font-mono"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Catatan produksi batch..."
+                              value={batch.notes}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMoPlanLines((prev) =>
+                                  prev.map((row, idx) =>
+                                    idx === lIdx
+                                      ? {
+                                          ...row,
+                                          batches: row.batches.map((b, bi) =>
+                                            bi === bIdx ? { ...b, notes: v } : b
+                                          ),
+                                        }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="px-2 py-1.5 border border-slate-300 rounded"
+                            />
+                            <div className="text-right">
+                              {line.batches.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setMoPlanLines((prev) =>
+                                      prev.map((row, idx) =>
+                                        idx === lIdx
+                                          ? {
+                                              ...row,
+                                              batches: row.batches.filter((_, bi) => bi !== bIdx),
+                                            }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  className="px-2 py-1 text-rose-600 hover:bg-rose-50 rounded text-[11px]"
+                                >
+                                  Hapus
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const rem = Math.max(0, Number((line.remainingQty - plannedSum).toFixed(2)));
+                              setMoPlanLines((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === lIdx
+                                    ? {
+                                        ...row,
+                                        batches: [
+                                          ...row.batches,
+                                          {
+                                            key: `b-${lIdx}-${Date.now()}`,
+                                            qtyToProduce: rem > 0 ? rem : Math.round(line.remainingQty / 2),
+                                            scheduledDate: selectedSo.commitmentDate || addDaysIso(3),
+                                            batchLotNumber: '',
+                                            notes: '',
+                                          },
+                                        ],
+                                      }
+                                    : row
+                                )
+                              );
+                            }}
+                            className="text-[#017E84] hover:underline font-medium text-[11px]"
+                          >
+                            + Split Tambah Batch Produksi
+                          </button>
+                          <div
+                            className={`text-[11px] font-mono ${
+                              plannedSum > line.remainingQty + 0.001 ? 'text-rose-600 font-semibold' : 'text-slate-600'
+                            }`}
+                          >
+                            Total direncanakan: {formatQty(plannedSum)} / {formatQty(line.remainingQty)} {line.uom}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 flex items-center justify-end gap-2 bg-slate-50 rounded-b-md">
+              <button
+                type="button"
+                onClick={() => setMoPlannerOpen(false)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-white"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyId === `create-mo-so-${selectedSo.id}`}
+                onClick={async () => {
+                  if (!onCreateMoFromSo) return;
+                  for (const line of moPlanLines) {
+                    const activeBatches = line.batches.filter((b) => Number(b.qtyToProduce) > 0);
+                    if (activeBatches.length > 0 && !line.bomId) {
+                      setMoPlannerError(`Produk "${line.productName}" belum memiliki BoM terpilih.`);
+                      return;
+                    }
+                    const sum = activeBatches.reduce((s, b) => s + Number(b.qtyToProduce), 0);
+                    if (sum > line.remainingQty + 0.001) {
+                      setMoPlannerError(
+                        `Total batch (${sum}) melebihi sisa SO (${line.remainingQty}) untuk ${line.productName}.`
+                      );
+                      return;
+                    }
+                  }
+                  const plans = moPlanLines
+                    .map((line) => ({
+                      salesOrderLineId: line.salesOrderLineId,
+                      productId: line.productId,
+                      bomId: line.bomId,
+                      batches: line.batches
+                        .filter((b) => Number(b.qtyToProduce) > 0)
+                        .map((b) => ({
+                          qtyToProduce: Number(b.qtyToProduce),
+                          scheduledDate: b.scheduledDate,
+                          batchLotNumber: b.batchLotNumber.trim() || undefined,
+                          notes: b.notes.trim() || undefined,
+                        })),
+                    }))
+                    .filter((p) => p.batches.length > 0);
+                  if (plans.length === 0) {
+                    setMoPlannerError('Masukkan minimal 1 batch dengan kuantitas > 0.');
+                    return;
+                  }
+                  const createdMoId = await onCreateMoFromSo(selectedSo.id, { plans });
+                  if (createdMoId) {
+                    setMoPlannerOpen(false);
+                  }
+                }}
+                className="px-4 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                style={{ backgroundColor: '#2E7D32' }}
+              >
+                {busyId === `create-mo-so-${selectedSo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Terbitkan MO & Cek Bahan</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

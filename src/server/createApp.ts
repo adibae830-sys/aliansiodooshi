@@ -2,7 +2,7 @@ import express from 'express';
 import dotenv from 'dotenv';
 import { desc, inArray, isNull, or } from 'drizzle-orm';
 import { db, pool, rawDb } from '../db/index.ts';
-import { auditLogs } from '../db/schema.ts';
+import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   ensureDatabaseTables,
   getMultiCompanySchemaNotice,
@@ -47,13 +47,21 @@ import {
 } from '../db/users.ts';
 import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
+  activateBomVersion,
   addStockLot,
   advanceManufacturingStage,
+  approvePurchaseRequest,
+  cancelManufacturingOrder,
+  confirmProductionComponentReceipt,
   confirmSalesOrder,
   confirmSalesOrderAndTriggerMto,
   createBom,
+  createBomVersion,
+  createComponentPickingForMo,
   createInvoiceForSalesOrder,
   createMaklonPoFromTradingSo,
+  createManufacturingOrdersFromSalesOrder,
+  createMaterialReturn,
   createPartner,
   createProduct,
   updateProduct,
@@ -64,8 +72,14 @@ import {
   duplicateSalesOrder,
   getErpWorkspace,
   lockSalesOrder,
+  pickComponentRequest,
+  recalculateMoMaterials,
   receiveClientMaterial,
+  receiveFgTransfer,
+  receiveMaterialReturn,
   receivePurchaseOrder,
+  rejectPurchaseRequest,
+  reportProductionOutput,
   unlockSalesOrder,
   updateDraftSalesOrder,
   cancelSalesOrder,
@@ -75,6 +89,7 @@ import {
   updateStockLotAdjustment,
   updateInvoiceState,
   updatePurchaseOrderState,
+  validateMoCompletion,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -776,6 +791,55 @@ export function createApiApp(): express.Express {
   );
 
   app.post(
+    '/api/boms/:id/new-version',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const created = await createBomVersion(
+          req.workspaceUserId!,
+          bomId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat versi baru formula BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/boms/:id/activate',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const activated = await activateBomVersion(
+          req.workspaceUserId!,
+          bomId,
+          getMutationCtx(req)
+        );
+        res.json(activated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mengaktifkan versi BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
     '/api/sales-orders',
     requireAuth,
     requireCompanyContext(),
@@ -873,12 +937,33 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(soId) || soId <= 0) {
           return res.status(400).json({ error: 'ID Sales Order untuk pembuatan MO wajib diisi.' });
         }
-        const result = await confirmSalesOrderAndTriggerMto(
-          req.workspaceUserId!,
-          soId,
-          getMutationCtx(req)
-        );
-        res.json(result);
+        const { plans, bomId, qtyToProduce, scheduledDate, batchLotNumber, notes } = req.body || {};
+        const hasPlanInput =
+          (Array.isArray(plans) && plans.length > 0) ||
+          bomId !== undefined ||
+          qtyToProduce !== undefined ||
+          scheduledDate !== undefined ||
+          batchLotNumber !== undefined ||
+          notes !== undefined;
+        const result = hasPlanInput
+          ? await createManufacturingOrdersFromSalesOrder(
+              req.workspaceUserId!,
+              soId,
+              {
+                plans: Array.isArray(plans) ? plans : undefined,
+                bomId: bomId !== undefined && bomId !== null ? Number(bomId) : undefined,
+                qtyToProduce:
+                  qtyToProduce !== undefined && qtyToProduce !== null
+                    ? Number(qtyToProduce)
+                    : undefined,
+                scheduledDate: scheduledDate ? String(scheduledDate) : undefined,
+                batchLotNumber: batchLotNumber ? String(batchLotNumber) : undefined,
+                notes: notes ? String(notes) : undefined,
+              },
+              getMutationCtx(req)
+            )
+          : await confirmSalesOrderAndTriggerMto(req.workspaceUserId!, soId, getMutationCtx(req));
+        res.status(201).json(result);
       } catch (error: unknown) {
         const msg =
           error instanceof Error ? error.message : 'Gagal membuat Manufacturing Order dari SO.';
@@ -1057,6 +1142,415 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memajukan tahap produksi.';
         res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // Step 4: Manufacturing & Inventory Execution Routes (PT SHI)
+  app.post(
+    '/api/manufacturing-orders/:id/recalculate-materials',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'inventory', action: 'pick_component' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const updated = await recalculateMoMaterials(
+          req.workspaceUserId!,
+          moId,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengecek ulang ketersediaan bahan MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/cancel',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'cancel_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const updated = await cancelManufacturingOrder(
+          req.workspaceUserId!,
+          moId,
+          typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membatalkan Manufacturing Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/create-picking',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'inventory', action: 'pick_component' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const picking = await createComponentPickingForMo(
+          req.workspaceUserId!,
+          moId,
+          getMutationCtx(req)
+        );
+        res.status(201).json(picking);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat Component Picking Request.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/component-pickings/:id/pick',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'pick_component'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const pickingId = Number(req.params.id);
+        if (!Number.isInteger(pickingId) || pickingId <= 0) {
+          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+        }
+        const updated = await pickComponentRequest(
+          req.workspaceUserId!,
+          pickingId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memproses picking komponen gudang.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/component-pickings/:id/confirm-receipt',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const pickingId = Number(req.params.id);
+        if (!Number.isInteger(pickingId) || pickingId <= 0) {
+          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+        }
+        const updated = await confirmProductionComponentReceipt(
+          req.workspaceUserId!,
+          pickingId,
+          typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengonfirmasi penerimaan komponen oleh Produksi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/outputs',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'complete_output' },
+      { module: 'shopfloor', action: 'produce' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        if (req.body?.actualQtyProduced === undefined || req.body?.actualQtyProduced === null) {
+          return res.status(400).json({ error: 'Kuantitas hasil produksi aktual wajib diisi.' });
+        }
+        const created = await reportProductionOutput(
+          req.workspaceUserId!,
+          moId,
+          {
+            actualQtyProduced: Number(req.body.actualQtyProduced),
+            rejectQty: req.body.rejectQty !== undefined ? Number(req.body.rejectQty) : 0,
+            wasteQty: req.body.wasteQty !== undefined ? Number(req.body.wasteQty) : 0,
+            batchLotNumber:
+              typeof req.body.batchLotNumber === 'string' ? req.body.batchLotNumber : undefined,
+            expiryDate: typeof req.body.expiryDate === 'string' ? req.body.expiryDate : undefined,
+            notes: typeof req.body.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mencatat output produksi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/validate-completion',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'validate_mo', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const result = await validateMoCompletion(
+          req.workspaceUserId!,
+          moId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memvalidasi selesai MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/fg-transfers/:id/receive',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive_fg' },
+      { module: 'inventory', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const transferId = Number(req.params.id);
+        if (!Number.isInteger(transferId) || transferId <= 0) {
+          return res.status(400).json({ error: 'ID FG Receipt Transfer tidak valid.' });
+        }
+        const result = await receiveFgTransfer(
+          req.workspaceUserId!,
+          transferId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menerima Barang Jadi ke Gudang FG.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/material-returns',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.body?.moId);
+        if (!Number.isInteger(moId) || moId <= 0 || !Array.isArray(req.body?.lines)) {
+          return res.status(400).json({ error: 'MO dan daftar baris sisa bahan wajib diisi.' });
+        }
+        const created = await createMaterialReturn(
+          req.workspaceUserId!,
+          {
+            moId,
+            pickingRequestId: req.body.pickingRequestId ? Number(req.body.pickingRequestId) : null,
+            notes: typeof req.body.notes === 'string' ? req.body.notes : undefined,
+            lines: req.body.lines,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mengajukan Material Return.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/material-returns/:id/receive',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'pick_component' },
+      { module: 'inventory', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const returnId = Number(req.params.id);
+        if (!Number.isInteger(returnId) || returnId <= 0) {
+          return res.status(400).json({ error: 'ID Material Return tidak valid.' });
+        }
+        const updated = await receiveMaterialReturn(
+          req.workspaceUserId!,
+          returnId,
+          typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menerima Material Return ke Gudang RM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/purchase-requests',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('purchase', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const scopeIds =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
+              ? [req.activeCompanyId]
+              : [];
+        if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
+          return res.json([]);
+        }
+        const rows = await db
+          .select()
+          .from(purchaseRequests)
+          .where(
+            or(
+              inArray(purchaseRequests.companyId, scopeIds),
+              inArray(purchaseRequests.tradingOwnerId, scopeIds)
+            )
+          )
+          .orderBy(desc(purchaseRequests.id));
+        return res.json(rows);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat Purchase Request.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-requests/:id/approve',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('purchase', 'approve_pr', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const prId = Number(req.params.id);
+        if (!Number.isInteger(prId) || prId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Request tidak valid.' });
+        }
+        const updated = await approvePurchaseRequest(
+          req.workspaceUserId!,
+          prId,
+          typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyetujui Purchase Request.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-requests/:id/reject',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('purchase', 'approve_pr', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const prId = Number(req.params.id);
+        if (!Number.isInteger(prId) || prId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Request tidak valid.' });
+        }
+        const updated = await rejectPurchaseRequest(
+          req.workspaceUserId!,
+          prId,
+          typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menolak Purchase Request.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/stock-moves',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('inventory', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const scopeIds =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
+              ? [req.activeCompanyId]
+              : [];
+        if (!isMultiCompanySchemaReady() || scopeIds.length === 0) {
+          return res.json([]);
+        }
+        const rows = await db
+          .select()
+          .from(stockMoves)
+          .where(
+            or(
+              inArray(stockMoves.companyId, scopeIds),
+              inArray(stockMoves.physicalCompanyId, scopeIds),
+              inArray(stockMoves.ownerCompanyId, scopeIds)
+            )
+          )
+          .orderBy(desc(stockMoves.id))
+          .limit(200);
+        return res.json(rows);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat histori pergerakan stok.';
+        return res.status(500).json({ error: msg });
       }
     })
   );

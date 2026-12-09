@@ -196,7 +196,14 @@ export interface StockLot {
 export interface Bom {
   id: number;
   userId: number;
+  companyId?: number | null;
+  isShared?: boolean;
   code: string;
+  version?: string;
+  versionStatus?: 'draft' | 'active' | 'archived' | string;
+  isActive?: boolean;
+  parentBomId?: number | null;
+  activatedAt?: string | null;
   productId: number;
   clientId: number | null;
   batchSize: string;
@@ -209,10 +216,13 @@ export interface Bom {
 export interface BomLine {
   id: number;
   userId: number;
+  companyId?: number | null;
   bomId: number;
   componentId: number;
   qtyPerBatch: string;
-  supplySource: 'factory_stock' | 'client_provided' | string;
+  allowancePct?: string;
+  supplySource: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
+  notes?: string | null;
 }
 
 export interface SalesOrderLine {
@@ -273,31 +283,220 @@ export interface SalesOrder {
 export interface ManufacturingOrder {
   id: number;
   userId: number;
+  companyId?: number | null;
+  ownerCompanyId?: number | null;
   moNumber: string;
   salesOrderId: number | null;
+  salesOrderLineId?: number | null;
+  splitSequence?: number;
   productId: number;
   bomId: number;
+  bomVersionSnapshot?: string | null;
+  bomBatchSizeSnapshot?: string | null;
   clientId: number;
   qtyToProduce: string;
   qtyProduced: string;
+  rejectQty?: string;
+  wasteQty?: string;
+  yieldPercent?: string | null;
   batchLotNumber: string;
-  stage: 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | string;
-  materialStatus: 'ready' | 'waiting_po' | 'waiting_client_material' | 'waiting_both' | string;
+  stage: 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | 'cancelled' | string;
+  materialStatus:
+    | 'checking'
+    | 'ready'
+    | 'waiting_pr'
+    | 'waiting_picking'
+    | 'picked_waiting_production'
+    | 'issued_to_production'
+    | 'waiting_po'
+    | 'waiting_client_material'
+    | 'waiting_both'
+    | string;
   qcNotes: string | null;
+  planningNotes?: string | null;
   scheduledDate: string;
+  validatedByUserId?: number | null;
+  validatedAt?: string | null;
+  completedAt?: string | null;
 }
 
 export interface MoMaterialMove {
   id: number;
   userId: number;
+  companyId?: number | null;
+  ownerCompanyId?: number | null;
   moId: number;
   componentId: number;
-  supplySource: 'factory_stock' | 'client_provided' | string;
+  supplySource: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
   qtyRequired: string;
   qtyAvailable: string;
+  qtyReserved?: string;
+  qtyPicked?: string;
   qtyConsumed: string;
+  qtyReturned?: string;
   lotId: number | null;
-  status: 'ready' | 'shortage_po' | 'shortage_client' | 'consumed' | string;
+  status: 'ready' | 'shortage_pr' | 'shortage_po' | 'shortage_client' | 'picked' | 'consumed' | 'cancelled' | string;
+}
+
+export interface ComponentPickingRequest {
+  id: number;
+  companyId: number;
+  pickNumber: string;
+  salesOrderId: number | null;
+  moId: number;
+  ownerCompanyId: number | null;
+  status:
+    | 'waiting_warehouse'
+    | 'partially_picked'
+    | 'picked_by_warehouse'
+    | 'received_by_production'
+    | 'done'
+    | 'cancelled'
+    | string;
+  pickedByUserId?: number | null;
+  pickedAt?: string | null;
+  productionReceivedByUserId?: number | null;
+  productionReceivedAt?: string | null;
+  validatedByUserId?: number | null;
+  validatedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface ComponentPickingLine {
+  id: number;
+  pickingRequestId: number;
+  componentId: number;
+  lotId: number | null;
+  lotNumber?: string | null;
+  expiryDate?: string | null;
+  fromLocation: string;
+  toLocation: string;
+  qtyRequested: string;
+  qtyPickedActual: string;
+  qtyReceivedProduction?: string;
+}
+
+export interface ProductionOutput {
+  id: number;
+  companyId: number;
+  moId: number;
+  operatorUserId?: number | null;
+  leaderUserId?: number | null;
+  actualQtyProduced: string;
+  rejectQty: string;
+  wasteQty?: string;
+  yieldPercent?: string | null;
+  batchLotNumber: string;
+  expiryDate?: string | null;
+  status: 'reported' | 'validated' | string;
+  notes?: string | null;
+  reportedAt?: string | null;
+  validatedAt?: string | null;
+}
+
+export interface FgReceiptTransfer {
+  id: number;
+  companyId: number;
+  ownerCompanyId: number;
+  transferNumber: string;
+  moId: number;
+  productionOutputId?: number | null;
+  productId: number;
+  lotNumber: string;
+  expiryDate?: string | null;
+  fromLocation: string;
+  toLocation: string;
+  qtyExpected: string;
+  actualQtyReceived: string;
+  rejectQty?: string;
+  status: 'pending_warehouse' | 'received' | string;
+  createdByUserId?: number | null;
+  receivedByUserId?: number | null;
+  receivedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface PurchaseRequest {
+  id: number;
+  userId: number;
+  companyId: number;
+  prNumber: string;
+  componentId: number;
+  componentName: string;
+  uom: string;
+  requiredQty: string;
+  availableQty: string;
+  reservedQty: string;
+  shortageQty: string;
+  tradingOwnerId: number | null;
+  salesOrderId: number | null;
+  sourceMoId: number | null;
+  requiredDate: string;
+  approvalStatus:
+    | 'draft'
+    | 'pending_approval'
+    | 'approved'
+    | 'rejected'
+    | 'consolidated'
+    | 'converted_to_po'
+    | 'cancelled'
+    | string;
+  consolidatedBatchId?: string | null;
+  convertedPoId?: number | null;
+  approvedByUserId?: number | null;
+  approvedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface MaterialReturn {
+  id: number;
+  companyId: number;
+  ownerCompanyId: number;
+  returnNumber: string;
+  moId: number;
+  pickingRequestId?: number | null;
+  fromLocation: string;
+  toLocation: string;
+  status: 'requested' | 'received_by_warehouse' | 'cancelled' | string;
+  requestedByUserId?: number | null;
+  receivedByUserId?: number | null;
+  requestedAt?: string | null;
+  receivedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface MaterialReturnLine {
+  id: number;
+  materialReturnId: number;
+  componentId: number;
+  lotId: number | null;
+  lotNumber?: string | null;
+  qtyReturned: string;
+  conditionStatus: 'good' | 'damaged' | string;
+  notes?: string | null;
+}
+
+export interface StockMove {
+  id: number;
+  companyId: number;
+  physicalCompanyId: number;
+  ownerCompanyId: number | null;
+  productId: number;
+  lotId: number | null;
+  fromLocation: string;
+  toLocation: string;
+  qty: string;
+  stockStatus: string;
+  sourceDocType: string;
+  sourceDocId: number | null;
+  sourceDocNumber: string | null;
+  actorUserId: number | null;
+  notes: string | null;
+  createdAt?: string | null;
 }
 
 export interface PurchaseOrderLine {
@@ -550,12 +749,17 @@ export interface ErpWorkspace {
   warehouseLocations?: WarehouseLocationInfo[];
   salesOrderLines?: SalesOrderLine[];
   purchaseOrderLines?: PurchaseOrderLine[];
-  purchaseRequests?: Array<Record<string, unknown>>;
+  purchaseRequests?: PurchaseRequest[];
+  componentPickingRequests?: ComponentPickingRequest[];
+  componentPickingLines?: ComponentPickingLine[];
+  productionOutputs?: ProductionOutput[];
+  materialReturns?: MaterialReturn[];
+  materialReturnLines?: MaterialReturnLine[];
   deliveryInstructions?: Array<Record<string, unknown>>;
   internalWarehouseDos?: Array<Record<string, unknown>>;
   customerDeliveryOrders?: Array<Record<string, unknown>>;
-  stockMoves?: Array<Record<string, unknown>>;
-  fgReceiptTransfers?: Array<Record<string, unknown>>;
+  stockMoves?: StockMove[];
+  fgReceiptTransfers?: FgReceiptTransfer[];
   intercompanyTransactions?: IntercompanyTransaction[];
   auditLogs?: AuditLogEntry[];
   multiCompanySchemaReady?: boolean;

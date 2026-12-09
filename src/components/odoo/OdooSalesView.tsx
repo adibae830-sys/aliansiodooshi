@@ -107,6 +107,27 @@ interface OdooSalesViewProps {
     payload?: { expectedDate?: string; autoSend?: boolean; notes?: string }
   ) => Promise<number | void>;
   onCreateShiSoFromPo?: (poId: number) => Promise<number | void>;
+  onCreateMoFromSo?: (
+    soId: number,
+    payload?: {
+      plans?: Array<{
+        salesOrderLineId?: number | null;
+        productId?: number | null;
+        bomId?: number | null;
+        batches: Array<{
+          qtyToProduce: number;
+          scheduledDate: string;
+          batchLotNumber?: string;
+          notes?: string;
+        }>;
+      }>;
+      bomId?: number | null;
+      qtyToProduce?: number;
+      scheduledDate?: string;
+      batchLotNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<number | void>;
   onOpenPurchaseOrder?: (poId: number) => void;
 }
 
@@ -320,6 +341,7 @@ export function OdooSalesView({
   onConsumeJumpSoId,
   onCreateMaklonPoFromSo,
   onCreateShiSoFromPo,
+  onCreateMoFromSo,
   onOpenPurchaseOrder,
 }: OdooSalesViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -3208,6 +3230,7 @@ export function OdooSalesView({
                   await onCreateInvoiceForSo([soId]);
                 }}
                 onCreateMaklonPoFromSo={onCreateMaklonPoFromSo}
+                onCreateMoFromSo={onCreateMoFromSo}
                 onOpenPurchaseOrder={onOpenPurchaseOrder}
                 onOpenNewPartner={onOpenNewPartner}
                 onJumpToMo={onJumpToMo}

@@ -146,6 +146,11 @@ export function normalizeLegacyBom(
     companyId: null,
     isShared: true,
     version: 'v1.0',
+    versionStatus: 'active',
+    isActive: true,
+    parentBomId: null,
+    activatedAt: row.createdAt ?? null,
+    activatedByUserId: null,
   };
 }
 
@@ -164,6 +169,8 @@ export function normalizeLegacyBomLine(
   return {
     ...row,
     companyId: null,
+    allowancePct: '0.00',
+    notes: null,
   };
 }
 
@@ -237,6 +244,14 @@ export function normalizeLegacyMo(
     ownerCompanyId: null,
     salesOrderLineId: null,
     splitSequence: 1,
+    bomVersionSnapshot: 'v1.0',
+    bomBatchSizeSnapshot: null,
+    rejectQty: '0.00',
+    wasteQty: '0.00',
+    yieldPercent: null,
+    validatedByUserId: null,
+    validatedAt: null,
+    planningNotes: null,
   };
 }
 
@@ -259,6 +274,10 @@ export function normalizeLegacyMoMove(
   return {
     ...row,
     companyId: null,
+    ownerCompanyId: null,
+    qtyReserved: '0.000',
+    qtyPicked: '0.000',
+    qtyReturned: '0.000',
   };
 }
 

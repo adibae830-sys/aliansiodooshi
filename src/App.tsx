@@ -208,6 +208,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
         { key: 'receipts', label: 'Penerimaan', section: 'Transfer' },
         { key: 'deliveries', label: 'Pengiriman', section: 'Transfer' },
         { key: 'manufacturing_ops', label: 'Manufaktur', section: 'Transfer' },
+        { key: 'picking_fg', label: 'Antrean Picking & Terima FG', section: 'Transfer' },
         { key: 'physical_inventory', label: 'Inventaris Fisik', section: 'Penyesuaian' },
         { key: 'scrap', label: 'Pembuangan', section: 'Penyesuaian' },
         { key: 'replenishment', label: 'Replenishment', section: 'Pengadaan' },
@@ -254,6 +255,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
         { key: 'po', label: 'Order Pembelian' },
         { key: 'vendors', label: 'Vendor' },
         { key: 'cmr', label: 'Titipan Bahan Klien', section: 'Maklon' },
+        { key: 'pr_shortage', label: 'Purchase Request (Shortage MO)', section: 'Maklon' },
       ],
     },
     {
@@ -1524,6 +1526,39 @@ export default function App() {
                   setBusyId(null);
                 }
               }}
+              onCreateMoFromSo={async (soId, payload) => {
+                setBusyId(`create-mo-so-${soId}`);
+                try {
+                  const res = await apiRequest<{
+                    mos?: Array<{ id: number; moNumber: string }>;
+                    mo?: { id: number; moNumber: string };
+                    purchaseRequests?: Array<{ id: number; prNumber: string }>;
+                    pickings?: Array<{ id: number; pickingNumber: string }>;
+                  }>('/api/manufacturing-orders/from-sales-order', getToken, {
+                    method: 'POST',
+                    body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
+                  });
+                  await loadWorkspace();
+                  const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
+                  const prCount = res?.purchaseRequests?.length || 0;
+                  const pickingCount = res?.pickings?.length || 0;
+                  showToast(
+                    'ok',
+                    createdMos.length > 0
+                      ? `${createdMos.length} MO (${createdMos.map((m) => m.moNumber).join(', ')}) dibuat${pickingCount ? `, ${pickingCount} Picking` : ''}${prCount ? `, & ${prCount} PR Shortage diterbitkan` : ''}.`
+                      : 'Manufacturing Order berhasil dibuat dari Sales Order.'
+                  );
+                  return createdMos[0]?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal membuat Manufacturing Order dari Sales Order.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
               onOpenPurchaseOrder={(poId) => {
                 if (!canAccessApp('purchase')) {
                   showToast(
@@ -1550,6 +1585,16 @@ export default function App() {
               onCreateProduct={handleCreateProduct}
               onUpdateProduct={handleUpdateProduct}
               onJumpToApp={selectApp}
+              onOpenPurchasePr={() => {
+                setAppSubMenu('purchase', 'pr_shortage');
+                setActiveApp('purchase');
+                setLastApp('purchase');
+              }}
+              onOpenInventoryPicking={() => {
+                setAppSubMenu('inventory', 'picking_fg');
+                setActiveApp('inventory');
+                setLastApp('inventory');
+              }}
               onAdvanceStage={(moId, nextStage, qcNotes) =>
                 runAction(
                   `advance-mo-${moId}`,
@@ -1559,6 +1604,102 @@ export default function App() {
                       body: JSON.stringify({ nextStage, qcNotes }),
                     }),
                   'Tahap produksi batch diperbarui.'
+                )
+              }
+              onCreateBomVersion={(bomId, payload) =>
+                runAction(
+                  `bom-ver-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/new-version`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Versi baru BoM berhasil dibuat.'
+                )
+              }
+              onActivateBomVersion={(bomId) =>
+                runAction(
+                  `bom-act-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/activate`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Versi BoM diaktifkan sebagai formula standar.'
+                )
+              }
+              onRecalculateMoMaterials={(moId) =>
+                runAction(
+                  `recalc-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/recalculate-materials`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Kebutuhan bahan baku MO dihitung ulang & antrean PR/Picking disinkronkan.'
+                )
+              }
+              onCreateComponentPicking={(moId) =>
+                runAction(
+                  `create-pick-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/create-picking`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Permintaan Picking Komponen ke Gudang berhasil dibuat.'
+                )
+              }
+              onConfirmPickingReceipt={(pickingId, notes) =>
+                runAction(
+                  `confirm-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/confirm-receipt`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Penerimaan bahan di lantai produksi terkonfirmasi.'
+                )
+              }
+              onCancelMo={(moId, reason) =>
+                runAction(
+                  `cancel-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/cancel`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ reason }),
+                    }),
+                  'Manufacturing Order dibatalkan & reservasi bahan dilepas.'
+                )
+              }
+              onReportProductionOutput={(moId, payload) =>
+                runAction(
+                  `output-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/outputs`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Output produksi aktual berhasil dicatat.'
+                )
+              }
+              onValidateMoCompletion={(moId, payload) =>
+                runAction(
+                  `validate-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/validate-completion`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Validasi selesai MO berhasil & dokumen Transfer Barang Jadi (FG) dibuat untuk Gudang.'
+                )
+              }
+              onCreateMaterialReturn={(payload) =>
+                runAction(
+                  `return-mo-${payload.moId}`,
+                  () =>
+                    apiRequest('/api/material-returns', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Permintaan retur sisa material ke Gudang berhasil dibuat.'
                 )
               }
             />
@@ -1761,6 +1902,45 @@ export default function App() {
                   'Penjadwal pengadaan membuat Permintaan Penawaran (RFQ) baru.'
                 )
               }
+              onPickComponent={(pickingId, payload) =>
+                runAction(
+                  `pick-comp-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/pick`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Komponen berhasil dipicking (FEFO) ke lokasi Produksi (menunggu konfirmasi Produksi).'
+                )
+              }
+              onReceiveFgTransfer={(transferId, payload) =>
+                runAction(
+                  `fg-recv-${transferId}`,
+                  () =>
+                    apiRequest(`/api/fg-transfers/${transferId}/receive`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Barang Jadi (FG) diterima di WH-SHI/FG dengan kepemilikan tetap milik Trading.'
+                )
+              }
+              onReceiveMaterialReturn={(returnId, notes) =>
+                runAction(
+                  `mat-ret-${returnId}`,
+                  () =>
+                    apiRequest(`/api/material-returns/${returnId}/receive`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Retur material diterima kembali ke gudang & stok lot diperbarui.'
+                )
+              }
+              onJumpToMo={(moId) => {
+                setJumpMoId(moId);
+                setSubMenuMap((prev) => ({ ...prev, manufacturing: 'operations' }));
+                setActiveApp('manufacturing');
+                setLastApp('manufacturing');
+              }}
               onJumpToApp={selectApp}
             />
           )}
@@ -1881,6 +2061,34 @@ export default function App() {
                 setSubMenuMap((prev) => ({ ...prev, sales: 'quotations' }));
                 setActiveApp('sales');
                 setLastApp('sales');
+              }}
+              onApprovePr={(prId, notes) =>
+                runAction(
+                  `approve-pr-${prId}`,
+                  () =>
+                    apiRequest(`/api/purchase-requests/${prId}/approve`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Purchase Request disetujui (siap dibuatkan RFQ/PO).'
+                )
+              }
+              onRejectPr={(prId, notes) =>
+                runAction(
+                  `reject-pr-${prId}`,
+                  () =>
+                    apiRequest(`/api/purchase-requests/${prId}/reject`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Purchase Request ditolak.'
+                )
+              }
+              onOpenManufacturingOrder={(moId) => {
+                setJumpMoId(moId);
+                setSubMenuMap((prev) => ({ ...prev, manufacturing: 'operations' }));
+                setActiveApp('manufacturing');
+                setLastApp('manufacturing');
               }}
             />
           )}

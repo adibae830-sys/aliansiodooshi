@@ -34,13 +34,13 @@ const FLOOR_STAGES = [
     key: 'filling_packaging',
     label: '3. Filling & Kemas',
     next: 'qc_passed',
-    btn: 'Kirim ke Uji QC',
+    btn: 'Kirim ke Validasi & QC',
   },
   {
     key: 'qc_passed',
-    label: '4. Lolos QC / CPOBAB',
-    next: 'done',
-    btn: 'Selesaikan Batch',
+    label: '4. Lolos QC (Siap Masuk FG)',
+    next: '',
+    btn: 'Menunggu Terima FG Gudang',
   },
 ];
 
@@ -51,28 +51,55 @@ export function OdooShopFloorView({
   onAdvanceStage,
   onJumpToApp,
 }: OdooShopFloorViewProps) {
+  const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
 
   const activeMos = data.manufacturingOrders.filter((m) => {
-    if (m.stage === 'done') return false;
+    if (m.stage === 'done' || m.stage === 'cancelled') return false;
     if (subMenu !== 'all' && m.stage !== subMenu) return false;
     return true;
   });
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+      {isTradingCompany && (
+        <div className="mx-4 sm:mx-6 mt-4 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900 font-medium">
+          Mode Hanya Baca (Perusahaan Trading — eksekusi lantai produksi dikelola oleh PT SHI).
+        </div>
+      )}
       <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeMos.map((mo) => {
           const prod = productMap.get(mo.productId);
           const client = partnerMap.get(mo.clientId);
           const floorInfo = FLOOR_STAGES.find((s) => s.key === mo.stage);
-          const blocked = mo.stage === 'material_check' && mo.materialStatus !== 'ready';
+          const pickings = (data.componentPickingRequests || []).filter(
+            (p) => p.moId === mo.id && p.status !== 'cancelled'
+          );
+          const hasConfirmedPicking = pickings.some(
+            (p) => p.status === 'received_by_production' || p.status === 'done'
+          );
+          const hasPendingPicking = pickings.some(
+            (p) =>
+              p.status === 'waiting_warehouse' ||
+              p.status === 'partially_picked' ||
+              p.status === 'picked_by_warehouse'
+          );
+          const moves = data.moMaterialMoves.filter((mv) => mv.moId === mo.id);
+          const hasShortage = moves.some(
+            (mv) =>
+              mv.status === 'shortage_pr' ||
+              mv.status === 'shortage_po' ||
+              mv.status === 'shortage_client'
+          );
+          const blocked =
+            mo.stage === 'material_check' &&
+            (hasShortage ||
+              (moves.length > 0 && (!hasConfirmedPicking || hasPendingPicking)));
           const matInfo = MO_MATERIAL_LABEL[mo.materialStatus] || {
             label: mo.materialStatus,
             tone: '',
           };
-          const moves = data.moMaterialMoves.filter((mv) => mv.moId === mo.id);
           const isBusy = busyId === `advance-mo-${mo.id}`;
 
           return (
@@ -110,7 +137,13 @@ export function OdooShopFloorView({
                         <span className="truncate pr-2">
                           {comp?.name}{' '}
                           <span className="text-[11px] text-slate-400">
-                            ({mv.supplySource === 'client_provided' ? 'Klien' : 'Pabrik'})
+                            (
+                            {mv.supplySource === 'client_provided'
+                              ? 'Klien'
+                              : mv.supplySource === 'trading_owned'
+                                ? 'Trading'
+                                : 'Pabrik'}
+                            )
                           </span>
                         </span>
                         <span className="font-mono tabular-nums shrink-0">
@@ -123,14 +156,36 @@ export function OdooShopFloorView({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100">
-                {blocked ? (
+                {isTradingCompany ? (
+                  <div className="text-center text-[11px] text-slate-500 py-1.5 bg-slate-50 rounded">
+                    Read-only Trading
+                  </div>
+                ) : blocked ? (
                   <button
-                    onClick={() => onJumpToApp('purchase')}
+                    onClick={() =>
+                      onJumpToApp(hasShortage ? 'purchase' : 'manufacturing')
+                    }
                     className="w-full py-2 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
                   >
-                    Cek PO / Bahan Titipan Klien
+                    {hasShortage
+                      ? 'Cek PR Shortage / Bahan Klien'
+                      : 'Konfirmasi Picking Komponen di MO'}
                   </button>
-                ) : floorInfo ? (
+                ) : mo.stage === 'filling_packaging' ? (
+                  <button
+                    onClick={() => onJumpToApp('manufacturing')}
+                    className="w-full py-2 text-xs font-semibold bg-[#2E7D32] text-white rounded hover:bg-[#236327]"
+                  >
+                    Input Output &amp; Validasi Leader di Manufaktur
+                  </button>
+                ) : mo.stage === 'qc_passed' ? (
+                  <button
+                    onClick={() => onJumpToApp('inventory')}
+                    className="w-full py-2 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700"
+                  >
+                    Terima Barang Jadi (FG) di Gudang
+                  </button>
+                ) : floorInfo && floorInfo.next ? (
                   <button
                     disabled={isBusy}
                     onClick={() => onAdvanceStage(mo.id, floorInfo.next)}

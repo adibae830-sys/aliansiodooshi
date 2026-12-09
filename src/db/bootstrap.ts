@@ -352,7 +352,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   existingTables: Set<string>,
   soCols: Set<string>,
   poCols: Set<string>,
-  coaCols: Set<string>
+  coaCols: Set<string>,
+  bomCols: Set<string>,
+  moCols: Set<string>
 ): Promise<void> {
   const hasMissingV2 =
     ['companies', 'user_companies', 'company_settings', 'company_sequences', 'intercompany_transactions', 'sales_order_lines', 'delivery_instructions', 'internal_warehouse_dos', 'customer_delivery_orders', 'purchase_requests', 'stock_moves'].some(
@@ -369,7 +371,15 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !poCols.has('source_sales_order_id') ||
     !poCols.has('vendor_ref');
 
-  if (!hasMissingV2 && !hasMissingStep3) {
+  const hasMissingStep4 =
+    !existingTables.has('material_returns') ||
+    !existingTables.has('material_return_lines') ||
+    !bomCols.has('version_status') ||
+    !bomCols.has('is_active') ||
+    !moCols.has('bom_version_snapshot') ||
+    !moCols.has('waste_qty');
+
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -398,14 +408,27 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlStep3);
     }
+    if (hasMissingStep4) {
+      const sqlStep4 = await readMigrationSqlFile('005_step4_manufacturing_inventory.sql');
+      if (!sqlStep4) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 005_step4_manufacturing_inventory.sql belum diterapkan di database. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep4);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
       multiCompanySchemaMessage = hasMissingV2
-        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql dan 004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
-        : 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.';
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql, 004_step3_intercompany_so_po.sql, dan 005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda.'
+        : hasMissingStep3
+          ? 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
+          : 'Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -954,7 +977,7 @@ export async function ensureDatabaseTables(): Promise<void> {
         ),
         pool.query<{ table_name: string; column_name: string }>(
           `SELECT table_name, column_name FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts')`
+           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders')`
         ),
       ]);
 
@@ -1018,7 +1041,9 @@ export async function ensureDatabaseTables(): Promise<void> {
         existing,
         colMap.get('sales_orders') ?? new Set<string>(),
         colMap.get('purchase_orders') ?? new Set<string>(),
-        colMap.get('chart_of_accounts') ?? new Set<string>()
+        colMap.get('chart_of_accounts') ?? new Set<string>(),
+        colMap.get('boms') ?? new Set<string>(),
+        colMap.get('manufacturing_orders') ?? new Set<string>()
       );
       if (multiCompanyReady && rootAdminId !== null) {
         await ensureMultiCompanyBaselineData(rootAdminId);

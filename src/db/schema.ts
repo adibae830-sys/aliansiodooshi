@@ -327,6 +327,13 @@ export const boms = pgTable('boms', {
   isShared: boolean('is_shared').notNull().default(true),
   code: text('code').notNull(),
   version: text('version').notNull().default('v1.0'),
+  versionStatus: text('version_status').notNull().default('active'), // 'draft' | 'active' | 'archived'
+  isActive: boolean('is_active').notNull().default(true),
+  parentBomId: integer('parent_bom_id'),
+  activatedAt: timestamp('activated_at'),
+  activatedByUserId: integer('activated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
@@ -354,7 +361,9 @@ export const bomLines = pgTable('bom_lines', {
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
   qtyPerBatch: numeric('qty_per_batch', { precision: 12, scale: 3 }).notNull(),
+  allowancePct: numeric('allowance_pct', { precision: 5, scale: 2 }).notNull().default('0'),
   supplySource: text('supply_source').notNull(), // 'factory_stock' | 'client_provided' | 'trading_owned'
+  notes: text('notes'),
 });
 
 // ============================================================================
@@ -617,16 +626,26 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   bomId: integer('bom_id')
     .references(() => boms.id, { onDelete: 'cascade' })
     .notNull(),
+  bomVersionSnapshot: text('bom_version_snapshot'),
+  bomBatchSizeSnapshot: numeric('bom_batch_size_snapshot', { precision: 12, scale: 2 }),
   clientId: integer('client_id')
     .references(() => partners.id, { onDelete: 'cascade' })
     .notNull(),
   qtyToProduce: numeric('qty_to_produce', { precision: 12, scale: 2 }).notNull(),
   qtyProduced: numeric('qty_produced', { precision: 12, scale: 2 }).notNull().default('0'),
+  rejectQty: numeric('reject_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  wasteQty: numeric('waste_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  yieldPercent: numeric('yield_percent', { precision: 6, scale: 2 }),
   batchLotNumber: text('batch_lot_number').notNull(),
   stage: text('stage').notNull().default('material_check'),
   materialStatus: text('material_status').notNull().default('checking'),
   qcNotes: text('qc_notes'),
+  planningNotes: text('planning_notes'),
   scheduledDate: text('scheduled_date').notNull(),
+  validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  validatedAt: timestamp('validated_at'),
   completedAt: timestamp('completed_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
@@ -637,6 +656,9 @@ export const moMaterialMoves = pgTable('mo_material_moves', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   moId: integer('mo_id')
     .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
     .notNull(),
@@ -646,7 +668,10 @@ export const moMaterialMoves = pgTable('mo_material_moves', {
   supplySource: text('supply_source').notNull(),
   qtyRequired: numeric('qty_required', { precision: 12, scale: 3 }).notNull(),
   qtyAvailable: numeric('qty_available', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyReserved: numeric('qty_reserved', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyPicked: numeric('qty_picked', { precision: 12, scale: 3 }).notNull().default('0'),
   qtyConsumed: numeric('qty_consumed', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyReturned: numeric('qty_returned', { precision: 12, scale: 3 }).notNull().default('0'),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
   status: text('status').notNull().default('pending'),
 });
@@ -666,11 +691,20 @@ export const componentPickingRequests = pgTable('component_picking_requests', {
   ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
     onDelete: 'set null',
   }),
-  status: text('status').notNull().default('waiting_warehouse'), // 'waiting_warehouse' | 'partially_picked' | 'done' | 'cancelled'
+  status: text('status').notNull().default('waiting_warehouse'), // 'waiting_warehouse' | 'partially_picked' | 'picked_by_warehouse' | 'received_by_production' | 'done' | 'cancelled'
+  pickedByUserId: integer('picked_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  pickedAt: timestamp('picked_at'),
+  productionReceivedByUserId: integer('production_received_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  productionReceivedAt: timestamp('production_received_at'),
   validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
   validatedAt: timestamp('validated_at'),
+  notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -683,8 +717,15 @@ export const componentPickingLines = pgTable('component_picking_lines', {
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull(),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  expiryDate: text('expiry_date'),
+  fromLocation: text('from_location').notNull().default('WH-SHI/RM'),
+  toLocation: text('to_location').notNull().default('WH-SHI/Production'),
   qtyRequested: numeric('qty_requested', { precision: 12, scale: 3 }).notNull(),
   qtyPickedActual: numeric('qty_picked_actual', { precision: 12, scale: 3 })
+    .notNull()
+    .default('0'),
+  qtyReceivedProduction: numeric('qty_received_production', { precision: 12, scale: 3 })
     .notNull()
     .default('0'),
 });
@@ -697,13 +738,18 @@ export const productionOutputs = pgTable('production_outputs', {
   moId: integer('mo_id')
     .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
     .notNull(),
+  operatorUserId: integer('operator_user_id').references(() => users.id, { onDelete: 'set null' }),
   leaderUserId: integer('leader_user_id').references(() => users.id, { onDelete: 'set null' }),
   actualQtyProduced: numeric('actual_qty_produced', { precision: 12, scale: 2 }).notNull(),
   rejectQty: numeric('reject_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  wasteQty: numeric('waste_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  yieldPercent: numeric('yield_percent', { precision: 6, scale: 2 }),
   batchLotNumber: text('batch_lot_number').notNull(),
   expiryDate: text('expiry_date'),
+  status: text('status').notNull().default('reported'), // 'reported' | 'validated'
   notes: text('notes'),
-  validatedAt: timestamp('validated_at').defaultNow(),
+  reportedAt: timestamp('reported_at').defaultNow(),
+  validatedAt: timestamp('validated_at'),
 });
 
 export const fgReceiptTransfers = pgTable('fg_receipt_transfers', {
@@ -732,12 +778,62 @@ export const fgReceiptTransfers = pgTable('fg_receipt_transfers', {
   actualQtyReceived: numeric('actual_qty_received', { precision: 12, scale: 2 })
     .notNull()
     .default('0'),
+  rejectQty: numeric('reject_qty', { precision: 12, scale: 2 }).notNull().default('0'),
   status: text('status').notNull().default('pending_warehouse'), // 'pending_warehouse' | 'received'
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   receivedByUserId: integer('received_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
   receivedAt: timestamp('received_at'),
+  notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const materialReturns = pgTable('material_returns', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // TRD
+  returnNumber: text('return_number').notNull(),
+  moId: integer('mo_id')
+    .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  pickingRequestId: integer('picking_request_id').references(() => componentPickingRequests.id, {
+    onDelete: 'set null',
+  }),
+  fromLocation: text('from_location').notNull().default('WH-SHI/Production'),
+  toLocation: text('to_location').notNull().default('WH-SHI/RM'),
+  status: text('status').notNull().default('requested'), // 'requested' | 'received_by_warehouse' | 'cancelled'
+  requestedByUserId: integer('requested_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  receivedByUserId: integer('received_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  requestedAt: timestamp('requested_at').defaultNow(),
+  receivedAt: timestamp('received_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const materialReturnLines = pgTable('material_return_lines', {
+  id: serial('id').primaryKey(),
+  materialReturnId: integer('material_return_id')
+    .references(() => materialReturns.id, { onDelete: 'cascade' })
+    .notNull(),
+  componentId: integer('component_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  qtyReturned: numeric('qty_returned', { precision: 12, scale: 3 }).notNull(),
+  conditionStatus: text('condition_status').notNull().default('good'), // 'good' | 'damaged'
+  notes: text('notes'),
 });
 
 // ============================================================================

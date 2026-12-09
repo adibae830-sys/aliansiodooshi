@@ -52,6 +52,12 @@ interface OdooPurchaseFormSheetProps {
   selectedPo: PurchaseOrder | null;
   isNew: boolean;
   busyId: string | null;
+  initialDraft?: {
+    productId?: number | null;
+    qty?: number;
+    sourceMoId?: number | null;
+    notes?: string;
+  } | null;
   onSaveNewPo: (payload: PurchaseOrderPayload) => Promise<number | void>;
   onUpdatePo: (poId: number, payload: PurchaseOrderPayload) => Promise<void>;
   onUpdatePoState: (poId: number, state: string) => Promise<void>;
@@ -79,6 +85,7 @@ export function OdooPurchaseFormSheet({
   selectedPo,
   isNew,
   busyId,
+  initialDraft,
   onSaveNewPo,
   onUpdatePo,
   onUpdatePoState,
@@ -168,26 +175,30 @@ export function OdooPurchaseFormSheet({
   useEffect(() => {
     if (isNew) {
       const defSup = supplierOptions[0]?.id || 0;
-      const defProd = productOptions[0];
+      const draftProd = initialDraft?.productId
+        ? data.products.find((p) => p.id === initialDraft.productId) || productOptions[0]
+        : productOptions[0];
+      const draftQty =
+        initialDraft?.qty && initialDraft.qty > 0 ? Number(initialDraft.qty) : 10;
       setPoScope(isTradingCompany ? 'trading_procurement' : 'shi_operational');
       setSupplierId(defSup);
       setPoLines([
         {
           key: `new-${Date.now()}`,
-          productId: defProd?.id ?? null,
+          productId: draftProd?.id ?? null,
           sourceSoLineId: null,
-          description: defProd?.name || 'Item PO',
-          uom: defProd?.uom || 'Unit',
-          qtyOrdered: 10,
-          unitCost: defProd?.unitCost || 0,
+          description: draftProd?.name || 'Item PO',
+          uom: draftProd?.uom || 'Unit',
+          qtyOrdered: draftQty,
+          unitCost: draftProd?.unitCost || 0,
           taxRate: defaultTax,
         },
       ]);
       setExpectedDate(defaultDeadlineIso(5));
-      setSourceMoId(null);
+      setSourceMoId(initialDraft?.sourceMoId ?? null);
       setSourceSalesOrderId(null);
       setVendorRef('');
-      setNotes('');
+      setNotes(initialDraft?.notes || '');
       setChatterLogs([]);
     } else if (selectedPo) {
       const scope =

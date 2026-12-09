@@ -53,6 +53,22 @@ export function OdooProductMovesSubView({
   const moves = useMemo(() => {
     const list: StockMoveRow[] = [];
 
+    // 0. Real Multi-Company Stock Moves Ledger (Step 4)
+    (data.stockMoves || [])
+      .filter((sm) => sm.productId === product.id)
+      .forEach((sm) => {
+        list.push({
+          id: `sm-${sm.id}`,
+          date: sm.createdAt ? sm.createdAt.slice(0, 10) : todayIso,
+          reference: sm.sourceDocNumber || `${sm.sourceDocType} #${sm.sourceDocId || sm.id}`,
+          productName: product.name,
+          fromLoc: sm.fromLocation,
+          toLoc: sm.toLocation,
+          qty: Number(sm.qty || 0),
+          state: 'done',
+        });
+      });
+
     // 1. Stock Lots / Inventory Adjustments
     data.stockLots
       .filter((l) => l.productId === product.id)
@@ -148,13 +164,17 @@ export function OdooProductMovesSubView({
         if (
           fk === 'incoming' &&
           !row.toLoc.startsWith('WH/Stock') &&
-          !row.toLoc.startsWith('WH/Finished')
+          !row.toLoc.startsWith('WH/Finished') &&
+          !row.toLoc.startsWith('WH-SHI/RM') &&
+          !row.toLoc.startsWith('WH-SHI/FG')
         ) {
           return false;
         }
         if (
           fk === 'outgoing' &&
           row.toLoc !== 'Production' &&
+          !row.toLoc.includes('Production') &&
+          !row.toLoc.includes('Scrap') &&
           !row.toLoc.includes('Pelanggan')
         ) {
           return false;
