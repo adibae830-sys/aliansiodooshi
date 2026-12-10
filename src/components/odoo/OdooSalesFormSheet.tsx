@@ -1474,7 +1474,14 @@ export function OdooSalesFormSheet({
                       {linkedMos.length}
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      Manufacturing {linkedMos.length > 1 ? `(${linkedMos.length} Batch)` : ''}
+                      Manufacturing{' '}
+                      {linkedMos.every((m) => m.stage === 'draft')
+                        ? '(Draft PPIC)'
+                        : linkedMos.some((m) => m.stage === 'draft')
+                          ? `(${linkedMos.filter((m) => m.stage === 'draft').length} Draft)`
+                          : linkedMos.length > 1
+                            ? `(${linkedMos.length} Batch)`
+                            : ''}
                     </div>
                   </div>
                 </button>

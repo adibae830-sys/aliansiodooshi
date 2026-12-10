@@ -647,6 +647,7 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   }),
   validatedAt: timestamp('validated_at'),
   completedAt: timestamp('completed_at'),
+  autoCreatedFromSo: boolean('auto_created_from_so').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -861,6 +862,12 @@ export const purchaseRequests = pgTable('purchase_requests', {
   tradingOwnerId: integer('trading_owner_id').references(() => companies.id, {
     onDelete: 'set null',
   }),
+  buyerCompanyId: integer('buyer_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  physicalCompanyId: integer('physical_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
   salesOrderId: integer('sales_order_id').references(() => salesOrders.id, {
     onDelete: 'set null',
   }),
@@ -909,6 +916,11 @@ export const purchaseOrders = pgTable('purchase_orders', {
   sourceSalesOrderId: integer('source_sales_order_id').references(() => salesOrders.id, {
     onDelete: 'set null',
   }),
+  deliveryWarehouseId: integer('delivery_warehouse_id').references(() => warehouses.id, {
+    onDelete: 'set null',
+  }),
+  deliveryLocationCode: text('delivery_location_code').default('WH-SHI/RM'),
+  shippingAddress: text('shipping_address'),
   vendorRef: text('vendor_ref'),
   notes: text('notes'),
   poNumber: text('po_number').notNull(),
@@ -1125,6 +1137,13 @@ export const invoices = pgTable('invoices', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   companyId: integer('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  buyerCompanyId: integer('buyer_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  physicalCompanyId: integer('physical_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  shippingAddress: text('shipping_address'),
   invoiceScope: text('invoice_scope').notNull().default('shi_maklon_service'), // 'shi_maklon_service' | 'trading_customer_sales' | 'trading_vendor_bill' | 'intercompany_maklon_bill' | 'shi_vendor_bill'
   invoiceNumber: text('invoice_number').notNull(),
   moveType: text('move_type').notNull(), // 'out_invoice' | 'in_bill' | 'out_refund' | 'in_refund'

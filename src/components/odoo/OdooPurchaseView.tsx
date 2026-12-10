@@ -33,7 +33,11 @@ import {
   PR_STATUS_LABEL,
 } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
-import { OdooPurchaseFormSheet, PurchaseOrderPayload } from './OdooPurchaseFormSheet';
+import {
+  OdooPurchaseFormSheet,
+  PurchaseOrderLinePayload,
+  PurchaseOrderPayload,
+} from './OdooPurchaseFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -61,6 +65,18 @@ interface OdooPurchaseViewProps {
   onUpdatePoState: (poId: number, state: string) => Promise<void>;
   onReceivePo: (poId: number) => Promise<void>;
   onCreateShiSoFromPo?: (poId: number) => Promise<number | void>;
+  onConvertPrsToPo?: (payload: {
+    prIds: number[];
+    supplierId: number;
+    buyerCompanyId?: number | null;
+    expectedDate?: string;
+    deliveryLocationCode?: string;
+    shippingAddress?: string;
+    notes?: string | null;
+    state?: 'rfq' | 'sent' | 'ordered';
+  }) => Promise<number | void>;
+  onCreateVendorBillFromPo?: (poId: number, state?: 'draft' | 'posted') => Promise<number | void>;
+  onOpenVendorBills?: () => void;
   onOpenSalesOrder?: (soId: number) => void;
   onOpenReceiveCmr: (receiptId: number) => void;
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
@@ -91,6 +107,9 @@ export function OdooPurchaseView({
   onUpdatePoState,
   onReceivePo,
   onCreateShiSoFromPo,
+  onConvertPrsToPo,
+  onCreateVendorBillFromPo,
+  onOpenVendorBills,
   onOpenSalesOrder,
   onOpenReceiveCmr,
   onApprovePr,
@@ -108,8 +127,23 @@ export function OdooPurchaseView({
     productId?: number | null;
     qty?: number;
     sourceMoId?: number | null;
+    sourcePrIds?: number[];
+    buyerCompanyId?: number | null;
+    poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational';
     notes?: string;
+    lines?: PurchaseOrderLinePayload[];
   } | null>(null);
+  const [selectedPrIds, setSelectedPrIds] = useState<number[]>([]);
+  const [convertPrModalOpen, setConvertPrModalOpen] = useState(false);
+  const [convertSupplierId, setConvertSupplierId] = useState<number>(0);
+  const [convertBuyerCompanyId, setConvertBuyerCompanyId] = useState<number>(0);
+  const [convertExpectedDate, setConvertExpectedDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 5);
+    return d.toISOString().slice(0, 10);
+  });
+  const [convertState, setConvertState] = useState<'rfq' | 'ordered'>('rfq');
+  const [convertNotes, setConvertNotes] = useState('');
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
@@ -163,9 +197,27 @@ export function OdooPurchaseView({
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
-  const companyMap = useMemo(
-    () => new Map([...(data.allCompanies || []), ...(data.companies || [])].map((c) => [c.id, c])),
+  const poMap = new Map(data.purchaseOrders.map((p) => [p.id, p]));
+  const companyCatalog = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          [...(data.allCompanies || []), ...(data.companies || [])].map((c) => [c.id, c])
+        ).values()
+      ),
     [data.allCompanies, data.companies]
+  );
+  const companyMap = useMemo(
+    () => new Map(companyCatalog.map((c) => [c.id, c])),
+    [companyCatalog]
+  );
+  const tradingCompanies = useMemo(
+    () => companyCatalog.filter((c) => c.companyRole === 'trading'),
+    [companyCatalog]
+  );
+  const shiCompany = useMemo(
+    () => companyCatalog.find((c) => c.companyRole === 'manufacturer_maklon'),
+    [companyCatalog]
   );
   const poLinesByPoId = useMemo(() => {
     const map = new Map<number, PurchaseOrderLine[]>();
@@ -455,7 +507,11 @@ export function OdooPurchaseView({
     productId?: number | null;
     qty?: number;
     sourceMoId?: number | null;
+    sourcePrIds?: number[];
+    buyerCompanyId?: number | null;
+    poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational';
     notes?: string;
+    lines?: PurchaseOrderLinePayload[];
   }) => {
     setPrDraftForPo(draft || null);
     setSelectedPoId(null);
@@ -1181,7 +1237,7 @@ export function OdooPurchaseView({
                                               : 'Konfirmasi'}
                                           </span>
                                         </button>
-                                      ) : po.state === 'ordered' && !isIcMaklon ? (
+                                      ) : po.state === 'ordered' && !isIcMaklon && !isTradingCompany ? (
                                         <button
                                           disabled={busyId === `receive-po-${po.id}`}
                                           onClick={() => onReceivePo(po.id)}
@@ -1197,6 +1253,27 @@ export function OdooPurchaseView({
                                               : 'Terima'}
                                           </span>
                                         </button>
+                                      ) : po.state === 'ordered' && isTradingCompany && !isIcMaklon ? (
+                                        onCreateVendorBillFromPo &&
+                                        !data.invoices.some(
+                                          (inv) =>
+                                            inv.purchaseOrderId === po.id &&
+                                            inv.moveType === 'in_bill' &&
+                                            inv.state !== 'cancelled'
+                                        ) ? (
+                                          <button
+                                            disabled={busyId === `create-bill-po-${po.id}`}
+                                            onClick={() => onCreateVendorBillFromPo(po.id, 'draft')}
+                                            className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                                            style={{ backgroundColor: '#714B67' }}
+                                          >
+                                            <span>Buat Bill</span>
+                                          </button>
+                                        ) : (
+                                          <span className="text-[11px] text-slate-500">
+                                            Ship-To SHI
+                                          </span>
+                                        )
                                       ) : null}
                                     </td>
                                   </tr>
@@ -1304,6 +1381,8 @@ export function OdooPurchaseView({
                   onUpdatePoState={onUpdatePoState}
                   onReceivePo={onReceivePo}
                   onCreateShiSoFromPo={onCreateShiSoFromPo}
+                  onCreateVendorBillFromPo={onCreateVendorBillFromPo}
+                  onOpenVendorBills={onOpenVendorBills}
                   onOpenSalesOrder={onOpenSalesOrder}
                   onJumpToApp={onJumpToApp}
                 />
@@ -1518,20 +1597,60 @@ export function OdooPurchaseView({
         )}
 
         {/* 4b. PURCHASE REQUEST (SHORTAGE MO) */}
-        {subMenu === 'pr_shortage' && (
+        {subMenu === 'pr_shortage' && (() => {
+          const approvedSelectablePrs = filteredPrs.filter(
+            (pr) => pr.approvalStatus === 'approved' && !pr.convertedPoId
+          );
+          const allApprovedSelected =
+            approvedSelectablePrs.length > 0 &&
+            approvedSelectablePrs.every((pr) => selectedPrIds.includes(pr.id));
+          const selectedPrObjects = (data.purchaseRequests || []).filter((pr) =>
+            selectedPrIds.includes(pr.id)
+          );
+          const supplierList = data.partners.filter(
+            (p) => p.partnerType === 'supplier' || p.partnerType === 'both'
+          );
+          const supplierChoices = supplierList.length > 0 ? supplierList : data.partners;
+
+          const openConvertModal = () => {
+            const firstBuyer =
+              selectedPrObjects[0]?.buyerCompanyId ??
+              selectedPrObjects[0]?.tradingOwnerId ??
+              tradingCompanies[0]?.id ??
+              0;
+            setConvertSupplierId((prev) => prev || supplierChoices[0]?.id || 0);
+            setConvertBuyerCompanyId(firstBuyer || tradingCompanies[0]?.id || 0);
+            setConvertNotes(
+              `Konsolidasi PR Shortage: ${selectedPrObjects.map((p) => p.prNumber).join(', ')}`
+            );
+            setConvertPrModalOpen(true);
+          };
+
+          return (
           <div className="p-4 sm:p-5 space-y-4">
             <div className="bg-amber-50 border border-amber-200 rounded px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-semibold">Purchase Request Otomatis dari Kekurangan Bahan MO</span>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  PR hanya diterbitkan sebesar nilai kekurangan bersih (<strong>shortage = kebutuhan - stok tersedia</strong>). PR tidak otomatis menjadi PO sampai disetujui Manager/Purchasing.
+                  PR diterbitkan sebesar nilai shortage dengan Pembeli Resmi = <strong>Trading</strong> &amp; tujuan pengiriman fisik ke <strong>Gudang PT SHI (WH-SHI/RM)</strong>. Setujui PR terlebih dahulu sebelum dikonversi ke PO Trading.
                 </p>
               </div>
-              {isTradingCompany && (
-                <span className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] inline-flex items-center gap-1">
-                  <Lock className="w-3 h-3" /> Read-Only Trading (Persetujuan khusus PT SHI)
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedPrIds.length > 0 && onConvertPrsToPo && (
+                  <button
+                    type="button"
+                    onClick={openConvertModal}
+                    className="px-3 py-1.5 rounded bg-[#017E84] hover:bg-[#01666b] text-white font-semibold text-[11px] inline-flex items-center gap-1.5"
+                  >
+                    <span>Gabung &amp; Konversi {selectedPrIds.length} PR → PO Trading</span>
+                  </button>
+                )}
+                {isTradingCompany && (
+                  <span className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Persetujuan PR oleh PT SHI (Konversi ke PO dapat dilakukan)
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
@@ -1539,21 +1658,38 @@ export function OdooPurchaseView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">No. PR</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Komponen / Bahan</th>
-                      <th className="py-2.5 px-4">Pemilik Stok</th>
-                      <th className="py-2.5 px-4 text-right">Kebutuhan</th>
-                      <th className="py-2.5 px-4 text-right">Stok Tersedia</th>
-                      <th className="py-2.5 px-4 text-right">Shortage PR</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={allApprovedSelected}
+                          disabled={approvedSelectablePrs.length === 0}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedPrIds(approvedSelectablePrs.map((p) => p.id));
+                            } else {
+                              setSelectedPrIds([]);
+                            }
+                          }}
+                          className="rounded border-slate-300"
+                          title="Pilih semua PR yang sudah disetujui"
+                        />
+                      </th>
+                      <th className="py-2.5 px-3">No. PR</th>
+                      <th className="py-2.5 px-3">Ref. MO</th>
+                      <th className="py-2.5 px-3">Komponen / Bahan</th>
+                      <th className="py-2.5 px-3">Pembeli Resmi</th>
+                      <th className="py-2.5 px-3">Ship-To Fisik</th>
+                      <th className="py-2.5 px-3 text-right">Kebutuhan</th>
+                      <th className="py-2.5 px-3 text-right">Stok</th>
+                      <th className="py-2.5 px-3 text-right">Shortage PR</th>
+                      <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredPrs.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-10 text-center text-slate-500">
+                        <td colSpan={11} className="py-10 text-center text-slate-500">
                           Belum ada Purchase Request shortage bahan baku.
                         </td>
                       </tr>
@@ -1561,17 +1697,38 @@ export function OdooPurchaseView({
                       filteredPrs.map((pr) => {
                         const comp = productMap.get(pr.componentId);
                         const mo = pr.sourceMoId ? moMap.get(pr.sourceMoId) : null;
-                        const ownerCo = pr.tradingOwnerId ? companyMap.get(pr.tradingOwnerId) : null;
+                        const buyerCo = companyMap.get(pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0);
+                        const physicalCo = companyMap.get(pr.physicalCompanyId ?? 0) || shiCompany;
+                        const convertedPo = pr.convertedPoId ? poMap.get(pr.convertedPoId) : null;
+                        const canSelect = pr.approvalStatus === 'approved' && !pr.convertedPoId;
+                        const isChecked = selectedPrIds.includes(pr.id);
                         const st = PR_STATUS_LABEL[pr.approvalStatus] || {
                           label: pr.approvalStatus,
                           tone: 'text-slate-600',
                         };
                         return (
                           <tr key={pr.id} className="hover:bg-slate-50">
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="checkbox"
+                                disabled={!canSelect}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPrIds((prev) =>
+                                      prev.includes(pr.id) ? prev : [...prev, pr.id]
+                                    );
+                                  } else {
+                                    setSelectedPrIds((prev) => prev.filter((id) => id !== pr.id));
+                                  }
+                                }}
+                                className="rounded border-slate-300 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
                               {pr.prNumber}
                             </td>
-                            <td className="py-2.5 px-4 font-mono">
+                            <td className="py-2.5 px-3 font-mono">
                               {mo ? (
                                 <button
                                   type="button"
@@ -1584,7 +1741,7 @@ export function OdooPurchaseView({
                                 '-'
                               )}
                             </td>
-                            <td className="py-2.5 px-4">
+                            <td className="py-2.5 px-3">
                               <div className="font-medium text-slate-900">
                                 {comp?.name || `Komponen #${pr.componentId}`}
                               </div>
@@ -1592,25 +1749,42 @@ export function OdooPurchaseView({
                                 {comp?.sku || '-'}
                               </div>
                             </td>
-                            <td className="py-2.5 px-4">
-                              {ownerCo ? (
-                                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-medium">
-                                  {ownerCo.shortName || ownerCo.code}
+                            <td className="py-2.5 px-3">
+                              {buyerCo ? (
+                                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-semibold">
+                                  {buyerCo.shortName || buyerCo.code}
                                 </span>
                               ) : (
-                                <span className="text-slate-500">-</span>
+                                <span className="text-slate-500">Trading</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            <td className="py-2.5 px-3 text-[11px] text-slate-700 font-medium">
+                              Gudang {physicalCo?.shortName || physicalCo?.code || 'PT SHI'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               {formatQty(pr.requiredQty)} {comp?.uom || ''}
                             </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
                               {formatQty(pr.availableQty)} {comp?.uom || ''}
                             </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-rose-700">
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-rose-700">
                               {formatQty(pr.shortageQty)} {comp?.uom || ''}
                             </td>
-                            <td className={`py-2.5 px-4 font-semibold ${st.tone}`}>{st.label}</td>
+                            <td className={`py-2.5 px-3 font-semibold ${st.tone}`}>
+                              <div>{st.label}</div>
+                              {convertedPo && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onChangeSubMenu('rfq');
+                                    openFormForPo(convertedPo);
+                                  }}
+                                  className="text-[11px] font-mono text-[#017E84] hover:underline"
+                                >
+                                  {convertedPo.poNumber}
+                                </button>
+                              )}
+                            </td>
                             <td className="py-2.5 px-4 text-right">
                               <div className="inline-flex items-center gap-1.5 justify-end">
                                 {!isTradingCompany &&
@@ -1637,7 +1811,7 @@ export function OdooPurchaseView({
                                       Tolak
                                     </button>
                                   )}
-                                {pr.approvalStatus === 'approved' && (
+                                {pr.approvalStatus === 'approved' && !pr.convertedPoId && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1645,12 +1819,15 @@ export function OdooPurchaseView({
                                         productId: pr.componentId,
                                         qty: Number(pr.shortageQty),
                                         sourceMoId: pr.sourceMoId,
-                                        notes: `Pengadaan shortage dari ${pr.prNumber}${mo ? ` (${mo.moNumber})` : ''}`,
+                                        sourcePrIds: [pr.id],
+                                        buyerCompanyId: pr.buyerCompanyId ?? pr.tradingOwnerId ?? null,
+                                        poScope: 'trading_procurement',
+                                        notes: `Pengadaan shortage dari ${pr.prNumber}${mo ? ` (${mo.moNumber})` : ''} — Buyer Trading, Ship-To Gudang SHI`,
                                       })
                                     }
                                     className="px-2.5 py-1 rounded bg-[#017E84] hover:bg-[#01666b] text-white text-[11px] font-semibold"
                                   >
-                                    Buat RFQ / PO
+                                    Buat RFQ / PO Trading
                                   </button>
                                 )}
                               </div>
@@ -1663,8 +1840,157 @@ export function OdooPurchaseView({
                 </table>
               </div>
             </div>
+
+            {convertPrModalOpen && onConvertPrsToPo && (
+              <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+                <div className="w-full max-w-lg bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
+                  <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Konversi {selectedPrObjects.length} PR → PO atas nama Trading
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setConvertPrModalOpen(false)}
+                      className="p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-5 space-y-3">
+                    <div className="bg-teal-50 border border-teal-200 rounded p-3 text-[11px] text-teal-900">
+                      PO diterbitkan secara legal atas nama <strong>Trading Company</strong> dan dikirim
+                      langsung ke <strong>Gudang Fisik PT SHI (WH-SHI/RM)</strong>.
+                    </div>
+                    <div className="space-y-1 max-h-32 overflow-y-auto border border-slate-200 rounded p-2.5 bg-slate-50">
+                      {selectedPrObjects.map((pr) => (
+                        <div key={pr.id} className="flex justify-between text-[11px]">
+                          <span className="font-mono font-semibold text-[#017E84]">
+                            {pr.prNumber} — {productMap.get(pr.componentId)?.name || pr.componentName}
+                          </span>
+                          <span className="font-mono font-semibold">
+                            {formatQty(pr.shortageQty)} {pr.uom}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Vendor / Supplier Tujuan
+                        </label>
+                        <select
+                          value={convertSupplierId}
+                          onChange={(e) => setConvertSupplierId(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          {supplierChoices.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Pembeli Resmi (Trading)
+                        </label>
+                        <select
+                          value={convertBuyerCompanyId}
+                          onChange={(e) => setConvertBuyerCompanyId(Number(e.target.value))}
+                          disabled={isTradingCompany}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white disabled:bg-slate-100"
+                        >
+                          {tradingCompanies.map((tc) => (
+                            <option key={tc.id} value={tc.id}>
+                              {tc.legalName} ({tc.shortName})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Deadline Kedatangan
+                        </label>
+                        <input
+                          type="date"
+                          value={convertExpectedDate}
+                          onChange={(e) => setConvertExpectedDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Status Awal PO
+                        </label>
+                        <select
+                          value={convertState}
+                          onChange={(e) => setConvertState(e.target.value as 'rfq' | 'ordered')}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          <option value="rfq">Draft PPw / RFQ</option>
+                          <option value="ordered">Langsung Konfirmasi PO (Ordered)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Catatan PO
+                      </label>
+                      <input
+                        type="text"
+                        value={convertNotes}
+                        onChange={(e) => setConvertNotes(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConvertPrModalOpen(false)}
+                      className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'convert-pr-to-po' || !convertSupplierId}
+                      onClick={async () => {
+                        const newPoId = await onConvertPrsToPo({
+                          prIds: selectedPrObjects.map((p) => p.id),
+                          supplierId: convertSupplierId,
+                          buyerCompanyId: convertBuyerCompanyId || null,
+                          expectedDate: convertExpectedDate,
+                          deliveryLocationCode: 'WH-SHI/RM',
+                          shippingAddress: shiCompany
+                            ? [shiCompany.legalName, shiCompany.address].filter(Boolean).join(' — ')
+                            : 'Gudang PT Sentra Herbal Internasional',
+                          notes: convertNotes,
+                          state: convertState,
+                        });
+                        if (newPoId) {
+                          setSelectedPrIds([]);
+                          setConvertPrModalOpen(false);
+                          onChangeSubMenu('rfq');
+                          setIsCreatingNew(false);
+                          setSelectedPoId(newPoId);
+                          setViewMode('form');
+                        }
+                      }}
+                      className="px-3.5 py-1.5 text-white font-semibold rounded disabled:opacity-60"
+                      style={{ backgroundColor: '#017E84' }}
+                    >
+                      {busyId === 'convert-pr-to-po'
+                        ? 'Membuat PO Trading...'
+                        : 'Terbitkan PO Trading'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        )}
+          );
+        })()}
 
         {/* 5. LAPORAN PURCHASE */}
         {subMenu === 'reporting' && (

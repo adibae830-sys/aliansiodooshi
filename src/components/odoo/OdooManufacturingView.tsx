@@ -40,6 +40,15 @@ interface OdooManufacturingViewProps {
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
   onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
+  onScheduleMo?: (
+    moId: number,
+    payload: {
+      scheduledDate?: string;
+      planningNotes?: string | null;
+      batchLotNumber?: string | null;
+      confirmSchedule?: boolean;
+    }
+  ) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
   onOpenPurchasePr?: () => void;
   onOpenInventoryPicking?: () => void;
@@ -97,6 +106,7 @@ interface OdooManufacturingViewProps {
 }
 
 const MO_STAGES = [
+  { key: 'draft', label: 'Draft (PPIC)' },
   { key: 'material_check', label: 'Cek Bahan' },
   { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
   { key: 'filling_packaging', label: 'Filling & Kemas' },
@@ -113,6 +123,7 @@ export function OdooManufacturingView({
   onCreateProduct,
   onUpdateProduct,
   onAdvanceStage,
+  onScheduleMo,
   onJumpToApp,
   onOpenPurchasePr,
   onOpenInventoryPicking,
@@ -162,6 +173,11 @@ export function OdooManufacturingView({
   const [bomVerFee, setBomVerFee] = useState<number>(0);
   const [bomVerActivate, setBomVerActivate] = useState<boolean>(true);
   const [bomVerNotes, setBomVerNotes] = useState('');
+
+  // Tahap 1: PPIC Schedule form state
+  const [schedDate, setSchedDate] = useState('');
+  const [schedBatchLot, setSchedBatchLot] = useState('');
+  const [schedNotes, setSchedNotes] = useState('');
 
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const companyMap = useMemo(
@@ -221,8 +237,11 @@ export function OdooManufacturingView({
       exp.setFullYear(exp.getFullYear() + 2);
       setOutExpiry(exp.toISOString().slice(0, 10));
       setOutNotes('');
+      setSchedDate(selectedMo.scheduledDate || todayIso);
+      setSchedBatchLot(selectedMo.batchLotNumber || '');
+      setSchedNotes(selectedMo.planningNotes || '');
     }
-  }, [selectedMo?.id]);
+  }, [selectedMo?.id, selectedMo?.scheduledDate, selectedMo?.planningNotes, selectedMo?.batchLotNumber]);
 
   useEffect(() => {
     if (selectedBom) {
@@ -241,7 +260,7 @@ export function OdooManufacturingView({
     for (const fk of activeFilters) {
       if (fk === 'todo' && mo.stage === 'done') return false;
       if (
-        ['material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'].includes(
+        ['draft', 'material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'].includes(
           fk
         ) &&
         mo.stage !== fk
@@ -527,6 +546,7 @@ export function OdooManufacturingView({
                       { key: 'my_mo', label: 'Order Produksi Saya' },
                     ],
                     [
+                      { key: 'draft', label: 'Draft (PPIC)' },
                       { key: 'material_check', label: 'Cek Bahan' },
                       { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
                       { key: 'filling_packaging', label: 'Filling & Kemas' },
@@ -780,7 +800,7 @@ export function OdooManufacturingView({
             )}
 
             {viewMode === 'kanban' && (
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
                 {MO_STAGES.map((col) => {
                   const items = filteredMos.filter((m) => m.stage === col.key);
                   return (
@@ -853,7 +873,7 @@ export function OdooManufacturingView({
               );
               const canCancelMo =
                 !isTradingCompany &&
-                selectedMo.stage === 'material_check' &&
+                (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
                 !moPickings.some(
                   (p) =>
                     p.status === 'picked_by_warehouse' ||
@@ -870,6 +890,31 @@ export function OdooManufacturingView({
               <div className="max-w-5xl mx-auto space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
+                    {!isTradingCompany && selectedMo.stage === 'draft' && onScheduleMo && (
+                      <button
+                        type="button"
+                        disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                        onClick={() =>
+                          onScheduleMo(selectedMo.id, {
+                            scheduledDate: schedDate || selectedMo.scheduledDate,
+                            batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                            planningNotes: schedNotes,
+                            confirmSchedule: true,
+                          })
+                        }
+                        className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {busyId === `schedule-mo-${selectedMo.id}` && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        )}
+                        <span>
+                          {busyId === `schedule-mo-${selectedMo.id}`
+                            ? 'Menjadwalkan...'
+                            : 'Konfirmasi Jadwal PPIC → Cek Bahan'}
+                        </span>
+                      </button>
+                    )}
+
                     {!isTradingCompany && selectedMo.stage !== 'done' && selectedMo.stage !== 'cancelled' && (() => {
                       const next = getNextStage(selectedMo.stage);
                       if (!next) return null;
@@ -915,7 +960,7 @@ export function OdooManufacturingView({
                       )}
 
                     {!isTradingCompany &&
-                      selectedMo.stage === 'material_check' &&
+                      (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
                       onRecalculateMoMaterials && (
                         <button
                           type="button"
@@ -1131,6 +1176,103 @@ export function OdooManufacturingView({
                       </div>
                     </div>
 
+                    {!isTradingCompany &&
+                      (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+                      onScheduleMo && (
+                        <div className="mt-5 border border-[#017E84]/30 bg-[#E6F2F3]/50 rounded p-4 space-y-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-slate-900">
+                                Penjadwalan Produksi PPIC
+                                {selectedMo.autoCreatedFromSo ? ' (Auto Draft dari SO SHI)' : ''}
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                {hasShortage
+                                  ? 'Bahan baku saat ini kurang (PR Shortage diterbitkan untuk Trading). PPIC tetap dapat menjadwalkan dan mengonfirmasi jadwal produksi lebih awal.'
+                                  : 'Atur tanggal produksi, lot batch, dan catatan PPIC sebelum memulai proses timbang/ekstraksi.'}
+                              </div>
+                            </div>
+                            {selectedMo.planningNotes && (
+                              <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700">
+                                Jadwal tersimpan: {selectedMo.scheduledDate}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                Tanggal Terjadwal Produksi
+                              </label>
+                              <input
+                                type="date"
+                                value={schedDate}
+                                onChange={(e) => setSchedDate(e.target.value)}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                Nomor Lot Batch
+                              </label>
+                              <input
+                                type="text"
+                                value={schedBatchLot}
+                                onChange={(e) => setSchedBatchLot(e.target.value)}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                Catatan PPIC
+                              </label>
+                              <input
+                                type="text"
+                                value={schedNotes}
+                                onChange={(e) => setSchedNotes(e.target.value)}
+                                placeholder="Contoh: Jalankan line ekstraksi #2 sambil tunggu PO Trading..."
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                              onClick={() =>
+                                onScheduleMo(selectedMo.id, {
+                                  scheduledDate: schedDate || selectedMo.scheduledDate,
+                                  batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                                  planningNotes: schedNotes,
+                                  confirmSchedule: false,
+                                })
+                              }
+                              className="px-3 py-1.5 rounded bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 font-semibold disabled:opacity-60"
+                            >
+                              {busyId === `schedule-mo-${selectedMo.id}`
+                                ? 'Menyimpan...'
+                                : 'Simpan Jadwal PPIC'}
+                            </button>
+                            {selectedMo.stage === 'draft' && (
+                              <button
+                                type="button"
+                                disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                                onClick={() =>
+                                  onScheduleMo(selectedMo.id, {
+                                    scheduledDate: schedDate || selectedMo.scheduledDate,
+                                    batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                                    planningNotes: schedNotes,
+                                    confirmSchedule: true,
+                                  })
+                                }
+                                className="px-3 py-1.5 rounded bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold disabled:opacity-60"
+                              >
+                                Konfirmasi Jadwal → Cek Bahan
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                     <div className="mt-8">
                       <div className="flex border-b border-slate-200 gap-4 text-xs">
                         <button
@@ -1339,6 +1481,9 @@ export function OdooManufacturingView({
                               <div className="space-y-1.5 text-xs">
                                 {moPrs.map((pr) => {
                                   const comp = productMap.get(pr.componentId);
+                                  const buyerCo = companyMap.get(
+                                    pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0
+                                  );
                                   const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
                                     label: pr.approvalStatus,
                                     tone: 'text-slate-700',
@@ -1348,14 +1493,19 @@ export function OdooManufacturingView({
                                       key={pr.id}
                                       className="bg-white border border-amber-200 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                                     >
-                                      <div>
+                                      <div className="flex flex-wrap items-center gap-1.5">
                                         <span className="font-mono font-semibold text-slate-900">
                                           {pr.prNumber}
-                                        </span>{' '}
-                                        — {comp?.name} ·{' '}
+                                        </span>
+                                        <span>— {comp?.name} ·</span>
                                         <span className="font-mono font-semibold text-rose-700">
                                           Shortage: {formatQty(pr.shortageQty)} {comp?.uom || ''}
                                         </span>
+                                        {buyerCo && (
+                                          <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
+                                            Buyer: {buyerCo.shortName || buyerCo.code}
+                                          </span>
+                                        )}
                                       </div>
                                       <span className={`font-semibold text-[11px] ${prSt.tone}`}>
                                         {prSt.label}

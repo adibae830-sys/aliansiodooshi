@@ -28,6 +28,7 @@ export const SO_STATE_LABEL: Record<string, { label: string; tone: string }> = {
 };
 
 export const MO_STAGE_LABEL: Record<string, { label: string; tone: string }> = {
+  draft: { label: 'Draft (Jadwal PPIC)', tone: 'text-slate-600' },
   material_check: { label: 'Cek Ketersediaan Bahan', tone: 'text-amber-700' },
   weighing_mixing: { label: 'Penimbangan & Ekstraksi', tone: 'text-sky-700' },
   filling_packaging: { label: 'Filling & Pengemasan', tone: 'text-indigo-700' },

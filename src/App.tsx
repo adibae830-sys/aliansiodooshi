@@ -1606,6 +1606,19 @@ export default function App() {
                   'Tahap produksi batch diperbarui.'
                 )
               }
+              onScheduleMo={(moId, payload) =>
+                runAction(
+                  `schedule-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/schedule`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.confirmSchedule
+                    ? 'Jadwal PPIC dikonfirmasi & MO masuk ke tahap Cek Bahan (walau bahan kurang).'
+                    : 'Jadwal produksi PPIC diperbarui.'
+                )
+              }
               onCreateBomVersion={(bomId, payload) =>
                 runAction(
                   `bom-ver-${bomId}`,
@@ -2090,6 +2103,71 @@ export default function App() {
                 setActiveApp('manufacturing');
                 setLastApp('manufacturing');
               }}
+              onConvertPrsToPo={async (payload) => {
+                setBusyId('convert-pr-to-po');
+                try {
+                  const created = await apiRequest<{ id: number; poNumber: string }>(
+                    '/api/purchase-requests/convert-to-po',
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }
+                  );
+                  await loadWorkspace();
+                  showToast(
+                    'ok',
+                    `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onCreateVendorBillFromPo={async (poId, state) => {
+                setBusyId(`create-bill-po-${poId}`);
+                try {
+                  const created = await apiRequest<{ id: number; invoiceNumber: string }>(
+                    `/api/purchase-orders/${poId}/create-bill`,
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ state: state || 'draft' }),
+                    }
+                  );
+                  await loadWorkspace();
+                  showToast(
+                    'ok',
+                    `Vendor Bill ${created?.invoiceNumber || ''} diterbitkan atas nama Trading (Ship-To Gudang SHI).`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal membuat Vendor Bill Trading.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onOpenVendorBills={() => {
+                if (!canAccessApp('invoicing')) {
+                  showToast('err', 'Akses ke modul Akuntansi ditutup untuk akun Anda.');
+                  return;
+                }
+                setAppSubMenu('invoicing', 'vendor_bills');
+                setActiveApp('invoicing');
+                setLastApp('invoicing');
+              }}
             />
           )}
 
@@ -2119,6 +2197,17 @@ export default function App() {
                       body: JSON.stringify({ state }),
                     }),
                   'Status pembayaran berhasil diperbarui.'
+                )
+              }
+              onCreateVendorBillFromPo={(poId, state) =>
+                runAction(
+                  `create-bill-po-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/create-bill`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ state: state || 'draft' }),
+                    }),
+                  'Vendor Bill atas nama Trading (Ship-To Gudang SHI) berhasil dibuat.'
                 )
               }
               onCreateAccount={(payload) =>

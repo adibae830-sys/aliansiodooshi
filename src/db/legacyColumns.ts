@@ -252,6 +252,7 @@ export function normalizeLegacyMo(
     validatedByUserId: null,
     validatedAt: null,
     planningNotes: null,
+    autoCreatedFromSo: false,
   };
 }
 
@@ -311,6 +312,9 @@ export function normalizeLegacyPo(
     intercompanyTargetCompanyId: null,
     sourcePrIdsJson: null,
     sourceSalesOrderId: null,
+    deliveryWarehouseId: null,
+    deliveryLocationCode: null,
+    shippingAddress: null,
     vendorRef: null,
     notes: null,
   };
@@ -362,6 +366,9 @@ export function normalizeLegacyInvoice(
   return {
     ...row,
     companyId: null,
+    buyerCompanyId: null,
+    physicalCompanyId: null,
+    shippingAddress: null,
     invoiceScope:
       row.moveType === 'in_bill' || row.moveType === 'in_refund'
         ? 'shi_vendor_bill'

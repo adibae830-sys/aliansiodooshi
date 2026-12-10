@@ -55,6 +55,7 @@ import {
   confirmProductionComponentReceipt,
   confirmSalesOrder,
   confirmSalesOrderAndTriggerMto,
+  convertPurchaseRequestsToPo,
   createBom,
   createBomVersion,
   createComponentPickingForMo,
@@ -67,6 +68,7 @@ import {
   updateProduct,
   createSalesOrder,
   createShiSalesOrderFromIntercompanyPo,
+  createVendorBillFromPurchaseOrder,
   deleteSalesOrder,
   deliverSalesOrder,
   duplicateSalesOrder,
@@ -80,6 +82,7 @@ import {
   receivePurchaseOrder,
   rejectPurchaseRequest,
   reportProductionOutput,
+  scheduleManufacturingOrder,
   unlockSalesOrder,
   updateDraftSalesOrder,
   cancelSalesOrder,
@@ -1146,6 +1149,52 @@ export function createApiApp(): express.Express {
     })
   );
 
+  // Tahap 1: PPIC scheduling for Draft / Material Check MO (allowed even with material shortage)
+  app.patch(
+    '/api/manufacturing-orders/:id/schedule',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const updated = await scheduleManufacturingOrder(
+          req.workspaceUserId!,
+          moId,
+          {
+            scheduledDate:
+              typeof req.body?.scheduledDate === 'string' ? req.body.scheduledDate : undefined,
+            planningNotes:
+              req.body?.planningNotes !== undefined
+                ? req.body.planningNotes === null
+                  ? null
+                  : String(req.body.planningNotes)
+                : undefined,
+            batchLotNumber:
+              req.body?.batchLotNumber !== undefined
+                ? req.body.batchLotNumber === null
+                  ? null
+                  : String(req.body.batchLotNumber)
+                : undefined,
+            confirmSchedule: Boolean(req.body?.confirmSchedule),
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menjadwalkan Manufacturing Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
   // Step 4: Manufacturing & Inventory Execution Routes (PT SHI)
   app.post(
     '/api/manufacturing-orders/:id/recalculate-materials',
@@ -1457,7 +1506,9 @@ export function createApiApp(): express.Express {
           .where(
             or(
               inArray(purchaseRequests.companyId, scopeIds),
-              inArray(purchaseRequests.tradingOwnerId, scopeIds)
+              inArray(purchaseRequests.tradingOwnerId, scopeIds),
+              inArray(purchaseRequests.buyerCompanyId, scopeIds),
+              inArray(purchaseRequests.physicalCompanyId, scopeIds)
             )
           )
           .orderBy(desc(purchaseRequests.id));
@@ -1556,6 +1607,57 @@ export function createApiApp(): express.Express {
   );
 
   app.post(
+    '/api/purchase-requests/convert-to-po',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon', 'trading'] }),
+    requireAnyPermission([
+      { module: 'purchase', action: 'create_po' },
+      { module: 'purchase', action: 'create_pr' },
+      { module: 'purchase', action: 'consolidate_pr' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const {
+          prIds,
+          supplierId,
+          buyerCompanyId,
+          expectedDate,
+          deliveryLocationCode,
+          shippingAddress,
+          notes,
+          state,
+          lineOverrides,
+        } = req.body || {};
+        if (!Array.isArray(prIds) || prIds.length === 0 || !supplierId) {
+          return res
+            .status(400)
+            .json({ error: 'Pilih minimal 1 Purchase Request dan Vendor tujuan.' });
+        }
+        const created = await convertPurchaseRequestsToPo(
+          req.workspaceUserId!,
+          {
+            prIds: prIds.map((id: unknown) => Number(id)),
+            supplierId: Number(supplierId),
+            buyerCompanyId: buyerCompanyId ? Number(buyerCompanyId) : null,
+            expectedDate: expectedDate ? String(expectedDate) : undefined,
+            deliveryLocationCode: deliveryLocationCode ? String(deliveryLocationCode) : undefined,
+            shippingAddress: shippingAddress ? String(shippingAddress) : undefined,
+            notes: notes ? String(notes) : null,
+            state,
+            lineOverrides: Array.isArray(lineOverrides) ? lineOverrides : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengonversi PR menjadi PO atas nama Trading.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
     '/api/purchase-orders',
     requireAuth,
     requireCompanyContext(),
@@ -1573,9 +1675,13 @@ export function createApiApp(): express.Express {
           expectedDate,
           sourceMoId,
           sourceSalesOrderId,
+          sourcePrIds,
           poScope,
           intercompanyTargetCompanyId,
           buyerCompanyId,
+          deliveryWarehouseId,
+          deliveryLocationCode,
+          shippingAddress,
           vendorRef,
           notes,
           state,
@@ -1583,11 +1689,12 @@ export function createApiApp(): express.Express {
         } = req.body || {};
         const hasLines = Array.isArray(lines) && lines.length > 0;
         const hasSingleItem = Boolean(productId) && Number(qty || 0) > 0;
+        const hasSourcePrs = Array.isArray(sourcePrIds) && sourcePrIds.length > 0;
         const isIntercompanyMaklon = poScope === 'intercompany_maklon';
-        if ((!supplierId && !isIntercompanyMaklon) || (!hasLines && !hasSingleItem)) {
+        if ((!supplierId && !isIntercompanyMaklon) || (!hasLines && !hasSingleItem && !hasSourcePrs)) {
           return res
             .status(400)
-            .json({ error: 'Vendor dan minimal 1 baris produk / kuantitas wajib diisi.' });
+            .json({ error: 'Vendor dan minimal 1 baris produk / PR / kuantitas wajib diisi.' });
         }
         const created = await createPurchaseOrder(
           req.workspaceUserId!,
@@ -1599,11 +1706,17 @@ export function createApiApp(): express.Express {
             expectedDate: expectedDate ? String(expectedDate) : undefined,
             sourceMoId: sourceMoId ? Number(sourceMoId) : null,
             sourceSalesOrderId: sourceSalesOrderId ? Number(sourceSalesOrderId) : null,
+            sourcePrIds: Array.isArray(sourcePrIds)
+              ? sourcePrIds.map((id: unknown) => Number(id))
+              : undefined,
             poScope,
             intercompanyTargetCompanyId: intercompanyTargetCompanyId
               ? Number(intercompanyTargetCompanyId)
               : null,
             buyerCompanyId: buyerCompanyId ? Number(buyerCompanyId) : null,
+            deliveryWarehouseId: deliveryWarehouseId ? Number(deliveryWarehouseId) : null,
+            deliveryLocationCode: deliveryLocationCode ? String(deliveryLocationCode) : null,
+            shippingAddress: shippingAddress ? String(shippingAddress) : null,
             vendorRef: vendorRef ? String(vendorRef) : null,
             notes: notes ? String(notes) : null,
             state,
@@ -1703,6 +1816,47 @@ export function createApiApp(): express.Express {
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/:id/create-bill',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    (req: AuthRequest, res, next) => {
+      const targetState = String(req.body?.state || 'draft');
+      const actionKey = targetState === 'posted' ? 'post_invoice' : 'create_draft';
+      return requirePermission('invoicing', actionKey, 0, {
+        requireCrossCompanyFinanceIfHomeShi: true,
+      })(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
+        }
+        const { amount, taxAmount, dueDate, description, state } = req.body || {};
+        const created = await createVendorBillFromPurchaseOrder(
+          req.workspaceUserId!,
+          poId,
+          {
+            amount: amount !== undefined ? Number(amount) : undefined,
+            taxAmount: taxAmount !== undefined ? Number(taxAmount) : undefined,
+            dueDate: dueDate ? String(dueDate) : undefined,
+            description: description ? String(description) : undefined,
+            state: state === 'posted' ? 'posted' : 'draft',
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal menerbitkan Vendor Bill Trading dari Purchase Order.';
         res.status(400).json({ error: msg });
       }
     })

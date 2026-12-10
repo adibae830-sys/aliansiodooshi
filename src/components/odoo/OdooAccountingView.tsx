@@ -117,6 +117,7 @@ interface OdooAccountingViewProps {
   onChangeSubMenu: (sub: AccountingSubMenu) => void;
   onCreateInvoice: (payload: CreateInvoicePayload) => Promise<void>;
   onUpdateInvoiceState: (invoiceId: number, state: string) => Promise<void>;
+  onCreateVendorBillFromPo?: (poId: number, state?: 'draft' | 'posted') => Promise<void>;
   onCreateAccount: (payload: {
     code: string;
     name: string;
@@ -251,6 +252,7 @@ export function OdooAccountingView({
   onChangeSubMenu,
   onCreateInvoice,
   onUpdateInvoiceState,
+  onCreateVendorBillFromPo,
   onCreateAccount,
   onUpdateAccount,
   onImportAccounts,
@@ -1529,6 +1531,30 @@ export function OdooAccountingView({
                   </div>
                 </div>
 
+                {!creatingMoveType &&
+                  selectedInv?.moveType === 'in_bill' &&
+                  (selectedInv.buyerCompanyId || selectedInv.shippingAddress) && (
+                    <>
+                      <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">Pembeli Resmi</span>
+                        <span className="col-span-2 font-medium text-teal-800">
+                          {(() => {
+                            const buyerCo = [...(data.allCompanies || []), ...(data.companies || [])].find(
+                              (c) => c.id === (selectedInv.buyerCompanyId ?? selectedInv.companyId)
+                            );
+                            return buyerCo?.legalName || buyerCo?.shortName || 'Trading Company';
+                          })()}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                        <span className="font-semibold text-slate-700">Tujuan Ship-To</span>
+                        <span className="col-span-2 text-slate-700">
+                          {selectedInv.shippingAddress || 'Gudang PT SHI'}
+                        </span>
+                      </div>
+                    </>
+                  )}
+
                 {creatingMoveType === 'in_bill' && (
                   <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2 md:col-span-2">
                     <span className="font-semibold text-slate-700">
@@ -2071,26 +2097,70 @@ export function OdooAccountingView({
                   <th className="py-2.5 px-4">PO Number</th>
                   <th className="py-2.5 px-4">Supplier</th>
                   <th className="py-2.5 px-4">Bahan</th>
+                  <th className="py-2.5 px-4">Ship-To Fisik</th>
                   <th className="py-2.5 px-4 text-right">Total</th>
                   <th className="py-2.5 px-4">Status PO</th>
+                  <th className="py-2.5 px-4 text-right">Vendor Bill</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.purchaseOrders.map((po) => (
-                  <tr key={po.id}>
-                    <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                      {po.poNumber}
-                    </td>
-                    <td className="py-2.5 px-4">{partnerMap.get(po.supplierId)?.name}</td>
-                    <td className="py-2.5 px-4">{po.productId ? (productMap.get(po.productId)?.name || '-') : '-'}</td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                      {formatIDR(po.totalCost)}
-                    </td>
-                    <td className="py-2.5 px-4 uppercase font-mono text-slate-600">
-                      {po.state}
-                    </td>
-                  </tr>
-                ))}
+                {data.purchaseOrders
+                  .filter((po) => po.poScope !== 'intercompany_maklon')
+                  .map((po) => {
+                    const existingBill = data.invoices.find(
+                      (i) => i.purchaseOrderId === po.id && i.moveType === 'in_bill' && i.state !== 'cancelled'
+                    );
+                    const canCreateBill =
+                      data.activeCompany?.companyRole === 'trading' &&
+                      (po.state === 'ordered' || po.state === 'received') &&
+                      !existingBill &&
+                      Boolean(onCreateVendorBillFromPo);
+                    return (
+                      <tr key={po.id}>
+                        <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                          {po.poNumber}
+                        </td>
+                        <td className="py-2.5 px-4">{partnerMap.get(po.supplierId)?.name}</td>
+                        <td className="py-2.5 px-4">
+                          {po.productId ? productMap.get(po.productId)?.name || '-' : '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-[11px] text-slate-600">
+                          {po.deliveryLocationCode || 'WH-SHI/RM'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                          {formatIDR(po.totalCost)}
+                        </td>
+                        <td className="py-2.5 px-4 uppercase font-mono text-slate-600">
+                          {po.state}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {existingBill ? (
+                            <button
+                              type="button"
+                              onClick={() => openExistingForm(existingBill)}
+                              className="text-xs font-mono font-semibold text-[#017E84] hover:underline"
+                            >
+                              {existingBill.invoiceNumber}
+                            </button>
+                          ) : canCreateBill && onCreateVendorBillFromPo ? (
+                            <button
+                              type="button"
+                              disabled={busyId === `create-bill-po-${po.id}`}
+                              onClick={() => onCreateVendorBillFromPo(po.id, 'draft')}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-white rounded disabled:opacity-60"
+                              style={{ backgroundColor: '#714B67' }}
+                            >
+                              {busyId === `create-bill-po-${po.id}`
+                                ? 'Memproses...'
+                                : 'Buat Vendor Bill'}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>

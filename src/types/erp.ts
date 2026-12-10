@@ -300,7 +300,7 @@ export interface ManufacturingOrder {
   wasteQty?: string;
   yieldPercent?: string | null;
   batchLotNumber: string;
-  stage: 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | 'cancelled' | string;
+  stage: 'draft' | 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | 'cancelled' | string;
   materialStatus:
     | 'checking'
     | 'ready'
@@ -318,6 +318,7 @@ export interface ManufacturingOrder {
   validatedByUserId?: number | null;
   validatedAt?: string | null;
   completedAt?: string | null;
+  autoCreatedFromSo?: boolean;
 }
 
 export interface MoMaterialMove {
@@ -431,6 +432,8 @@ export interface PurchaseRequest {
   reservedQty: string;
   shortageQty: string;
   tradingOwnerId: number | null;
+  buyerCompanyId?: number | null;
+  physicalCompanyId?: number | null;
   salesOrderId: number | null;
   sourceMoId: number | null;
   requiredDate: string;
@@ -526,7 +529,11 @@ export interface PurchaseOrder {
   createdByCompanyId?: number | null;
   poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational' | string | null;
   intercompanyTargetCompanyId?: number | null;
+  sourcePrIdsJson?: string | null;
   sourceSalesOrderId?: number | null;
+  deliveryWarehouseId?: number | null;
+  deliveryLocationCode?: string | null;
+  shippingAddress?: string | null;
   vendorRef?: string | null;
   notes?: string | null;
   poNumber: string;
@@ -575,6 +582,11 @@ export interface ClientMaterialReceipt {
 export interface Invoice {
   id: number;
   userId: number;
+  companyId?: number | null;
+  buyerCompanyId?: number | null;
+  physicalCompanyId?: number | null;
+  shippingAddress?: string | null;
+  invoiceScope?: string | null;
   invoiceNumber: string;
   moveType: 'out_invoice' | 'in_bill' | string;
   partnerId: number;

@@ -666,7 +666,9 @@ export async function getErpWorkspace(
                 eq(purchaseRequests.userId, userId),
                 or(
                   inScope(purchaseRequests.companyId),
-                  inScope(purchaseRequests.tradingOwnerId)
+                  inScope(purchaseRequests.tradingOwnerId),
+                  inScope(purchaseRequests.buyerCompanyId),
+                  inScope(purchaseRequests.physicalCompanyId)
                 )
               )
             )
@@ -2511,7 +2513,7 @@ async function recalculateWaitingMosForProduct(
             .where(and(eq(manufacturingOrders.id, move.moId), eq(manufacturingOrders.userId, userId)))
         ).map(normalizeLegacyMo);
 
-    if (!mo || mo.stage !== 'material_check') continue;
+    if (!mo || (mo.stage !== 'draft' && mo.stage !== 'material_check')) continue;
 
     const lots = await getAvailableLotsForComponent(
       tx,
@@ -2617,6 +2619,453 @@ async function recalculateWaitingMosForProduct(
   }
 }
 
+async function ensureAutoDraftMosForShiSo(
+  tx: DbExecutor,
+  userId: number,
+  so: typeof salesOrders.$inferSelect,
+  ctx?: ErpMutationContext
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  const shiCompanyId = so.companyId ?? ctx?.companyId ?? null;
+  if (!mcReady || !shiCompanyId || so.soScope === 'trading_customer_so') {
+    return {
+      salesOrder: so,
+      manufacturingOrders: [] as Array<typeof manufacturingOrders.$inferSelect>,
+      purchaseRequests: [] as Array<typeof purchaseRequests.$inferSelect>,
+      componentPickingRequests: [] as Array<typeof componentPickingRequests.$inferSelect>,
+    };
+  }
+
+  let trdCompanyId: number | null = so.tradingCompanyId ?? null;
+  if (!trdCompanyId) {
+    const [trdCo] = await tx
+      .select({ id: companies.id })
+      .from(companies)
+      .where(and(eq(companies.workspaceOwnerId, userId), eq(companies.companyRole, 'trading')))
+      .limit(1);
+    trdCompanyId = trdCo?.id ?? null;
+  }
+
+  const soLines = await tx
+    .select()
+    .from(salesOrderLines)
+    .where(eq(salesOrderLines.salesOrderId, so.id))
+    .orderBy(asc(salesOrderLines.lineOrder), asc(salesOrderLines.id));
+
+  const mfgSoLines = soLines.filter(
+    (l) => l.lineType === 'product' && l.requiresManufacturing && l.productId
+  );
+
+  const existingMosForSo = await tx
+    .select()
+    .from(manufacturingOrders)
+    .where(
+      and(
+        eq(manufacturingOrders.salesOrderId, so.id),
+        sql`${manufacturingOrders.stage} <> 'cancelled'`
+      )
+    );
+
+  const targets: Array<{
+    salesOrderLineId: number | null;
+    productId: number;
+    bomId: number | null;
+    qtyToProduce: number;
+    scheduledDate: string;
+  }> = [];
+
+  if (mfgSoLines.length > 0) {
+    for (const line of mfgSoLines) {
+      const hasAutoDraftForLine = existingMosForSo.some(
+        (m) => m.autoCreatedFromSo && m.salesOrderLineId === line.id
+      );
+      if (hasAutoDraftForLine) continue;
+      const alreadyScheduled = existingMosForSo
+        .filter((m) => m.salesOrderLineId === line.id)
+        .reduce((sum, m) => sum + Number(m.qtyToProduce || 0), 0);
+      const remaining = Number(Math.max(0, Number(line.qtyOrdered) - alreadyScheduled).toFixed(2));
+      if (remaining > 0.001 && line.productId) {
+        targets.push({
+          salesOrderLineId: line.id,
+          productId: line.productId,
+          bomId: line.bomId ?? so.bomId ?? null,
+          qtyToProduce: remaining,
+          scheduledDate: line.scheduleTargetDate || so.commitmentDate || addDaysDate(2),
+        });
+      }
+    }
+  } else if (so.productId) {
+    const hasAutoDraftForHeader = existingMosForSo.some(
+      (m) => m.autoCreatedFromSo && m.salesOrderLineId === null
+    );
+    const alreadyScheduled = existingMosForSo.reduce(
+      (sum, m) => sum + Number(m.qtyToProduce || 0),
+      0
+    );
+    const remaining = Number(Math.max(0, Number(so.qtyOrdered) - alreadyScheduled).toFixed(2));
+    if (!hasAutoDraftForHeader && remaining > 0.001) {
+      targets.push({
+        salesOrderLineId: null,
+        productId: so.productId,
+        bomId: so.bomId ?? null,
+        qtyToProduce: remaining,
+        scheduledDate: so.commitmentDate || addDaysDate(2),
+      });
+    }
+  }
+
+  if (targets.length === 0) {
+    return {
+      salesOrder: so,
+      manufacturingOrders: [] as Array<typeof manufacturingOrders.$inferSelect>,
+      purchaseRequests: [] as Array<typeof purchaseRequests.$inferSelect>,
+      componentPickingRequests: [] as Array<typeof componentPickingRequests.$inferSelect>,
+    };
+  }
+
+  const moCountRow = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(manufacturingOrders)
+    .where(eq(manufacturingOrders.userId, userId));
+  let moSeq = (moCountRow[0]?.count || 0) + 1;
+
+  const cmrCountRow = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(clientMaterialReceipts)
+    .where(eq(clientMaterialReceipts.userId, userId));
+  let cmrSeq = (cmrCountRow[0]?.count || 0) + 1;
+
+  const createdMos: Array<typeof manufacturingOrders.$inferSelect> = [];
+  const createdPrs: Array<typeof purchaseRequests.$inferSelect> = [];
+  const createdPickings: Array<typeof componentPickingRequests.$inferSelect> = [];
+
+  for (const target of targets) {
+    let bom: typeof boms.$inferSelect | undefined;
+    if (target.bomId) {
+      const [foundBom] = await tx
+        .select()
+        .from(boms)
+        .where(and(eq(boms.id, target.bomId), eq(boms.userId, userId)));
+      if (foundBom && foundBom.productId === target.productId) {
+        bom = foundBom;
+      }
+    }
+    if (!bom) {
+      const candidateBoms = await tx
+        .select()
+        .from(boms)
+        .where(and(eq(boms.userId, userId), eq(boms.productId, target.productId)))
+        .orderBy(desc(boms.isActive), desc(boms.id));
+      bom = candidateBoms.find((b) => b.isActive) || candidateBoms[0];
+    }
+    if (!bom) {
+      // Produk belum memiliki formula BoM aktif; biarkan SO tetap ready_for_mo untuk baris ini
+      continue;
+    }
+
+    const [fgProduct] = await tx
+      .select()
+      .from(products)
+      .where(and(eq(products.id, target.productId), eq(products.userId, userId)));
+
+    const bomLineRows = await tx
+      .select()
+      .from(bomLines)
+      .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
+
+    const moNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
+    const skuSlug =
+      (fgProduct?.sku || 'HRB').split('-')[1] || fgProduct?.sku?.slice(0, 4) || 'HRB';
+    const batchLotNumber = `BATCH-${skuSlug}-${new Date()
+      .toISOString()
+      .slice(2, 7)
+      .replace('-', '')}-${String(moSeq).padStart(2, '0')}-D1`;
+    moSeq += 1;
+
+    let insertedMo: typeof manufacturingOrders.$inferSelect | null = null;
+    try {
+      insertedMo = await tx.transaction(async (sp) => {
+        const [row] = await sp
+          .insert(manufacturingOrders)
+          .values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: trdCompanyId ?? shiCompanyId,
+            moNumber,
+            salesOrderId: so.id,
+            salesOrderLineId: target.salesOrderLineId,
+            splitSequence: 1,
+            productId: target.productId,
+            bomId: bom.id,
+            bomVersionSnapshot: bom.version || 'v1.0',
+            bomBatchSizeSnapshot: bom.batchSize,
+            clientId: so.clientId,
+            qtyToProduce: target.qtyToProduce.toFixed(2),
+            qtyProduced: '0.00',
+            batchLotNumber,
+            stage: 'draft',
+            materialStatus: 'checking',
+            autoCreatedFromSo: true,
+            planningNotes: `Auto Draft MO dari konfirmasi SO ${so.orderNumber}`,
+            qcNotes: `Formula ${bom.code} (${bom.version || 'v1.0'}) — Owner Trading #${trdCompanyId ?? shiCompanyId}`,
+            scheduledDate: target.scheduledDate,
+          })
+          .returning();
+        return row;
+      });
+    } catch (err: unknown) {
+      const pgCode =
+        (err as { code?: string; cause?: { code?: string } })?.code ||
+        (err as { cause?: { code?: string } })?.cause?.code;
+      if (pgCode === '23505') {
+        // DB-level partial unique index guard caught concurrent duplicate Draft MO
+        continue;
+      }
+      throw err;
+    }
+
+    if (!insertedMo) continue;
+
+    const scale = target.qtyToProduce / Math.max(1, Number(bom.batchSize));
+    let hasPrShortage = false;
+    let hasClientShortage = false;
+    const pickingAllocations: Array<{
+      componentId: number;
+      lotId: number;
+      lotNumber: string;
+      expiryDate: string | null;
+      fromLocation: string;
+      qty: number;
+    }> = [];
+
+    for (const line of bomLineRows) {
+      const allowanceFactor = 1 + Math.max(0, Number(line.allowancePct || 0)) / 100;
+      const qtyRequired = Number((Number(line.qtyPerBatch) * scale * allowanceFactor).toFixed(3));
+      const [comp] = await tx.select().from(products).where(eq(products.id, line.componentId));
+
+      const matchingLots = await getAvailableLotsForComponent(
+        tx,
+        userId,
+        line.componentId,
+        line.supplySource,
+        so.clientId,
+        trdCompanyId,
+        shiCompanyId,
+        true
+      );
+      const totalAvailable = Number(
+        matchingLots
+          .reduce((sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved)), 0)
+          .toFixed(3)
+      );
+      const toReserve = Number(Math.min(totalAvailable, qtyRequired).toFixed(3));
+      const { primaryLotId, reserved, allocations } =
+        toReserve > 0
+          ? await reserveFromLots(tx, matchingLots, toReserve)
+          : { primaryLotId: null, reserved: 0, allocations: [] };
+
+      for (const alloc of allocations) {
+        pickingAllocations.push({
+          componentId: line.componentId,
+          lotId: alloc.lotId,
+          lotNumber: alloc.lotNumber,
+          expiryDate: alloc.expiryDate,
+          fromLocation: alloc.fromLocation,
+          qty: alloc.qty,
+        });
+      }
+
+      const shortage = Number(Math.max(0, qtyRequired - reserved).toFixed(3));
+      if (shortage <= 0.001) {
+        await tx.insert(moMaterialMoves).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          moId: insertedMo.id,
+          componentId: line.componentId,
+          supplySource: line.supplySource,
+          qtyRequired: qtyRequired.toFixed(3),
+          qtyAvailable: totalAvailable.toFixed(3),
+          qtyReserved: reserved.toFixed(3),
+          qtyConsumed: '0.000',
+          lotId: primaryLotId,
+          status: 'ready',
+        });
+      } else if (line.supplySource === 'client_provided') {
+        hasClientShortage = true;
+        await tx.insert(moMaterialMoves).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          moId: insertedMo.id,
+          componentId: line.componentId,
+          supplySource: line.supplySource,
+          qtyRequired: qtyRequired.toFixed(3),
+          qtyAvailable: totalAvailable.toFixed(3),
+          qtyReserved: reserved.toFixed(3),
+          qtyConsumed: '0.000',
+          lotId: primaryLotId,
+          status: 'shortage_client',
+        });
+        await tx.insert(clientMaterialReceipts).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          receiptNumber: `CMR-2026-${String(cmrSeq++).padStart(3, '0')}`,
+          clientId: so.clientId,
+          sourceMoId: insertedMo.id,
+          productId: line.componentId,
+          qtyExpected: shortage.toFixed(2),
+          qtyReceived: '0.00',
+          lotNumber: null,
+          expiryDate: null,
+          state: 'waiting_client',
+        });
+      } else {
+        hasPrShortage = true;
+        await tx.insert(moMaterialMoves).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          moId: insertedMo.id,
+          componentId: line.componentId,
+          supplySource: line.supplySource,
+          qtyRequired: qtyRequired.toFixed(3),
+          qtyAvailable: totalAvailable.toFixed(3),
+          qtyReserved: reserved.toFixed(3),
+          qtyConsumed: '0.000',
+          lotId: primaryLotId,
+          status: 'shortage_pr',
+        });
+
+        const prNumber = await getNextCompanySequence(tx, shiCompanyId, 'PR');
+        const tradingBuyerId = trdCompanyId ?? shiCompanyId;
+        const [prRow] = await tx
+          .insert(purchaseRequests)
+          .values({
+            userId,
+            companyId: shiCompanyId,
+            prNumber,
+            componentId: line.componentId,
+            componentName: comp?.name || `Komponen #${line.componentId}`,
+            uom: comp?.uom || 'Kg',
+            requiredQty: qtyRequired.toFixed(3),
+            availableQty: totalAvailable.toFixed(3),
+            reservedQty: reserved.toFixed(3),
+            shortageQty: shortage.toFixed(3),
+            tradingOwnerId: tradingBuyerId,
+            buyerCompanyId: tradingBuyerId,
+            physicalCompanyId: shiCompanyId,
+            salesOrderId: so.id,
+            sourceMoId: insertedMo.id,
+            requiredDate: target.scheduledDate,
+            approvalStatus: 'pending_approval',
+            notes: `Kekurangan bahan baku Draft MO ${moNumber} (${so.orderNumber})`,
+          })
+          .returning();
+        createdPrs.push(prRow);
+      }
+    }
+
+    if (pickingAllocations.length > 0) {
+      const pickNumber = await getNextCompanySequence(tx, shiCompanyId, 'PICK');
+      const [pickingReq] = await tx
+        .insert(componentPickingRequests)
+        .values({
+          companyId: shiCompanyId,
+          pickNumber,
+          salesOrderId: so.id,
+          moId: insertedMo.id,
+          ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          status: 'waiting_warehouse',
+          notes: `Picking komponen Draft MO ${moNumber} (FEFO/FIFO)`,
+        })
+        .returning();
+
+      await tx.insert(componentPickingLines).values(
+        pickingAllocations.map((alloc) => ({
+          pickingRequestId: pickingReq.id,
+          componentId: alloc.componentId,
+          lotId: alloc.lotId,
+          lotNumber: alloc.lotNumber,
+          expiryDate: alloc.expiryDate,
+          fromLocation: alloc.fromLocation,
+          toLocation: 'WH-SHI/Production',
+          qtyRequested: alloc.qty.toFixed(3),
+          qtyPickedActual: '0.000',
+          qtyReceivedProduction: '0.000',
+        }))
+      );
+      createdPickings.push(pickingReq);
+    }
+
+    let materialStatus = pickingAllocations.length > 0 ? 'waiting_picking' : 'ready';
+    if (hasPrShortage && hasClientShortage) materialStatus = 'waiting_both';
+    else if (hasPrShortage) materialStatus = 'waiting_pr';
+    else if (hasClientShortage) materialStatus = 'waiting_client_material';
+
+    const [finalMo] = await tx
+      .update(manufacturingOrders)
+      .set({ materialStatus })
+      .where(eq(manufacturingOrders.id, insertedMo.id))
+      .returning();
+
+    createdMos.push(finalMo);
+  }
+
+  let updatedSo = so;
+  if (createdMos.length > 0) {
+    const allActiveMosNow = [...existingMosForSo, ...createdMos];
+    let allLinesCovered = true;
+    if (mfgSoLines.length > 0) {
+      for (const l of mfgSoLines) {
+        const sumForLine = allActiveMosNow
+          .filter((m) => m.salesOrderLineId === l.id)
+          .reduce((sum, m) => sum + Number(m.qtyToProduce || 0), 0);
+        if (sumForLine + 0.01 < Number(l.qtyOrdered)) {
+          allLinesCovered = false;
+          break;
+        }
+      }
+    } else {
+      const totalPlanned = allActiveMosNow.reduce((sum, m) => sum + Number(m.qtyToProduce || 0), 0);
+      allLinesCovered = totalPlanned + 0.01 >= Number(so.qtyOrdered);
+    }
+
+    const nextPlanningStatus = allLinesCovered ? 'mo_created' : 'partial_mo';
+    const [refreshedSo] = await tx
+      .update(salesOrders)
+      .set({ planningStatus: nextPlanningStatus })
+      .where(eq(salesOrders.id, so.id))
+      .returning();
+    if (refreshedSo) updatedSo = refreshedSo;
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx?.actorUserId ?? userId,
+      action: 'auto_draft_mo_from_so',
+      entityType: 'sales_order',
+      entityId: so.id,
+      summary: `Auto-create ${createdMos.length} Draft MO (${createdMos.map((m) => m.moNumber).join(', ')}) saat konfirmasi SO ${so.orderNumber} (PR=${createdPrs.length}, Picking=${createdPickings.length})`,
+      afterJson: JSON.stringify({
+        salesOrderId: so.id,
+        moIds: createdMos.map((m) => m.id),
+        moNumbers: createdMos.map((m) => m.moNumber),
+        prIds: createdPrs.map((p) => p.id),
+        pickingIds: createdPickings.map((pk) => pk.id),
+        planningStatus: nextPlanningStatus,
+      }),
+    });
+  }
+
+  return {
+    salesOrder: updatedSo,
+    manufacturingOrders: createdMos,
+    purchaseRequests: createdPrs,
+    componentPickingRequests: createdPickings,
+  };
+}
+
 export async function confirmSalesOrder(
   userId: number,
   soId: number,
@@ -2689,22 +3138,43 @@ export async function confirmSalesOrder(
           );
       }
 
+      const isShiMaklonSo =
+        mcReady && so.soScope !== 'trading_customer_so' && ctx?.companyRole !== 'trading';
+      const autoDraft = isShiMaklonSo
+        ? await ensureAutoDraftMosForShiSo(tx, userId, updatedSo, ctx)
+        : {
+            salesOrder: updatedSo,
+            manufacturingOrders: [],
+            purchaseRequests: [],
+            componentPickingRequests: [],
+          };
+
       await writeAuditLog(tx, {
         companyId: companyId ?? so.companyId ?? null,
         userId: ctx?.actorUserId ?? userId,
         action: 'confirm_sales_order',
         entityType: 'sales_order',
         entityId: so.id,
-        summary: `Konfirmasi Sales Order ${so.orderNumber} (status=confirmed, tanpa auto-MO)`,
+        summary:
+          autoDraft.manufacturingOrders.length > 0
+            ? `Konfirmasi Sales Order ${so.orderNumber} + Auto-Draft ${autoDraft.manufacturingOrders.length} MO (${autoDraft.manufacturingOrders.map((m) => m.moNumber).join(', ')})`
+            : `Konfirmasi Sales Order ${so.orderNumber} (status=confirmed)`,
         beforeJson: JSON.stringify({ state: so.state, planningStatus: so.planningStatus }),
         afterJson: JSON.stringify({
           state: 'confirmed',
-          planningStatus: nextPlanningStatus,
+          planningStatus: autoDraft.salesOrder.planningStatus,
           soScope: so.soScope,
+          autoDraftMoIds: autoDraft.manufacturingOrders.map((m) => m.id),
         }),
       });
 
-      return { salesOrder: enrichSalesOrder(updatedSo), manufacturingOrder: null };
+      return {
+        salesOrder: enrichSalesOrder(autoDraft.salesOrder),
+        manufacturingOrder: autoDraft.manufacturingOrders[0] ?? null,
+        manufacturingOrders: autoDraft.manufacturingOrders,
+        purchaseRequests: autoDraft.purchaseRequests,
+        componentPickingRequests: autoDraft.componentPickingRequests,
+      };
     });
   } catch (error) {
     console.error('Database query failed in confirmSalesOrder:', error);
@@ -3182,6 +3652,7 @@ export async function createManufacturingOrdersFromSalesOrder(
 
               if (mcReady && shiCompanyId) {
                 const prNumber = await getNextCompanySequence(tx, shiCompanyId, 'PR');
+                const tradingBuyerId = trdCompanyId ?? shiCompanyId;
                 const [prRow] = await tx
                   .insert(purchaseRequests)
                   .values({
@@ -3195,7 +3666,9 @@ export async function createManufacturingOrdersFromSalesOrder(
                     availableQty: totalAvailable.toFixed(3),
                     reservedQty: reserved.toFixed(3),
                     shortageQty: shortage.toFixed(3),
-                    tradingOwnerId: trdCompanyId ?? shiCompanyId,
+                    tradingOwnerId: tradingBuyerId,
+                    buyerCompanyId: tradingBuyerId,
+                    physicalCompanyId: shiCompanyId,
                     salesOrderId: so.id,
                     sourceMoId: mo.id,
                     requiredDate: scheduledDate,
@@ -3961,6 +4434,106 @@ export async function receiveClientMaterial(
   }
 }
 
+export async function scheduleManufacturingOrder(
+  userId: number,
+  moId: number,
+  input: {
+    scheduledDate?: string;
+    planningNotes?: string | null;
+    batchLotNumber?: string | null;
+    confirmSchedule?: boolean;
+  },
+  ctx?: ErpMutationContext
+) {
+  try {
+    const mcReady = isMultiCompanySchemaReady();
+    if (!mcReady || !ctx?.companyId) {
+      throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    }
+    const shiCompanyId = ctx.companyId;
+    if (ctx.companyRole === 'trading') {
+      throw new Error('Hanya PPIC PT SHI (manufacturer_maklon) yang dapat menjadwalkan MO.');
+    }
+
+    return await db.transaction(async (tx) => {
+      const [mo] = await tx
+        .select()
+        .from(manufacturingOrders)
+        .where(
+          and(
+            eq(manufacturingOrders.id, moId),
+            eq(manufacturingOrders.userId, userId),
+            eq(manufacturingOrders.companyId, shiCompanyId)
+          )
+        )
+        .for('update');
+
+      if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+      if (mo.stage === 'cancelled' || mo.stage === 'done') {
+        throw new Error(`MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat dijadwalkan ulang.`);
+      }
+      if (mo.stage !== 'draft' && mo.stage !== 'material_check') {
+        throw new Error(
+          `MO ${mo.moNumber} sudah berjalan (${mo.stage}). Penjadwalan PPIC hanya untuk tahap Draft atau Cek Bahan.`
+        );
+      }
+
+      const nextStage =
+        input.confirmSchedule && mo.stage === 'draft' ? 'material_check' : mo.stage;
+      const nextDate = input.scheduledDate?.trim() || mo.scheduledDate;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+        throw new Error('Format tanggal jadwal produksi harus YYYY-MM-DD.');
+      }
+
+      const [updated] = await tx
+        .update(manufacturingOrders)
+        .set({
+          scheduledDate: nextDate,
+          ...(input.planningNotes !== undefined
+            ? { planningNotes: input.planningNotes?.trim() || null }
+            : {}),
+          ...(input.batchLotNumber && input.batchLotNumber.trim()
+            ? { batchLotNumber: input.batchLotNumber.trim() }
+            : {}),
+          stage: nextStage,
+        })
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+
+      await writeAuditLog(tx, {
+        companyId: shiCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: 'schedule_mo',
+        entityType: 'manufacturing_order',
+        entityId: mo.id,
+        summary: `PPIC menjadwalkan MO ${mo.moNumber} pada ${nextDate}${
+          nextStage !== mo.stage ? ` (${mo.stage} -> ${nextStage})` : ''
+        } [materialStatus=${mo.materialStatus}]`,
+        beforeJson: JSON.stringify({
+          stage: mo.stage,
+          scheduledDate: mo.scheduledDate,
+          planningNotes: mo.planningNotes,
+          materialStatus: mo.materialStatus,
+        }),
+        afterJson: JSON.stringify({
+          stage: nextStage,
+          scheduledDate: nextDate,
+          planningNotes: updated.planningNotes,
+          materialStatus: updated.materialStatus,
+        }),
+      });
+
+      return updated;
+    });
+  } catch (error) {
+    console.error('Database query failed in scheduleManufacturingOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal menjadwalkan Manufacturing Order.',
+      { cause: error }
+    );
+  }
+}
+
 export async function advanceManufacturingStage(
   userId: number,
   moId: number,
@@ -3995,6 +4568,12 @@ export async function advanceManufacturingStage(
       if (mcReady && nextStage === 'done') {
         throw new Error(
           'Tahap Selesai (done) & masuk stok Barang Jadi wajib melalui Input Output Aktual, Validasi Leader Produksi, dan Terima FG oleh Gudang.'
+        );
+      }
+
+      if (mo.stage === 'draft' && nextStage !== 'material_check' && nextStage !== 'draft') {
+        throw new Error(
+          'MO berstatus Draft wajib dikonfirmasi jadwalnya oleh PPIC ke tahap Cek Bahan sebelum produksi dimulai.'
         );
       }
 
@@ -4425,6 +5004,161 @@ export async function createManualInvoice(
   }
 }
 
+export async function createVendorBillFromPurchaseOrder(
+  userId: number,
+  poId: number,
+  input?: {
+    amount?: number;
+    taxAmount?: number;
+    dueDate?: string;
+    description?: string;
+    state?: 'draft' | 'posted';
+  },
+  ctx?: ErpMutationContext
+) {
+  try {
+    const mcReady = isMultiCompanySchemaReady();
+    if (!mcReady || !ctx?.companyId) {
+      throw new Error('Skema Multi-Company & konteks perusahaan Trading aktif diperlukan.');
+    }
+    const activeCompanyId = ctx.companyId;
+    if (ctx.companyRole !== 'trading') {
+      throw new Error(
+        'Vendor Bill pembelian barang hanya dapat diterbitkan atas nama dan di entitas Trading.'
+      );
+    }
+
+    return await db.transaction(async (tx) => {
+      const [po] = await tx
+        .select()
+        .from(purchaseOrders)
+        .where(
+          and(
+            eq(purchaseOrders.id, poId),
+            eq(purchaseOrders.userId, userId),
+            or(
+              eq(purchaseOrders.companyId, activeCompanyId),
+              eq(purchaseOrders.buyerCompanyId, activeCompanyId)
+            )
+          )
+        );
+      if (!po) {
+        throw new Error('Purchase Order tidak ditemukan pada entitas Trading aktif.');
+      }
+      if (po.poScope === 'intercompany_maklon') {
+        throw new Error(
+          'PO Jasa Maklon antar perusahaan ditagih melalui Faktur Jasa Maklon SHI, bukan Vendor Bill vendor eksternal.'
+        );
+      }
+      if (po.state !== 'ordered' && po.state !== 'received') {
+        throw new Error(
+          `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum membuat Vendor Bill.`
+        );
+      }
+
+      const billCompanyId = po.buyerCompanyId ?? po.companyId ?? activeCompanyId;
+      if (billCompanyId !== activeCompanyId) {
+        throw new Error('Entitas pembeli PO tidak cocok dengan perusahaan Trading aktif.');
+      }
+
+      const [existingBill] = await tx
+        .select()
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.userId, userId),
+            eq(invoices.purchaseOrderId, po.id),
+            eq(invoices.moveType, 'in_bill'),
+            sql`${invoices.state} <> 'cancelled'`
+          )
+        )
+        .limit(1);
+      if (existingBill) {
+        throw new Error(
+          `Vendor Bill untuk PO ${po.poNumber} sudah tersedia (${existingBill.invoiceNumber}).`
+        );
+      }
+
+      const shiCo = po.physicalCompanyId
+        ? await tx
+            .select()
+            .from(companies)
+            .where(eq(companies.id, po.physicalCompanyId))
+            .limit(1)
+            .then((r) => r[0])
+        : undefined;
+      const shipToAddress =
+        po.shippingAddress?.trim() ||
+        (shiCo ? [shiCo.legalName || shiCo.shortName, shiCo.address].filter(Boolean).join(' — ') : null);
+
+      const invoiceNumber = await getNextCompanySequence(tx, billCompanyId, 'BILL');
+      const amount =
+        input?.amount !== undefined ? Math.max(0, Math.round(Number(input.amount))) : po.totalCost;
+      const taxAmount =
+        input?.taxAmount !== undefined ? Math.max(0, Math.round(Number(input.taxAmount))) : 0;
+      const targetState = input?.state === 'posted' ? 'posted' : 'draft';
+
+      const [createdBill] = await tx
+        .insert(invoices)
+        .values({
+          userId,
+          companyId: billCompanyId,
+          buyerCompanyId: billCompanyId,
+          physicalCompanyId: po.physicalCompanyId ?? null,
+          shippingAddress: shipToAddress,
+          invoiceScope: 'trading_vendor_bill',
+          invoiceNumber,
+          moveType: 'in_bill',
+          partnerId: po.supplierId,
+          salesOrderId: po.sourceSalesOrderId ?? null,
+          purchaseOrderId: po.id,
+          tradingPoRef: po.poNumber,
+          description:
+            input?.description?.trim() ||
+            `Vendor Bill PO ${po.poNumber}${
+              po.deliveryLocationCode ? ` — Ship-To ${po.deliveryLocationCode}` : ''
+            }`,
+          amount,
+          taxAmount,
+          state: targetState,
+          dueDate: input?.dueDate || addDaysDate(30),
+          createdByUserId: ctx.actorUserId ?? userId,
+        })
+        .returning();
+
+      const isCrossCo = Boolean(ctx.isCrossCompanyFinanceSession);
+      await writeAuditLog(tx, {
+        companyId: billCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: isCrossCo
+          ? 'cross_company_finance_create_bill'
+          : 'create_vendor_bill_from_po',
+        entityType: 'invoice',
+        entityId: createdBill.id,
+        summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Menerbitkan Vendor Bill ${createdBill.invoiceNumber} atas nama Trading dari PO ${po.poNumber} (Ship-To Gudang SHI)`,
+        afterJson: JSON.stringify({
+          invoiceNumber: createdBill.invoiceNumber,
+          purchaseOrderId: po.id,
+          poNumber: po.poNumber,
+          buyerCompanyId: billCompanyId,
+          physicalCompanyId: po.physicalCompanyId ?? null,
+          shippingAddress: shipToAddress,
+          amount,
+          state: targetState,
+        }),
+      });
+
+      return createdBill;
+    });
+  } catch (error) {
+    console.error('Database query failed in createVendorBillFromPurchaseOrder:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal membuat Vendor Bill dari Purchase Order.',
+      { cause: error }
+    );
+  }
+}
+
 export interface PurchaseOrderLineInput {
   productId?: number | null;
   sourceSoLineId?: number | null;
@@ -4548,9 +5282,13 @@ export async function createPurchaseOrder(
     expectedDate?: string;
     sourceMoId?: number | null;
     sourceSalesOrderId?: number | null;
+    sourcePrIds?: number[];
     poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational' | string;
     intercompanyTargetCompanyId?: number | null;
     buyerCompanyId?: number | null;
+    deliveryWarehouseId?: number | null;
+    deliveryLocationCode?: string | null;
+    shippingAddress?: string | null;
     vendorRef?: string | null;
     notes?: string | null;
     state?: 'rfq' | 'sent' | 'ordered';
@@ -4570,22 +5308,88 @@ export async function createPurchaseOrder(
             .where(and(eq(companies.workspaceOwnerId, userId), eq(companies.isActive, true)))
         : [];
       const shiCompany = workspaceCos.find((c) => c.companyRole === 'manufacturer_maklon');
-      const firstTradingCo = workspaceCos.find((c) => c.companyRole === 'trading');
+      const tradingCompanies = workspaceCos.filter((c) => c.companyRole === 'trading');
+      const firstTradingCo = tradingCompanies[0];
+
+      const normalizedPrIds = Array.isArray(input.sourcePrIds)
+        ? Array.from(
+            new Set(
+              input.sourcePrIds
+                .map((id) => Number(id))
+                .filter((id) => Number.isInteger(id) && id > 0)
+            )
+          )
+        : [];
+
+      let linkedPrs: Array<typeof purchaseRequests.$inferSelect> = [];
+      let prDerivedBuyerCompanyId: number | null = null;
+      if (mcReady && normalizedPrIds.length > 0) {
+        linkedPrs = await tx
+          .select()
+          .from(purchaseRequests)
+          .where(
+            and(
+              eq(purchaseRequests.userId, userId),
+              inArray(purchaseRequests.id, normalizedPrIds)
+            )
+          );
+        if (linkedPrs.length !== normalizedPrIds.length) {
+          throw new Error('Sebagian Purchase Request tidak ditemukan.');
+        }
+        const prBuyerIds = new Set<number>();
+        for (const pr of linkedPrs) {
+          if (pr.approvalStatus === 'converted_to_po' || pr.convertedPoId) {
+            throw new Error(`PR ${pr.prNumber} sudah dikonversi ke PO sebelumnya.`);
+          }
+          if (pr.approvalStatus !== 'approved') {
+            throw new Error(
+              `PR ${pr.prNumber} berstatus "${pr.approvalStatus}". Setujui PR terlebih dahulu sebelum dibuatkan PO.`
+            );
+          }
+          const candidateBuyer = pr.buyerCompanyId ?? pr.tradingOwnerId;
+          if (candidateBuyer && tradingCompanies.some((tc) => tc.id === candidateBuyer)) {
+            prBuyerIds.add(candidateBuyer);
+          }
+        }
+        if (prBuyerIds.size > 1) {
+          throw new Error(
+            'PR yang dipilih memiliki entitas pembeli Trading yang berbeda dan tidak dapat digabung ke satu PO.'
+          );
+        }
+        if (prBuyerIds.size === 1) {
+          prDerivedBuyerCompanyId = Array.from(prBuyerIds)[0];
+        }
+      }
 
       const requestedScope =
-        input.poScope ||
-        (ctx?.companyRole === 'trading' ? 'trading_procurement' : 'shi_operational');
+        normalizedPrIds.length > 0
+          ? 'trading_procurement'
+          : input.poScope ||
+            (ctx?.companyRole === 'trading' ? 'trading_procurement' : 'shi_operational');
 
       if (requestedScope === 'intercompany_maklon' && ctx?.companyRole === 'manufacturer_maklon') {
         throw new Error('PO Jasa Maklon antar perusahaan hanya dapat dibuat oleh Trading Company.');
       }
 
-      const buyerCompanyId =
-        ctx?.companyRole === 'trading'
-          ? companyId
-          : requestedScope === 'shi_operational'
-            ? companyId
-            : input.buyerCompanyId ?? firstTradingCo?.id ?? companyId;
+      let buyerCompanyId: number | null = companyId;
+      if (mcReady) {
+        if (requestedScope === 'intercompany_maklon') {
+          buyerCompanyId = ctx?.companyRole === 'trading' ? companyId : firstTradingCo?.id ?? companyId;
+        } else if (requestedScope === 'trading_procurement') {
+          if (ctx?.companyRole === 'trading') {
+            buyerCompanyId = companyId;
+          } else {
+            const explicitTrading = input.buyerCompanyId
+              ? tradingCompanies.find((tc) => tc.id === Number(input.buyerCompanyId))
+              : undefined;
+            buyerCompanyId =
+              explicitTrading?.id ?? prDerivedBuyerCompanyId ?? firstTradingCo?.id ?? companyId;
+          }
+        } else {
+          // shi_operational
+          buyerCompanyId = shiCompany?.id ?? companyId;
+        }
+      }
 
       const intercompanyTargetCompanyId =
         requestedScope === 'intercompany_maklon'
@@ -4598,6 +5402,30 @@ export async function createPurchaseOrder(
 
       const physicalCompanyId =
         requestedScope === 'intercompany_maklon' ? null : shiCompany?.id ?? companyId;
+
+      let deliveryWarehouseId: number | null = null;
+      let deliveryLocationCode: string | null = null;
+      let shippingAddress: string | null = null;
+
+      if (mcReady && requestedScope !== 'intercompany_maklon') {
+        const targetWhCoId = physicalCompanyId ?? shiCompany?.id ?? companyId;
+        const [shiWarehouse] = targetWhCoId
+          ? await tx
+              .select()
+              .from(warehouses)
+              .where(and(eq(warehouses.companyId, targetWhCoId), eq(warehouses.isActive, true)))
+              .orderBy(asc(warehouses.id))
+              .limit(1)
+          : [];
+        deliveryWarehouseId = input.deliveryWarehouseId ?? shiWarehouse?.id ?? null;
+        deliveryLocationCode = input.deliveryLocationCode?.trim() || 'WH-SHI/RM';
+        const shiLegalAddr = shiCompany
+          ? [shiCompany.legalName || shiCompany.shortName, shiCompany.address || shiWarehouse?.address]
+              .filter(Boolean)
+              .join(' — ')
+          : shiWarehouse?.address || null;
+        shippingAddress = input.shippingAddress?.trim() || shiLegalAddr || null;
+      }
 
       let supplierId = input.supplierId ? Number(input.supplierId) : null;
       if (requestedScope === 'intercompany_maklon' && !supplierId && shiCompany) {
@@ -4622,13 +5450,15 @@ export async function createPurchaseOrder(
       if (!supplier) throw new Error('Vendor tidak ditemukan.');
 
       let validMoId: number | null = null;
-      if (input.sourceMoId) {
+      const candidateMoId =
+        input.sourceMoId ?? (linkedPrs.length === 1 ? linkedPrs[0]?.sourceMoId ?? null : null);
+      if (candidateMoId) {
         const [mo] = await tx
           .select({ id: manufacturingOrders.id })
           .from(manufacturingOrders)
           .where(
             and(
-              eq(manufacturingOrders.id, input.sourceMoId),
+              eq(manufacturingOrders.id, candidateMoId),
               eq(manufacturingOrders.userId, userId)
             )
           );
@@ -4636,20 +5466,46 @@ export async function createPurchaseOrder(
       }
 
       let validSourceSoId: number | null = null;
-      if (input.sourceSalesOrderId) {
+      const candidateSoId =
+        input.sourceSalesOrderId ??
+        (linkedPrs.length === 1 ? linkedPrs[0]?.salesOrderId ?? null : null);
+      if (candidateSoId) {
         const [soRef] = await tx
           .select({ id: salesOrders.id })
           .from(salesOrders)
           .where(
             and(
-              eq(salesOrders.id, input.sourceSalesOrderId),
+              eq(salesOrders.id, candidateSoId),
               eq(salesOrders.userId, userId)
             )
           );
         if (soRef) validSourceSoId = soRef.id;
       }
 
-      const resolved = await resolveNormalizedPoLines(tx, userId, input);
+      const effectiveInput =
+        (!input.lines || input.lines.length === 0) && linkedPrs.length > 0 && !input.productId
+          ? {
+              ...input,
+              lines: await Promise.all(
+                linkedPrs.map(async (pr) => {
+                  const [comp] = await tx
+                    .select({ unitCost: products.unitCost })
+                    .from(products)
+                    .where(eq(products.id, pr.componentId));
+                  return {
+                    productId: pr.componentId,
+                    description: pr.componentName,
+                    uom: pr.uom,
+                    qtyOrdered: Math.max(0.01, Number(pr.shortageQty || 1)),
+                    unitCost: Math.max(0, Number(comp?.unitCost || 0)),
+                    notes: `Dari ${pr.prNumber}`,
+                  };
+                })
+              ),
+            }
+          : input;
+
+      const resolved = await resolveNormalizedPoLines(tx, userId, effectiveInput);
 
       let poNumber: string;
       if (mcReady && buyerCompanyId) {
@@ -4679,7 +5535,11 @@ export async function createPurchaseOrder(
               physicalCompanyId,
               poScope: requestedScope,
               intercompanyTargetCompanyId,
+              sourcePrIdsJson: normalizedPrIds.length > 0 ? JSON.stringify(normalizedPrIds) : null,
               sourceSalesOrderId: validSourceSoId,
+              deliveryWarehouseId,
+              deliveryLocationCode,
+              shippingAddress,
               vendorRef: input.vendorRef?.trim() || null,
               notes: input.notes?.trim() || null,
             }
@@ -4723,6 +5583,19 @@ export async function createPurchaseOrder(
         );
       }
 
+      if (mcReady && normalizedPrIds.length > 0) {
+        await tx
+          .update(purchaseRequests)
+          .set({
+            approvalStatus: 'converted_to_po',
+            convertedPoId: created.id,
+            ...(normalizedPrIds.length > 1
+              ? { consolidatedBatchId: `BATCH-${created.poNumber}` }
+              : {}),
+          })
+          .where(inArray(purchaseRequests.id, normalizedPrIds));
+      }
+
       if (
         mcReady &&
         requestedScope === 'intercompany_maklon' &&
@@ -4734,10 +5607,23 @@ export async function createPurchaseOrder(
       await writeAuditLog(tx, {
         companyId: companyId ?? buyerCompanyId,
         userId: ctx?.actorUserId ?? userId,
-        action: requestedScope === 'intercompany_maklon' ? 'create_maklon_po' : 'create_po',
+        action:
+          requestedScope === 'intercompany_maklon'
+            ? 'create_maklon_po'
+            : normalizedPrIds.length > 0
+              ? 'convert_pr_to_po'
+              : 'create_po',
         entityType: 'purchase_order',
         entityId: created.id,
-        summary: `Membuat PO ${created.poNumber} (${requestedScope}, ${resolved.totalQty} unit)`,
+        summary: `Membuat PO ${created.poNumber} (${requestedScope}, buyer=#${buyerCompanyId}, shipTo=${deliveryLocationCode || '-'}, ${resolved.totalQty} unit)`,
+        afterJson: JSON.stringify({
+          poNumber: created.poNumber,
+          poScope: requestedScope,
+          buyerCompanyId,
+          physicalCompanyId,
+          deliveryLocationCode,
+          sourcePrIds: normalizedPrIds,
+        }),
       });
 
       return created;
@@ -4751,6 +5637,106 @@ export async function createPurchaseOrder(
   }
 }
 
+export async function convertPurchaseRequestsToPo(
+  userId: number,
+  input: {
+    prIds: number[];
+    supplierId: number;
+    buyerCompanyId?: number | null;
+    expectedDate?: string;
+    deliveryLocationCode?: string | null;
+    shippingAddress?: string | null;
+    notes?: string | null;
+    state?: 'rfq' | 'sent' | 'ordered';
+    lineOverrides?: Array<{ prId: number; unitCost?: number; qtyOrdered?: number }>;
+  },
+  ctx?: ErpMutationContext
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  if (!mcReady || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  const prIds = Array.isArray(input.prIds)
+    ? Array.from(
+        new Set(input.prIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+      )
+    : [];
+  if (prIds.length === 0) {
+    throw new Error('Pilih minimal 1 Purchase Request yang sudah disetujui untuk dijadikan PO.');
+  }
+  if (!input.supplierId || !Number.isInteger(Number(input.supplierId))) {
+    throw new Error('Vendor / Supplier wajib dipilih.');
+  }
+
+  const prs = await db
+    .select()
+    .from(purchaseRequests)
+    .where(and(eq(purchaseRequests.userId, userId), inArray(purchaseRequests.id, prIds)))
+    .orderBy(asc(purchaseRequests.id));
+  if (prs.length !== prIds.length) {
+    throw new Error('Sebagian Purchase Request tidak ditemukan.');
+  }
+
+  const compIds = Array.from(new Set(prs.map((p) => p.componentId)));
+  const prodRows = await db
+    .select({ id: products.id, unitCost: products.unitCost })
+    .from(products)
+    .where(and(eq(products.userId, userId), inArray(products.id, compIds)));
+  const costMap = new Map(prodRows.map((p) => [p.id, Number(p.unitCost || 0)]));
+  const overrideMap = new Map((input.lineOverrides || []).map((o) => [Number(o.prId), o]));
+
+  const lines: PurchaseOrderLineInput[] = prs.map((pr) => {
+    const ov = overrideMap.get(pr.id);
+    return {
+      productId: pr.componentId,
+      description: pr.componentName,
+      uom: pr.uom,
+      qtyOrdered:
+        ov?.qtyOrdered !== undefined && Number(ov.qtyOrdered) > 0
+          ? Number(ov.qtyOrdered)
+          : Math.max(0.01, Number(pr.shortageQty || 1)),
+      unitCost:
+        ov?.unitCost !== undefined && Number(ov.unitCost) >= 0
+          ? Math.round(Number(ov.unitCost))
+          : costMap.get(pr.componentId) ?? 0,
+      notes: `Dari ${pr.prNumber}`,
+    };
+  });
+
+  const uniqueMoIds = Array.from(
+    new Set(prs.map((p) => p.sourceMoId).filter((id): id is number => Boolean(id)))
+  );
+  const uniqueSoIds = Array.from(
+    new Set(prs.map((p) => p.salesOrderId).filter((id): id is number => Boolean(id)))
+  );
+  const earliestReqDate =
+    prs
+      .map((p) => p.requiredDate)
+      .filter(Boolean)
+      .sort()[0] || undefined;
+
+  return createPurchaseOrder(
+    userId,
+    {
+      supplierId: Number(input.supplierId),
+      poScope: 'trading_procurement',
+      buyerCompanyId: input.buyerCompanyId ?? prs[0]?.buyerCompanyId ?? prs[0]?.tradingOwnerId ?? null,
+      sourcePrIds: prIds,
+      sourceMoId: uniqueMoIds.length === 1 ? uniqueMoIds[0] : null,
+      sourceSalesOrderId: uniqueSoIds.length === 1 ? uniqueSoIds[0] : null,
+      expectedDate: input.expectedDate || earliestReqDate || addDaysDate(5),
+      deliveryLocationCode: input.deliveryLocationCode || 'WH-SHI/RM',
+      shippingAddress: input.shippingAddress || null,
+      notes:
+        input.notes?.trim() ||
+        `PO pengadaan kekurangan bahan dari ${prs.map((p) => p.prNumber).join(', ')}`,
+      state: input.state || 'rfq',
+      lines,
+    },
+    ctx
+  );
+}
+
 export async function updatePurchaseOrder(
   userId: number,
   poId: number,
@@ -4762,6 +5748,9 @@ export async function updatePurchaseOrder(
     expectedDate?: string;
     sourceMoId?: number | null;
     sourceSalesOrderId?: number | null;
+    buyerCompanyId?: number | null;
+    deliveryLocationCode?: string | null;
+    shippingAddress?: string | null;
     vendorRef?: string | null;
     notes?: string | null;
     lines?: PurchaseOrderLineInput[];
@@ -4846,6 +5835,30 @@ export async function updatePurchaseOrder(
         nextTotalCost = Math.round(nextQty * nextUnitCost);
       }
 
+      let nextBuyerCompanyId = existing.buyerCompanyId;
+      if (
+        mcReady &&
+        input.buyerCompanyId &&
+        existing.poScope === 'trading_procurement' &&
+        (existing.state === 'rfq' || existing.state === 'sent')
+      ) {
+        const [validTradingBuyer] = await tx
+          .select({ id: companies.id })
+          .from(companies)
+          .where(
+            and(
+              eq(companies.id, Number(input.buyerCompanyId)),
+              eq(companies.workspaceOwnerId, userId),
+              eq(companies.companyRole, 'trading'),
+              eq(companies.isActive, true)
+            )
+          )
+          .limit(1);
+        if (validTradingBuyer) {
+          nextBuyerCompanyId = validTradingBuyer.id;
+        }
+      }
+
       const poUpdateSet = {
         supplierId: nextSupplierId,
         productId: nextProductId,
@@ -4856,8 +5869,21 @@ export async function updatePurchaseOrder(
         sourceMoId: input.sourceMoId !== undefined ? input.sourceMoId : existing.sourceMoId,
         ...(mcReady
           ? {
+              ...(nextBuyerCompanyId
+                ? {
+                    companyId: nextBuyerCompanyId,
+                    buyerCompanyId: nextBuyerCompanyId,
+                    ownerCompanyId: nextBuyerCompanyId,
+                  }
+                : {}),
               ...(input.sourceSalesOrderId !== undefined
                 ? { sourceSalesOrderId: input.sourceSalesOrderId }
+                : {}),
+              ...(input.deliveryLocationCode !== undefined
+                ? { deliveryLocationCode: input.deliveryLocationCode?.trim() || 'WH-SHI/RM' }
+                : {}),
+              ...(input.shippingAddress !== undefined
+                ? { shippingAddress: input.shippingAddress?.trim() || null }
                 : {}),
               ...(input.vendorRef !== undefined
                 ? { vendorRef: input.vendorRef?.trim() || null }
@@ -7072,8 +8098,8 @@ export async function cancelManufacturingOrder(
       .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, shiCompanyId)))
       .for('update');
     if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
-    if (mo.stage !== 'material_check') {
-      throw new Error('Hanya MO pada tahap Cek Bahan sebelum produksi yang dapat dibatalkan.');
+    if (mo.stage !== 'draft' && mo.stage !== 'material_check') {
+      throw new Error('Hanya MO pada tahap Draft atau Cek Bahan sebelum produksi yang dapat dibatalkan.');
     }
 
     const pickings = await tx

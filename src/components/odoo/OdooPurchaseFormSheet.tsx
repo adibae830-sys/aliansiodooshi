@@ -36,7 +36,12 @@ export interface PurchaseOrderPayload {
   expectedDate: string;
   sourceMoId?: number | null;
   sourceSalesOrderId?: number | null;
+  sourcePrIds?: number[];
   poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational';
+  buyerCompanyId?: number | null;
+  deliveryWarehouseId?: number | null;
+  deliveryLocationCode?: string | null;
+  shippingAddress?: string | null;
   vendorRef?: string | null;
   notes?: string | null;
   state?: 'rfq' | 'sent' | 'ordered';
@@ -56,13 +61,19 @@ interface OdooPurchaseFormSheetProps {
     productId?: number | null;
     qty?: number;
     sourceMoId?: number | null;
+    sourcePrIds?: number[];
+    buyerCompanyId?: number | null;
+    poScope?: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational';
     notes?: string;
+    lines?: PurchaseOrderLinePayload[];
   } | null;
   onSaveNewPo: (payload: PurchaseOrderPayload) => Promise<number | void>;
   onUpdatePo: (poId: number, payload: PurchaseOrderPayload) => Promise<void>;
   onUpdatePoState: (poId: number, state: string) => Promise<void>;
   onReceivePo: (poId: number) => Promise<void>;
   onCreateShiSoFromPo?: (poId: number) => Promise<number | void>;
+  onCreateVendorBillFromPo?: (poId: number, state?: 'draft' | 'posted') => Promise<number | void>;
+  onOpenVendorBills?: () => void;
   onOpenSalesOrder?: (soId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
@@ -91,6 +102,8 @@ export function OdooPurchaseFormSheet({
   onUpdatePoState,
   onReceivePo,
   onCreateShiSoFromPo,
+  onCreateVendorBillFromPo,
+  onOpenVendorBills,
   onOpenSalesOrder,
   onJumpToApp,
 }: OdooPurchaseFormSheetProps) {
@@ -100,6 +113,19 @@ export function OdooPurchaseFormSheet({
   const companyCatalog = [...(data.allCompanies || []), ...(data.companies || [])];
   const companyMap = new Map(companyCatalog.map((c) => [c.id, c]));
   const shiCompany = companyCatalog.find((c) => c.companyRole === 'manufacturer_maklon');
+  const tradingCompanies = Array.from(
+    new Map(
+      companyCatalog
+        .filter((c) => c.companyRole === 'trading')
+        .map((c) => [c.id, c])
+    ).values()
+  );
+  const defaultTradingCompany = isTradingCompany
+    ? data.activeCompany ?? tradingCompanies[0]
+    : tradingCompanies[0];
+  const defaultShiShippingAddress = shiCompany
+    ? [shiCompany.legalName, shiCompany.address].filter(Boolean).join(' — ')
+    : 'Gudang PT Sentra Herbal Internasional (WH-SHI/RM)';
   const shiPartner = shiCompany
     ? data.partners.find(
         (p) => p.linkedCompanyId === shiCompany.id || p.name === shiCompany.legalName
@@ -122,13 +148,28 @@ export function OdooPurchaseFormSheet({
   const supplierOptions = suppliers.length > 0 ? suppliers : data.partners;
 
   const defaultScope: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational' =
-    isTradingCompany ? 'trading_procurement' : 'shi_operational';
+    isTradingCompany || tradingCompanies.length > 0 ? 'trading_procurement' : 'shi_operational';
 
   const defaultTax = data.appSettings?.defaultTaxRate ?? 11;
 
   const [poScope, setPoScope] = useState<
     'trading_procurement' | 'intercompany_maklon' | 'shi_operational'
   >((selectedPo?.poScope as 'trading_procurement' | 'intercompany_maklon' | 'shi_operational') || defaultScope);
+  const [buyerCompanyId, setBuyerCompanyId] = useState<number | null>(
+    selectedPo?.buyerCompanyId ??
+      selectedPo?.companyId ??
+      initialDraft?.buyerCompanyId ??
+      defaultTradingCompany?.id ??
+      data.activeCompany?.id ??
+      null
+  );
+  const [sourcePrIds, setSourcePrIds] = useState<number[]>(initialDraft?.sourcePrIds || []);
+  const [deliveryLocationCode, setDeliveryLocationCode] = useState<string>(
+    selectedPo?.deliveryLocationCode || 'WH-SHI/RM'
+  );
+  const [shippingAddress, setShippingAddress] = useState<string>(
+    selectedPo?.shippingAddress || defaultShiShippingAddress
+  );
   const [supplierId, setSupplierId] = useState<number>(
     selectedPo?.supplierId || supplierOptions[0]?.id || 0
   );
@@ -180,20 +221,51 @@ export function OdooPurchaseFormSheet({
         : productOptions[0];
       const draftQty =
         initialDraft?.qty && initialDraft.qty > 0 ? Number(initialDraft.qty) : 10;
-      setPoScope(isTradingCompany ? 'trading_procurement' : 'shi_operational');
+      const initScope =
+        initialDraft?.poScope ||
+        (initialDraft?.sourcePrIds?.length
+          ? 'trading_procurement'
+          : isTradingCompany || tradingCompanies.length > 0
+            ? 'trading_procurement'
+            : 'shi_operational');
+      setPoScope(initScope);
+      setBuyerCompanyId(
+        initialDraft?.buyerCompanyId ??
+          (initScope === 'shi_operational'
+            ? shiCompany?.id ?? data.activeCompany?.id ?? null
+            : defaultTradingCompany?.id ?? data.activeCompany?.id ?? null)
+      );
+      setSourcePrIds(initialDraft?.sourcePrIds || []);
+      setDeliveryLocationCode('WH-SHI/RM');
+      setShippingAddress(defaultShiShippingAddress);
       setSupplierId(defSup);
-      setPoLines([
-        {
-          key: `new-${Date.now()}`,
-          productId: draftProd?.id ?? null,
-          sourceSoLineId: null,
-          description: draftProd?.name || 'Item PO',
-          uom: draftProd?.uom || 'Unit',
-          qtyOrdered: draftQty,
-          unitCost: draftProd?.unitCost || 0,
-          taxRate: defaultTax,
-        },
-      ]);
+      if (initialDraft?.lines && initialDraft.lines.length > 0) {
+        setPoLines(
+          initialDraft.lines.map((l, idx) => ({
+            key: `draft-${Date.now()}-${idx}`,
+            productId: l.productId ?? null,
+            sourceSoLineId: l.sourceSoLineId ?? null,
+            description: l.description || 'Item PO',
+            uom: l.uom || 'Unit',
+            qtyOrdered: Number(l.qtyOrdered || 1),
+            unitCost: Number(l.unitCost || 0),
+            taxRate: l.taxRate ?? defaultTax,
+          }))
+        );
+      } else {
+        setPoLines([
+          {
+            key: `new-${Date.now()}`,
+            productId: draftProd?.id ?? null,
+            sourceSoLineId: null,
+            description: draftProd?.name || 'Item PO',
+            uom: draftProd?.uom || 'Unit',
+            qtyOrdered: draftQty,
+            unitCost: draftProd?.unitCost || 0,
+            taxRate: defaultTax,
+          },
+        ]);
+      }
       setExpectedDate(defaultDeadlineIso(5));
       setSourceMoId(initialDraft?.sourceMoId ?? null);
       setSourceSalesOrderId(null);
@@ -207,6 +279,19 @@ export function OdooPurchaseFormSheet({
           | 'intercompany_maklon'
           | 'shi_operational') || defaultScope;
       setPoScope(scope);
+      setBuyerCompanyId(selectedPo.buyerCompanyId ?? selectedPo.companyId ?? null);
+      let parsedPrIds: number[] = [];
+      if (selectedPo.sourcePrIdsJson) {
+        try {
+          const parsed = JSON.parse(selectedPo.sourcePrIdsJson);
+          if (Array.isArray(parsed)) parsedPrIds = parsed.map(Number).filter(Boolean);
+        } catch {
+          parsedPrIds = [];
+        }
+      }
+      setSourcePrIds(parsedPrIds);
+      setDeliveryLocationCode(selectedPo.deliveryLocationCode || 'WH-SHI/RM');
+      setShippingAddress(selectedPo.shippingAddress || defaultShiShippingAddress);
       setSupplierId(selectedPo.supplierId);
       setExpectedDate(selectedPo.expectedDate);
       setSourceMoId(selectedPo.sourceMoId);
@@ -250,7 +335,7 @@ export function OdooPurchaseFormSheet({
       }
     }
     setTab('products');
-  }, [isNew, selectedPo?.id, data.purchaseOrderLines?.length]);
+  }, [isNew, selectedPo?.id, data.purchaseOrderLines?.length, initialDraft]);
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
@@ -270,9 +355,19 @@ export function OdooPurchaseFormSheet({
         (s) => s.sourceIntercompanyPoId === selectedPo.id && s.state !== 'cancelled'
       )
     : undefined;
+  const existingVendorBill = selectedPo
+    ? data.invoices.find(
+        (inv) =>
+          inv.purchaseOrderId === selectedPo.id &&
+          inv.moveType === 'in_bill' &&
+          inv.state !== 'cancelled'
+      )
+    : undefined;
   const buyerCompany = selectedPo
     ? companyMap.get(selectedPo.buyerCompanyId ?? selectedPo.companyId ?? 0)
-    : undefined;
+    : buyerCompanyId
+      ? companyMap.get(buyerCompanyId)
+      : undefined;
 
   const tradingCustomerSos = data.salesOrders.filter(
     (s) =>
@@ -301,6 +396,11 @@ export function OdooPurchaseFormSheet({
     nextScope: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational'
   ) => {
     setPoScope(nextScope);
+    if (nextScope === 'shi_operational') {
+      setBuyerCompanyId(shiCompany?.id ?? data.activeCompany?.id ?? null);
+    } else if (nextScope === 'trading_procurement') {
+      setBuyerCompanyId(defaultTradingCompany?.id ?? data.activeCompany?.id ?? null);
+    }
     if (nextScope === 'intercompany_maklon') {
       if (shiPartner) setSupplierId(shiPartner.id);
       const defFg = maklonProductOptions[0];
@@ -434,7 +534,14 @@ export function OdooPurchaseFormSheet({
       expectedDate,
       sourceMoId: isIntercompanyMaklon ? null : sourceMoId,
       sourceSalesOrderId: isIntercompanyMaklon ? sourceSalesOrderId : null,
+      ...(isNew && sourcePrIds.length > 0 ? { sourcePrIds } : {}),
       poScope,
+      buyerCompanyId:
+        poScope === 'trading_procurement'
+          ? buyerCompanyId ?? defaultTradingCompany?.id ?? null
+          : undefined,
+      deliveryLocationCode: isIntercompanyMaklon ? null : deliveryLocationCode.trim() || 'WH-SHI/RM',
+      shippingAddress: isIntercompanyMaklon ? null : shippingAddress.trim() || defaultShiShippingAddress,
       vendorRef: vendorRef.trim() || null,
       notes: notes.trim() || null,
       lines: validLines.map((l) => ({
@@ -579,7 +686,7 @@ export function OdooPurchaseFormSheet({
                     </>
                   )}
 
-                  {selectedPo.state === 'ordered' && !isIntercompanyMaklon && (
+                  {selectedPo.state === 'ordered' && !isIntercompanyMaklon && !isTradingCompany && (
                     <button
                       disabled={busyId === `receive-po-${selectedPo.id}`}
                       onClick={() => onReceivePo(selectedPo.id)}
@@ -599,6 +706,39 @@ export function OdooPurchaseFormSheet({
                     </button>
                   )}
 
+                  {isTradingCompany &&
+                    !isIntercompanyMaklon &&
+                    (selectedPo.state === 'ordered' || selectedPo.state === 'received') &&
+                    (existingVendorBill ? (
+                      <button
+                        onClick={() =>
+                          onOpenVendorBills ? onOpenVendorBills() : onJumpToApp('invoicing')
+                        }
+                        className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 rounded inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Lihat Vendor Bill ({existingVendorBill.invoiceNumber})</span>
+                      </button>
+                    ) : (
+                      onCreateVendorBillFromPo && (
+                        <button
+                          disabled={busyId === `create-bill-po-${selectedPo.id}`}
+                          onClick={() => onCreateVendorBillFromPo(selectedPo.id, 'draft')}
+                          className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                          style={{ backgroundColor: '#714B67' }}
+                        >
+                          {busyId === `create-bill-po-${selectedPo.id}` && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>
+                            {busyId === `create-bill-po-${selectedPo.id}`
+                              ? 'Membuat Vendor Bill...'
+                              : 'Buat Vendor Bill (Trading)'}
+                          </span>
+                        </button>
+                      )
+                    ))}
+
                   {selectedPo.state !== 'received' && selectedPo.state !== 'cancelled' && (
                     <button
                       disabled={busyId === `order-po-${selectedPo.id}`}
@@ -609,9 +749,11 @@ export function OdooPurchaseFormSheet({
                     </button>
                   )}
 
-                  {selectedPo.state === 'received' && (
+                  {selectedPo.state === 'received' && !existingVendorBill && (
                     <button
-                      onClick={() => onJumpToApp('invoicing')}
+                      onClick={() =>
+                        onOpenVendorBills ? onOpenVendorBills() : onJumpToApp('invoicing')
+                      }
                       className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-[#017E84] hover:bg-slate-50 rounded inline-flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" /> Lihat Tagihan Vendor
@@ -698,6 +840,30 @@ export function OdooPurchaseFormSheet({
           </div>
         )}
 
+        {!isIntercompanyMaklon && poScope === 'trading_procurement' && (
+          <div className="mb-4 px-3.5 py-2.5 bg-teal-50/70 border border-teal-200 rounded text-xs text-teal-900 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Truck className="w-4 h-4 text-[#017E84] shrink-0" />
+              <div>
+                <span className="font-semibold">
+                  Pembeli Resmi (Legal Buyer):{' '}
+                  {buyerCompany?.legalName || defaultTradingCompany?.legalName || 'Trading Company'}
+                </span>
+                <span className="block text-[11px] text-teal-800">
+                  Ship-To Gudang Fisik: <strong>{shippingAddress || defaultShiShippingAddress}</strong> (
+                  <span className="font-mono">{deliveryLocationCode || 'WH-SHI/RM'}</span>)
+                  {sourcePrIds.length > 0 ? ` · Sumber PR Shortage: ${sourcePrIds.length} PR` : ''}
+                </span>
+              </div>
+            </div>
+            {existingVendorBill && (
+              <span className="px-2 py-0.5 rounded bg-white border border-teal-300 font-mono text-[11px] font-semibold text-teal-800">
+                Bill: {existingVendorBill.invoiceNumber}
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="text-xs text-slate-500 font-medium flex items-center gap-2">
@@ -708,9 +874,9 @@ export function OdooPurchaseFormSheet({
                     ? 'Order Pembelian (SPB)'
                     : 'Permintaan Penawaran (PPw)'}
               </span>
-              {buyerCompany && !isNew && (
+              {buyerCompany && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono font-semibold text-slate-700">
-                  {buyerCompany.shortName || buyerCompany.code}
+                  Buyer: {buyerCompany.shortName || buyerCompany.code}
                 </span>
               )}
             </div>
@@ -753,7 +919,7 @@ export function OdooPurchaseFormSheet({
         {/* Two-column Header Fields */}
         <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-3 text-xs">
           <div className="space-y-2.5">
-            {isTradingCompany && (
+            {(isTradingCompany || tradingCompanies.length > 0) && (
               <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-1.5">
                 <label className="font-semibold text-slate-700">Tipe PO</label>
                 <div className="col-span-2">
@@ -761,20 +927,57 @@ export function OdooPurchaseFormSheet({
                     <span className="font-medium text-slate-800">
                       {isIntercompanyMaklon
                         ? 'PO Jasa Maklon ke PT SHI'
-                        : 'PO Pembelian Supplier'}
+                        : poScope === 'trading_procurement'
+                          ? 'PO Pembelian Bahan (Legal Buyer Trading → Gudang SHI)'
+                          : 'PO Operasional Internal PT SHI'}
                     </span>
                   ) : (
                     <select
                       value={poScope}
                       onChange={(e) =>
                         handleScopeChange(
-                          e.target.value as 'trading_procurement' | 'intercompany_maklon'
+                          e.target.value as
+                            | 'trading_procurement'
+                            | 'intercompany_maklon'
+                            | 'shi_operational'
                         )
                       }
                       className="w-full py-1 bg-transparent border-b border-slate-200 focus:border-[#017E84] focus:outline-none text-slate-900 font-medium"
                     >
-                      <option value="trading_procurement">PO Pembelian Supplier (Bahan/Barang)</option>
-                      <option value="intercompany_maklon">PO Jasa Maklon ke PT SHI</option>
+                      <option value="trading_procurement">
+                        PO Pembelian Supplier (Buyer Trading → Ship-To Gudang SHI)
+                      </option>
+                      {isTradingCompany && (
+                        <option value="intercompany_maklon">PO Jasa Maklon ke PT SHI</option>
+                      )}
+                      {isShiCompany && (
+                        <option value="shi_operational">PO Operasional Internal PT SHI</option>
+                      )}
+                    </select>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {poScope === 'trading_procurement' && tradingCompanies.length > 0 && (
+              <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-1.5">
+                <label className="font-semibold text-slate-700">Pembeli Resmi</label>
+                <div className="col-span-2">
+                  {!isNew || isLocked || isTradingCompany ? (
+                    <span className="font-medium text-[#017E84]">
+                      {buyerCompany?.legalName || defaultTradingCompany?.legalName || 'Trading Company'}
+                    </span>
+                  ) : (
+                    <select
+                      value={buyerCompanyId ?? defaultTradingCompany?.id ?? ''}
+                      onChange={(e) => setBuyerCompanyId(e.target.value ? Number(e.target.value) : null)}
+                      className="w-full py-1 bg-transparent border-b border-slate-200 focus:border-[#017E84] focus:outline-none text-slate-900 font-medium"
+                    >
+                      {tradingCompanies.map((tc) => (
+                        <option key={tc.id} value={tc.id}>
+                          {tc.legalName} ({tc.shortName})
+                        </option>
+                      ))}
                     </select>
                   )}
                 </div>
@@ -1197,14 +1400,45 @@ export function OdooPurchaseFormSheet({
                 PENGIRIMAN &amp; LINGKUP
               </div>
               <div className="grid grid-cols-3 items-center">
-                <span className="font-semibold text-slate-700">Dikirim ke</span>
-                <span className="col-span-2 font-mono text-slate-800 inline-flex items-center gap-1.5">
-                  <Truck className="w-3.5 h-3.5 text-[#017E84]" />{' '}
-                  {isIntercompanyMaklon
-                    ? 'Jasa Maklon (Konversi ke SO PT SHI)'
-                    : 'WH/Stock/Factory (Gudang Pabrik)'}
-                </span>
+                <span className="font-semibold text-slate-700">Lokasi Gudang Fisik</span>
+                <div className="col-span-2">
+                  {isIntercompanyMaklon ? (
+                    <span className="font-mono text-slate-800 inline-flex items-center gap-1.5">
+                      <Truck className="w-3.5 h-3.5 text-[#017E84]" /> Jasa Maklon (Konversi ke SO PT SHI)
+                    </span>
+                  ) : isLocked ? (
+                    <span className="font-mono text-slate-800 inline-flex items-center gap-1.5">
+                      <Truck className="w-3.5 h-3.5 text-[#017E84]" /> {deliveryLocationCode || 'WH-SHI/RM'}
+                    </span>
+                  ) : (
+                    <input
+                      type="text"
+                      value={deliveryLocationCode}
+                      onChange={(e) => setDeliveryLocationCode(e.target.value)}
+                      placeholder="WH-SHI/RM"
+                      className="w-full py-1 border-b border-slate-200 font-mono focus:outline-none focus:border-[#017E84]"
+                    />
+                  )}
+                </div>
               </div>
+              {!isIntercompanyMaklon && (
+                <div className="grid grid-cols-3 items-center">
+                  <span className="font-semibold text-slate-700">Alamat Ship-To</span>
+                  <div className="col-span-2">
+                    {isLocked ? (
+                      <span className="text-slate-700">{shippingAddress || defaultShiShippingAddress}</span>
+                    ) : (
+                      <input
+                        type="text"
+                        value={shippingAddress}
+                        onChange={(e) => setShippingAddress(e.target.value)}
+                        placeholder={defaultShiShippingAddress}
+                        className="w-full py-1 border-b border-slate-200 focus:outline-none focus:border-[#017E84]"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-3 items-center">
                 <span className="font-semibold text-slate-700">Incoterm</span>
                 <input
