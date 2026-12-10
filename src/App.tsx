@@ -158,6 +158,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       id: 'qc_ctrl',
       label: 'Quality Control',
       items: [
+        { key: 'incoming_qc', label: 'QC Incoming & Sortir', section: 'Penerimaan Supplier' },
         { key: 'control_points', label: 'Titik Kontrol Kualitas' },
         { key: 'checks', label: 'Pemeriksaan Kualitas' },
         { key: 'alerts', label: 'Peringatan Kualitas' },
@@ -209,6 +210,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
         { key: 'deliveries', label: 'Pengiriman', section: 'Transfer' },
         { key: 'manufacturing_ops', label: 'Manufaktur', section: 'Transfer' },
         { key: 'picking_fg', label: 'Antrean Picking & Terima FG', section: 'Transfer' },
+        { key: 'qc_reject_warehouse', label: 'Karantina QC, Sortir & Reject', section: 'Transfer' },
         { key: 'physical_inventory', label: 'Inventaris Fisik', section: 'Penyesuaian' },
         { key: 'scrap', label: 'Pembuangan', section: 'Penyesuaian' },
         { key: 'replenishment', label: 'Replenishment', section: 'Pengadaan' },
@@ -256,6 +258,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
         { key: 'vendors', label: 'Vendor' },
         { key: 'cmr', label: 'Titipan Bahan Klien', section: 'Maklon' },
         { key: 'pr_shortage', label: 'Purchase Request (Shortage MO)', section: 'Maklon' },
+        { key: 'vendor_returns', label: 'Retur Vendor (Reject)', section: 'Maklon' },
       ],
     },
     {
@@ -1836,6 +1839,30 @@ export default function App() {
                   'Status QC Lot berhasil diperbarui.'
                 )
               }
+              onDecideQcIncoming={(qcId, payload) =>
+                runAction(
+                  `decide-qc-${qcId}`,
+                  () =>
+                    apiRequest(`/api/qc-inspections/${qcId}/decide`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.decision === 'conditional_sort'
+                    ? 'Instruksi sortir dikirim ke Gudang (stok tetap di Karantina).'
+                    : 'Keputusan QC Incoming disimpan & dikunci. Menunggu validasi stok oleh Gudang.'
+                )
+              }
+              onConfirmQcSorting={(sortId, payload) =>
+                runAction(
+                  `confirm-sort-${sortId}`,
+                  () =>
+                    apiRequest(`/api/qc-sorting/${sortId}/confirm-qc`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Hasil sortir dikonfirmasi & dikunci QC. Gudang kini dapat memvalidasi pindah stok.'
+                )
+              }
               onJumpToApp={selectApp}
             />
           )}
@@ -1946,6 +1973,72 @@ export default function App() {
                       body: JSON.stringify({ notes }),
                     }),
                   'Retur material diterima kembali ke gudang & stok lot diperbarui.'
+                )
+              }
+              onCreateGoodsReceipt={(payload) =>
+                runAction(
+                  'create-gr',
+                  () =>
+                    apiRequest('/api/goods-receipts', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Goods Receipt tercatat ke WH-SHI/Quarantine (Owner: Trading).'
+                )
+              }
+              onCreateQcFromGr={(grId, notes) =>
+                runAction(
+                  `create-qc-gr-${grId}`,
+                  () =>
+                    apiRequest(`/api/goods-receipts/${grId}/create-qc`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Form QC Incoming berhasil dibuat & dikirim ke antrean QC.'
+                )
+              }
+              onSubmitWarehouseSorting={(sortId, payload) =>
+                runAction(
+                  `sort-wh-${sortId}`,
+                  () =>
+                    apiRequest(`/api/qc-sorting/${sortId}/submit-warehouse`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Hasil sortir OK/NG berhasil dikirim ke tim QC untuk konfirmasi.'
+                )
+              }
+              onValidateQcIncomingStock={(qcId, payload) =>
+                runAction(
+                  `val-qc-stock-${qcId}`,
+                  () =>
+                    apiRequest(`/api/qc-inspections/${qcId}/validate-stock`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Validasi pindah stok selesai (WH-SHI/RM / WH-SHI/Reject) & kesiapan MO diperbarui.'
+                )
+              }
+              onValidateVendorReturnPickup={(returnId, payload) =>
+                runAction(
+                  `pickup-vr-${returnId}`,
+                  () =>
+                    apiRequest(`/api/vendor-returns/${returnId}/validate-pickup`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pickup retur vendor tervalidasi & stok WH-SHI/Reject diperbarui.'
+                )
+              }
+              onCreateRejectManual={(payload) =>
+                runAction(
+                  'create-manual-reject',
+                  () =>
+                    apiRequest('/api/reject-records', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Barang reject berhasil dicatat ke WH-SHI/Reject.'
                 )
               }
               onJumpToMo={(moId) => {
@@ -2159,6 +2252,21 @@ export default function App() {
                   setBusyId(null);
                 }
               }}
+              onUpdateVendorReturnStage={(returnId, payload) =>
+                runAction(
+                  `vr-stage-${returnId}`,
+                  () =>
+                    apiRequest(`/api/vendor-returns/${returnId}/purchasing-stage`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.status === 'waiting_pickup'
+                    ? 'Jadwal pickup vendor disimpan & dikirim ke antrean Gudang PT SHI.'
+                    : payload.status === 'contacted'
+                      ? 'Status retur diperbarui ke Vendor Dihubungi.'
+                      : 'Dokumen Retur Vendor dibatalkan.'
+                )
+              }
               onOpenVendorBills={() => {
                 if (!canAccessApp('invoicing')) {
                   showToast('err', 'Akses ke modul Akuntansi ditutup untuk akun Anda.');

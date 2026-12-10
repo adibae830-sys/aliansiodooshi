@@ -389,7 +389,15 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !poCols.has('shipping_address') ||
     !invCols.has('buyer_company_id');
 
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1) {
+  const hasMissingStep5 =
+    !existingTables.has('goods_receipts') ||
+    !existingTables.has('goods_receipt_lines') ||
+    !existingTables.has('qc_sorting_records') ||
+    !existingTables.has('reject_records') ||
+    !existingTables.has('vendor_returns') ||
+    !existingTables.has('vendor_return_lines');
+
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -440,18 +448,31 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap1);
     }
+    if (hasMissingStep5) {
+      const sqlStep5 = await readMigrationSqlFile('007_step5_gr_qc_reject_return.sql');
+      if (!sqlStep5) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 007_step5_gr_qc_reject_return.sql belum diterapkan di database. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep5);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
       multiCompanySchemaMessage = hasMissingV2
-        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql, 004_step3_intercompany_so_po.sql, 005_step4_manufacturing_inventory.sql, dan 006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.'
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..007 pada SQL Editor Supabase Anda.'
         : hasMissingStep3
           ? 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
           : hasMissingStep4
             ? 'Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda.'
-            : 'Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.';
+            : hasMissingTahap1
+              ? 'Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.'
+              : 'Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -628,7 +649,17 @@ async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: nu
       ['purchase_order_lines', 'company_id'],
       ['client_material_receipts', 'company_id'],
       ['client_material_receipts', 'owner_company_id'],
+      ['goods_receipts', 'company_id'],
+      ['goods_receipts', 'owner_company_id'],
       ['qc_inspections', 'company_id'],
+      ['qc_inspections', 'owner_company_id'],
+      ['qc_sorting_records', 'company_id'],
+      ['qc_sorting_records', 'owner_company_id'],
+      ['reject_records', 'company_id'],
+      ['reject_records', 'owner_company_id'],
+      ['vendor_returns', 'company_id'],
+      ['vendor_returns', 'buyer_company_id'],
+      ['vendor_returns', 'owner_company_id'],
       ['chart_of_accounts', 'company_id'],
       ['journals', 'company_id'],
       ['tax_configurations', 'company_id'],
@@ -796,6 +827,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
     ['WH-SHI/RM', 'Gudang Bahan Baku & Kemas', 'raw_material'],
     ['WH-SHI/Production', 'Area Produksi / WIP', 'production'],
     ['WH-SHI/FG', 'Gudang Barang Jadi (FG)', 'finished_goods'],
+    ['WH-SHI/Reject', 'Gudang Reject / Karantina Retur', 'reject'],
   ] as const;
 
   const existingLocsRes = await pool.query<{ code: string }>(
@@ -817,7 +849,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
   }
 
   // Ensure company_sequences for SHI & TRD in batched queries
-  const shiTypes = ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC'];
+  const shiTypes = ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC', 'GR', 'SORT', 'REJ', 'RET'];
   const trdTypes = ['SO', 'PO', 'DO_CUST', 'INV', 'BILL', 'PAY', 'JRN'];
 
   const seqCompanyIds: number[] = [];

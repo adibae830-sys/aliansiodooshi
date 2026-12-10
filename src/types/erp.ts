@@ -750,6 +750,140 @@ export interface QualityBundle {
   config: QualityConfig;
 }
 
+export interface GoodsReceipt {
+  id: number;
+  companyId: number;
+  ownerCompanyId?: number | null;
+  poId: number;
+  supplierId: number;
+  grNumber: string;
+  vendorDeliveryNote?: string | null;
+  receivedDate: string;
+  warehouseId?: number | null;
+  locationCode: string;
+  status: 'draft' | 'quarantined' | 'qc_pending' | 'qc_in_progress' | 'completed' | 'rejected' | string;
+  receivedByUserId?: number | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface GoodsReceiptLine {
+  id: number;
+  goodsReceiptId: number;
+  poLineId?: number | null;
+  productId: number;
+  lotId?: number | null;
+  lotNumber: string;
+  expiryDate?: string | null;
+  qtyOrderedRef: string;
+  qtyReceived: string;
+  uom: string;
+  notes?: string | null;
+}
+
+export interface QcInspectionRecord {
+  id: number;
+  companyId: number;
+  ownerCompanyId?: number | null;
+  inspectionNumber: string;
+  qcStage: 'incoming' | 'ipc' | string;
+  productId: number;
+  lotId?: number | null;
+  poId?: number | null;
+  cmrId?: number | null;
+  grId?: number | null;
+  grLineId?: number | null;
+  decision: 'pending' | 'passed_full' | 'passed_partial' | 'rejected_full' | 'conditional_sort' | string;
+  workflowStatus: 'pending' | 'sorting_requested' | 'sorted_by_warehouse' | 'finalized' | 'stock_validated' | string;
+  decisionLocked: boolean;
+  qtyInspected: string;
+  qtyPassed: string;
+  qtyRejected: string;
+  inspectorUserId?: number | null;
+  notes?: string | null;
+  conditionalNotes?: string | null;
+  inspectedAt?: string | null;
+  stockValidatedByUserId?: number | null;
+  stockValidatedAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface QcSortingRecord {
+  id: number;
+  companyId: number;
+  ownerCompanyId?: number | null;
+  sortNumber: string;
+  qcInspectionId: number;
+  grId?: number | null;
+  grLineId?: number | null;
+  lotId?: number | null;
+  productId: number;
+  qtyToSort: string;
+  qtyOk: string;
+  qtyNg: string;
+  status: 'requested' | 'sorted_by_warehouse' | 'qc_confirmed' | string;
+  sortedByUserId?: number | null;
+  sortedAt?: string | null;
+  confirmedByQcUserId?: number | null;
+  confirmedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface RejectRecord {
+  id: number;
+  companyId: number;
+  ownerCompanyId?: number | null;
+  rejectNumber: string;
+  rejectSource: 'incoming' | 'production' | 'internal' | string;
+  productId: number;
+  lotId?: number | null;
+  grId?: number | null;
+  grLineId?: number | null;
+  qcInspectionId?: number | null;
+  moId?: number | null;
+  supplierId?: number | null;
+  locationCode: string;
+  qtyRejected: string;
+  qtyReturned: string;
+  qtyRemaining: string;
+  reason?: string | null;
+  status: 'quarantined_reject' | 'open_for_return' | 'partially_returned' | 'returned_to_vendor' | 'scrapped' | string;
+  validatedByUserId?: number | null;
+  createdAt?: string | null;
+}
+
+export interface VendorReturn {
+  id: number;
+  companyId: number;
+  buyerCompanyId?: number | null;
+  ownerCompanyId?: number | null;
+  returnNumber: string;
+  poId: number;
+  grId?: number | null;
+  supplierId: number;
+  status: 'waiting_purchasing' | 'contacted' | 'waiting_pickup' | 'partially_returned' | 'completed' | 'cancelled' | string;
+  vendorContactNotes?: string | null;
+  pickupScheduledDate?: string | null;
+  handledByPurchasingUserId?: number | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface VendorReturnLine {
+  id: number;
+  vendorReturnId: number;
+  rejectRecordId: number;
+  productId: number;
+  lotId?: number | null;
+  qtyRejectedRef: string;
+  qtyPlannedReturn: string;
+  qtyPickedUp: string;
+  lastPickupAt?: string | null;
+  lastPickupByUserId?: number | null;
+  notes?: string | null;
+}
+
 export interface ErpWorkspace {
   user: ErpUser;
   activeCompany?: CompanyAccessInfo | null;
@@ -767,6 +901,13 @@ export interface ErpWorkspace {
   productionOutputs?: ProductionOutput[];
   materialReturns?: MaterialReturn[];
   materialReturnLines?: MaterialReturnLine[];
+  goodsReceipts?: GoodsReceipt[];
+  goodsReceiptLines?: GoodsReceiptLine[];
+  qcInspections?: QcInspectionRecord[];
+  qcSortingRecords?: QcSortingRecord[];
+  rejectRecords?: RejectRecord[];
+  vendorReturns?: VendorReturn[];
+  vendorReturnLines?: VendorReturnLine[];
   deliveryInstructions?: Array<Record<string, unknown>>;
   internalWarehouseDos?: Array<Record<string, unknown>>;
   customerDeliveryOrders?: Array<Record<string, unknown>>;

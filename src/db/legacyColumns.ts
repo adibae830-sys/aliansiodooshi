@@ -121,6 +121,8 @@ export function normalizeLegacyStockLot(
     warehouseId: null,
     locationId: null,
     stockStatus: row.qcStatus === 'rejected' ? 'rejected' : 'available',
+    sourceGrId: null,
+    rejectSource: null,
   };
 }
 

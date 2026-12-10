@@ -96,3 +96,43 @@ export const INVOICE_STATE_LABEL: Record<string, { label: string; tone: string }
   posted: { label: 'Menunggu Pembayaran', tone: 'text-amber-700' },
   paid: { label: 'Lunas', tone: 'text-emerald-700' },
 };
+
+export const GR_STATUS_LABEL: Record<string, { label: string; tone: string }> = {
+  draft: { label: 'Draft', tone: 'text-slate-600' },
+  quarantined: { label: 'Di Karantina QC', tone: 'text-amber-700' },
+  qc_pending: { label: 'Menunggu Inspeksi QC', tone: 'text-sky-700' },
+  qc_in_progress: { label: 'Sedang Diperiksa QC', tone: 'text-indigo-700' },
+  completed: { label: 'Selesai Validasi Gudang', tone: 'text-emerald-700' },
+  rejected: { label: 'Ditolak (Masuk Reject)', tone: 'text-rose-700' },
+};
+
+export const QC_INCOMING_DECISION_LABEL: Record<string, { label: string; tone: string }> = {
+  pending: { label: 'Menunggu Keputusan QC', tone: 'text-amber-700' },
+  passed_full: { label: 'Lulus 100%', tone: 'text-emerald-700' },
+  passed_partial: { label: 'Lulus Sebagian', tone: 'text-sky-700' },
+  conditional_sort: { label: 'Lulus Bersyarat (Perlu Sortir)', tone: 'text-indigo-700' },
+  rejected_full: { label: 'Reject 100%', tone: 'text-rose-700' },
+};
+
+export const QC_WORKFLOW_STATUS_LABEL: Record<string, { label: string; tone: string }> = {
+  pending: { label: 'Antrean QC', tone: 'text-amber-700' },
+  sorting_requested: { label: 'Menunggu Sortir Gudang', tone: 'text-indigo-700' },
+  sorted_by_warehouse: { label: 'Menunggu Konfirmasi QC', tone: 'text-sky-700' },
+  finalized: { label: 'Siap Validasi Stok Gudang', tone: 'text-emerald-700' },
+  stock_validated: { label: 'Stok Tervalidasi Gudang', tone: 'text-emerald-800' },
+};
+
+export const REJECT_SOURCE_LABEL: Record<string, { label: string; tone: string }> = {
+  incoming: { label: 'Reject Incoming (Vendor)', tone: 'text-rose-700' },
+  production: { label: 'Reject Produksi', tone: 'text-amber-700' },
+  internal: { label: 'Reject Internal Gudang', tone: 'text-slate-700' },
+};
+
+export const VENDOR_RETURN_STATUS_LABEL: Record<string, { label: string; tone: string }> = {
+  waiting_purchasing: { label: 'Menunggu Purchasing', tone: 'text-rose-700' },
+  contacted: { label: 'Vendor Dihubungi', tone: 'text-amber-700' },
+  waiting_pickup: { label: 'Menunggu Pickup Vendor', tone: 'text-sky-700' },
+  partially_returned: { label: 'Retur Parsial', tone: 'text-indigo-700' },
+  completed: { label: 'Retur Selesai', tone: 'text-emerald-700' },
+  cancelled: { label: 'Dibatalkan', tone: 'text-slate-400' },
+};

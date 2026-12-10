@@ -31,6 +31,7 @@ import {
   formatQty,
   PO_STATE_LABEL,
   PR_STATUS_LABEL,
+  VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import {
@@ -47,6 +48,7 @@ export type PurchaseSubMenu =
   | 'vendors'
   | 'cmr'
   | 'pr_shortage'
+  | 'vendor_returns'
   | 'products'
   | 'reporting'
   | 'config_settings'
@@ -84,6 +86,14 @@ interface OdooPurchaseViewProps {
   onOpenManufacturingOrder?: (moId: number) => void;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
+  onUpdateVendorReturnStage?: (
+    returnId: number,
+    payload: {
+      status: 'contacted' | 'waiting_pickup' | 'cancelled';
+      vendorContactNotes?: string;
+      pickupScheduledDate?: string | null;
+    }
+  ) => Promise<void>;
   onOpenNewPartner: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
@@ -117,6 +127,7 @@ export function OdooPurchaseView({
   onOpenManufacturingOrder,
   onCreateProduct,
   onUpdateProduct,
+  onUpdateVendorReturnStage,
   onOpenNewPartner,
   onJumpToApp,
 }: OdooPurchaseViewProps) {
@@ -167,6 +178,15 @@ export function OdooPurchaseView({
   // Config local settings
   const [autoLockOrder, setAutoLockOrder] = useState(false);
   const [threeWayMatch, setThreeWayMatch] = useState(true);
+
+  // Step 5 Vendor Return schedule modal
+  const [schedulingVrId, setSchedulingVrId] = useState<number | null>(null);
+  const [vrPickupDate, setVrPickupDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 2);
+    return d.toISOString().slice(0, 10);
+  });
+  const [vrContactNotes, setVrContactNotes] = useState('');
 
   useEffect(() => {
     if (jumpPoId) {
@@ -487,6 +507,7 @@ export function OdooPurchaseView({
     vendors: 'Vendor',
     cmr: 'Titipan Bahan Klien',
     pr_shortage: 'Purchase Request (Shortage MO)',
+    vendor_returns: 'Retur Vendor (Reject Incoming)',
     products: 'Produk Pembelian',
     reporting: 'Analisis Pembelian',
     config_settings: 'Pengaturan Purchase',
@@ -697,7 +718,17 @@ export function OdooPurchaseView({
                             { key: 'rejected', label: 'Ditolak' },
                           ],
                         ]
-                      : [
+                      : subMenu === 'vendor_returns'
+                        ? [
+                            [
+                              { key: 'waiting_purchasing', label: 'Menunggu Purchasing' },
+                              { key: 'contacted', label: 'Vendor Dihubungi' },
+                              { key: 'waiting_pickup', label: 'Menunggu Pickup' },
+                              { key: 'partially_returned', label: 'Retur Parsial' },
+                              { key: 'completed', label: 'Selesai' },
+                            ],
+                          ]
+                        : [
                         [
                           { key: 'raw_material', label: 'Bahan Baku Herbal' },
                           { key: 'packaging', label: 'Kemasan & Botol' },
@@ -1989,6 +2020,276 @@ export function OdooPurchaseView({
               </div>
             )}
           </div>
+          );
+        })()}
+
+        {/* 4c. RETUR VENDOR (STEP 5 REJECT INCOMING COORDINATION) */}
+        {subMenu === 'vendor_returns' && (() => {
+          const filteredVrs = (data.vendorReturns || []).filter((vr) => {
+            for (const fk of activeFilters) {
+              if (vr.status !== fk) return false;
+            }
+            if (!search.trim()) return true;
+            const q = search.toLowerCase();
+            const supName = partnerMap.get(vr.supplierId)?.name?.toLowerCase() || '';
+            const poNum = poMap.get(vr.poId)?.poNumber?.toLowerCase() || '';
+            return (
+              vr.returnNumber.toLowerCase().includes(q) ||
+              supName.includes(q) ||
+              poNum.includes(q)
+            );
+          });
+          const vrLines = data.vendorReturnLines || [];
+          return (
+            <div className="p-4 sm:p-5 space-y-4 text-xs">
+              <div className="bg-amber-50 border border-amber-200 rounded px-4 py-3 text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold">
+                    Koordinasi Retur Barang Reject Incoming ke Vendor
+                  </span>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Purchasing menghubungi vendor &amp; menjadwalkan pickup. Penyelesaian akhir
+                    dilakukan oleh <strong>Gudang PT SHI</strong> saat barang diambil fisik dari{' '}
+                    <span className="font-mono">WH-SHI/Reject</span> (dapat parsial).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onJumpToApp('inventory')}
+                  className="px-3 py-1.5 rounded bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] hover:bg-amber-100"
+                >
+                  Pantau Gudang Reject &rarr;
+                </button>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2.5 px-4">No. Retur</th>
+                        <th className="py-2.5 px-4">PO &amp; Supplier</th>
+                        <th className="py-2.5 px-4">Owner</th>
+                        <th className="py-2.5 px-4">Item Reject &amp; Progres Pickup</th>
+                        <th className="py-2.5 px-4">Jadwal Pickup</th>
+                        <th className="py-2.5 px-4">Status</th>
+                        <th className="py-2.5 px-4 text-right">Aksi Purchasing</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredVrs.map((vr) => {
+                        const po = poMap.get(vr.poId);
+                        const sup = partnerMap.get(vr.supplierId);
+                        const ownerCo = companyMap.get(
+                          vr.ownerCompanyId ?? vr.buyerCompanyId ?? 0
+                        );
+                        const lines = vrLines.filter((l) => l.vendorReturnId === vr.id);
+                        const totalPicked = lines.reduce(
+                          (s, l) => s + Number(l.qtyPickedUp || 0),
+                          0
+                        );
+                        const st = VENDOR_RETURN_STATUS_LABEL[vr.status] || {
+                          label: vr.status,
+                          tone: 'text-slate-600',
+                        };
+                        return (
+                          <tr key={vr.id} className="hover:bg-slate-50 align-top">
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                              {vr.returnNumber}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="font-mono font-semibold text-slate-900">
+                                {po?.poNumber || `PO #${vr.poId}`}
+                              </div>
+                              <div className="text-[11px] text-slate-500">{sup?.name || '-'}</div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium">
+                                {ownerCo?.shortName || 'Trading'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="space-y-1">
+                                {lines.map((line) => {
+                                  const prod = productMap.get(line.productId);
+                                  const rem = Math.max(
+                                    0,
+                                    Number(
+                                      (
+                                        Number(line.qtyPlannedReturn) - Number(line.qtyPickedUp)
+                                      ).toFixed(3)
+                                    )
+                                  );
+                                  return (
+                                    <div key={line.id} className="text-[11px]">
+                                      <span className="font-medium text-slate-800">
+                                        {prod?.name || `Produk #${line.productId}`}
+                                      </span>
+                                      <span className="ml-2 font-mono text-slate-600">
+                                        Diambil {formatQty(line.qtyPickedUp)} /{' '}
+                                        {formatQty(line.qtyPlannedReturn)} {prod?.uom} (Sisa:{' '}
+                                        <strong className="text-rose-700">{formatQty(rem)}</strong>)
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                                {vr.vendorContactNotes && (
+                                  <div className="text-[11px] text-slate-500">
+                                    Catatan: {vr.vendorContactNotes}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-slate-700">
+                              {vr.pickupScheduledDate || '-'}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className={`font-semibold text-[11px] ${st.tone}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 justify-end">
+                                {vr.status === 'waiting_purchasing' &&
+                                  onUpdateVendorReturnStage && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `vr-stage-${vr.id}`}
+                                      onClick={() =>
+                                        onUpdateVendorReturnStage(vr.id, {
+                                          status: 'contacted',
+                                          vendorContactNotes: 'Vendor sudah dihubungi Purchasing',
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold disabled:opacity-50"
+                                    >
+                                      Tandai Dihubungi
+                                    </button>
+                                  )}
+                                {(vr.status === 'waiting_purchasing' ||
+                                  vr.status === 'contacted') &&
+                                  onUpdateVendorReturnStage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSchedulingVrId(vr.id);
+                                        setVrContactNotes(vr.vendorContactNotes || '');
+                                      }}
+                                      className="px-2.5 py-1 rounded text-white text-[11px] font-semibold"
+                                      style={{ backgroundColor: accentColor }}
+                                    >
+                                      Jadwalkan Pickup
+                                    </button>
+                                  )}
+                                {(vr.status === 'waiting_pickup' ||
+                                  vr.status === 'partially_returned') && (
+                                  <span className="text-[11px] text-sky-700 font-medium">
+                                    Menunggu Pickup Gudang SHI
+                                  </span>
+                                )}
+                                {vr.status !== 'completed' &&
+                                  vr.status !== 'cancelled' &&
+                                  totalPicked <= 0 &&
+                                  onUpdateVendorReturnStage && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `vr-stage-${vr.id}`}
+                                      onClick={() =>
+                                        onUpdateVendorReturnStage(vr.id, {
+                                          status: 'cancelled',
+                                        })
+                                      }
+                                      className="px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 text-[11px]"
+                                    >
+                                      Batalkan
+                                    </button>
+                                  )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredVrs.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-10 text-center text-slate-400">
+                            Belum ada dokumen Retur Vendor dari Gudang Reject.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {schedulingVrId !== null && onUpdateVendorReturnStage && (
+                <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+                  <div className="w-full max-w-md bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
+                    <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Jadwalkan Pickup Retur Vendor
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setSchedulingVrId(null)}
+                        className="p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="p-5 space-y-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Tanggal Rencana Pickup Vendor
+                        </label>
+                        <input
+                          type="date"
+                          value={vrPickupDate}
+                          onChange={(e) => setVrPickupDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Catatan Koordinasi Vendor / PIC Ekspedisi
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={vrContactNotes}
+                          onChange={(e) => setVrContactNotes(e.target.value)}
+                          placeholder="Nama kurir/ekspedisi vendor, nomor RMA, atau catatan penggantian barang..."
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                        />
+                      </div>
+                    </div>
+                    <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSchedulingVrId(null)}
+                        className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === `vr-stage-${schedulingVrId}`}
+                        onClick={async () => {
+                          await onUpdateVendorReturnStage(schedulingVrId, {
+                            status: 'waiting_pickup',
+                            pickupScheduledDate: vrPickupDate || null,
+                            vendorContactNotes: vrContactNotes || undefined,
+                          });
+                          setSchedulingVrId(null);
+                        }}
+                        className="px-4 py-1.5 rounded text-white font-semibold disabled:opacity-50"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        Simpan &amp; Kirim ke Antrean Pickup Gudang
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           );
         })()}
 

@@ -28,11 +28,16 @@ import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
 import { OdooInventoryMfgOpsView } from './OdooInventoryMfgOpsView';
+import {
+  CreateGoodsReceiptPayload,
+  OdooWarehouseQuarantineRejectView,
+} from './OdooWarehouseQuarantineRejectView';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type InventorySubMenu =
   | 'overview'
   | 'picking_fg'
+  | 'qc_reject_warehouse'
   | 'receipts'
   | 'deliveries'
   | 'manufacturing_ops'
@@ -82,6 +87,30 @@ interface OdooInventoryViewProps {
     payload?: { actualQtyReceived?: number; rejectQty?: number; notes?: string }
   ) => Promise<void>;
   onReceiveMaterialReturn?: (returnId: number, notes?: string) => Promise<void>;
+  onCreateGoodsReceipt?: (payload: CreateGoodsReceiptPayload) => Promise<void>;
+  onCreateQcFromGr?: (grId: number, notes?: string) => Promise<void>;
+  onSubmitWarehouseSorting?: (
+    sortId: number,
+    payload: { qtyOk: number; qtyNg: number; notes?: string }
+  ) => Promise<void>;
+  onValidateQcIncomingStock?: (
+    qcId: number,
+    payload?: { reason?: string; notes?: string }
+  ) => Promise<void>;
+  onValidateVendorReturnPickup?: (
+    returnId: number,
+    payload: {
+      lines: Array<{ lineId: number; qtyPickup: number; notes?: string }>;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  onCreateRejectManual?: (payload: {
+    rejectSource: 'production' | 'internal';
+    productId: number;
+    lotId?: number | null;
+    qtyRejected: number;
+    reason?: string;
+  }) => Promise<void>;
   onJumpToMo?: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
@@ -89,6 +118,7 @@ interface OdooInventoryViewProps {
 const SUB_TITLES: Record<InventorySubMenu, string> = {
   overview: 'Gambaran Umum Inventaris',
   picking_fg: 'Antrean Picking & Terima FG',
+  qc_reject_warehouse: 'Karantina QC, Sortir & Gudang Reject',
   receipts: 'Penerimaan',
   deliveries: 'Order Pengiriman',
   manufacturing_ops: 'Operasi Manufaktur',
@@ -128,6 +158,12 @@ export function OdooInventoryView({
   onPickComponent,
   onReceiveFgTransfer,
   onReceiveMaterialReturn,
+  onCreateGoodsReceipt,
+  onCreateQcFromGr,
+  onSubmitWarehouseSorting,
+  onValidateQcIncomingStock,
+  onValidateVendorReturnPickup,
+  onCreateRejectManual,
   onJumpToMo,
   onJumpToApp,
 }: OdooInventoryViewProps) {
@@ -176,6 +212,15 @@ export function OdooInventoryView({
   ).length;
   const pendingFgCount = fgTransfers.filter((f) => f.status === 'pending_warehouse').length;
   const pendingReturnsCount = materialReturns.filter((r) => r.status === 'requested').length;
+  const pendingQuarantineCount = (data.goodsReceipts || []).filter(
+    (g) => g.status === 'quarantined' || g.status === 'qc_pending' || g.status === 'qc_in_progress'
+  ).length;
+  const pendingQcStockValidateCount = (data.qcInspections || []).filter(
+    (q) => q.qcStage === 'incoming' && q.workflowStatus === 'finalized'
+  ).length;
+  const pendingVendorPickupCount = (data.vendorReturns || []).filter(
+    (v) => v.status === 'waiting_pickup' || v.status === 'partially_returned'
+  ).length;
 
   const factoryLots = data.stockLots.filter(
     (l) =>
@@ -203,6 +248,17 @@ export function OdooInventoryView({
   );
 
   const overviewCards = [
+    {
+      key: 'qc_reject_warehouse',
+      category: 'Gudang SHI',
+      title: 'Karantina QC, Sortir & Gudang Reject',
+      buttonLabel: 'Buka Antrean',
+      pendingCount:
+        pendingQuarantineCount + pendingQcStockValidateCount + pendingVendorPickupCount,
+      countText: `${pendingQuarantineCount} GR • ${pendingQcStockValidateCount} Val. QC • ${pendingVendorPickupCount} Pickup`,
+      bars: [58, 42, 74, 30, 62, 48],
+      action: () => onChangeSubMenu('qc_reject_warehouse'),
+    },
     {
       key: 'picking_fg',
       category: 'Gudang SHI',
@@ -722,6 +778,27 @@ export function OdooInventoryView({
             ))}
           </div>
         )}
+
+        {/* 1A. KARANTINA QC, SORTIR & GUDANG REJECT */}
+        {subMenu === 'qc_reject_warehouse' &&
+          onCreateGoodsReceipt &&
+          onCreateQcFromGr &&
+          onSubmitWarehouseSorting &&
+          onValidateQcIncomingStock &&
+          onValidateVendorReturnPickup &&
+          onCreateRejectManual && (
+            <OdooWarehouseQuarantineRejectView
+              data={data}
+              busyId={busyId}
+              onCreateGoodsReceipt={onCreateGoodsReceipt}
+              onCreateQcFromGr={onCreateQcFromGr}
+              onSubmitSorting={onSubmitWarehouseSorting}
+              onValidateQcStock={onValidateQcIncomingStock}
+              onValidateVendorPickup={onValidateVendorReturnPickup}
+              onCreateManualReject={onCreateRejectManual}
+              onJumpToApp={onJumpToApp}
+            />
+          )}
 
         {/* 1B. ANTREAN PICKING KOMPONEN, TERIMA FG & RETUR MATERIAL */}
         {subMenu === 'picking_fg' && (
@@ -1934,6 +2011,10 @@ export function OdooInventoryView({
                 <div className="py-2.5 flex justify-between">
                   <span className="font-semibold">SHI — Lokasi Karantina QC</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/Quarantine</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="font-semibold">SHI — Gudang Reject &amp; Retur Vendor</span>
+                  <span className="font-mono text-[#017E84]">WH-SHI/Reject</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
                   <span className="font-semibold">SHI — Lokasi Scrap / Rusak</span>

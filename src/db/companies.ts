@@ -96,6 +96,7 @@ export const MODULE_ACTION_CATALOG: Record<
     { key: 'edit_po', label: 'Edit Draft PO' },
     { key: 'confirm_po', label: 'Konfirmasi Order PO' },
     { key: 'receive', label: 'Terima Barang PO (Gudang)' },
+    { key: 'manage_return', label: 'Kelola Retur Vendor' },
     { key: 'cancel', label: 'Batalkan PO' },
   ],
   inventory: [
@@ -214,6 +215,7 @@ export function defaultActionsForRole(
           'edit_po',
           'confirm_po',
           'receive',
+          'manage_return',
           'cancel',
         ],
         inventory: isTrading
@@ -298,6 +300,7 @@ export function defaultActionsForRole(
           'create_po',
           'edit_po',
           'confirm_po',
+          'manage_return',
           'cancel',
         ],
         inventory: ['view'],
@@ -820,7 +823,25 @@ export async function createWorkspaceCompany(
 
     const docTypes = isTrading
       ? ['SO', 'PO', 'DO_CUST', 'INV', 'BILL', 'PAY', 'JRN']
-      : ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC'];
+      : [
+          'SO',
+          'PR',
+          'PO',
+          'GR',
+          'SORT',
+          'REJ',
+          'RET',
+          'MO',
+          'PICK',
+          'DI',
+          'DO_INT',
+          'INV',
+          'BILL',
+          'PAY',
+          'JRN',
+          'FG_TRF',
+          'QC',
+        ];
 
     await tx.insert(companySequences).values(
       docTypes.map((docType) => ({

@@ -53,22 +53,27 @@ import {
   approvePurchaseRequest,
   cancelManufacturingOrder,
   confirmProductionComponentReceipt,
+  confirmQcSorting,
   confirmSalesOrder,
   confirmSalesOrderAndTriggerMto,
   convertPurchaseRequestsToPo,
   createBom,
   createBomVersion,
   createComponentPickingForMo,
+  createGoodsReceipt,
   createInvoiceForSalesOrder,
   createMaklonPoFromTradingSo,
   createManufacturingOrdersFromSalesOrder,
   createMaterialReturn,
   createPartner,
   createProduct,
+  createQcIncomingFromGoodsReceipt,
+  createRejectRecordManual,
   updateProduct,
   createSalesOrder,
   createShiSalesOrderFromIntercompanyPo,
   createVendorBillFromPurchaseOrder,
+  decideQcIncoming,
   deleteSalesOrder,
   deliverSalesOrder,
   duplicateSalesOrder,
@@ -83,6 +88,7 @@ import {
   rejectPurchaseRequest,
   reportProductionOutput,
   scheduleManufacturingOrder,
+  submitWarehouseSorting,
   unlockSalesOrder,
   updateDraftSalesOrder,
   cancelSalesOrder,
@@ -92,7 +98,10 @@ import {
   updateStockLotAdjustment,
   updateInvoiceState,
   updatePurchaseOrderState,
+  updateVendorReturnPurchasingStage,
   validateMoCompletion,
+  validateQcIncomingStockMove,
+  validateVendorReturnPickup,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -1917,6 +1926,326 @@ export function createApiApp(): express.Express {
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menerima barang PO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // Step 5: Goods Receipt -> Karantina -> QC Incoming -> Sortir -> Validasi Gudang -> Reject & Retur Vendor
+  app.post(
+    '/api/goods-receipts',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive' },
+      { module: 'purchase', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.body?.poId);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'Purchase Order tujuan wajib dipilih.' });
+        }
+        const created = await createGoodsReceipt(
+          req.workspaceUserId!,
+          {
+            poId,
+            vendorDeliveryNote:
+              typeof req.body?.vendorDeliveryNote === 'string'
+                ? req.body.vendorDeliveryNote
+                : null,
+            receivedDate:
+              typeof req.body?.receivedDate === 'string' ? req.body.receivedDate : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : null,
+            createQcForm: Boolean(req.body?.createQcForm),
+            lines: Array.isArray(req.body?.lines) ? req.body.lines : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mencatat Goods Receipt.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/goods-receipts/:id/create-qc',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive' },
+      { module: 'inventory', action: 'qc_quarantine_move' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const grId = Number(req.params.id);
+        if (!Number.isInteger(grId) || grId <= 0) {
+          return res.status(400).json({ error: 'ID Goods Receipt tidak valid.' });
+        }
+        const created = await createQcIncomingFromGoodsReceipt(
+          req.workspaceUserId!,
+          grId,
+          { notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Form QC Incoming dari GR.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/qc-inspections/:id/decide',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'decide'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const qcId = Number(req.params.id);
+        if (!Number.isInteger(qcId) || qcId <= 0) {
+          return res.status(400).json({ error: 'ID QC Inspection tidak valid.' });
+        }
+        const result = await decideQcIncoming(
+          req.workspaceUserId!,
+          qcId,
+          {
+            decision: req.body?.decision,
+            qtyPassed:
+              req.body?.qtyPassed !== undefined ? Number(req.body.qtyPassed) : undefined,
+            qtyRejected:
+              req.body?.qtyRejected !== undefined ? Number(req.body.qtyRejected) : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+            conditionalNotes:
+              typeof req.body?.conditionalNotes === 'string'
+                ? req.body.conditionalNotes
+                : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menyimpan keputusan QC Incoming.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/qc-sorting/:id/submit-warehouse',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'qc_quarantine_move' },
+      { module: 'inventory', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const sortId = Number(req.params.id);
+        if (!Number.isInteger(sortId) || sortId <= 0) {
+          return res.status(400).json({ error: 'ID Sortir QC tidak valid.' });
+        }
+        const updated = await submitWarehouseSorting(
+          req.workspaceUserId!,
+          sortId,
+          {
+            qtyOk: Number(req.body?.qtyOk),
+            qtyNg: Number(req.body?.qtyNg),
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menginput hasil sortir Gudang.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/qc-sorting/:id/confirm-qc',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('quality', 'decide'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const sortId = Number(req.params.id);
+        if (!Number.isInteger(sortId) || sortId <= 0) {
+          return res.status(400).json({ error: 'ID Sortir QC tidak valid.' });
+        }
+        const result = await confirmQcSorting(
+          req.workspaceUserId!,
+          sortId,
+          {
+            qtyOk: req.body?.qtyOk !== undefined ? Number(req.body.qtyOk) : undefined,
+            qtyNg: req.body?.qtyNg !== undefined ? Number(req.body.qtyNg) : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengonfirmasi hasil sortir QC.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/qc-inspections/:id/validate-stock',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'qc_quarantine_move' },
+      { module: 'inventory', action: 'receive' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const qcId = Number(req.params.id);
+        if (!Number.isInteger(qcId) || qcId <= 0) {
+          return res.status(400).json({ error: 'ID QC Inspection tidak valid.' });
+        }
+        const result = await validateQcIncomingStockMove(
+          req.workspaceUserId!,
+          qcId,
+          {
+            reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memvalidasi perpindahan stok hasil QC.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/vendor-returns/:id/purchasing-stage',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon', 'trading'] }),
+    requireAnyPermission([
+      { module: 'purchase', action: 'manage_return' },
+      { module: 'purchase', action: 'create_po' },
+      { module: 'purchase', action: 'approve_pr' },
+      { module: 'purchase', action: 'edit_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const returnId = Number(req.params.id);
+        if (!Number.isInteger(returnId) || returnId <= 0) {
+          return res.status(400).json({ error: 'ID Retur Vendor tidak valid.' });
+        }
+        const updated = await updateVendorReturnPurchasingStage(
+          req.workspaceUserId!,
+          returnId,
+          {
+            status: req.body?.status,
+            vendorContactNotes:
+              typeof req.body?.vendorContactNotes === 'string'
+                ? req.body.vendorContactNotes
+                : undefined,
+            pickupScheduledDate:
+              req.body?.pickupScheduledDate !== undefined
+                ? req.body.pickupScheduledDate
+                  ? String(req.body.pickupScheduledDate)
+                  : null
+                : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui status Retur Vendor.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/vendor-returns/:id/validate-pickup',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'qc_quarantine_move' },
+      { module: 'inventory', action: 'receive' },
+      { module: 'inventory', action: 'validate_do' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const returnId = Number(req.params.id);
+        if (!Number.isInteger(returnId) || returnId <= 0) {
+          return res.status(400).json({ error: 'ID Retur Vendor tidak valid.' });
+        }
+        if (!Array.isArray(req.body?.lines) || req.body.lines.length === 0) {
+          return res.status(400).json({ error: 'Minimal 1 baris pickup retur wajib diisi.' });
+        }
+        const updated = await validateVendorReturnPickup(
+          req.workspaceUserId!,
+          returnId,
+          {
+            lines: req.body.lines.map((l: Record<string, unknown>) => ({
+              lineId: Number(l.lineId),
+              qtyPickup: Number(l.qtyPickup),
+              notes: typeof l.notes === 'string' ? l.notes : undefined,
+            })),
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memvalidasi pickup Retur Vendor.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/reject-records',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'qc_quarantine_move' },
+      { module: 'inventory', action: 'receive' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const productId = Number(req.body?.productId);
+        const qtyRejected = Number(req.body?.qtyRejected);
+        if (!Number.isInteger(productId) || productId <= 0 || qtyRejected <= 0) {
+          return res.status(400).json({ error: 'Produk dan kuantitas reject wajib diisi.' });
+        }
+        const created = await createRejectRecordManual(
+          req.workspaceUserId!,
+          {
+            rejectSource: req.body?.rejectSource,
+            productId,
+            lotId: req.body?.lotId ? Number(req.body.lotId) : null,
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            qtyRejected,
+            reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mencatat barang ke Gudang Reject.';
         res.status(400).json({ error: msg });
       }
     })

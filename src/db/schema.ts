@@ -284,6 +284,8 @@ export const stockLots = pgTable('stock_lots', {
   qtyReserved: numeric('qty_reserved', { precision: 12, scale: 2 }).notNull().default('0'),
   expiryDate: text('expiry_date'),
   qcStatus: text('qc_status').notNull().default('passed'),
+  sourceGrId: integer('source_gr_id'),
+  rejectSource: text('reject_source'), // 'incoming' | 'production' | 'internal'
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -990,11 +992,61 @@ export const clientMaterialReceipts = pgTable('client_material_receipts', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const goodsReceipts = pgTable('goods_receipts', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  poId: integer('po_id')
+    .references(() => purchaseOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  supplierId: integer('supplier_id')
+    .references(() => partners.id, { onDelete: 'cascade' })
+    .notNull(),
+  grNumber: text('gr_number').notNull(),
+  vendorDeliveryNote: text('vendor_delivery_note'),
+  receivedDate: text('received_date').notNull(),
+  warehouseId: integer('warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+  locationCode: text('location_code').notNull().default('WH-SHI/Quarantine'),
+  status: text('status').notNull().default('quarantined'), // 'draft' | 'quarantined' | 'qc_pending' | 'qc_in_progress' | 'completed' | 'rejected'
+  receivedByUserId: integer('received_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const goodsReceiptLines = pgTable('goods_receipt_lines', {
+  id: serial('id').primaryKey(),
+  goodsReceiptId: integer('goods_receipt_id')
+    .references(() => goodsReceipts.id, { onDelete: 'cascade' })
+    .notNull(),
+  poLineId: integer('po_line_id').references(() => purchaseOrderLines.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number').notNull(),
+  expiryDate: text('expiry_date'),
+  qtyOrderedRef: numeric('qty_ordered_ref', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyReceived: numeric('qty_received', { precision: 12, scale: 3 }).notNull(),
+  uom: text('uom').notNull().default('Unit'),
+  notes: text('notes'),
+});
+
 export const qcInspections = pgTable('qc_inspections', {
   id: serial('id').primaryKey(),
   companyId: integer('company_id')
     .references(() => companies.id, { onDelete: 'cascade' })
     .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
   inspectionNumber: text('inspection_number').notNull(),
   qcStage: text('qc_stage').notNull(), // 'incoming' | 'ipc'
   productId: integer('product_id')
@@ -1003,14 +1055,145 @@ export const qcInspections = pgTable('qc_inspections', {
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
   poId: integer('po_id').references(() => purchaseOrders.id, { onDelete: 'set null' }),
   cmrId: integer('cmr_id').references(() => clientMaterialReceipts.id, { onDelete: 'set null' }),
+  grId: integer('gr_id').references(() => goodsReceipts.id, { onDelete: 'set null' }),
+  grLineId: integer('gr_line_id').references(() => goodsReceiptLines.id, {
+    onDelete: 'set null',
+  }),
   decision: text('decision').notNull().default('pending'), // 'pending' | 'passed_full' | 'passed_partial' | 'rejected_full' | 'conditional_sort'
+  workflowStatus: text('workflow_status').notNull().default('pending'), // 'pending' | 'sorting_requested' | 'sorted_by_warehouse' | 'finalized' | 'stock_validated'
+  decisionLocked: boolean('decision_locked').notNull().default(false),
   qtyInspected: numeric('qty_inspected', { precision: 12, scale: 2 }).notNull().default('0'),
   qtyPassed: numeric('qty_passed', { precision: 12, scale: 2 }).notNull().default('0'),
   qtyRejected: numeric('qty_rejected', { precision: 12, scale: 2 }).notNull().default('0'),
   inspectorUserId: integer('inspector_user_id').references(() => users.id, { onDelete: 'set null' }),
   notes: text('notes'),
+  conditionalNotes: text('conditional_notes'),
   inspectedAt: timestamp('inspected_at'),
+  stockValidatedByUserId: integer('stock_validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  stockValidatedAt: timestamp('stock_validated_at'),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const qcSortingRecords = pgTable('qc_sorting_records', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  sortNumber: text('sort_number').notNull(),
+  qcInspectionId: integer('qc_inspection_id')
+    .references(() => qcInspections.id, { onDelete: 'cascade' })
+    .notNull(),
+  grId: integer('gr_id').references(() => goodsReceipts.id, { onDelete: 'set null' }),
+  grLineId: integer('gr_line_id').references(() => goodsReceiptLines.id, {
+    onDelete: 'set null',
+  }),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  qtyToSort: numeric('qty_to_sort', { precision: 12, scale: 3 }).notNull(),
+  qtyOk: numeric('qty_ok', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyNg: numeric('qty_ng', { precision: 12, scale: 3 }).notNull().default('0'),
+  status: text('status').notNull().default('requested'), // 'requested' | 'sorted_by_warehouse' | 'qc_confirmed'
+  sortedByUserId: integer('sorted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  sortedAt: timestamp('sorted_at'),
+  confirmedByQcUserId: integer('confirmed_by_qc_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  confirmedAt: timestamp('confirmed_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const rejectRecords = pgTable('reject_records', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD
+  rejectNumber: text('reject_number').notNull(),
+  rejectSource: text('reject_source').notNull().default('incoming'), // 'incoming' | 'production' | 'internal'
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  grId: integer('gr_id').references(() => goodsReceipts.id, { onDelete: 'set null' }),
+  grLineId: integer('gr_line_id').references(() => goodsReceiptLines.id, {
+    onDelete: 'set null',
+  }),
+  qcInspectionId: integer('qc_inspection_id').references(() => qcInspections.id, {
+    onDelete: 'set null',
+  }),
+  moId: integer('mo_id').references(() => manufacturingOrders.id, { onDelete: 'set null' }),
+  supplierId: integer('supplier_id').references(() => partners.id, { onDelete: 'set null' }),
+  locationCode: text('location_code').notNull().default('WH-SHI/Reject'),
+  qtyRejected: numeric('qty_rejected', { precision: 12, scale: 3 }).notNull(),
+  qtyReturned: numeric('qty_returned', { precision: 12, scale: 3 }).notNull().default('0'),
+  qtyRemaining: numeric('qty_remaining', { precision: 12, scale: 3 }).notNull(),
+  reason: text('reason'),
+  status: text('status').notNull().default('open_for_return'), // 'quarantined_reject' | 'open_for_return' | 'partially_returned' | 'returned_to_vendor' | 'scrapped'
+  validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const vendorReturns = pgTable('vendor_returns', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(), // SHI physical warehouse
+  buyerCompanyId: integer('buyer_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD legal buyer
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }), // TRD owner
+  returnNumber: text('return_number').notNull(),
+  poId: integer('po_id')
+    .references(() => purchaseOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  grId: integer('gr_id').references(() => goodsReceipts.id, { onDelete: 'set null' }),
+  supplierId: integer('supplier_id')
+    .references(() => partners.id, { onDelete: 'cascade' })
+    .notNull(),
+  status: text('status').notNull().default('waiting_purchasing'), // 'waiting_purchasing' | 'contacted' | 'waiting_pickup' | 'partially_returned' | 'completed' | 'cancelled'
+  vendorContactNotes: text('vendor_contact_notes'),
+  pickupScheduledDate: text('pickup_scheduled_date'),
+  handledByPurchasingUserId: integer('handled_by_purchasing_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const vendorReturnLines = pgTable('vendor_return_lines', {
+  id: serial('id').primaryKey(),
+  vendorReturnId: integer('vendor_return_id')
+    .references(() => vendorReturns.id, { onDelete: 'cascade' })
+    .notNull(),
+  rejectRecordId: integer('reject_record_id')
+    .references(() => rejectRecords.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  qtyRejectedRef: numeric('qty_rejected_ref', { precision: 12, scale: 3 }).notNull(),
+  qtyPlannedReturn: numeric('qty_planned_return', { precision: 12, scale: 3 }).notNull(),
+  qtyPickedUp: numeric('qty_picked_up', { precision: 12, scale: 3 }).notNull().default('0'),
+  lastPickupAt: timestamp('last_pickup_at'),
+  lastPickupByUserId: integer('last_pickup_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  notes: text('notes'),
 });
 
 // ============================================================================

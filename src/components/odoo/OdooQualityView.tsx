@@ -20,17 +20,24 @@ import {
 } from 'lucide-react';
 import {
   ErpWorkspace,
+  QcInspectionRecord,
   QualityAlert,
   QualityCheck,
   QualityConfig,
   QualityControlPoint,
   StockLot,
 } from '../../types/erp';
+import {
+  formatQty,
+  QC_INCOMING_DECISION_LABEL,
+  QC_WORKFLOW_STATUS_LABEL,
+} from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type QualitySubMenu =
   | 'overview'
+  | 'incoming_qc'
   | 'control_points'
   | 'checks'
   | 'alerts'
@@ -87,6 +94,20 @@ interface OdooQualityViewProps {
   onUpdateAlert: (alertId: number, patch: Partial<QualityAlert>) => Promise<void>;
   onSaveConfig: (config: QualityConfig) => Promise<void>;
   onAdjustLot: (lotId: number, payload: { qcStatus: string }) => Promise<void>;
+  onDecideQcIncoming?: (
+    qcId: number,
+    payload: {
+      decision: 'passed_full' | 'passed_partial' | 'conditional_sort' | 'rejected_full';
+      qtyPassed?: number;
+      qtyRejected?: number;
+      notes?: string;
+      conditionalNotes?: string;
+    }
+  ) => Promise<void>;
+  onConfirmQcSorting?: (
+    sortId: number,
+    payload?: { qtyOk?: number; qtyNg?: number; notes?: string }
+  ) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -137,6 +158,8 @@ export function OdooQualityView({
   onUpdateAlert,
   onSaveConfig,
   onAdjustLot,
+  onDecideQcIncoming,
+  onConfirmQcSorting,
   onJumpToApp,
 }: OdooQualityViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -205,6 +228,18 @@ export function OdooQualityView({
   const [newTag, setNewTag] = useState({ name: '', color: '#2E7D32' });
   const [newReason, setNewReason] = useState({ name: '', category: 'Proses & Lab' });
 
+  // Step 5 QC Incoming & Sorting decision modal state
+  const [decidingQc, setDecidingQc] = useState<QcInspectionRecord | null>(null);
+  const [incomingDecision, setIncomingDecision] = useState<
+    'passed_full' | 'passed_partial' | 'conditional_sort' | 'rejected_full'
+  >('passed_full');
+  const [partialPassedInput, setPartialPassedInput] = useState('');
+  const [partialRejectedInput, setPartialRejectedInput] = useState('');
+  const [incomingNotesInput, setIncomingNotesInput] = useState('');
+  const [sortConfirmOverrides, setSortConfirmOverrides] = useState<
+    Record<number, { qtyOk: string; qtyNg: string; notes: string }>
+  >({});
+
   const toggleFilter = (key: string) =>
     setActiveFilters((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -246,6 +281,25 @@ export function OdooQualityView({
     (c) => c.operationType === 'deliveries' && c.state === 'todo'
   ).length;
   const openAlertsCount = quality.alerts.filter((a) => a.stage !== 'solved').length;
+  const incomingQcList = useMemo(
+    () => (data.qcInspections || []).filter((q) => q.qcStage === 'incoming'),
+    [data.qcInspections]
+  );
+  const incomingQcTodoCount = incomingQcList.filter(
+    (q) => q.workflowStatus === 'pending' || q.workflowStatus === 'sorted_by_warehouse'
+  ).length;
+  const poMap = useMemo(
+    () => new Map(data.purchaseOrders.map((p) => [p.id, p])),
+    [data.purchaseOrders]
+  );
+  const grMap = useMemo(
+    () => new Map((data.goodsReceipts || []).map((g) => [g.id, g])),
+    [data.goodsReceipts]
+  );
+  const companyMap = useMemo(
+    () => new Map((data.allCompanies || data.companies || []).map((c) => [c.id, c])),
+    [data.allCompanies, data.companies]
+  );
 
   const openCheckSheet = (chk: QualityCheck) => {
     setSelectedCheckId(chk.id);
@@ -484,8 +538,28 @@ export function OdooQualityView({
           </div>
 
           <div className="p-6 max-w-6xl w-full mx-auto space-y-6">
-            {/* 4 Operation Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* 5 Operation Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <button
+                type="button"
+                onClick={() => navigateSub('incoming_qc')}
+                className="text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded-lg p-5 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">QC Incoming &amp; Sortir</div>
+                    <div className="text-xs text-slate-500 mt-0.5">GR Karantina &amp; 4 Keputusan</div>
+                  </div>
+                  <ClipboardCheck className="w-4 h-4 text-indigo-700" />
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
+                  <span className="text-2xl font-bold tabular-nums text-indigo-700">
+                    {incomingQcTodoCount}
+                  </span>
+                  <span className="text-xs text-slate-500">Antrean QC Incoming</span>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => navigateSub('checks', ['receipts', 'todo'])}
@@ -2788,6 +2862,479 @@ export function OdooQualityView({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 8. STEP 5: QC INCOMING (4 KEPUTUSAN) & KONFIRMASI SORTIR GUDANG       */}
+      {/* ===================================================================== */}
+      {subMenu === 'incoming_qc' && (
+        <div className="p-6 max-w-6xl w-full mx-auto space-y-5 text-xs">
+          <div className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-sm font-bold text-slate-900">
+                Antrean QC Incoming (Karantina WH-SHI/Quarantine) &amp; Konfirmasi Sortir
+              </h1>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                QC memutuskan mutu barang (Lulus 100%, Lulus Sebagian, Lulus Bersyarat/Sortir, atau
+                Reject 100%). Perpindahan stok fisik dilakukan oleh Tim Gudang setelah keputusan QC
+                dikunci.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onJumpToApp('inventory')}
+              className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+            >
+              Lihat Stok Karantina di Gudang &rarr;
+            </button>
+          </div>
+
+          {/* Table 1: QC Incoming Inspections */}
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-slate-800 flex items-center justify-between">
+              <span>1. Form Inspeksi QC Incoming ({incomingQcList.length})</span>
+              <span className="text-[11px] font-normal text-slate-500">
+                {incomingQcList.filter((q) => q.workflowStatus === 'pending').length} Menunggu
+                Keputusan
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">No. QC</th>
+                    <th className="py-2.5 px-4">Ref. GR &amp; PO</th>
+                    <th className="py-2.5 px-4">Produk &amp; Lot Karantina</th>
+                    <th className="py-2.5 px-4">Owner</th>
+                    <th className="py-2.5 px-4 text-right">Qty Inspeksi</th>
+                    <th className="py-2.5 px-4">Keputusan QC</th>
+                    <th className="py-2.5 px-4">Status Alur</th>
+                    <th className="py-2.5 px-4 text-right">Aksi QC</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {incomingQcList.map((qc) => {
+                    const prod = productMap.get(qc.productId);
+                    const gr = qc.grId ? grMap.get(qc.grId) : null;
+                    const po = qc.poId ? poMap.get(qc.poId) : null;
+                    const lot = qc.lotId ? lotMap.get(qc.lotId) : null;
+                    const ownerCo = qc.ownerCompanyId ? companyMap.get(qc.ownerCompanyId) : null;
+                    const decMeta = QC_INCOMING_DECISION_LABEL[qc.decision] || {
+                      label: qc.decision,
+                      tone: 'text-slate-600',
+                    };
+                    const wfMeta = QC_WORKFLOW_STATUS_LABEL[qc.workflowStatus] || {
+                      label: qc.workflowStatus,
+                      tone: 'text-slate-600',
+                    };
+                    return (
+                      <tr key={qc.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                          {qc.inspectionNumber}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-700">
+                          <div>{gr?.grNumber || '-'}</div>
+                          <div className="text-[11px] text-slate-500">{po?.poNumber || '-'}</div>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-medium text-slate-900">
+                            {prod?.name || `Produk #${qc.productId}`}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500">
+                            {lot?.lotNumber || '-'} ({lot?.warehouseLocation || 'WH-SHI/Quarantine'})
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium">
+                            {ownerCo?.shortName || 'Trading'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                          {formatQty(qc.qtyInspected)} {prod?.uom}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className={`font-semibold text-[11px] ${decMeta.tone}`}>
+                            {decMeta.label}
+                          </div>
+                          {qc.workflowStatus === 'finalized' ||
+                          qc.workflowStatus === 'stock_validated' ? (
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              OK: {formatQty(qc.qtyPassed)} · NG: {formatQty(qc.qtyRejected)}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className={`font-semibold text-[11px] ${wfMeta.tone}`}>
+                            {wfMeta.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          {qc.workflowStatus === 'pending' && onDecideQcIncoming ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const total = Number(qc.qtyInspected || 0);
+                                const half = Number((total / 2).toFixed(2));
+                                setDecidingQc(qc);
+                                setIncomingDecision('passed_full');
+                                setPartialPassedInput(String(half));
+                                setPartialRejectedInput(String(Number((total - half).toFixed(2))));
+                                setIncomingNotesInput('');
+                              }}
+                              className="px-3 py-1 rounded text-white text-[11px] font-semibold"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              Putuskan QC
+                            </button>
+                          ) : qc.workflowStatus === 'finalized' ? (
+                            <span className="text-[11px] text-emerald-700 font-medium">
+                              Menunggu Validasi Gudang
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">
+                              {wfMeta.label}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {incomingQcList.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                        Belum ada Form QC Incoming dari penerimaan Goods Receipt Gudang.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Table 2: Sorting Confirmation Queue */}
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-slate-800 flex items-center justify-between">
+              <span>2. Konfirmasi Hasil Sortir Gudang (Lulus Bersyarat)</span>
+              <span className="text-[11px] font-normal text-slate-500">
+                {
+                  (data.qcSortingRecords || []).filter((s) => s.status === 'sorted_by_warehouse')
+                    .length
+                }{' '}
+                Siap Dikonfirmasi QC
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-4">No. Sortir</th>
+                    <th className="py-2.5 px-4">Produk</th>
+                    <th className="py-2.5 px-4 text-right">Qty Sortir</th>
+                    <th className="py-2.5 px-4 text-right">Hasil OK (Gudang/QC)</th>
+                    <th className="py-2.5 px-4 text-right">Hasil NG (Reject)</th>
+                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4 text-right">Konfirmasi QC</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(data.qcSortingRecords || []).map((sr) => {
+                    const prod = productMap.get(sr.productId);
+                    const totalSort = Number(sr.qtyToSort || 0);
+                    const ov = sortConfirmOverrides[sr.id] || {
+                      qtyOk: String(Number(sr.qtyOk || 0)),
+                      qtyNg: String(Number(sr.qtyNg || 0)),
+                      notes: sr.notes || '',
+                    };
+                    const validSum =
+                      Math.abs(Number(ov.qtyOk || 0) + Number(ov.qtyNg || 0) - totalSort) <= 0.01;
+                    return (
+                      <tr key={sr.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                          {sr.sortNumber}
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">
+                          {prod?.name || `Produk #${sr.productId}`}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono">
+                          {formatQty(totalSort)} {prod?.uom}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {sr.status === 'sorted_by_warehouse' ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={ov.qtyOk}
+                              onChange={(e) => {
+                                const okVal = e.target.value;
+                                const ngAuto = Math.max(0, totalSort - Number(okVal || 0));
+                                setSortConfirmOverrides((prev) => ({
+                                  ...prev,
+                                  [sr.id]: {
+                                    ...ov,
+                                    qtyOk: okVal,
+                                    qtyNg: Number.isFinite(ngAuto)
+                                      ? String(Number(ngAuto.toFixed(3)))
+                                      : '0',
+                                  },
+                                }));
+                              }}
+                              className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono"
+                            />
+                          ) : (
+                            <span className="font-mono font-semibold text-emerald-700">
+                              {formatQty(sr.qtyOk)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {sr.status === 'sorted_by_warehouse' ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={ov.qtyNg}
+                              onChange={(e) =>
+                                setSortConfirmOverrides((prev) => ({
+                                  ...prev,
+                                  [sr.id]: { ...ov, qtyNg: e.target.value },
+                                }))
+                              }
+                              className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono"
+                            />
+                          ) : (
+                            <span className="font-mono font-semibold text-rose-700">
+                              {formatQty(sr.qtyNg)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold text-[11px]">
+                          {sr.status === 'requested'
+                            ? 'Menunggu Input Sortir Gudang'
+                            : sr.status === 'sorted_by_warehouse'
+                              ? 'Siap Konfirmasi QC'
+                              : 'Terkonfirmasi & Terkunci'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {sr.status === 'sorted_by_warehouse' && onConfirmQcSorting ? (
+                            <button
+                              type="button"
+                              disabled={!validSum || busyId === `confirm-sort-${sr.id}`}
+                              onClick={() =>
+                                onConfirmQcSorting(sr.id, {
+                                  qtyOk: Number(ov.qtyOk || 0),
+                                  qtyNg: Number(ov.qtyNg || 0),
+                                  notes: ov.notes,
+                                })
+                              }
+                              className="px-3 py-1 rounded text-white text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              {busyId === `confirm-sort-${sr.id}` && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              <span>Konfirmasi &amp; Kunci Sortir</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {(data.qcSortingRecords || []).length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                        Belum ada riwayat sortir Lulus Bersyarat.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Modal: 4 Decisions for QC Incoming */}
+          {decidingQc && onDecideQcIncoming && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden text-xs">
+                <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Keputusan QC Incoming — {decidingQc.inspectionNumber}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {productMap.get(decidingQc.productId)?.name} · Total Inspeksi:{' '}
+                      <strong>
+                        {formatQty(decidingQc.qtyInspected)}{' '}
+                        {productMap.get(decidingQc.productId)?.uom}
+                      </strong>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDecidingQc(null)}
+                    className="p-1 text-slate-400 hover:text-slate-700"
+                  >
+                    <XCircle className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          key: 'passed_full',
+                          label: '1. Lulus 100%',
+                          desc: 'Seluruh qty siap ke WH-SHI/RM',
+                        },
+                        {
+                          key: 'passed_partial',
+                          label: '2. Lulus Sebagian',
+                          desc: 'Sebagian lulus RM, sebagian Reject',
+                        },
+                        {
+                          key: 'conditional_sort',
+                          label: '3. Lulus Bersyarat (Sortir)',
+                          desc: 'Tetap di Karantina, Gudang sortir OK/NG',
+                        },
+                        {
+                          key: 'rejected_full',
+                          label: '4. Reject 100%',
+                          desc: 'Seluruh qty masuk WH-SHI/Reject',
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setIncomingDecision(opt.key)}
+                        className={`text-left p-3 rounded border transition-colors ${
+                          incomingDecision === opt.key
+                            ? 'border-[#2E7D32] bg-emerald-50/70'
+                            : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-bold text-slate-900">{opt.label}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {incomingDecision === 'passed_partial' && (
+                    <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded p-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Qty Lulus (Ke WH-SHI/RM)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.01}
+                          step="0.01"
+                          value={partialPassedInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const total = Number(decidingQc.qtyInspected || 0);
+                            const rem = Math.max(0, total - Number(val || 0));
+                            setPartialPassedInput(val);
+                            setPartialRejectedInput(
+                              Number.isFinite(rem) ? String(Number(rem.toFixed(2))) : '0'
+                            );
+                          }}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Qty Reject (Ke WH-SHI/Reject)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.01}
+                          step="0.01"
+                          value={partialRejectedInput}
+                          onChange={(e) => setPartialRejectedInput(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {incomingDecision === 'conditional_sort'
+                        ? 'Instruksi Sortir untuk Tim Gudang'
+                        : 'Catatan Pemeriksaan QC'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={incomingNotesInput}
+                      onChange={(e) => setIncomingNotesInput(e.target.value)}
+                      placeholder={
+                        incomingDecision === 'conditional_sort'
+                          ? 'Contoh: Sortir kapsul/kemasan penyok dan pisahkan dari yang utuh...'
+                          : 'Hasil uji organoleptik, kadar air, atau alasan reject...'
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDecidingQc(null)}
+                    className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      busyId === `decide-qc-${decidingQc.id}` ||
+                      (incomingDecision === 'passed_partial' &&
+                        (Number(partialPassedInput || 0) <= 0 ||
+                          Number(partialRejectedInput || 0) <= 0 ||
+                          Math.abs(
+                            Number(partialPassedInput || 0) +
+                              Number(partialRejectedInput || 0) -
+                              Number(decidingQc.qtyInspected || 0)
+                          ) > 0.01))
+                    }
+                    onClick={async () => {
+                      await onDecideQcIncoming(decidingQc.id, {
+                        decision: incomingDecision,
+                        ...(incomingDecision === 'passed_partial'
+                          ? {
+                              qtyPassed: Number(partialPassedInput),
+                              qtyRejected: Number(partialRejectedInput),
+                            }
+                          : {}),
+                        ...(incomingDecision === 'conditional_sort'
+                          ? { conditionalNotes: incomingNotesInput }
+                          : {}),
+                        notes: incomingNotesInput || undefined,
+                      });
+                      setDecidingQc(null);
+                    }}
+                    className="px-4 py-1.5 rounded text-white font-semibold disabled:opacity-50 inline-flex items-center gap-1.5"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    {busyId === `decide-qc-${decidingQc.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {incomingDecision === 'conditional_sort'
+                        ? 'Kirim Instruksi Sortir ke Gudang'
+                        : 'Simpan & Kunci Keputusan QC'}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

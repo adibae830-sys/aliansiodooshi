@@ -69,6 +69,8 @@ __export(schema_exports, {
   externalIntegrations: () => externalIntegrations,
   fgReceiptTransfers: () => fgReceiptTransfers,
   fiscalPeriods: () => fiscalPeriods,
+  goodsReceiptLines: () => goodsReceiptLines,
+  goodsReceipts: () => goodsReceipts,
   intercompanyTransactions: () => intercompanyTransactions,
   internalWarehouseDoLines: () => internalWarehouseDoLines,
   internalWarehouseDos: () => internalWarehouseDos,
@@ -91,6 +93,8 @@ __export(schema_exports, {
   purchaseOrdersRelations: () => purchaseOrdersRelations,
   purchaseRequests: () => purchaseRequests,
   qcInspections: () => qcInspections,
+  qcSortingRecords: () => qcSortingRecords,
+  rejectRecords: () => rejectRecords,
   salesOrderLines: () => salesOrderLines,
   salesOrderLogs: () => salesOrderLogs,
   salesOrders: () => salesOrders,
@@ -102,6 +106,8 @@ __export(schema_exports, {
   userSessions: () => userSessions,
   users: () => users,
   usersRelations: () => usersRelations,
+  vendorReturnLines: () => vendorReturnLines,
+  vendorReturns: () => vendorReturns,
   warehouseLocations: () => warehouseLocations,
   warehouses: () => warehouses,
   workspaceMembers: () => workspaceMembers
@@ -345,6 +351,9 @@ var stockLots = (0, import_pg_core.pgTable)("stock_lots", {
   qtyReserved: (0, import_pg_core.numeric)("qty_reserved", { precision: 12, scale: 2 }).notNull().default("0"),
   expiryDate: (0, import_pg_core.text)("expiry_date"),
   qcStatus: (0, import_pg_core.text)("qc_status").notNull().default("passed"),
+  sourceGrId: (0, import_pg_core.integer)("source_gr_id"),
+  rejectSource: (0, import_pg_core.text)("reject_source"),
+  // 'incoming' | 'production' | 'internal'
   createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
 });
 var stockMoves = (0, import_pg_core.pgTable)("stock_moves", {
@@ -918,10 +927,52 @@ var clientMaterialReceipts = (0, import_pg_core.pgTable)("client_material_receip
   state: (0, import_pg_core.text)("state").notNull().default("waiting_client"),
   createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
 });
+var goodsReceipts = (0, import_pg_core.pgTable)("goods_receipts", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+  // SHI
+  ownerCompanyId: (0, import_pg_core.integer)("owner_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD
+  poId: (0, import_pg_core.integer)("po_id").references(() => purchaseOrders.id, { onDelete: "cascade" }).notNull(),
+  supplierId: (0, import_pg_core.integer)("supplier_id").references(() => partners.id, { onDelete: "cascade" }).notNull(),
+  grNumber: (0, import_pg_core.text)("gr_number").notNull(),
+  vendorDeliveryNote: (0, import_pg_core.text)("vendor_delivery_note"),
+  receivedDate: (0, import_pg_core.text)("received_date").notNull(),
+  warehouseId: (0, import_pg_core.integer)("warehouse_id").references(() => warehouses.id, { onDelete: "set null" }),
+  locationCode: (0, import_pg_core.text)("location_code").notNull().default("WH-SHI/Quarantine"),
+  status: (0, import_pg_core.text)("status").notNull().default("quarantined"),
+  // 'draft' | 'quarantined' | 'qc_pending' | 'qc_in_progress' | 'completed' | 'rejected'
+  receivedByUserId: (0, import_pg_core.integer)("received_by_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  notes: (0, import_pg_core.text)("notes"),
+  createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+});
+var goodsReceiptLines = (0, import_pg_core.pgTable)("goods_receipt_lines", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  goodsReceiptId: (0, import_pg_core.integer)("goods_receipt_id").references(() => goodsReceipts.id, { onDelete: "cascade" }).notNull(),
+  poLineId: (0, import_pg_core.integer)("po_line_id").references(() => purchaseOrderLines.id, {
+    onDelete: "set null"
+  }),
+  productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+  lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+  lotNumber: (0, import_pg_core.text)("lot_number").notNull(),
+  expiryDate: (0, import_pg_core.text)("expiry_date"),
+  qtyOrderedRef: (0, import_pg_core.numeric)("qty_ordered_ref", { precision: 12, scale: 3 }).notNull().default("0"),
+  qtyReceived: (0, import_pg_core.numeric)("qty_received", { precision: 12, scale: 3 }).notNull(),
+  uom: (0, import_pg_core.text)("uom").notNull().default("Unit"),
+  notes: (0, import_pg_core.text)("notes")
+});
 var qcInspections = (0, import_pg_core.pgTable)("qc_inspections", {
   id: (0, import_pg_core.serial)("id").primaryKey(),
   companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
   // SHI
+  ownerCompanyId: (0, import_pg_core.integer)("owner_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD
   inspectionNumber: (0, import_pg_core.text)("inspection_number").notNull(),
   qcStage: (0, import_pg_core.text)("qc_stage").notNull(),
   // 'incoming' | 'ipc'
@@ -929,15 +980,132 @@ var qcInspections = (0, import_pg_core.pgTable)("qc_inspections", {
   lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
   poId: (0, import_pg_core.integer)("po_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
   cmrId: (0, import_pg_core.integer)("cmr_id").references(() => clientMaterialReceipts.id, { onDelete: "set null" }),
+  grId: (0, import_pg_core.integer)("gr_id").references(() => goodsReceipts.id, { onDelete: "set null" }),
+  grLineId: (0, import_pg_core.integer)("gr_line_id").references(() => goodsReceiptLines.id, {
+    onDelete: "set null"
+  }),
   decision: (0, import_pg_core.text)("decision").notNull().default("pending"),
   // 'pending' | 'passed_full' | 'passed_partial' | 'rejected_full' | 'conditional_sort'
+  workflowStatus: (0, import_pg_core.text)("workflow_status").notNull().default("pending"),
+  // 'pending' | 'sorting_requested' | 'sorted_by_warehouse' | 'finalized' | 'stock_validated'
+  decisionLocked: (0, import_pg_core.boolean)("decision_locked").notNull().default(false),
   qtyInspected: (0, import_pg_core.numeric)("qty_inspected", { precision: 12, scale: 2 }).notNull().default("0"),
   qtyPassed: (0, import_pg_core.numeric)("qty_passed", { precision: 12, scale: 2 }).notNull().default("0"),
   qtyRejected: (0, import_pg_core.numeric)("qty_rejected", { precision: 12, scale: 2 }).notNull().default("0"),
   inspectorUserId: (0, import_pg_core.integer)("inspector_user_id").references(() => users.id, { onDelete: "set null" }),
   notes: (0, import_pg_core.text)("notes"),
+  conditionalNotes: (0, import_pg_core.text)("conditional_notes"),
   inspectedAt: (0, import_pg_core.timestamp)("inspected_at"),
+  stockValidatedByUserId: (0, import_pg_core.integer)("stock_validated_by_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  stockValidatedAt: (0, import_pg_core.timestamp)("stock_validated_at"),
   createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+});
+var qcSortingRecords = (0, import_pg_core.pgTable)("qc_sorting_records", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+  // SHI
+  ownerCompanyId: (0, import_pg_core.integer)("owner_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD
+  sortNumber: (0, import_pg_core.text)("sort_number").notNull(),
+  qcInspectionId: (0, import_pg_core.integer)("qc_inspection_id").references(() => qcInspections.id, { onDelete: "cascade" }).notNull(),
+  grId: (0, import_pg_core.integer)("gr_id").references(() => goodsReceipts.id, { onDelete: "set null" }),
+  grLineId: (0, import_pg_core.integer)("gr_line_id").references(() => goodsReceiptLines.id, {
+    onDelete: "set null"
+  }),
+  lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+  productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+  qtyToSort: (0, import_pg_core.numeric)("qty_to_sort", { precision: 12, scale: 3 }).notNull(),
+  qtyOk: (0, import_pg_core.numeric)("qty_ok", { precision: 12, scale: 3 }).notNull().default("0"),
+  qtyNg: (0, import_pg_core.numeric)("qty_ng", { precision: 12, scale: 3 }).notNull().default("0"),
+  status: (0, import_pg_core.text)("status").notNull().default("requested"),
+  // 'requested' | 'sorted_by_warehouse' | 'qc_confirmed'
+  sortedByUserId: (0, import_pg_core.integer)("sorted_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  sortedAt: (0, import_pg_core.timestamp)("sorted_at"),
+  confirmedByQcUserId: (0, import_pg_core.integer)("confirmed_by_qc_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  confirmedAt: (0, import_pg_core.timestamp)("confirmed_at"),
+  notes: (0, import_pg_core.text)("notes"),
+  createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+});
+var rejectRecords = (0, import_pg_core.pgTable)("reject_records", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+  // SHI
+  ownerCompanyId: (0, import_pg_core.integer)("owner_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD
+  rejectNumber: (0, import_pg_core.text)("reject_number").notNull(),
+  rejectSource: (0, import_pg_core.text)("reject_source").notNull().default("incoming"),
+  // 'incoming' | 'production' | 'internal'
+  productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+  lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+  grId: (0, import_pg_core.integer)("gr_id").references(() => goodsReceipts.id, { onDelete: "set null" }),
+  grLineId: (0, import_pg_core.integer)("gr_line_id").references(() => goodsReceiptLines.id, {
+    onDelete: "set null"
+  }),
+  qcInspectionId: (0, import_pg_core.integer)("qc_inspection_id").references(() => qcInspections.id, {
+    onDelete: "set null"
+  }),
+  moId: (0, import_pg_core.integer)("mo_id").references(() => manufacturingOrders.id, { onDelete: "set null" }),
+  supplierId: (0, import_pg_core.integer)("supplier_id").references(() => partners.id, { onDelete: "set null" }),
+  locationCode: (0, import_pg_core.text)("location_code").notNull().default("WH-SHI/Reject"),
+  qtyRejected: (0, import_pg_core.numeric)("qty_rejected", { precision: 12, scale: 3 }).notNull(),
+  qtyReturned: (0, import_pg_core.numeric)("qty_returned", { precision: 12, scale: 3 }).notNull().default("0"),
+  qtyRemaining: (0, import_pg_core.numeric)("qty_remaining", { precision: 12, scale: 3 }).notNull(),
+  reason: (0, import_pg_core.text)("reason"),
+  status: (0, import_pg_core.text)("status").notNull().default("open_for_return"),
+  // 'quarantined_reject' | 'open_for_return' | 'partially_returned' | 'returned_to_vendor' | 'scrapped'
+  validatedByUserId: (0, import_pg_core.integer)("validated_by_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+});
+var vendorReturns = (0, import_pg_core.pgTable)("vendor_returns", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+  // SHI physical warehouse
+  buyerCompanyId: (0, import_pg_core.integer)("buyer_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD legal buyer
+  ownerCompanyId: (0, import_pg_core.integer)("owner_company_id").references(() => companies.id, {
+    onDelete: "set null"
+  }),
+  // TRD owner
+  returnNumber: (0, import_pg_core.text)("return_number").notNull(),
+  poId: (0, import_pg_core.integer)("po_id").references(() => purchaseOrders.id, { onDelete: "cascade" }).notNull(),
+  grId: (0, import_pg_core.integer)("gr_id").references(() => goodsReceipts.id, { onDelete: "set null" }),
+  supplierId: (0, import_pg_core.integer)("supplier_id").references(() => partners.id, { onDelete: "cascade" }).notNull(),
+  status: (0, import_pg_core.text)("status").notNull().default("waiting_purchasing"),
+  // 'waiting_purchasing' | 'contacted' | 'waiting_pickup' | 'partially_returned' | 'completed' | 'cancelled'
+  vendorContactNotes: (0, import_pg_core.text)("vendor_contact_notes"),
+  pickupScheduledDate: (0, import_pg_core.text)("pickup_scheduled_date"),
+  handledByPurchasingUserId: (0, import_pg_core.integer)("handled_by_purchasing_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow(),
+  updatedAt: (0, import_pg_core.timestamp)("updated_at").defaultNow()
+});
+var vendorReturnLines = (0, import_pg_core.pgTable)("vendor_return_lines", {
+  id: (0, import_pg_core.serial)("id").primaryKey(),
+  vendorReturnId: (0, import_pg_core.integer)("vendor_return_id").references(() => vendorReturns.id, { onDelete: "cascade" }).notNull(),
+  rejectRecordId: (0, import_pg_core.integer)("reject_record_id").references(() => rejectRecords.id, { onDelete: "cascade" }).notNull(),
+  productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+  lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+  qtyRejectedRef: (0, import_pg_core.numeric)("qty_rejected_ref", { precision: 12, scale: 3 }).notNull(),
+  qtyPlannedReturn: (0, import_pg_core.numeric)("qty_planned_return", { precision: 12, scale: 3 }).notNull(),
+  qtyPickedUp: (0, import_pg_core.numeric)("qty_picked_up", { precision: 12, scale: 3 }).notNull().default("0"),
+  lastPickupAt: (0, import_pg_core.timestamp)("last_pickup_at"),
+  lastPickupByUserId: (0, import_pg_core.integer)("last_pickup_by_user_id").references(() => users.id, {
+    onDelete: "set null"
+  }),
+  notes: (0, import_pg_core.text)("notes")
 });
 var chartOfAccounts = (0, import_pg_core.pgTable)("chart_of_accounts", {
   id: (0, import_pg_core.serial)("id").primaryKey(),
@@ -1659,7 +1827,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingStep3 = !existingTables.has("purchase_order_lines") || !soCols.has("so_scope") || !soCols.has("planning_status") || !poCols.has("source_sales_order_id") || !poCols.has("vendor_ref");
   const hasMissingStep4 = !existingTables.has("material_returns") || !existingTables.has("material_return_lines") || !bomCols.has("version_status") || !bomCols.has("is_active") || !moCols.has("bom_version_snapshot") || !moCols.has("waste_qty");
   const hasMissingTahap1 = !moCols.has("auto_created_from_so") || !prCols.has("buyer_company_id") || !prCols.has("physical_company_id") || !poCols.has("delivery_location_code") || !poCols.has("shipping_address") || !invCols.has("buyer_company_id");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1) {
+  const hasMissingStep5 = !existingTables.has("goods_receipts") || !existingTables.has("goods_receipt_lines") || !existingTables.has("qc_sorting_records") || !existingTables.has("reject_records") || !existingTables.has("vendor_returns") || !existingTables.has("vendor_return_lines");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -1705,12 +1874,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlTahap1);
     }
+    if (hasMissingStep5) {
+      const sqlStep5 = await readMigrationSqlFile("007_step5_gr_qc_reject_return.sql");
+      if (!sqlStep5) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 007_step5_gr_qc_reject_return.sql belum diterapkan di database. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep5);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001_multi_company_v2.sql, 004_step3_intercompany_so_po.sql, 005_step4_manufacturing_inventory.sql, dan 006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..007 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -1873,7 +2052,17 @@ async function mergeAndDeleteDuplicateCompany(primaryId, duplicateId) {
       ["purchase_order_lines", "company_id"],
       ["client_material_receipts", "company_id"],
       ["client_material_receipts", "owner_company_id"],
+      ["goods_receipts", "company_id"],
+      ["goods_receipts", "owner_company_id"],
       ["qc_inspections", "company_id"],
+      ["qc_inspections", "owner_company_id"],
+      ["qc_sorting_records", "company_id"],
+      ["qc_sorting_records", "owner_company_id"],
+      ["reject_records", "company_id"],
+      ["reject_records", "owner_company_id"],
+      ["vendor_returns", "company_id"],
+      ["vendor_returns", "buyer_company_id"],
+      ["vendor_returns", "owner_company_id"],
       ["chart_of_accounts", "company_id"],
       ["journals", "company_id"],
       ["tax_configurations", "company_id"],
@@ -1999,7 +2188,8 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
     ["WH-SHI/Quarantine", "Gudang Karantina QC", "quarantine"],
     ["WH-SHI/RM", "Gudang Bahan Baku & Kemas", "raw_material"],
     ["WH-SHI/Production", "Area Produksi / WIP", "production"],
-    ["WH-SHI/FG", "Gudang Barang Jadi (FG)", "finished_goods"]
+    ["WH-SHI/FG", "Gudang Barang Jadi (FG)", "finished_goods"],
+    ["WH-SHI/Reject", "Gudang Reject / Karantina Retur", "reject"]
   ];
   const existingLocsRes = await pool.query(
     `SELECT code FROM warehouse_locations WHERE warehouse_id = $1`,
@@ -2018,7 +2208,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
       )
     );
   }
-  const shiTypes = ["SO", "PR", "PO", "MO", "PICK", "DI", "DO_INT", "INV", "BILL", "PAY", "JRN", "FG_TRF", "QC"];
+  const shiTypes = ["SO", "PR", "PO", "MO", "PICK", "DI", "DO_INT", "INV", "BILL", "PAY", "JRN", "FG_TRF", "QC", "GR", "SORT", "REJ", "RET"];
   const trdTypes = ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"];
   const seqCompanyIds = [];
   const seqDocTypes = [];
@@ -2784,6 +2974,7 @@ function defaultActionsForRole(role, companyRole) {
           "edit_po",
           "confirm_po",
           "receive",
+          "manage_return",
           "cancel"
         ],
         inventory: isTrading ? ["view"] : [
@@ -2862,6 +3053,7 @@ function defaultActionsForRole(role, companyRole) {
           "create_po",
           "edit_po",
           "confirm_po",
+          "manage_return",
           "cancel"
         ],
         inventory: ["view"],
@@ -3246,7 +3438,25 @@ async function createWorkspaceCompany(adminUser, input) {
       accentColor: isTrading ? "#017E84" : "#2E7D32",
       visibleAppsJson: isTrading ? '["sales","invoicing","purchase","inventory","contacts","settings"]' : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
     });
-    const docTypes = isTrading ? ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"] : ["SO", "PR", "PO", "MO", "PICK", "DI", "DO_INT", "INV", "BILL", "PAY", "JRN", "FG_TRF", "QC"];
+    const docTypes = isTrading ? ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"] : [
+      "SO",
+      "PR",
+      "PO",
+      "GR",
+      "SORT",
+      "REJ",
+      "RET",
+      "MO",
+      "PICK",
+      "DI",
+      "DO_INT",
+      "INV",
+      "BILL",
+      "PAY",
+      "JRN",
+      "FG_TRF",
+      "QC"
+    ];
     await tx.insert(companySequences).values(
       docTypes.map((docType) => ({
         companyId: co.id,
@@ -4125,7 +4335,9 @@ function normalizeLegacyStockLot(row) {
     ownershipType: row.warehouseLocation === "WH/Stock/Client-Consigned" ? "customer_owned" : "shi_owned",
     warehouseId: null,
     locationId: null,
-    stockStatus: row.qcStatus === "rejected" ? "rejected" : "available"
+    stockStatus: row.qcStatus === "rejected" ? "rejected" : "available",
+    sourceGrId: null,
+    rejectSource: null
   };
 }
 var LEGACY_BOM_COLS = {
@@ -6885,9 +7097,45 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
     ]) : [[], [], [], [], []];
     const visiblePickingIds = pickingReqRows.map((p) => p.id);
     const visibleReturnIds = materialReturnRows.map((r) => r.id);
-    const [pickingLineRows, materialReturnLineRows] = mcReady ? await Promise.all([
+    const [
+      pickingLineRows,
+      materialReturnLineRows,
+      goodsReceiptRows,
+      qcInspectionRows,
+      qcSortingRows,
+      rejectRecordRows,
+      vendorReturnRows
+    ] = mcReady ? await Promise.all([
       visiblePickingIds.length > 0 ? db.select().from(componentPickingLines).where((0, import_drizzle_orm9.inArray)(componentPickingLines.pickingRequestId, visiblePickingIds)).orderBy((0, import_drizzle_orm9.asc)(componentPickingLines.id)) : Promise.resolve([]),
-      visibleReturnIds.length > 0 ? db.select().from(materialReturnLines).where((0, import_drizzle_orm9.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm9.asc)(materialReturnLines.id)) : Promise.resolve([])
+      visibleReturnIds.length > 0 ? db.select().from(materialReturnLines).where((0, import_drizzle_orm9.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm9.asc)(materialReturnLines.id)) : Promise.resolve([]),
+      hasScope ? db.select().from(goodsReceipts).where(
+        (0, import_drizzle_orm9.or)(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(goodsReceipts.id)) : Promise.resolve([]),
+      hasScope ? db.select().from(qcInspections).where(
+        (0, import_drizzle_orm9.or)(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(qcInspections.id)) : Promise.resolve([]),
+      hasScope ? db.select().from(qcSortingRecords).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(qcSortingRecords.companyId),
+          inScope(qcSortingRecords.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(qcSortingRecords.id)) : Promise.resolve([]),
+      hasScope ? db.select().from(rejectRecords).where(
+        (0, import_drizzle_orm9.or)(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(rejectRecords.id)) : Promise.resolve([]),
+      hasScope ? db.select().from(vendorReturns).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(vendorReturns.companyId),
+          inScope(vendorReturns.buyerCompanyId),
+          inScope(vendorReturns.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(vendorReturns.id)) : Promise.resolve([])
+    ]) : [[], [], [], [], [], [], []];
+    const visibleGrIds = goodsReceiptRows.map((g) => g.id);
+    const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
+    const [goodsReceiptLineRows, vendorReturnLineRows] = mcReady ? await Promise.all([
+      visibleGrIds.length > 0 ? db.select().from(goodsReceiptLines).where((0, import_drizzle_orm9.inArray)(goodsReceiptLines.goodsReceiptId, visibleGrIds)).orderBy((0, import_drizzle_orm9.asc)(goodsReceiptLines.id)) : Promise.resolve([]),
+      visibleVendorReturnIds.length > 0 ? db.select().from(vendorReturnLines).where((0, import_drizzle_orm9.inArray)(vendorReturnLines.vendorReturnId, visibleVendorReturnIds)).orderBy((0, import_drizzle_orm9.asc)(vendorReturnLines.id)) : Promise.resolve([])
     ]) : [[], []];
     const enrichedProducts = productRows.map((p) => attachProductMeta(p, productMetaStore.map));
     return {
@@ -6917,6 +7165,13 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       productionOutputs: productionOutputRows,
       materialReturns: materialReturnRows,
       materialReturnLines: materialReturnLineRows,
+      goodsReceipts: goodsReceiptRows,
+      goodsReceiptLines: goodsReceiptLineRows,
+      qcInspections: qcInspectionRows,
+      qcSortingRecords: qcSortingRows,
+      rejectRecords: rejectRecordRows,
+      vendorReturns: vendorReturnRows,
+      vendorReturnLines: vendorReturnLineRows,
       deliveryInstructions: diRows,
       internalWarehouseDos: intDoRows,
       customerDeliveryOrders: custDoRows,
@@ -8047,6 +8302,7 @@ async function ensureAutoDraftMosForShiSo(tx, userId, so, ctx) {
           userId,
           companyId: shiCompanyId,
           ownerCompanyId: trdCompanyId ?? shiCompanyId,
+          moNumber,
           salesOrderId: so.id,
           salesOrderLineId: target.salesOrderLineId,
           splitSequence: 1,
@@ -8913,134 +9169,16 @@ async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
   }
 }
 async function receivePurchaseOrder(userId, poId, ctx) {
-  try {
-    const mcReady = isMultiCompanySchemaReady();
-    const companyId = mcReady ? ctx?.companyId ?? null : null;
-    return await db.transaction(async (tx) => {
-      const poScope = companyId ? (0, import_drizzle_orm9.and)(
-        (0, import_drizzle_orm9.eq)(purchaseOrders.id, poId),
-        (0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId),
-        (0, import_drizzle_orm9.or)(
-          (0, import_drizzle_orm9.eq)(purchaseOrders.companyId, companyId),
-          (0, import_drizzle_orm9.eq)(purchaseOrders.buyerCompanyId, companyId),
-          (0, import_drizzle_orm9.eq)(purchaseOrders.physicalCompanyId, companyId),
-          (0, import_drizzle_orm9.eq)(purchaseOrders.createdByCompanyId, companyId)
-        )
-      ) : (0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId));
-      const [po] = mcReady ? await tx.select().from(purchaseOrders).where(poScope) : (await tx.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScope)).map(normalizeLegacyPo);
-      if (!po) throw new Error("Purchase Order tidak ditemukan.");
-      if (po.poScope === "intercompany_maklon") {
-        throw new Error(
-          "PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya."
-        );
-      }
-      if (po.state === "received") return po;
-      const [updatedPo] = mcReady ? await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm9.eq)(purchaseOrders.id, po.id)).returning() : (await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm9.eq)(purchaseOrders.id, po.id)).returning(LEGACY_PO_COLS)).map(normalizeLegacyPo);
-      const poLines = mcReady ? await tx.select().from(purchaseOrderLines).where((0, import_drizzle_orm9.eq)(purchaseOrderLines.purchaseOrderId, po.id)) : [];
-      const physicalCoId = po.physicalCompanyId ?? companyId;
-      const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? companyId;
-      const itemsToReceive = poLines.filter((l) => l.productId).length > 0 ? poLines.filter((l) => l.productId && Number(l.qtyOrdered) > 0).map((l) => ({ productId: l.productId, qty: l.qtyOrdered, name: l.description })) : po.productId ? [{ productId: po.productId, qty: po.qty }] : [];
-      const rmLocRow = mcReady && physicalCoId ? (await tx.select().from(warehouseLocations).where(
-        (0, import_drizzle_orm9.and)(
-          (0, import_drizzle_orm9.eq)(warehouseLocations.companyId, physicalCoId),
-          (0, import_drizzle_orm9.eq)(warehouseLocations.code, "WH-SHI/RM")
-        )
-      ).limit(1))[0] : void 0;
-      const receivedProdIds = /* @__PURE__ */ new Set();
-      let firstProdName = "";
-      for (const item of itemsToReceive) {
-        const [prod] = mcReady ? await tx.select().from(products).where((0, import_drizzle_orm9.eq)(products.id, item.productId)) : (await tx.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm9.eq)(products.id, item.productId))).map(normalizeLegacyProduct);
-        if (!firstProdName && prod?.name) firstProdName = prod.name;
-        const lotCode = `LOT-${(prod?.sku || "RM").slice(-3)}-${Date.now().toString().slice(-5)}`;
-        const rmLocationCode = mcReady && physicalCoId ? "WH-SHI/RM" : "WH/Stock/Factory";
-        const [insertedLot] = await tx.insert(stockLots).values({
-          userId,
-          ...physicalCoId ? {
-            companyId: physicalCoId,
-            physicalCompanyId: physicalCoId,
-            ownerCompanyId: ownerCoId,
-            ownershipType: ownerCoId && physicalCoId && ownerCoId !== physicalCoId ? "trading_owned" : "shi_owned",
-            warehouseId: rmLocRow?.warehouseId ?? null,
-            locationId: rmLocRow?.id ?? null,
-            stockStatus: "available"
-          } : {},
-          productId: item.productId,
-          lotNumber: lotCode,
-          warehouseLocation: rmLocationCode,
-          ownerPartnerId: null,
-          qtyOnHand: item.qty,
-          qtyReserved: "0.00",
-          expiryDate: addYearsDate(2),
-          qcStatus: "passed"
-        }).returning();
-        if (mcReady && physicalCoId && insertedLot) {
-          await tx.insert(stockMoves).values({
-            companyId: physicalCoId,
-            physicalCompanyId: physicalCoId,
-            ownerCompanyId: ownerCoId ?? physicalCoId,
-            productId: item.productId,
-            lotId: insertedLot.id,
-            fromLocation: "Partner Locations/Vendors",
-            toLocation: rmLocationCode,
-            qty: Number(item.qty).toFixed(3),
-            stockStatus: "available",
-            sourceDocType: "po_receipt",
-            sourceDocId: po.id,
-            sourceDocNumber: po.poNumber,
-            actorUserId: ctx?.actorUserId ?? userId,
-            notes: `Penerimaan PO ${po.poNumber} lot ${lotCode}`
-          });
-        }
-        receivedProdIds.add(item.productId);
-      }
-      if (po.totalCost > 0) {
-        const billCompanyId = po.buyerCompanyId ?? po.companyId ?? companyId;
-        let invoiceNumber;
-        if (mcReady && billCompanyId) {
-          invoiceNumber = await getNextCompanySequence(tx, billCompanyId, "BILL");
-        } else {
-          const invCountRow = await tx.select({ count: import_drizzle_orm9.sql`count(*)::int` }).from(invoices).where((0, import_drizzle_orm9.eq)(invoices.userId, userId));
-          const invSeq = (invCountRow[0]?.count || 0) + 1;
-          invoiceNumber = `BILL-2026-${String(invSeq).padStart(3, "0")}`;
-        }
-        await tx.insert(invoices).values({
-          userId,
-          ...billCompanyId ? {
-            companyId: billCompanyId,
-            invoiceScope: "trading_vendor_bill",
-            createdByUserId: ctx?.actorUserId ?? userId
-          } : {},
-          invoiceNumber,
-          moveType: "in_bill",
-          partnerId: po.supplierId,
-          salesOrderId: null,
-          purchaseOrderId: po.id,
-          description: `Tagihan Pembelian ${firstProdName || ""} (${po.poNumber})`,
-          amount: po.totalCost,
-          state: "posted",
-          dueDate: addDaysDate(14)
-        });
-      }
-      for (const prodId of receivedProdIds) {
-        await recalculateWaitingMosForProduct(tx, userId, prodId);
-      }
-      await writeAuditLog(tx, {
-        companyId: physicalCoId ?? companyId,
-        userId: ctx?.actorUserId ?? userId,
-        action: "receive_po",
-        entityType: "purchase_order",
-        entityId: po.id,
-        summary: `Penerimaan PO ${po.poNumber} (${po.qty} unit ${firstProdName || ""})`
-      });
-      return updatedPo;
-    });
-  } catch (error) {
-    console.error("Database query failed in receivePurchaseOrder:", error);
-    throw new Error(
-      error instanceof Error ? error.message : "Gagal menerima barang Purchase Order ke gudang.",
-      { cause: error }
-    );
-  }
+  const res = await createGoodsReceipt(
+    userId,
+    {
+      poId,
+      createQcForm: true,
+      notes: "Penerimaan PO masuk lokasi Karantina (wajib QC Incoming sebelum tersedia)"
+    },
+    ctx
+  );
+  return res.purchaseOrder;
 }
 async function receiveClientMaterial(userId, receiptId, input, ctx) {
   try {
@@ -9520,7 +9658,7 @@ async function createVendorBillFromPurchaseOrder(userId, poId, input, ctx) {
         );
       }
       const shiCo = po.physicalCompanyId ? await tx.select().from(companies).where((0, import_drizzle_orm9.eq)(companies.id, po.physicalCompanyId)).limit(1).then((r) => r[0]) : void 0;
-      const shipToAddress = po.shippingAddress?.trim() || (shiCo ? [shiCo.legalName || shiCo.name, shiCo.address].filter(Boolean).join(" \u2014 ") : null);
+      const shipToAddress = po.shippingAddress?.trim() || (shiCo ? [shiCo.legalName || shiCo.shortName, shiCo.address].filter(Boolean).join(" \u2014 ") : null);
       const invoiceNumber = await getNextCompanySequence(tx, billCompanyId, "BILL");
       const amount = input?.amount !== void 0 ? Math.max(0, Math.round(Number(input.amount))) : po.totalCost;
       const taxAmount = input?.taxAmount !== void 0 ? Math.max(0, Math.round(Number(input.taxAmount))) : 0;
@@ -9716,7 +9854,7 @@ async function createPurchaseOrder(userId, input, ctx) {
         const [shiWarehouse] = targetWhCoId ? await tx.select().from(warehouses).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(warehouses.companyId, targetWhCoId), (0, import_drizzle_orm9.eq)(warehouses.isActive, true))).orderBy((0, import_drizzle_orm9.asc)(warehouses.id)).limit(1) : [];
         deliveryWarehouseId = input.deliveryWarehouseId ?? shiWarehouse?.id ?? null;
         deliveryLocationCode = input.deliveryLocationCode?.trim() || "WH-SHI/RM";
-        const shiLegalAddr = shiCompany ? [shiCompany.legalName || shiCompany.name, shiCompany.address || shiWarehouse?.address].filter(Boolean).join(" \u2014 ") : shiWarehouse?.address || null;
+        const shiLegalAddr = shiCompany ? [shiCompany.legalName || shiCompany.shortName, shiCompany.address || shiWarehouse?.address].filter(Boolean).join(" \u2014 ") : shiWarehouse?.address || null;
         shippingAddress = input.shippingAddress?.trim() || shiLegalAddr || null;
       }
       let supplierId = input.supplierId ? Number(input.supplierId) : null;
@@ -9755,13 +9893,13 @@ async function createPurchaseOrder(userId, input, ctx) {
         ...input,
         lines: await Promise.all(
           linkedPrs.map(async (pr) => {
-            const [comp] = await tx.select({ standardCost: products.standardCost }).from(products).where((0, import_drizzle_orm9.eq)(products.id, pr.componentId));
+            const [comp] = await tx.select({ unitCost: products.unitCost }).from(products).where((0, import_drizzle_orm9.eq)(products.id, pr.componentId));
             return {
               productId: pr.componentId,
               description: pr.componentName,
               uom: pr.uom,
               qtyOrdered: Math.max(0.01, Number(pr.shortageQty || 1)),
-              unitCost: Math.max(0, Number(comp?.standardCost || 0)),
+              unitCost: Math.max(0, Number(comp?.unitCost || 0)),
               notes: `Dari ${pr.prNumber}`
             };
           })
@@ -9882,8 +10020,8 @@ async function convertPurchaseRequestsToPo(userId, input, ctx) {
     throw new Error("Sebagian Purchase Request tidak ditemukan.");
   }
   const compIds = Array.from(new Set(prs.map((p) => p.componentId)));
-  const prodRows = await db.select({ id: products.id, standardCost: products.standardCost }).from(products).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(products.userId, userId), (0, import_drizzle_orm9.inArray)(products.id, compIds)));
-  const costMap = new Map(prodRows.map((p) => [p.id, Number(p.standardCost || 0)]));
+  const prodRows = await db.select({ id: products.id, unitCost: products.unitCost }).from(products).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(products.userId, userId), (0, import_drizzle_orm9.inArray)(products.id, compIds)));
+  const costMap = new Map(prodRows.map((p) => [p.id, Number(p.unitCost || 0)]));
   const overrideMap = new Map((input.lineOverrides || []).map((o) => [Number(o.prId), o]));
   const lines = prs.map((pr) => {
     const ov = overrideMap.get(pr.id);
@@ -11550,6 +11688,1054 @@ async function cancelManufacturingOrder(userId, moId, reason, ctx) {
     return updated;
   });
 }
+async function createGoodsReceipt(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [po] = await tx.select().from(purchaseOrders).where(
+      (0, import_drizzle_orm9.and)(
+        (0, import_drizzle_orm9.eq)(purchaseOrders.id, input.poId),
+        (0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId),
+        (0, import_drizzle_orm9.or)(
+          (0, import_drizzle_orm9.eq)(purchaseOrders.physicalCompanyId, shiCompanyId),
+          (0, import_drizzle_orm9.eq)(purchaseOrders.companyId, shiCompanyId)
+        )
+      )
+    ).for("update");
+    if (!po) {
+      throw new Error("Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.");
+    }
+    if (po.poScope === "intercompany_maklon") {
+      throw new Error(
+        "PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya."
+      );
+    }
+    if (po.state === "draft" || po.state === "rfq" || po.state === "cancelled") {
+      throw new Error(
+        `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum mencatat Goods Receipt.`
+      );
+    }
+    const poLines = await tx.select().from(purchaseOrderLines).where((0, import_drizzle_orm9.eq)(purchaseOrderLines.purchaseOrderId, po.id)).orderBy((0, import_drizzle_orm9.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm9.asc)(purchaseOrderLines.id));
+    const existingGrRows = await tx.select({ id: goodsReceipts.id }).from(goodsReceipts).where((0, import_drizzle_orm9.eq)(goodsReceipts.poId, po.id));
+    const existingGrIds = existingGrRows.map((g) => g.id);
+    const prevGrLines = existingGrIds.length > 0 ? await tx.select().from(goodsReceiptLines).where((0, import_drizzle_orm9.inArray)(goodsReceiptLines.goodsReceiptId, existingGrIds)) : [];
+    const receivedByPoLineId = /* @__PURE__ */ new Map();
+    const receivedByProductId = /* @__PURE__ */ new Map();
+    for (const prev of prevGrLines) {
+      const q = Number(prev.qtyReceived || 0);
+      if (prev.poLineId) {
+        receivedByPoLineId.set(prev.poLineId, (receivedByPoLineId.get(prev.poLineId) || 0) + q);
+      }
+      receivedByProductId.set(prev.productId, (receivedByProductId.get(prev.productId) || 0) + q);
+    }
+    const orderedBase = poLines.filter((l) => l.productId && Number(l.qtyOrdered) > 0).length > 0 ? poLines.filter((l) => l.productId && Number(l.qtyOrdered) > 0).map((l) => ({
+      poLineId: l.id,
+      productId: l.productId,
+      qtyOrdered: Number(l.qtyOrdered),
+      uom: l.uom || "Unit"
+    })) : po.productId && Number(po.qty) > 0 ? [{ poLineId: null, productId: po.productId, qtyOrdered: Number(po.qty), uom: "Unit" }] : [];
+    if (orderedBase.length === 0) {
+      throw new Error(`PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`);
+    }
+    const resolvedInputLines = [];
+    if (input.lines && input.lines.length > 0) {
+      for (const line of input.lines) {
+        const qtyRec = Number(line.qtyReceived || 0);
+        if (qtyRec <= 0) continue;
+        const matched = (line.poLineId ? orderedBase.find((b) => b.poLineId === line.poLineId) : orderedBase.find((b) => b.productId === line.productId)) || null;
+        if (!matched) {
+          throw new Error(`Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`);
+        }
+        const prevQty = matched.poLineId ? receivedByPoLineId.get(matched.poLineId) || 0 : receivedByProductId.get(matched.productId) || 0;
+        const remaining = Math.max(0, Number((matched.qtyOrdered - prevQty).toFixed(3)));
+        if (qtyRec > remaining + 1e-3) {
+          throw new Error(
+            `Qty diterima (${qtyRec}) melebihi sisa qty PO (${remaining}) untuk produk #${matched.productId}.`
+          );
+        }
+        resolvedInputLines.push({
+          poLineId: matched.poLineId,
+          productId: matched.productId,
+          qtyOrderedRef: matched.qtyOrdered,
+          qtyReceived: Number(qtyRec.toFixed(3)),
+          uom: matched.uom,
+          lotNumber: line.lotNumber,
+          expiryDate: line.expiryDate,
+          notes: line.notes
+        });
+      }
+    } else {
+      for (const base of orderedBase) {
+        const prevQty = base.poLineId ? receivedByPoLineId.get(base.poLineId) || 0 : receivedByProductId.get(base.productId) || 0;
+        const remaining = Math.max(0, Number((base.qtyOrdered - prevQty).toFixed(3)));
+        if (remaining > 1e-3) {
+          resolvedInputLines.push({
+            poLineId: base.poLineId,
+            productId: base.productId,
+            qtyOrderedRef: base.qtyOrdered,
+            qtyReceived: remaining,
+            uom: base.uom
+          });
+        }
+      }
+    }
+    if (resolvedInputLines.length === 0) {
+      throw new Error(`Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`);
+    }
+    const [quarantineLoc] = await tx.select().from(warehouseLocations).where(
+      (0, import_drizzle_orm9.and)(
+        (0, import_drizzle_orm9.eq)(warehouseLocations.companyId, shiCompanyId),
+        (0, import_drizzle_orm9.eq)(warehouseLocations.code, "WH-SHI/Quarantine")
+      )
+    ).limit(1);
+    const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? po.companyId ?? shiCompanyId;
+    const grNumber = await getNextCompanySequence(tx, shiCompanyId, "GR");
+    const shouldCreateQc = Boolean(input.createQcForm);
+    const [createdGr] = await tx.insert(goodsReceipts).values({
+      companyId: shiCompanyId,
+      ownerCompanyId: ownerCoId,
+      poId: po.id,
+      supplierId: po.supplierId,
+      grNumber,
+      vendorDeliveryNote: input.vendorDeliveryNote?.trim() || null,
+      receivedDate: input.receivedDate?.trim() || todayDate(),
+      warehouseId: quarantineLoc?.warehouseId ?? po.deliveryWarehouseId ?? null,
+      locationCode: "WH-SHI/Quarantine",
+      status: shouldCreateQc ? "qc_pending" : "quarantined",
+      receivedByUserId: ctx.actorUserId ?? userId,
+      notes: input.notes?.trim() || null
+    }).returning();
+    const createdLines = [];
+    const createdLots = [];
+    const createdQcForms = [];
+    for (let idx = 0; idx < resolvedInputLines.length; idx += 1) {
+      const line = resolvedInputLines[idx];
+      const [prod] = await tx.select().from(products).where((0, import_drizzle_orm9.eq)(products.id, line.productId)).limit(1);
+      const cleanLot = line.lotNumber?.trim() || `LOT-Q-${(prod?.sku || "RM").slice(-4)}-${createdGr.id}-${idx + 1}`;
+      const cleanExpiry = line.expiryDate?.trim() || addYearsDate(2);
+      const [insertedLot] = await tx.insert(stockLots).values({
+        userId,
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        ownershipType: ownerCoId !== shiCompanyId ? "trading_owned" : "shi_owned",
+        warehouseId: quarantineLoc?.warehouseId ?? po.deliveryWarehouseId ?? null,
+        locationId: quarantineLoc?.id ?? null,
+        stockStatus: "quarantine",
+        sourceGrId: createdGr.id,
+        productId: line.productId,
+        lotNumber: cleanLot,
+        warehouseLocation: "WH-SHI/Quarantine",
+        ownerPartnerId: null,
+        qtyOnHand: line.qtyReceived.toFixed(2),
+        qtyReserved: "0.00",
+        expiryDate: cleanExpiry,
+        qcStatus: "pending"
+      }).returning();
+      const [insertedGrLine] = await tx.insert(goodsReceiptLines).values({
+        goodsReceiptId: createdGr.id,
+        poLineId: line.poLineId,
+        productId: line.productId,
+        lotId: insertedLot.id,
+        lotNumber: cleanLot,
+        expiryDate: cleanExpiry,
+        qtyOrderedRef: line.qtyOrderedRef.toFixed(3),
+        qtyReceived: line.qtyReceived.toFixed(3),
+        uom: prod?.uom || line.uom || "Unit",
+        notes: line.notes?.trim() || null
+      }).returning();
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: line.productId,
+        lotId: insertedLot.id,
+        fromLocation: "Partner Locations/Vendors",
+        toLocation: "WH-SHI/Quarantine",
+        qty: line.qtyReceived.toFixed(3),
+        stockStatus: "quarantine",
+        sourceDocType: "goods_receipt",
+        sourceDocId: createdGr.id,
+        sourceDocNumber: createdGr.grNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Goods Receipt ${createdGr.grNumber} (PO ${po.poNumber}) masuk Karantina lot ${cleanLot}`
+      });
+      if (shouldCreateQc) {
+        const inspNum = await getNextCompanySequence(tx, shiCompanyId, "QC");
+        const [qcRow] = await tx.insert(qcInspections).values({
+          companyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          inspectionNumber: inspNum,
+          qcStage: "incoming",
+          productId: line.productId,
+          lotId: insertedLot.id,
+          poId: po.id,
+          grId: createdGr.id,
+          grLineId: insertedGrLine.id,
+          decision: "pending",
+          workflowStatus: "pending",
+          decisionLocked: false,
+          qtyInspected: line.qtyReceived.toFixed(2),
+          qtyPassed: "0.00",
+          qtyRejected: "0.00",
+          notes: `QC Incoming otomatis dari ${createdGr.grNumber}`
+        }).returning();
+        createdQcForms.push(qcRow);
+      }
+      createdLots.push(insertedLot);
+      createdLines.push(insertedGrLine);
+    }
+    const totalOrderedQty = orderedBase.reduce((s, b) => s + b.qtyOrdered, 0);
+    const totalPreviouslyReceived = prevGrLines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0);
+    const totalJustReceived = resolvedInputLines.reduce((s, l) => s + l.qtyReceived, 0);
+    const isFullyReceived = totalPreviouslyReceived + totalJustReceived >= totalOrderedQty - 1e-3;
+    const [updatedPo] = isFullyReceived ? await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm9.eq)(purchaseOrders.id, po.id)).returning() : [po];
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_goods_receipt",
+      entityType: "goods_receipt",
+      entityId: createdGr.id,
+      summary: `Gudang SHI mencatat ${createdGr.grNumber} untuk PO ${po.poNumber} (${totalJustReceived} unit ke WH-SHI/Quarantine, owner Trading #${ownerCoId})`,
+      afterJson: JSON.stringify({
+        grNumber: createdGr.grNumber,
+        poNumber: po.poNumber,
+        totalJustReceived,
+        fullyReceived: isFullyReceived,
+        createQcForm: shouldCreateQc
+      })
+    });
+    return {
+      goodsReceipt: createdGr,
+      lines: createdLines,
+      lots: createdLots,
+      qcInspections: createdQcForms,
+      purchaseOrder: updatedPo
+    };
+  });
+}
+async function createQcIncomingFromGoodsReceipt(userId, grId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [gr] = await tx.select().from(goodsReceipts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(goodsReceipts.id, grId), (0, import_drizzle_orm9.eq)(goodsReceipts.companyId, shiCompanyId))).for("update");
+    if (!gr) {
+      throw new Error("Goods Receipt tidak ditemukan.");
+    }
+    const lines = await tx.select().from(goodsReceiptLines).where((0, import_drizzle_orm9.eq)(goodsReceiptLines.goodsReceiptId, gr.id)).orderBy((0, import_drizzle_orm9.asc)(goodsReceiptLines.id));
+    if (lines.length === 0) {
+      throw new Error(`Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`);
+    }
+    const existingQcs = await tx.select().from(qcInspections).where((0, import_drizzle_orm9.eq)(qcInspections.grId, gr.id));
+    const existingLineIds = new Set(existingQcs.map((q) => q.grLineId).filter(Boolean));
+    const created = [];
+    for (const line of lines) {
+      if (existingLineIds.has(line.id)) continue;
+      const inspNumber = await getNextCompanySequence(tx, shiCompanyId, "QC");
+      const [row] = await tx.insert(qcInspections).values({
+        companyId: shiCompanyId,
+        ownerCompanyId: gr.ownerCompanyId ?? shiCompanyId,
+        inspectionNumber: inspNumber,
+        qcStage: "incoming",
+        productId: line.productId,
+        lotId: line.lotId,
+        poId: gr.poId,
+        grId: gr.id,
+        grLineId: line.id,
+        decision: "pending",
+        workflowStatus: "pending",
+        decisionLocked: false,
+        qtyInspected: Number(line.qtyReceived).toFixed(2),
+        qtyPassed: "0.00",
+        qtyRejected: "0.00",
+        notes: input?.notes?.trim() || `Form QC Incoming dari ${gr.grNumber}`
+      }).returning();
+      created.push(row);
+    }
+    if (created.length === 0) {
+      throw new Error(`Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`);
+    }
+    if (gr.status === "quarantined" || gr.status === "draft") {
+      await tx.update(goodsReceipts).set({ status: "qc_pending" }).where((0, import_drizzle_orm9.eq)(goodsReceipts.id, gr.id));
+    }
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_qc_incoming",
+      entityType: "goods_receipt",
+      entityId: gr.id,
+      summary: `Gudang SHI menerbitkan ${created.length} Form QC Incoming dari ${gr.grNumber}`
+    });
+    return created;
+  });
+}
+async function decideQcIncoming(userId, qcId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [qc] = await tx.select().from(qcInspections).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(qcInspections.id, qcId), (0, import_drizzle_orm9.eq)(qcInspections.companyId, shiCompanyId))).for("update");
+    if (!qc) {
+      throw new Error("Dokumen QC Incoming tidak ditemukan.");
+    }
+    if (qc.qcStage !== "incoming") {
+      throw new Error("Endpoint ini khusus untuk inspeksi QC Incoming.");
+    }
+    if (qc.decisionLocked || qc.workflowStatus === "finalized" || qc.workflowStatus === "stock_validated") {
+      throw new Error("Keputusan QC sudah dikunci dan tidak dapat diubah.");
+    }
+    if (qc.workflowStatus === "sorting_requested" || qc.workflowStatus === "sorted_by_warehouse") {
+      throw new Error(
+        "Inspeksi QC sedang dalam alur Sortir (Lulus Bersyarat). Selesaikan input/konfirmasi sortir terlebih dahulu."
+      );
+    }
+    const qtyInspected = Number(qc.qtyInspected || 0);
+    if (qtyInspected <= 0) {
+      throw new Error("Kuantitas inspeksi QC harus lebih besar dari 0.");
+    }
+    const decision = input.decision;
+    if (decision !== "passed_full" && decision !== "passed_partial" && decision !== "conditional_sort" && decision !== "rejected_full") {
+      throw new Error("Pilihan keputusan QC Incoming tidak valid.");
+    }
+    if (decision === "conditional_sort") {
+      const sortNumber = await getNextCompanySequence(tx, shiCompanyId, "SORT");
+      const [sortingRec] = await tx.insert(qcSortingRecords).values({
+        companyId: shiCompanyId,
+        ownerCompanyId: qc.ownerCompanyId ?? shiCompanyId,
+        sortNumber,
+        qcInspectionId: qc.id,
+        grId: qc.grId,
+        grLineId: qc.grLineId,
+        lotId: qc.lotId,
+        productId: qc.productId,
+        qtyToSort: qtyInspected.toFixed(3),
+        qtyOk: "0.000",
+        qtyNg: "0.000",
+        status: "requested",
+        notes: input.conditionalNotes?.trim() || input.notes?.trim() || "Instruksi sortir dari QC"
+      }).returning();
+      const [updatedQc2] = await tx.update(qcInspections).set({
+        decision: "conditional_sort",
+        workflowStatus: "sorting_requested",
+        decisionLocked: false,
+        qtyPassed: "0.00",
+        qtyRejected: "0.00",
+        inspectorUserId: ctx.actorUserId ?? userId,
+        conditionalNotes: input.conditionalNotes?.trim() || input.notes?.trim() || null,
+        notes: input.notes?.trim() || qc.notes,
+        inspectedAt: /* @__PURE__ */ new Date()
+      }).where((0, import_drizzle_orm9.eq)(qcInspections.id, qc.id)).returning();
+      if (qc.grId) {
+        await tx.update(goodsReceipts).set({ status: "qc_in_progress" }).where((0, import_drizzle_orm9.eq)(goodsReceipts.id, qc.grId));
+      }
+      await writeAuditLog(tx, {
+        companyId: shiCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: "decide_qc_incoming_sort",
+        entityType: "qc_inspection",
+        entityId: qc.id,
+        summary: `QC ${qc.inspectionNumber}: Lulus Bersyarat (perlu sortir ${qtyInspected} unit, ref ${sortNumber}). Stok tetap di Karantina.`
+      });
+      return { qcInspection: updatedQc2, sortingRecord: sortingRec };
+    }
+    let qtyPassed = 0;
+    let qtyRejected = 0;
+    if (decision === "passed_full") {
+      qtyPassed = qtyInspected;
+      qtyRejected = 0;
+    } else if (decision === "rejected_full") {
+      qtyPassed = 0;
+      qtyRejected = qtyInspected;
+    } else {
+      qtyPassed = Number(input.qtyPassed ?? -1);
+      qtyRejected = Number(input.qtyRejected ?? -1);
+      if (qtyPassed <= 0 || qtyRejected <= 0) {
+        throw new Error("Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.");
+      }
+      if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
+        throw new Error(
+          `Total Qty Lulus (${qtyPassed}) + Qty Reject (${qtyRejected}) harus sama dengan Qty Inspeksi (${qtyInspected}).`
+        );
+      }
+    }
+    const [updatedQc] = await tx.update(qcInspections).set({
+      decision,
+      workflowStatus: "finalized",
+      decisionLocked: true,
+      qtyPassed: qtyPassed.toFixed(2),
+      qtyRejected: qtyRejected.toFixed(2),
+      inspectorUserId: ctx.actorUserId ?? userId,
+      notes: input.notes?.trim() || qc.notes,
+      inspectedAt: /* @__PURE__ */ new Date()
+    }).where((0, import_drizzle_orm9.eq)(qcInspections.id, qc.id)).returning();
+    if (qc.grId) {
+      await tx.update(goodsReceipts).set({ status: "qc_in_progress" }).where((0, import_drizzle_orm9.eq)(goodsReceipts.id, qc.grId));
+    }
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "decide_qc_incoming",
+      entityType: "qc_inspection",
+      entityId: qc.id,
+      summary: `QC ${qc.inspectionNumber} memutuskan ${decision} (Lulus: ${qtyPassed}, Reject: ${qtyRejected}). Menunggu validasi perpindahan stok oleh Gudang.`
+    });
+    return { qcInspection: updatedQc, sortingRecord: null };
+  });
+}
+async function submitWarehouseSorting(userId, sortId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [sortRec] = await tx.select().from(qcSortingRecords).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(qcSortingRecords.id, sortId), (0, import_drizzle_orm9.eq)(qcSortingRecords.companyId, shiCompanyId))).for("update");
+    if (!sortRec) {
+      throw new Error("Data sortir QC tidak ditemukan.");
+    }
+    if (sortRec.status !== "requested") {
+      throw new Error(`Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`);
+    }
+    const qtyToSort = Number(sortRec.qtyToSort || 0);
+    const qtyOk = Number(input.qtyOk ?? -1);
+    const qtyNg = Number(input.qtyNg ?? -1);
+    if (qtyOk < 0 || qtyNg < 0) {
+      throw new Error("Qty OK dan Qty NG tidak boleh bernilai negatif.");
+    }
+    if (Math.abs(qtyOk + qtyNg - qtyToSort) > 0.01) {
+      throw new Error(
+        `Total OK (${qtyOk}) + NG (${qtyNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
+      );
+    }
+    const [updatedSort] = await tx.update(qcSortingRecords).set({
+      qtyOk: qtyOk.toFixed(3),
+      qtyNg: qtyNg.toFixed(3),
+      status: "sorted_by_warehouse",
+      sortedByUserId: ctx.actorUserId ?? userId,
+      sortedAt: /* @__PURE__ */ new Date(),
+      notes: input.notes?.trim() || sortRec.notes
+    }).where((0, import_drizzle_orm9.eq)(qcSortingRecords.id, sortRec.id)).returning();
+    await tx.update(qcInspections).set({ workflowStatus: "sorted_by_warehouse" }).where((0, import_drizzle_orm9.eq)(qcInspections.id, sortRec.qcInspectionId));
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "warehouse_submit_sorting",
+      entityType: "qc_sorting_record",
+      entityId: sortRec.id,
+      summary: `Gudang SHI menginput hasil sortir ${sortRec.sortNumber}: OK=${qtyOk}, NG=${qtyNg}`
+    });
+    return updatedSort;
+  });
+}
+async function confirmQcSorting(userId, sortId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [sortRec] = await tx.select().from(qcSortingRecords).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(qcSortingRecords.id, sortId), (0, import_drizzle_orm9.eq)(qcSortingRecords.companyId, shiCompanyId))).for("update");
+    if (!sortRec) {
+      throw new Error("Data sortir QC tidak ditemukan.");
+    }
+    if (sortRec.status !== "sorted_by_warehouse") {
+      throw new Error(
+        `Sortir ${sortRec.sortNumber} berstatus "${sortRec.status}". Gudang harus menginput hasil sortir terlebih dahulu.`
+      );
+    }
+    const qtyToSort = Number(sortRec.qtyToSort || 0);
+    const finalOk = input?.qtyOk !== void 0 ? Number(input.qtyOk) : Number(sortRec.qtyOk);
+    const finalNg = input?.qtyNg !== void 0 ? Number(input.qtyNg) : Number(sortRec.qtyNg);
+    if (finalOk < 0 || finalNg < 0 || Math.abs(finalOk + finalNg - qtyToSort) > 0.01) {
+      throw new Error(
+        `Total OK (${finalOk}) + NG (${finalNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
+      );
+    }
+    const [updatedSort] = await tx.update(qcSortingRecords).set({
+      qtyOk: finalOk.toFixed(3),
+      qtyNg: finalNg.toFixed(3),
+      status: "qc_confirmed",
+      confirmedByQcUserId: ctx.actorUserId ?? userId,
+      confirmedAt: /* @__PURE__ */ new Date(),
+      notes: input?.notes?.trim() || sortRec.notes
+    }).where((0, import_drizzle_orm9.eq)(qcSortingRecords.id, sortRec.id)).returning();
+    const [updatedQc] = await tx.update(qcInspections).set({
+      qtyPassed: finalOk.toFixed(2),
+      qtyRejected: finalNg.toFixed(2),
+      workflowStatus: "finalized",
+      decisionLocked: true,
+      inspectorUserId: ctx.actorUserId ?? userId,
+      inspectedAt: /* @__PURE__ */ new Date(),
+      notes: input?.notes?.trim() || void 0
+    }).where((0, import_drizzle_orm9.eq)(qcInspections.id, sortRec.qcInspectionId)).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "confirm_qc_sorting",
+      entityType: "qc_sorting_record",
+      entityId: sortRec.id,
+      summary: `QC mengonfirmasi hasil sortir ${sortRec.sortNumber}: Lulus=${finalOk}, Reject=${finalNg} (Keputusan final dikunci)`
+    });
+    return { sortingRecord: updatedSort, qcInspection: updatedQc };
+  });
+}
+async function validateQcIncomingStockMove(userId, qcId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [qc] = await tx.select().from(qcInspections).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(qcInspections.id, qcId), (0, import_drizzle_orm9.eq)(qcInspections.companyId, shiCompanyId))).for("update");
+    if (!qc) {
+      throw new Error("Dokumen QC Incoming tidak ditemukan.");
+    }
+    if (qc.workflowStatus === "stock_validated") {
+      throw new Error(`Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`);
+    }
+    if (qc.workflowStatus !== "finalized") {
+      throw new Error(
+        `Keputusan QC ${qc.inspectionNumber} belum final (status: ${qc.workflowStatus}).`
+      );
+    }
+    const qtyPassed = Number(qc.qtyPassed || 0);
+    const qtyRejected = Number(qc.qtyRejected || 0);
+    const qtyInspected = Number(qc.qtyInspected || 0);
+    if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
+      throw new Error("Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).");
+    }
+    if (!qc.lotId) {
+      throw new Error(`Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`);
+    }
+    const [quarantineLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm9.eq)(stockLots.id, qc.lotId)).for("update");
+    if (!quarantineLot) {
+      throw new Error("Lot stok karantina tidak ditemukan.");
+    }
+    if (quarantineLot.stockStatus !== "quarantine" && quarantineLot.warehouseLocation !== "WH-SHI/Quarantine") {
+      throw new Error("Lot tersebut sudah dipindahkan dari lokasi Karantina.");
+    }
+    const [gr] = qc.grId ? await tx.select().from(goodsReceipts).where((0, import_drizzle_orm9.eq)(goodsReceipts.id, qc.grId)).limit(1) : [];
+    const [po] = qc.poId ? await tx.select().from(purchaseOrders).where((0, import_drizzle_orm9.eq)(purchaseOrders.id, qc.poId)).limit(1) : [];
+    const ownerCoId = quarantineLot.ownerCompanyId ?? qc.ownerCompanyId ?? gr?.ownerCompanyId ?? po?.ownerCompanyId ?? po?.buyerCompanyId ?? shiCompanyId;
+    const shiLocs = await tx.select().from(warehouseLocations).where((0, import_drizzle_orm9.eq)(warehouseLocations.companyId, shiCompanyId));
+    const rmLoc = shiLocs.find((l) => l.code === "WH-SHI/RM");
+    const rejLoc = shiLocs.find((l) => l.code === "WH-SHI/Reject");
+    let rejectLotId = null;
+    if (qtyPassed > 0 && qtyRejected === 0) {
+      await tx.update(stockLots).set({
+        warehouseId: rmLoc?.warehouseId ?? quarantineLot.warehouseId,
+        locationId: rmLoc?.id ?? quarantineLot.locationId,
+        warehouseLocation: "WH-SHI/RM",
+        stockStatus: "available",
+        qcStatus: "passed",
+        qtyOnHand: qtyPassed.toFixed(2),
+        ownerCompanyId: ownerCoId,
+        physicalCompanyId: shiCompanyId
+      }).where((0, import_drizzle_orm9.eq)(stockLots.id, quarantineLot.id));
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: "WH-SHI/Quarantine",
+        toLocation: "WH-SHI/RM",
+        qty: qtyPassed.toFixed(3),
+        stockStatus: "available",
+        sourceDocType: "qc_validation",
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Lulus 100% ke WH-SHI/RM`
+      });
+    } else if (qtyPassed === 0 && qtyRejected > 0) {
+      await tx.update(stockLots).set({
+        warehouseId: rejLoc?.warehouseId ?? quarantineLot.warehouseId,
+        locationId: rejLoc?.id ?? quarantineLot.locationId,
+        warehouseLocation: "WH-SHI/Reject",
+        stockStatus: "rejected",
+        qcStatus: "rejected",
+        rejectSource: "incoming",
+        qtyOnHand: qtyRejected.toFixed(2),
+        ownerCompanyId: ownerCoId,
+        physicalCompanyId: shiCompanyId
+      }).where((0, import_drizzle_orm9.eq)(stockLots.id, quarantineLot.id));
+      rejectLotId = quarantineLot.id;
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: "WH-SHI/Quarantine",
+        toLocation: "WH-SHI/Reject",
+        qty: qtyRejected.toFixed(3),
+        stockStatus: "rejected",
+        sourceDocType: "qc_validation",
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Reject 100% ke WH-SHI/Reject`
+      });
+    } else {
+      await tx.update(stockLots).set({
+        warehouseId: rmLoc?.warehouseId ?? quarantineLot.warehouseId,
+        locationId: rmLoc?.id ?? quarantineLot.locationId,
+        warehouseLocation: "WH-SHI/RM",
+        stockStatus: "available",
+        qcStatus: "passed",
+        qtyOnHand: qtyPassed.toFixed(2),
+        ownerCompanyId: ownerCoId,
+        physicalCompanyId: shiCompanyId
+      }).where((0, import_drizzle_orm9.eq)(stockLots.id, quarantineLot.id));
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: "WH-SHI/Quarantine",
+        toLocation: "WH-SHI/RM",
+        qty: qtyPassed.toFixed(3),
+        stockStatus: "available",
+        sourceDocType: "qc_validation",
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Qty Lulus (${qtyPassed}) ke WH-SHI/RM`
+      });
+      const [insertedRejectLot] = await tx.insert(stockLots).values({
+        userId,
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        ownershipType: quarantineLot.ownershipType,
+        warehouseId: rejLoc?.warehouseId ?? quarantineLot.warehouseId,
+        locationId: rejLoc?.id ?? null,
+        stockStatus: "rejected",
+        sourceGrId: quarantineLot.sourceGrId ?? qc.grId,
+        rejectSource: "incoming",
+        productId: qc.productId,
+        lotNumber: `${quarantineLot.lotNumber}-REJ`,
+        warehouseLocation: "WH-SHI/Reject",
+        ownerPartnerId: quarantineLot.ownerPartnerId,
+        qtyOnHand: qtyRejected.toFixed(2),
+        qtyReserved: "0.00",
+        expiryDate: quarantineLot.expiryDate,
+        qcStatus: "rejected"
+      }).returning();
+      rejectLotId = insertedRejectLot.id;
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: insertedRejectLot.id,
+        fromLocation: "WH-SHI/Quarantine",
+        toLocation: "WH-SHI/Reject",
+        qty: qtyRejected.toFixed(3),
+        stockStatus: "rejected",
+        sourceDocType: "qc_validation",
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Qty Reject (${qtyRejected}) ke WH-SHI/Reject`
+      });
+    }
+    let createdRejectRecord = null;
+    let vendorReturnDoc = null;
+    if (qtyRejected > 0) {
+      const rejNumber = await getNextCompanySequence(tx, shiCompanyId, "REJ");
+      const [rejRow] = await tx.insert(rejectRecords).values({
+        companyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        rejectNumber: rejNumber,
+        rejectSource: "incoming",
+        productId: qc.productId,
+        lotId: rejectLotId,
+        grId: qc.grId,
+        grLineId: qc.grLineId,
+        qcInspectionId: qc.id,
+        supplierId: gr?.supplierId ?? po?.supplierId ?? null,
+        locationCode: "WH-SHI/Reject",
+        qtyRejected: qtyRejected.toFixed(3),
+        qtyReturned: "0.000",
+        qtyRemaining: qtyRejected.toFixed(3),
+        reason: input?.reason?.trim() || qc.notes || qc.conditionalNotes || "Reject QC Incoming",
+        status: "open_for_return",
+        validatedByUserId: ctx.actorUserId ?? userId
+      }).returning();
+      createdRejectRecord = rejRow;
+      const supplierIdForReturn = gr?.supplierId ?? po?.supplierId;
+      if (po?.id && supplierIdForReturn) {
+        const [existingOpenVr] = await tx.select().from(vendorReturns).where(
+          (0, import_drizzle_orm9.and)(
+            (0, import_drizzle_orm9.eq)(vendorReturns.poId, po.id),
+            qc.grId ? (0, import_drizzle_orm9.eq)(vendorReturns.grId, qc.grId) : (0, import_drizzle_orm9.isNull)(vendorReturns.grId),
+            (0, import_drizzle_orm9.eq)(vendorReturns.status, "waiting_purchasing")
+          )
+        ).limit(1);
+        if (existingOpenVr) {
+          vendorReturnDoc = existingOpenVr;
+        } else {
+          const retNumber = await getNextCompanySequence(tx, shiCompanyId, "RET");
+          const [createdVr] = await tx.insert(vendorReturns).values({
+            companyId: shiCompanyId,
+            buyerCompanyId: po.buyerCompanyId ?? ownerCoId,
+            ownerCompanyId: ownerCoId,
+            returnNumber: retNumber,
+            poId: po.id,
+            grId: qc.grId,
+            supplierId: supplierIdForReturn,
+            status: "waiting_purchasing",
+            vendorContactNotes: input?.notes?.trim() || null
+          }).returning();
+          vendorReturnDoc = createdVr;
+        }
+        await tx.insert(vendorReturnLines).values({
+          vendorReturnId: vendorReturnDoc.id,
+          rejectRecordId: rejRow.id,
+          productId: qc.productId,
+          lotId: rejectLotId,
+          qtyRejectedRef: qtyRejected.toFixed(3),
+          qtyPlannedReturn: qtyRejected.toFixed(3),
+          qtyPickedUp: "0.000",
+          notes: rejRow.reason || null
+        });
+      }
+    }
+    const [updatedQc] = await tx.update(qcInspections).set({
+      workflowStatus: "stock_validated",
+      stockValidatedByUserId: ctx.actorUserId ?? userId,
+      stockValidatedAt: /* @__PURE__ */ new Date()
+    }).where((0, import_drizzle_orm9.eq)(qcInspections.id, qc.id)).returning();
+    if (qc.grId) {
+      const siblingQcs = await tx.select().from(qcInspections).where((0, import_drizzle_orm9.eq)(qcInspections.grId, qc.grId));
+      const allValidated = siblingQcs.every((s) => s.workflowStatus === "stock_validated");
+      if (allValidated) {
+        const anyPassed = siblingQcs.some((s) => Number(s.qtyPassed || 0) > 0);
+        await tx.update(goodsReceipts).set({ status: anyPassed ? "completed" : "rejected" }).where((0, import_drizzle_orm9.eq)(goodsReceipts.id, qc.grId));
+      }
+    }
+    if (qtyPassed > 0) {
+      await recalculateWaitingMosForProduct(tx, userId, qc.productId);
+    }
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "validate_qc_stock_move",
+      entityType: "qc_inspection",
+      entityId: qc.id,
+      summary: `Gudang SHI memvalidasi stok ${qc.inspectionNumber}: ${qtyPassed} unit -> WH-SHI/RM (Available), ${qtyRejected} unit -> WH-SHI/Reject (owner Trading #${ownerCoId})`,
+      afterJson: JSON.stringify({
+        qtyPassed,
+        qtyRejected,
+        rejectRecordNumber: createdRejectRecord?.rejectNumber ?? null,
+        vendorReturnNumber: vendorReturnDoc?.returnNumber ?? null
+      })
+    });
+    return {
+      qcInspection: updatedQc,
+      rejectRecord: createdRejectRecord,
+      vendorReturn: vendorReturnDoc
+    };
+  });
+}
+async function updateVendorReturnPurchasingStage(userId, returnId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan aktif diperlukan.");
+  }
+  const activeCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [vr] = await tx.select().from(vendorReturns).where(
+      (0, import_drizzle_orm9.and)(
+        (0, import_drizzle_orm9.eq)(vendorReturns.id, returnId),
+        (0, import_drizzle_orm9.or)(
+          (0, import_drizzle_orm9.eq)(vendorReturns.companyId, activeCompanyId),
+          (0, import_drizzle_orm9.eq)(vendorReturns.buyerCompanyId, activeCompanyId),
+          (0, import_drizzle_orm9.eq)(vendorReturns.ownerCompanyId, activeCompanyId)
+        )
+      )
+    ).for("update");
+    if (!vr) {
+      throw new Error("Dokumen Retur Vendor tidak ditemukan.");
+    }
+    if (vr.status === "completed" || vr.status === "cancelled") {
+      throw new Error(`Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`);
+    }
+    const nextStatus = input.status;
+    if (nextStatus !== "contacted" && nextStatus !== "waiting_pickup" && nextStatus !== "cancelled") {
+      throw new Error(
+        'Purchasing hanya dapat mengubah status ke "contacted", "waiting_pickup", atau "cancelled". Penyelesaian akhir melalui validasi pickup Gudang.'
+      );
+    }
+    if (nextStatus === "cancelled") {
+      const lines = await tx.select().from(vendorReturnLines).where((0, import_drizzle_orm9.eq)(vendorReturnLines.vendorReturnId, vr.id));
+      if (lines.some((l) => Number(l.qtyPickedUp || 0) > 0)) {
+        throw new Error("Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.");
+      }
+    }
+    const [updated] = await tx.update(vendorReturns).set({
+      status: nextStatus,
+      ...input.vendorContactNotes !== void 0 ? { vendorContactNotes: input.vendorContactNotes.trim() || null } : {},
+      ...input.pickupScheduledDate !== void 0 ? { pickupScheduledDate: input.pickupScheduledDate || null } : {},
+      handledByPurchasingUserId: ctx.actorUserId ?? userId,
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where((0, import_drizzle_orm9.eq)(vendorReturns.id, vr.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: activeCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "update_vendor_return_purchasing",
+      entityType: "vendor_return",
+      entityId: vr.id,
+      summary: `Purchasing memperbarui Retur Vendor ${vr.returnNumber} ke status "${nextStatus}"`
+    });
+    return updated;
+  });
+}
+async function validateVendorReturnPickup(userId, returnId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [vr] = await tx.select().from(vendorReturns).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(vendorReturns.id, returnId), (0, import_drizzle_orm9.eq)(vendorReturns.companyId, shiCompanyId))).for("update");
+    if (!vr) {
+      throw new Error("Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.");
+    }
+    if (vr.status === "completed" || vr.status === "cancelled") {
+      throw new Error(`Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`);
+    }
+    if (vr.status !== "waiting_pickup" && vr.status !== "partially_returned") {
+      throw new Error(
+        `Retur Vendor ${vr.returnNumber} masih berstatus "${vr.status}". Koordinasi Purchasing terlebih dahulu hingga status Menunggu Pickup Vendor.`
+      );
+    }
+    const dbLines = await tx.select().from(vendorReturnLines).where((0, import_drizzle_orm9.eq)(vendorReturnLines.vendorReturnId, vr.id)).for("update");
+    const lineById = new Map(dbLines.map((l) => [l.id, l]));
+    let processedCount = 0;
+    for (const item of input.lines || []) {
+      const qtyPickup = Number(item.qtyPickup || 0);
+      if (qtyPickup <= 0) continue;
+      const vrLine = lineById.get(item.lineId);
+      if (!vrLine) {
+        throw new Error(`Baris retur #${item.lineId} tidak ditemukan.`);
+      }
+      const remainingLine = Number(
+        (Number(vrLine.qtyPlannedReturn) - Number(vrLine.qtyPickedUp)).toFixed(3)
+      );
+      if (qtyPickup > remainingLine + 1e-3) {
+        throw new Error(
+          `Qty pickup (${qtyPickup}) melebihi sisa retur pada baris #${vrLine.id} (${remainingLine}).`
+        );
+      }
+      const [rej] = await tx.select().from(rejectRecords).where((0, import_drizzle_orm9.eq)(rejectRecords.id, vrLine.rejectRecordId)).for("update");
+      if (!rej) {
+        throw new Error(`Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`);
+      }
+      if (qtyPickup > Number(rej.qtyRemaining) + 1e-3) {
+        throw new Error(`Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`);
+      }
+      if (vrLine.lotId) {
+        const [rejLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm9.eq)(stockLots.id, vrLine.lotId)).for("update");
+        if (rejLot) {
+          const nextLotQty = Math.max(0, Number(rejLot.qtyOnHand) - qtyPickup);
+          await tx.update(stockLots).set({ qtyOnHand: nextLotQty.toFixed(2) }).where((0, import_drizzle_orm9.eq)(stockLots.id, rejLot.id));
+        }
+      }
+      const nextPickedUp = Number((Number(vrLine.qtyPickedUp) + qtyPickup).toFixed(3));
+      const nextRejReturned = Number((Number(rej.qtyReturned) + qtyPickup).toFixed(3));
+      const nextRejRemaining = Number(Math.max(0, Number(rej.qtyRemaining) - qtyPickup).toFixed(3));
+      await tx.update(vendorReturnLines).set({
+        qtyPickedUp: nextPickedUp.toFixed(3),
+        lastPickupAt: /* @__PURE__ */ new Date(),
+        lastPickupByUserId: ctx.actorUserId ?? userId,
+        ...item.notes ? { notes: item.notes.trim() } : {}
+      }).where((0, import_drizzle_orm9.eq)(vendorReturnLines.id, vrLine.id));
+      await tx.update(rejectRecords).set({
+        qtyReturned: nextRejReturned.toFixed(3),
+        qtyRemaining: nextRejRemaining.toFixed(3),
+        status: nextRejRemaining <= 1e-3 ? "returned_to_vendor" : "partially_returned"
+      }).where((0, import_drizzle_orm9.eq)(rejectRecords.id, rej.id));
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: vr.ownerCompanyId ?? shiCompanyId,
+        productId: vrLine.productId,
+        lotId: vrLine.lotId,
+        fromLocation: "WH-SHI/Reject",
+        toLocation: "Partner Locations/Vendors",
+        qty: qtyPickup.toFixed(3),
+        stockStatus: "returned_to_vendor",
+        sourceDocType: "vendor_return",
+        sourceDocId: vr.id,
+        sourceDocNumber: vr.returnNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Pickup Retur Vendor ${vr.returnNumber} (${qtyPickup} unit keluar dari WH-SHI/Reject)`
+      });
+      vrLine.qtyPickedUp = nextPickedUp.toFixed(3);
+      processedCount += 1;
+    }
+    if (processedCount === 0) {
+      throw new Error("Masukkan minimal 1 kuantitas pickup > 0.");
+    }
+    const totalRemainingAll = dbLines.reduce(
+      (s, l) => s + Math.max(0, Number(l.qtyPlannedReturn) - Number(l.qtyPickedUp)),
+      0
+    );
+    const nextVrStatus = totalRemainingAll <= 1e-3 ? "completed" : "partially_returned";
+    const [updatedVr] = await tx.update(vendorReturns).set({
+      status: nextVrStatus,
+      ...input.notes ? { vendorContactNotes: input.notes.trim() } : {},
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where((0, import_drizzle_orm9.eq)(vendorReturns.id, vr.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "validate_vendor_return_pickup",
+      entityType: "vendor_return",
+      entityId: vr.id,
+      summary: `Gudang SHI memvalidasi pickup ${vr.returnNumber} -> status "${nextVrStatus}" (sisa belum diambil: ${totalRemainingAll.toFixed(2)})`
+    });
+    return updatedVr;
+  });
+}
+async function createRejectRecordManual(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+  }
+  if (ctx.companyRole !== "manufacturer_maklon") {
+    throw new Error("Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.");
+  }
+  const shiCompanyId = ctx.companyId;
+  if (input.rejectSource !== "production" && input.rejectSource !== "internal") {
+    throw new Error('Sumber reject manual harus "production" atau "internal".');
+  }
+  const qtyRej = Number(input.qtyRejected || 0);
+  if (qtyRej <= 0) {
+    throw new Error("Kuantitas reject harus lebih besar dari 0.");
+  }
+  return await db.transaction(async (tx) => {
+    const [rejLoc] = await tx.select().from(warehouseLocations).where(
+      (0, import_drizzle_orm9.and)(
+        (0, import_drizzle_orm9.eq)(warehouseLocations.companyId, shiCompanyId),
+        (0, import_drizzle_orm9.eq)(warehouseLocations.code, "WH-SHI/Reject")
+      )
+    ).limit(1);
+    let ownerCoId = shiCompanyId;
+    let targetLotId = null;
+    let fromLoc = input.rejectSource === "production" ? "WH-SHI/Production" : "WH-SHI/RM";
+    if (input.lotId) {
+      const [srcLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm9.eq)(stockLots.id, input.lotId)).for("update");
+      if (!srcLot) throw new Error("Lot asal tidak ditemukan.");
+      const avail = Math.max(0, Number(srcLot.qtyOnHand) - Number(srcLot.qtyReserved));
+      if (avail < qtyRej - 1e-3) {
+        throw new Error(`Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`);
+      }
+      ownerCoId = srcLot.ownerCompanyId ?? shiCompanyId;
+      fromLoc = srcLot.warehouseLocation || fromLoc;
+      await tx.update(stockLots).set({ qtyOnHand: Math.max(0, Number(srcLot.qtyOnHand) - qtyRej).toFixed(2) }).where((0, import_drizzle_orm9.eq)(stockLots.id, srcLot.id));
+      const [rejLot] = await tx.insert(stockLots).values({
+        userId,
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        ownershipType: srcLot.ownershipType,
+        warehouseId: rejLoc?.warehouseId ?? srcLot.warehouseId,
+        locationId: rejLoc?.id ?? null,
+        stockStatus: "rejected",
+        rejectSource: input.rejectSource,
+        productId: input.productId,
+        lotNumber: `${srcLot.lotNumber}-REJ-${Date.now().toString().slice(-3)}`,
+        warehouseLocation: "WH-SHI/Reject",
+        ownerPartnerId: srcLot.ownerPartnerId,
+        qtyOnHand: qtyRej.toFixed(2),
+        qtyReserved: "0.00",
+        expiryDate: srcLot.expiryDate,
+        qcStatus: "rejected"
+      }).returning();
+      targetLotId = rejLot.id;
+    } else {
+      const [rejLot] = await tx.insert(stockLots).values({
+        userId,
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        ownershipType: "shi_owned",
+        warehouseId: rejLoc?.warehouseId ?? null,
+        locationId: rejLoc?.id ?? null,
+        stockStatus: "rejected",
+        rejectSource: input.rejectSource,
+        productId: input.productId,
+        lotNumber: `LOT-REJ-${Date.now().toString().slice(-5)}`,
+        warehouseLocation: "WH-SHI/Reject",
+        ownerPartnerId: null,
+        qtyOnHand: qtyRej.toFixed(2),
+        qtyReserved: "0.00",
+        expiryDate: addYearsDate(1),
+        qcStatus: "rejected"
+      }).returning();
+      targetLotId = rejLot.id;
+    }
+    const rejNumber = await getNextCompanySequence(tx, shiCompanyId, "REJ");
+    const [createdRej] = await tx.insert(rejectRecords).values({
+      companyId: shiCompanyId,
+      ownerCompanyId: ownerCoId,
+      rejectNumber: rejNumber,
+      rejectSource: input.rejectSource,
+      productId: input.productId,
+      lotId: targetLotId,
+      moId: input.moId ?? null,
+      locationCode: "WH-SHI/Reject",
+      qtyRejected: qtyRej.toFixed(3),
+      qtyReturned: "0.000",
+      qtyRemaining: qtyRej.toFixed(3),
+      reason: input.reason?.trim() || `Reject ${input.rejectSource}`,
+      status: "quarantined_reject",
+      validatedByUserId: ctx.actorUserId ?? userId
+    }).returning();
+    await tx.insert(stockMoves).values({
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: ownerCoId,
+      productId: input.productId,
+      lotId: targetLotId,
+      fromLocation: fromLoc,
+      toLocation: "WH-SHI/Reject",
+      qty: qtyRej.toFixed(3),
+      stockStatus: "rejected",
+      sourceDocType: "reject_manual",
+      sourceDocId: createdRej.id,
+      sourceDocNumber: createdRej.rejectNumber,
+      actorUserId: ctx.actorUserId ?? userId,
+      notes: `Reject ${input.rejectSource} (${createdRej.rejectNumber})`
+    });
+    return createdRej;
+  });
+}
 
 // src/server/createApp.ts
 import_dotenv.default.config();
@@ -13165,6 +14351,291 @@ function createApiApp() {
         res.json(result);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal menerima barang PO.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/goods-receipts",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "receive" },
+      { module: "purchase", action: "receive" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.body?.poId);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "Purchase Order tujuan wajib dipilih." });
+        }
+        const created = await createGoodsReceipt(
+          req.workspaceUserId,
+          {
+            poId,
+            vendorDeliveryNote: typeof req.body?.vendorDeliveryNote === "string" ? req.body.vendorDeliveryNote : null,
+            receivedDate: typeof req.body?.receivedDate === "string" ? req.body.receivedDate : void 0,
+            notes: typeof req.body?.notes === "string" ? req.body.notes : null,
+            createQcForm: Boolean(req.body?.createQcForm),
+            lines: Array.isArray(req.body?.lines) ? req.body.lines : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mencatat Goods Receipt.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/goods-receipts/:id/create-qc",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "receive" },
+      { module: "inventory", action: "qc_quarantine_move" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const grId = Number(req.params.id);
+        if (!Number.isInteger(grId) || grId <= 0) {
+          return res.status(400).json({ error: "ID Goods Receipt tidak valid." });
+        }
+        const created = await createQcIncomingFromGoodsReceipt(
+          req.workspaceUserId,
+          grId,
+          { notes: typeof req.body?.notes === "string" ? req.body.notes : void 0 },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal membuat Form QC Incoming dari GR.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/qc-inspections/:id/decide",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("quality", "decide"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const qcId = Number(req.params.id);
+        if (!Number.isInteger(qcId) || qcId <= 0) {
+          return res.status(400).json({ error: "ID QC Inspection tidak valid." });
+        }
+        const result = await decideQcIncoming(
+          req.workspaceUserId,
+          qcId,
+          {
+            decision: req.body?.decision,
+            qtyPassed: req.body?.qtyPassed !== void 0 ? Number(req.body.qtyPassed) : void 0,
+            qtyRejected: req.body?.qtyRejected !== void 0 ? Number(req.body.qtyRejected) : void 0,
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0,
+            conditionalNotes: typeof req.body?.conditionalNotes === "string" ? req.body.conditionalNotes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyimpan keputusan QC Incoming.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/qc-sorting/:id/submit-warehouse",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "qc_quarantine_move" },
+      { module: "inventory", action: "receive" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const sortId = Number(req.params.id);
+        if (!Number.isInteger(sortId) || sortId <= 0) {
+          return res.status(400).json({ error: "ID Sortir QC tidak valid." });
+        }
+        const updated = await submitWarehouseSorting(
+          req.workspaceUserId,
+          sortId,
+          {
+            qtyOk: Number(req.body?.qtyOk),
+            qtyNg: Number(req.body?.qtyNg),
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menginput hasil sortir Gudang.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/qc-sorting/:id/confirm-qc",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("quality", "decide"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const sortId = Number(req.params.id);
+        if (!Number.isInteger(sortId) || sortId <= 0) {
+          return res.status(400).json({ error: "ID Sortir QC tidak valid." });
+        }
+        const result = await confirmQcSorting(
+          req.workspaceUserId,
+          sortId,
+          {
+            qtyOk: req.body?.qtyOk !== void 0 ? Number(req.body.qtyOk) : void 0,
+            qtyNg: req.body?.qtyNg !== void 0 ? Number(req.body.qtyNg) : void 0,
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mengonfirmasi hasil sortir QC.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/qc-inspections/:id/validate-stock",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "qc_quarantine_move" },
+      { module: "inventory", action: "receive" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const qcId = Number(req.params.id);
+        if (!Number.isInteger(qcId) || qcId <= 0) {
+          return res.status(400).json({ error: "ID QC Inspection tidak valid." });
+        }
+        const result = await validateQcIncomingStockMove(
+          req.workspaceUserId,
+          qcId,
+          {
+            reason: typeof req.body?.reason === "string" ? req.body.reason : void 0,
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memvalidasi perpindahan stok hasil QC.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/vendor-returns/:id/purchasing-stage",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon", "trading"] }),
+    requireAnyPermission([
+      { module: "purchase", action: "manage_return" },
+      { module: "purchase", action: "create_po" },
+      { module: "purchase", action: "approve_pr" },
+      { module: "purchase", action: "edit_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const returnId = Number(req.params.id);
+        if (!Number.isInteger(returnId) || returnId <= 0) {
+          return res.status(400).json({ error: "ID Retur Vendor tidak valid." });
+        }
+        const updated = await updateVendorReturnPurchasingStage(
+          req.workspaceUserId,
+          returnId,
+          {
+            status: req.body?.status,
+            vendorContactNotes: typeof req.body?.vendorContactNotes === "string" ? req.body.vendorContactNotes : void 0,
+            pickupScheduledDate: req.body?.pickupScheduledDate !== void 0 ? req.body.pickupScheduledDate ? String(req.body.pickupScheduledDate) : null : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui status Retur Vendor.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/vendor-returns/:id/validate-pickup",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "qc_quarantine_move" },
+      { module: "inventory", action: "receive" },
+      { module: "inventory", action: "validate_do" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const returnId = Number(req.params.id);
+        if (!Number.isInteger(returnId) || returnId <= 0) {
+          return res.status(400).json({ error: "ID Retur Vendor tidak valid." });
+        }
+        if (!Array.isArray(req.body?.lines) || req.body.lines.length === 0) {
+          return res.status(400).json({ error: "Minimal 1 baris pickup retur wajib diisi." });
+        }
+        const updated = await validateVendorReturnPickup(
+          req.workspaceUserId,
+          returnId,
+          {
+            lines: req.body.lines.map((l) => ({
+              lineId: Number(l.lineId),
+              qtyPickup: Number(l.qtyPickup),
+              notes: typeof l.notes === "string" ? l.notes : void 0
+            })),
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memvalidasi pickup Retur Vendor.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/reject-records",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "qc_quarantine_move" },
+      { module: "inventory", action: "receive" },
+      { module: "manufacturing", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const productId = Number(req.body?.productId);
+        const qtyRejected = Number(req.body?.qtyRejected);
+        if (!Number.isInteger(productId) || productId <= 0 || qtyRejected <= 0) {
+          return res.status(400).json({ error: "Produk dan kuantitas reject wajib diisi." });
+        }
+        const created = await createRejectRecordManual(
+          req.workspaceUserId,
+          {
+            rejectSource: req.body?.rejectSource,
+            productId,
+            lotId: req.body?.lotId ? Number(req.body.lotId) : null,
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            qtyRejected,
+            reason: typeof req.body?.reason === "string" ? req.body.reason : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mencatat barang ke Gudang Reject.";
         res.status(400).json({ error: msg });
       }
     })

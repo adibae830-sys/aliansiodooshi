@@ -55,6 +55,8 @@ import {
   deliveryInstructions,
   externalIntegrations,
   fgReceiptTransfers,
+  goodsReceiptLines,
+  goodsReceipts,
   intercompanyTransactions,
   internalWarehouseDos,
   invoices,
@@ -68,10 +70,15 @@ import {
   purchaseOrderLines,
   purchaseOrders,
   purchaseRequests,
+  qcInspections,
+  qcSortingRecords,
+  rejectRecords,
   salesOrderLines,
   salesOrders,
   stockLots,
   stockMoves,
+  vendorReturnLines,
+  vendorReturns,
   warehouseLocations,
   warehouses,
   workspaceMembers,
@@ -805,7 +812,15 @@ export async function getErpWorkspace(
 
     const visiblePickingIds = pickingReqRows.map((p) => p.id);
     const visibleReturnIds = materialReturnRows.map((r) => r.id);
-    const [pickingLineRows, materialReturnLineRows] = mcReady
+    const [
+      pickingLineRows,
+      materialReturnLineRows,
+      goodsReceiptRows,
+      qcInspectionRows,
+      qcSortingRows,
+      rejectRecordRows,
+      vendorReturnRows,
+    ] = mcReady
       ? await Promise.all([
           visiblePickingIds.length > 0
             ? db
@@ -820,6 +835,79 @@ export async function getErpWorkspace(
                 .from(materialReturnLines)
                 .where(inArray(materialReturnLines.materialReturnId, visibleReturnIds))
                 .orderBy(asc(materialReturnLines.id))
+            : Promise.resolve([]),
+          hasScope
+            ? db
+                .select()
+                .from(goodsReceipts)
+                .where(
+                  or(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
+                )
+                .orderBy(desc(goodsReceipts.id))
+            : Promise.resolve([]),
+          hasScope
+            ? db
+                .select()
+                .from(qcInspections)
+                .where(
+                  or(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
+                )
+                .orderBy(desc(qcInspections.id))
+            : Promise.resolve([]),
+          hasScope
+            ? db
+                .select()
+                .from(qcSortingRecords)
+                .where(
+                  or(
+                    inScope(qcSortingRecords.companyId),
+                    inScope(qcSortingRecords.ownerCompanyId)
+                  )
+                )
+                .orderBy(desc(qcSortingRecords.id))
+            : Promise.resolve([]),
+          hasScope
+            ? db
+                .select()
+                .from(rejectRecords)
+                .where(
+                  or(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
+                )
+                .orderBy(desc(rejectRecords.id))
+            : Promise.resolve([]),
+          hasScope
+            ? db
+                .select()
+                .from(vendorReturns)
+                .where(
+                  or(
+                    inScope(vendorReturns.companyId),
+                    inScope(vendorReturns.buyerCompanyId),
+                    inScope(vendorReturns.ownerCompanyId)
+                  )
+                )
+                .orderBy(desc(vendorReturns.id))
+            : Promise.resolve([]),
+        ])
+      : [[], [], [], [], [], [], []];
+
+    const visibleGrIds = goodsReceiptRows.map((g) => g.id);
+    const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
+    const [goodsReceiptLineRows, vendorReturnLineRows] = mcReady
+      ? await Promise.all([
+          visibleGrIds.length > 0
+            ? db
+                .select()
+                .from(goodsReceiptLines)
+                .where(inArray(goodsReceiptLines.goodsReceiptId, visibleGrIds))
+                .orderBy(asc(goodsReceiptLines.id))
+            : Promise.resolve([]),
+          visibleVendorReturnIds.length > 0
+            ? db
+                .select()
+                .from(vendorReturnLines)
+                .where(inArray(vendorReturnLines.vendorReturnId, visibleVendorReturnIds))
+                .orderBy(asc(vendorReturnLines.id))
             : Promise.resolve([]),
         ])
       : [[], []];
@@ -853,6 +941,13 @@ export async function getErpWorkspace(
       productionOutputs: productionOutputRows,
       materialReturns: materialReturnRows,
       materialReturnLines: materialReturnLineRows,
+      goodsReceipts: goodsReceiptRows,
+      goodsReceiptLines: goodsReceiptLineRows,
+      qcInspections: qcInspectionRows,
+      qcSortingRecords: qcSortingRows,
+      rejectRecords: rejectRecordRows,
+      vendorReturns: vendorReturnRows,
+      vendorReturnLines: vendorReturnLineRows,
       deliveryInstructions: diRows,
       internalWarehouseDos: intDoRows,
       customerDeliveryOrders: custDoRows,
@@ -4133,202 +4228,16 @@ export async function receivePurchaseOrder(
   poId: number,
   ctx?: ErpMutationContext
 ) {
-  try {
-    const mcReady = isMultiCompanySchemaReady();
-    const companyId = mcReady ? ctx?.companyId ?? null : null;
-
-    return await db.transaction(async (tx) => {
-      const poScope = companyId
-        ? and(
-            eq(purchaseOrders.id, poId),
-            eq(purchaseOrders.userId, userId),
-            or(
-              eq(purchaseOrders.companyId, companyId),
-              eq(purchaseOrders.buyerCompanyId, companyId),
-              eq(purchaseOrders.physicalCompanyId, companyId),
-              eq(purchaseOrders.createdByCompanyId, companyId)
-            )
-          )
-        : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
-
-      const [po] = mcReady
-        ? await tx.select().from(purchaseOrders).where(poScope)
-        : (await tx.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScope)).map(normalizeLegacyPo);
-
-      if (!po) throw new Error('Purchase Order tidak ditemukan.');
-      if (po.poScope === 'intercompany_maklon') {
-        throw new Error(
-          'PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya.'
-        );
-      }
-      if (po.state === 'received') return po;
-
-      const [updatedPo] = mcReady
-        ? await tx
-            .update(purchaseOrders)
-            .set({ state: 'received' })
-            .where(eq(purchaseOrders.id, po.id))
-            .returning()
-        : (
-            await tx
-              .update(purchaseOrders)
-              .set({ state: 'received' })
-              .where(eq(purchaseOrders.id, po.id))
-              .returning(LEGACY_PO_COLS)
-          ).map(normalizeLegacyPo);
-
-      const poLines = mcReady
-        ? await tx
-            .select()
-            .from(purchaseOrderLines)
-            .where(eq(purchaseOrderLines.purchaseOrderId, po.id))
-        : [];
-      const physicalCoId = po.physicalCompanyId ?? companyId;
-      const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? companyId;
-
-      const itemsToReceive: Array<{ productId: number; qty: string; name?: string }> =
-        poLines.filter((l) => l.productId).length > 0
-          ? poLines
-              .filter((l) => l.productId && Number(l.qtyOrdered) > 0)
-              .map((l) => ({ productId: l.productId!, qty: l.qtyOrdered, name: l.description }))
-          : po.productId
-            ? [{ productId: po.productId, qty: po.qty }]
-            : [];
-
-      const rmLocRow =
-        mcReady && physicalCoId
-          ? (
-              await tx
-                .select()
-                .from(warehouseLocations)
-                .where(
-                  and(
-                    eq(warehouseLocations.companyId, physicalCoId),
-                    eq(warehouseLocations.code, 'WH-SHI/RM')
-                  )
-                )
-                .limit(1)
-            )[0]
-          : undefined;
-
-      const receivedProdIds = new Set<number>();
-      let firstProdName = '';
-      for (const item of itemsToReceive) {
-        const [prod] = mcReady
-          ? await tx.select().from(products).where(eq(products.id, item.productId))
-          : (
-              await tx.select(LEGACY_PRODUCT_COLS).from(products).where(eq(products.id, item.productId))
-            ).map(normalizeLegacyProduct);
-        if (!firstProdName && prod?.name) firstProdName = prod.name;
-        const lotCode = `LOT-${(prod?.sku || 'RM').slice(-3)}-${Date.now().toString().slice(-5)}`;
-        const rmLocationCode = mcReady && physicalCoId ? 'WH-SHI/RM' : 'WH/Stock/Factory';
-        const [insertedLot] = await tx
-          .insert(stockLots)
-          .values({
-            userId,
-            ...(physicalCoId
-              ? {
-                  companyId: physicalCoId,
-                  physicalCompanyId: physicalCoId,
-                  ownerCompanyId: ownerCoId,
-                  ownershipType:
-                    ownerCoId && physicalCoId && ownerCoId !== physicalCoId
-                      ? 'trading_owned'
-                      : 'shi_owned',
-                  warehouseId: rmLocRow?.warehouseId ?? null,
-                  locationId: rmLocRow?.id ?? null,
-                  stockStatus: 'available',
-                }
-              : {}),
-            productId: item.productId,
-            lotNumber: lotCode,
-            warehouseLocation: rmLocationCode,
-            ownerPartnerId: null,
-            qtyOnHand: item.qty,
-            qtyReserved: '0.00',
-            expiryDate: addYearsDate(2),
-            qcStatus: 'passed',
-          })
-          .returning();
-
-        if (mcReady && physicalCoId && insertedLot) {
-          await tx.insert(stockMoves).values({
-            companyId: physicalCoId,
-            physicalCompanyId: physicalCoId,
-            ownerCompanyId: ownerCoId ?? physicalCoId,
-            productId: item.productId,
-            lotId: insertedLot.id,
-            fromLocation: 'Partner Locations/Vendors',
-            toLocation: rmLocationCode,
-            qty: Number(item.qty).toFixed(3),
-            stockStatus: 'available',
-            sourceDocType: 'po_receipt',
-            sourceDocId: po.id,
-            sourceDocNumber: po.poNumber,
-            actorUserId: ctx?.actorUserId ?? userId,
-            notes: `Penerimaan PO ${po.poNumber} lot ${lotCode}`,
-          });
-        }
-
-        receivedProdIds.add(item.productId);
-      }
-
-      // Create Vendor Bill in Buyer Company Accounting (Decision 2A: Trading Company)
-      if (po.totalCost > 0) {
-        const billCompanyId = po.buyerCompanyId ?? po.companyId ?? companyId;
-        let invoiceNumber: string;
-        if (mcReady && billCompanyId) {
-          invoiceNumber = await getNextCompanySequence(tx, billCompanyId, 'BILL');
-        } else {
-          const invCountRow = await tx
-            .select({ count: sql<number>`count(*)::int` })
-            .from(invoices)
-            .where(eq(invoices.userId, userId));
-          const invSeq = (invCountRow[0]?.count || 0) + 1;
-          invoiceNumber = `BILL-2026-${String(invSeq).padStart(3, '0')}`;
-        }
-
-        await tx.insert(invoices).values({
-          userId,
-          ...(billCompanyId
-            ? {
-                companyId: billCompanyId,
-                invoiceScope: 'trading_vendor_bill',
-                createdByUserId: ctx?.actorUserId ?? userId,
-              }
-            : {}),
-          invoiceNumber,
-          moveType: 'in_bill',
-          partnerId: po.supplierId,
-          salesOrderId: null,
-          purchaseOrderId: po.id,
-          description: `Tagihan Pembelian ${firstProdName || ''} (${po.poNumber})`,
-          amount: po.totalCost,
-          state: 'posted',
-          dueDate: addDaysDate(14),
-        });
-      }
-
-      for (const prodId of receivedProdIds) {
-        await recalculateWaitingMosForProduct(tx, userId, prodId);
-      }
-      await writeAuditLog(tx, {
-        companyId: physicalCoId ?? companyId,
-        userId: ctx?.actorUserId ?? userId,
-        action: 'receive_po',
-        entityType: 'purchase_order',
-        entityId: po.id,
-        summary: `Penerimaan PO ${po.poNumber} (${po.qty} unit ${firstProdName || ''})`,
-      });
-      return updatedPo;
-    });
-  } catch (error) {
-    console.error('Database query failed in receivePurchaseOrder:', error);
-    throw new Error(
-      error instanceof Error ? error.message : 'Gagal menerima barang Purchase Order ke gudang.',
-      { cause: error }
-    );
-  }
+  const res = await createGoodsReceipt(
+    userId,
+    {
+      poId,
+      createQcForm: true,
+      notes: 'Penerimaan PO masuk lokasi Karantina (wajib QC Incoming sebelum tersedia)',
+    },
+    ctx
+  );
+  return res.purchaseOrder;
 }
 
 export async function receiveClientMaterial(
@@ -8170,5 +8079,1528 @@ export async function cancelManufacturingOrder(
     });
 
     return updated;
+  });
+}
+
+// ============================================================================
+// STEP 5: GOODS RECEIPT -> KARANTINA -> QC INCOMING -> REJECT -> RETUR VENDOR
+// ============================================================================
+
+export async function createGoodsReceipt(
+  userId: number,
+  input: {
+    poId: number;
+    vendorDeliveryNote?: string | null;
+    receivedDate?: string;
+    notes?: string | null;
+    createQcForm?: boolean;
+    lines?: Array<{
+      poLineId?: number | null;
+      productId: number;
+      qtyReceived: number;
+      lotNumber?: string | null;
+      expiryDate?: string | null;
+      notes?: string | null;
+    }>;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [po] = await tx
+      .select()
+      .from(purchaseOrders)
+      .where(
+        and(
+          eq(purchaseOrders.id, input.poId),
+          eq(purchaseOrders.userId, userId),
+          or(
+            eq(purchaseOrders.physicalCompanyId, shiCompanyId),
+            eq(purchaseOrders.companyId, shiCompanyId)
+          )
+        )
+      )
+      .for('update');
+
+    if (!po) {
+      throw new Error('Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.');
+    }
+    if (po.poScope === 'intercompany_maklon') {
+      throw new Error(
+        'PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya.'
+      );
+    }
+    if (po.state === 'draft' || po.state === 'rfq' || po.state === 'cancelled') {
+      throw new Error(
+        `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum mencatat Goods Receipt.`
+      );
+    }
+
+    const poLines = await tx
+      .select()
+      .from(purchaseOrderLines)
+      .where(eq(purchaseOrderLines.purchaseOrderId, po.id))
+      .orderBy(asc(purchaseOrderLines.lineOrder), asc(purchaseOrderLines.id));
+
+    const existingGrRows = await tx
+      .select({ id: goodsReceipts.id })
+      .from(goodsReceipts)
+      .where(eq(goodsReceipts.poId, po.id));
+    const existingGrIds = existingGrRows.map((g) => g.id);
+    const prevGrLines =
+      existingGrIds.length > 0
+        ? await tx
+            .select()
+            .from(goodsReceiptLines)
+            .where(inArray(goodsReceiptLines.goodsReceiptId, existingGrIds))
+        : [];
+
+    const receivedByPoLineId = new Map<number, number>();
+    const receivedByProductId = new Map<number, number>();
+    for (const prev of prevGrLines) {
+      const q = Number(prev.qtyReceived || 0);
+      if (prev.poLineId) {
+        receivedByPoLineId.set(prev.poLineId, (receivedByPoLineId.get(prev.poLineId) || 0) + q);
+      }
+      receivedByProductId.set(prev.productId, (receivedByProductId.get(prev.productId) || 0) + q);
+    }
+
+    const orderedBase: Array<{
+      poLineId: number | null;
+      productId: number;
+      qtyOrdered: number;
+      uom: string;
+    }> =
+      poLines.filter((l) => l.productId && Number(l.qtyOrdered) > 0).length > 0
+        ? poLines
+            .filter((l) => l.productId && Number(l.qtyOrdered) > 0)
+            .map((l) => ({
+              poLineId: l.id,
+              productId: l.productId!,
+              qtyOrdered: Number(l.qtyOrdered),
+              uom: l.uom || 'Unit',
+            }))
+        : po.productId && Number(po.qty) > 0
+          ? [{ poLineId: null, productId: po.productId, qtyOrdered: Number(po.qty), uom: 'Unit' }]
+          : [];
+
+    if (orderedBase.length === 0) {
+      throw new Error(`PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`);
+    }
+
+    const resolvedInputLines: Array<{
+      poLineId: number | null;
+      productId: number;
+      qtyOrderedRef: number;
+      qtyReceived: number;
+      uom: string;
+      lotNumber?: string | null;
+      expiryDate?: string | null;
+      notes?: string | null;
+    }> = [];
+
+    if (input.lines && input.lines.length > 0) {
+      for (const line of input.lines) {
+        const qtyRec = Number(line.qtyReceived || 0);
+        if (qtyRec <= 0) continue;
+        const matched =
+          (line.poLineId
+            ? orderedBase.find((b) => b.poLineId === line.poLineId)
+            : orderedBase.find((b) => b.productId === line.productId)) || null;
+        if (!matched) {
+          throw new Error(`Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`);
+        }
+        const prevQty = matched.poLineId
+          ? receivedByPoLineId.get(matched.poLineId) || 0
+          : receivedByProductId.get(matched.productId) || 0;
+        const remaining = Math.max(0, Number((matched.qtyOrdered - prevQty).toFixed(3)));
+        if (qtyRec > remaining + 0.001) {
+          throw new Error(
+            `Qty diterima (${qtyRec}) melebihi sisa qty PO (${remaining}) untuk produk #${matched.productId}.`
+          );
+        }
+        resolvedInputLines.push({
+          poLineId: matched.poLineId,
+          productId: matched.productId,
+          qtyOrderedRef: matched.qtyOrdered,
+          qtyReceived: Number(qtyRec.toFixed(3)),
+          uom: matched.uom,
+          lotNumber: line.lotNumber,
+          expiryDate: line.expiryDate,
+          notes: line.notes,
+        });
+      }
+    } else {
+      for (const base of orderedBase) {
+        const prevQty = base.poLineId
+          ? receivedByPoLineId.get(base.poLineId) || 0
+          : receivedByProductId.get(base.productId) || 0;
+        const remaining = Math.max(0, Number((base.qtyOrdered - prevQty).toFixed(3)));
+        if (remaining > 0.001) {
+          resolvedInputLines.push({
+            poLineId: base.poLineId,
+            productId: base.productId,
+            qtyOrderedRef: base.qtyOrdered,
+            qtyReceived: remaining,
+            uom: base.uom,
+          });
+        }
+      }
+    }
+
+    if (resolvedInputLines.length === 0) {
+      throw new Error(`Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`);
+    }
+
+    const [quarantineLoc] = await tx
+      .select()
+      .from(warehouseLocations)
+      .where(
+        and(
+          eq(warehouseLocations.companyId, shiCompanyId),
+          eq(warehouseLocations.code, 'WH-SHI/Quarantine')
+        )
+      )
+      .limit(1);
+
+    const ownerCoId = po.ownerCompanyId ?? po.buyerCompanyId ?? po.companyId ?? shiCompanyId;
+    const grNumber = await getNextCompanySequence(tx, shiCompanyId, 'GR');
+    const shouldCreateQc = Boolean(input.createQcForm);
+
+    const [createdGr] = await tx
+      .insert(goodsReceipts)
+      .values({
+        companyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        poId: po.id,
+        supplierId: po.supplierId,
+        grNumber,
+        vendorDeliveryNote: input.vendorDeliveryNote?.trim() || null,
+        receivedDate: input.receivedDate?.trim() || todayDate(),
+        warehouseId: quarantineLoc?.warehouseId ?? po.deliveryWarehouseId ?? null,
+        locationCode: 'WH-SHI/Quarantine',
+        status: shouldCreateQc ? 'qc_pending' : 'quarantined',
+        receivedByUserId: ctx.actorUserId ?? userId,
+        notes: input.notes?.trim() || null,
+      })
+      .returning();
+
+    const createdLines: Array<typeof goodsReceiptLines.$inferSelect> = [];
+    const createdLots: Array<typeof stockLots.$inferSelect> = [];
+    const createdQcForms: Array<typeof qcInspections.$inferSelect> = [];
+
+    for (let idx = 0; idx < resolvedInputLines.length; idx += 1) {
+      const line = resolvedInputLines[idx];
+      const [prod] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, line.productId))
+        .limit(1);
+
+      const cleanLot =
+        line.lotNumber?.trim() ||
+        `LOT-Q-${(prod?.sku || 'RM').slice(-4)}-${createdGr.id}-${idx + 1}`;
+      const cleanExpiry = line.expiryDate?.trim() || addYearsDate(2);
+
+      // Step 5: Incoming stock ALWAYS enters WH-SHI/Quarantine (NOT available, pending QC)
+      // Ownership remains Trading (ownerCompanyId = TRD) while physical location is SHI
+      const [insertedLot] = await tx
+        .insert(stockLots)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          physicalCompanyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          ownershipType: ownerCoId !== shiCompanyId ? 'trading_owned' : 'shi_owned',
+          warehouseId: quarantineLoc?.warehouseId ?? po.deliveryWarehouseId ?? null,
+          locationId: quarantineLoc?.id ?? null,
+          stockStatus: 'quarantine',
+          sourceGrId: createdGr.id,
+          productId: line.productId,
+          lotNumber: cleanLot,
+          warehouseLocation: 'WH-SHI/Quarantine',
+          ownerPartnerId: null,
+          qtyOnHand: line.qtyReceived.toFixed(2),
+          qtyReserved: '0.00',
+          expiryDate: cleanExpiry,
+          qcStatus: 'pending',
+        })
+        .returning();
+
+      const [insertedGrLine] = await tx
+        .insert(goodsReceiptLines)
+        .values({
+          goodsReceiptId: createdGr.id,
+          poLineId: line.poLineId,
+          productId: line.productId,
+          lotId: insertedLot.id,
+          lotNumber: cleanLot,
+          expiryDate: cleanExpiry,
+          qtyOrderedRef: line.qtyOrderedRef.toFixed(3),
+          qtyReceived: line.qtyReceived.toFixed(3),
+          uom: prod?.uom || line.uom || 'Unit',
+          notes: line.notes?.trim() || null,
+        })
+        .returning();
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: line.productId,
+        lotId: insertedLot.id,
+        fromLocation: 'Partner Locations/Vendors',
+        toLocation: 'WH-SHI/Quarantine',
+        qty: line.qtyReceived.toFixed(3),
+        stockStatus: 'quarantine',
+        sourceDocType: 'goods_receipt',
+        sourceDocId: createdGr.id,
+        sourceDocNumber: createdGr.grNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Goods Receipt ${createdGr.grNumber} (PO ${po.poNumber}) masuk Karantina lot ${cleanLot}`,
+      });
+
+      if (shouldCreateQc) {
+        const inspNum = await getNextCompanySequence(tx, shiCompanyId, 'QC');
+        const [qcRow] = await tx
+          .insert(qcInspections)
+          .values({
+            companyId: shiCompanyId,
+            ownerCompanyId: ownerCoId,
+            inspectionNumber: inspNum,
+            qcStage: 'incoming',
+            productId: line.productId,
+            lotId: insertedLot.id,
+            poId: po.id,
+            grId: createdGr.id,
+            grLineId: insertedGrLine.id,
+            decision: 'pending',
+            workflowStatus: 'pending',
+            decisionLocked: false,
+            qtyInspected: line.qtyReceived.toFixed(2),
+            qtyPassed: '0.00',
+            qtyRejected: '0.00',
+            notes: `QC Incoming otomatis dari ${createdGr.grNumber}`,
+          })
+          .returning();
+        createdQcForms.push(qcRow);
+      }
+
+      createdLots.push(insertedLot);
+      createdLines.push(insertedGrLine);
+    }
+
+    // Check total cumulative received across all GRs for this PO
+    const totalOrderedQty = orderedBase.reduce((s, b) => s + b.qtyOrdered, 0);
+    const totalPreviouslyReceived = prevGrLines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0);
+    const totalJustReceived = resolvedInputLines.reduce((s, l) => s + l.qtyReceived, 0);
+    const isFullyReceived = totalPreviouslyReceived + totalJustReceived >= totalOrderedQty - 0.001;
+
+    const [updatedPo] = isFullyReceived
+      ? await tx
+          .update(purchaseOrders)
+          .set({ state: 'received' })
+          .where(eq(purchaseOrders.id, po.id))
+          .returning()
+      : [po];
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'create_goods_receipt',
+      entityType: 'goods_receipt',
+      entityId: createdGr.id,
+      summary: `Gudang SHI mencatat ${createdGr.grNumber} untuk PO ${po.poNumber} (${totalJustReceived} unit ke WH-SHI/Quarantine, owner Trading #${ownerCoId})`,
+      afterJson: JSON.stringify({
+        grNumber: createdGr.grNumber,
+        poNumber: po.poNumber,
+        totalJustReceived,
+        fullyReceived: isFullyReceived,
+        createQcForm: shouldCreateQc,
+      }),
+    });
+
+    return {
+      goodsReceipt: createdGr,
+      lines: createdLines,
+      lots: createdLots,
+      qcInspections: createdQcForms,
+      purchaseOrder: updatedPo,
+    };
+  });
+}
+
+export async function createQcIncomingFromGoodsReceipt(
+  userId: number,
+  grId: number,
+  input?: { notes?: string },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [gr] = await tx
+      .select()
+      .from(goodsReceipts)
+      .where(and(eq(goodsReceipts.id, grId), eq(goodsReceipts.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!gr) {
+      throw new Error('Goods Receipt tidak ditemukan.');
+    }
+
+    const lines = await tx
+      .select()
+      .from(goodsReceiptLines)
+      .where(eq(goodsReceiptLines.goodsReceiptId, gr.id))
+      .orderBy(asc(goodsReceiptLines.id));
+
+    if (lines.length === 0) {
+      throw new Error(`Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`);
+    }
+
+    const existingQcs = await tx
+      .select()
+      .from(qcInspections)
+      .where(eq(qcInspections.grId, gr.id));
+    const existingLineIds = new Set(existingQcs.map((q) => q.grLineId).filter(Boolean));
+
+    const created: Array<typeof qcInspections.$inferSelect> = [];
+    for (const line of lines) {
+      if (existingLineIds.has(line.id)) continue;
+      const inspNumber = await getNextCompanySequence(tx, shiCompanyId, 'QC');
+      const [row] = await tx
+        .insert(qcInspections)
+        .values({
+          companyId: shiCompanyId,
+          ownerCompanyId: gr.ownerCompanyId ?? shiCompanyId,
+          inspectionNumber: inspNumber,
+          qcStage: 'incoming',
+          productId: line.productId,
+          lotId: line.lotId,
+          poId: gr.poId,
+          grId: gr.id,
+          grLineId: line.id,
+          decision: 'pending',
+          workflowStatus: 'pending',
+          decisionLocked: false,
+          qtyInspected: Number(line.qtyReceived).toFixed(2),
+          qtyPassed: '0.00',
+          qtyRejected: '0.00',
+          notes: input?.notes?.trim() || `Form QC Incoming dari ${gr.grNumber}`,
+        })
+        .returning();
+      created.push(row);
+    }
+
+    if (created.length === 0) {
+      throw new Error(`Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`);
+    }
+
+    if (gr.status === 'quarantined' || gr.status === 'draft') {
+      await tx
+        .update(goodsReceipts)
+        .set({ status: 'qc_pending' })
+        .where(eq(goodsReceipts.id, gr.id));
+    }
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'create_qc_incoming',
+      entityType: 'goods_receipt',
+      entityId: gr.id,
+      summary: `Gudang SHI menerbitkan ${created.length} Form QC Incoming dari ${gr.grNumber}`,
+    });
+
+    return created;
+  });
+}
+
+export async function decideQcIncoming(
+  userId: number,
+  qcId: number,
+  input: {
+    decision: 'passed_full' | 'passed_partial' | 'conditional_sort' | 'rejected_full';
+    qtyPassed?: number;
+    qtyRejected?: number;
+    notes?: string;
+    conditionalNotes?: string;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [qc] = await tx
+      .select()
+      .from(qcInspections)
+      .where(and(eq(qcInspections.id, qcId), eq(qcInspections.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!qc) {
+      throw new Error('Dokumen QC Incoming tidak ditemukan.');
+    }
+    if (qc.qcStage !== 'incoming') {
+      throw new Error('Endpoint ini khusus untuk inspeksi QC Incoming.');
+    }
+    if (qc.decisionLocked || qc.workflowStatus === 'finalized' || qc.workflowStatus === 'stock_validated') {
+      throw new Error('Keputusan QC sudah dikunci dan tidak dapat diubah.');
+    }
+    if (qc.workflowStatus === 'sorting_requested' || qc.workflowStatus === 'sorted_by_warehouse') {
+      throw new Error(
+        'Inspeksi QC sedang dalam alur Sortir (Lulus Bersyarat). Selesaikan input/konfirmasi sortir terlebih dahulu.'
+      );
+    }
+
+    const qtyInspected = Number(qc.qtyInspected || 0);
+    if (qtyInspected <= 0) {
+      throw new Error('Kuantitas inspeksi QC harus lebih besar dari 0.');
+    }
+
+    const decision = input.decision;
+    if (
+      decision !== 'passed_full' &&
+      decision !== 'passed_partial' &&
+      decision !== 'conditional_sort' &&
+      decision !== 'rejected_full'
+    ) {
+      throw new Error('Pilihan keputusan QC Incoming tidak valid.');
+    }
+
+    if (decision === 'conditional_sort') {
+      const sortNumber = await getNextCompanySequence(tx, shiCompanyId, 'SORT');
+      const [sortingRec] = await tx
+        .insert(qcSortingRecords)
+        .values({
+          companyId: shiCompanyId,
+          ownerCompanyId: qc.ownerCompanyId ?? shiCompanyId,
+          sortNumber,
+          qcInspectionId: qc.id,
+          grId: qc.grId,
+          grLineId: qc.grLineId,
+          lotId: qc.lotId,
+          productId: qc.productId,
+          qtyToSort: qtyInspected.toFixed(3),
+          qtyOk: '0.000',
+          qtyNg: '0.000',
+          status: 'requested',
+          notes: input.conditionalNotes?.trim() || input.notes?.trim() || 'Instruksi sortir dari QC',
+        })
+        .returning();
+
+      const [updatedQc] = await tx
+        .update(qcInspections)
+        .set({
+          decision: 'conditional_sort',
+          workflowStatus: 'sorting_requested',
+          decisionLocked: false,
+          qtyPassed: '0.00',
+          qtyRejected: '0.00',
+          inspectorUserId: ctx.actorUserId ?? userId,
+          conditionalNotes: input.conditionalNotes?.trim() || input.notes?.trim() || null,
+          notes: input.notes?.trim() || qc.notes,
+          inspectedAt: new Date(),
+        })
+        .where(eq(qcInspections.id, qc.id))
+        .returning();
+
+      if (qc.grId) {
+        await tx
+          .update(goodsReceipts)
+          .set({ status: 'qc_in_progress' })
+          .where(eq(goodsReceipts.id, qc.grId));
+      }
+
+      await writeAuditLog(tx, {
+        companyId: shiCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: 'decide_qc_incoming_sort',
+        entityType: 'qc_inspection',
+        entityId: qc.id,
+        summary: `QC ${qc.inspectionNumber}: Lulus Bersyarat (perlu sortir ${qtyInspected} unit, ref ${sortNumber}). Stok tetap di Karantina.`,
+      });
+
+      return { qcInspection: updatedQc, sortingRecord: sortingRec };
+    }
+
+    let qtyPassed = 0;
+    let qtyRejected = 0;
+
+    if (decision === 'passed_full') {
+      qtyPassed = qtyInspected;
+      qtyRejected = 0;
+    } else if (decision === 'rejected_full') {
+      qtyPassed = 0;
+      qtyRejected = qtyInspected;
+    } else {
+      qtyPassed = Number(input.qtyPassed ?? -1);
+      qtyRejected = Number(input.qtyRejected ?? -1);
+      if (qtyPassed <= 0 || qtyRejected <= 0) {
+        throw new Error('Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.');
+      }
+      if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
+        throw new Error(
+          `Total Qty Lulus (${qtyPassed}) + Qty Reject (${qtyRejected}) harus sama dengan Qty Inspeksi (${qtyInspected}).`
+        );
+      }
+    }
+
+    const [updatedQc] = await tx
+      .update(qcInspections)
+      .set({
+        decision,
+        workflowStatus: 'finalized',
+        decisionLocked: true,
+        qtyPassed: qtyPassed.toFixed(2),
+        qtyRejected: qtyRejected.toFixed(2),
+        inspectorUserId: ctx.actorUserId ?? userId,
+        notes: input.notes?.trim() || qc.notes,
+        inspectedAt: new Date(),
+      })
+      .where(eq(qcInspections.id, qc.id))
+      .returning();
+
+    if (qc.grId) {
+      await tx
+        .update(goodsReceipts)
+        .set({ status: 'qc_in_progress' })
+        .where(eq(goodsReceipts.id, qc.grId));
+    }
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'decide_qc_incoming',
+      entityType: 'qc_inspection',
+      entityId: qc.id,
+      summary: `QC ${qc.inspectionNumber} memutuskan ${decision} (Lulus: ${qtyPassed}, Reject: ${qtyRejected}). Menunggu validasi perpindahan stok oleh Gudang.`,
+    });
+
+    return { qcInspection: updatedQc, sortingRecord: null };
+  });
+}
+
+export async function submitWarehouseSorting(
+  userId: number,
+  sortId: number,
+  input: { qtyOk: number; qtyNg: number; notes?: string },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [sortRec] = await tx
+      .select()
+      .from(qcSortingRecords)
+      .where(and(eq(qcSortingRecords.id, sortId), eq(qcSortingRecords.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!sortRec) {
+      throw new Error('Data sortir QC tidak ditemukan.');
+    }
+    if (sortRec.status !== 'requested') {
+      throw new Error(`Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`);
+    }
+
+    const qtyToSort = Number(sortRec.qtyToSort || 0);
+    const qtyOk = Number(input.qtyOk ?? -1);
+    const qtyNg = Number(input.qtyNg ?? -1);
+    if (qtyOk < 0 || qtyNg < 0) {
+      throw new Error('Qty OK dan Qty NG tidak boleh bernilai negatif.');
+    }
+    if (Math.abs(qtyOk + qtyNg - qtyToSort) > 0.01) {
+      throw new Error(
+        `Total OK (${qtyOk}) + NG (${qtyNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
+      );
+    }
+
+    const [updatedSort] = await tx
+      .update(qcSortingRecords)
+      .set({
+        qtyOk: qtyOk.toFixed(3),
+        qtyNg: qtyNg.toFixed(3),
+        status: 'sorted_by_warehouse',
+        sortedByUserId: ctx.actorUserId ?? userId,
+        sortedAt: new Date(),
+        notes: input.notes?.trim() || sortRec.notes,
+      })
+      .where(eq(qcSortingRecords.id, sortRec.id))
+      .returning();
+
+    await tx
+      .update(qcInspections)
+      .set({ workflowStatus: 'sorted_by_warehouse' })
+      .where(eq(qcInspections.id, sortRec.qcInspectionId));
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'warehouse_submit_sorting',
+      entityType: 'qc_sorting_record',
+      entityId: sortRec.id,
+      summary: `Gudang SHI menginput hasil sortir ${sortRec.sortNumber}: OK=${qtyOk}, NG=${qtyNg}`,
+    });
+
+    return updatedSort;
+  });
+}
+
+export async function confirmQcSorting(
+  userId: number,
+  sortId: number,
+  input?: { qtyOk?: number; qtyNg?: number; notes?: string },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [sortRec] = await tx
+      .select()
+      .from(qcSortingRecords)
+      .where(and(eq(qcSortingRecords.id, sortId), eq(qcSortingRecords.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!sortRec) {
+      throw new Error('Data sortir QC tidak ditemukan.');
+    }
+    if (sortRec.status !== 'sorted_by_warehouse') {
+      throw new Error(
+        `Sortir ${sortRec.sortNumber} berstatus "${sortRec.status}". Gudang harus menginput hasil sortir terlebih dahulu.`
+      );
+    }
+
+    const qtyToSort = Number(sortRec.qtyToSort || 0);
+    const finalOk = input?.qtyOk !== undefined ? Number(input.qtyOk) : Number(sortRec.qtyOk);
+    const finalNg = input?.qtyNg !== undefined ? Number(input.qtyNg) : Number(sortRec.qtyNg);
+    if (finalOk < 0 || finalNg < 0 || Math.abs(finalOk + finalNg - qtyToSort) > 0.01) {
+      throw new Error(
+        `Total OK (${finalOk}) + NG (${finalNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
+      );
+    }
+
+    const [updatedSort] = await tx
+      .update(qcSortingRecords)
+      .set({
+        qtyOk: finalOk.toFixed(3),
+        qtyNg: finalNg.toFixed(3),
+        status: 'qc_confirmed',
+        confirmedByQcUserId: ctx.actorUserId ?? userId,
+        confirmedAt: new Date(),
+        notes: input?.notes?.trim() || sortRec.notes,
+      })
+      .where(eq(qcSortingRecords.id, sortRec.id))
+      .returning();
+
+    const [updatedQc] = await tx
+      .update(qcInspections)
+      .set({
+        qtyPassed: finalOk.toFixed(2),
+        qtyRejected: finalNg.toFixed(2),
+        workflowStatus: 'finalized',
+        decisionLocked: true,
+        inspectorUserId: ctx.actorUserId ?? userId,
+        inspectedAt: new Date(),
+        notes: input?.notes?.trim() || undefined,
+      })
+      .where(eq(qcInspections.id, sortRec.qcInspectionId))
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'confirm_qc_sorting',
+      entityType: 'qc_sorting_record',
+      entityId: sortRec.id,
+      summary: `QC mengonfirmasi hasil sortir ${sortRec.sortNumber}: Lulus=${finalOk}, Reject=${finalNg} (Keputusan final dikunci)`,
+    });
+
+    return { sortingRecord: updatedSort, qcInspection: updatedQc };
+  });
+}
+
+export async function validateQcIncomingStockMove(
+  userId: number,
+  qcId: number,
+  input?: { reason?: string; notes?: string },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [qc] = await tx
+      .select()
+      .from(qcInspections)
+      .where(and(eq(qcInspections.id, qcId), eq(qcInspections.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!qc) {
+      throw new Error('Dokumen QC Incoming tidak ditemukan.');
+    }
+    if (qc.workflowStatus === 'stock_validated') {
+      throw new Error(`Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`);
+    }
+    if (qc.workflowStatus !== 'finalized') {
+      throw new Error(
+        `Keputusan QC ${qc.inspectionNumber} belum final (status: ${qc.workflowStatus}).`
+      );
+    }
+
+    const qtyPassed = Number(qc.qtyPassed || 0);
+    const qtyRejected = Number(qc.qtyRejected || 0);
+    const qtyInspected = Number(qc.qtyInspected || 0);
+    if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
+      throw new Error('Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).');
+    }
+
+    if (!qc.lotId) {
+      throw new Error(`Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`);
+    }
+
+    const [quarantineLot] = await tx
+      .select()
+      .from(stockLots)
+      .where(eq(stockLots.id, qc.lotId))
+      .for('update');
+    if (!quarantineLot) {
+      throw new Error('Lot stok karantina tidak ditemukan.');
+    }
+    if (
+      quarantineLot.stockStatus !== 'quarantine' &&
+      quarantineLot.warehouseLocation !== 'WH-SHI/Quarantine'
+    ) {
+      throw new Error('Lot tersebut sudah dipindahkan dari lokasi Karantina.');
+    }
+
+    const [gr] = qc.grId
+      ? await tx.select().from(goodsReceipts).where(eq(goodsReceipts.id, qc.grId)).limit(1)
+      : [];
+    const [po] = qc.poId
+      ? await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, qc.poId)).limit(1)
+      : [];
+
+    const ownerCoId =
+      quarantineLot.ownerCompanyId ??
+      qc.ownerCompanyId ??
+      gr?.ownerCompanyId ??
+      po?.ownerCompanyId ??
+      po?.buyerCompanyId ??
+      shiCompanyId;
+
+    const shiLocs = await tx
+      .select()
+      .from(warehouseLocations)
+      .where(eq(warehouseLocations.companyId, shiCompanyId));
+    const rmLoc = shiLocs.find((l) => l.code === 'WH-SHI/RM');
+    const rejLoc = shiLocs.find((l) => l.code === 'WH-SHI/Reject');
+
+    let rejectLotId: number | null = null;
+
+    if (qtyPassed > 0 && qtyRejected === 0) {
+      await tx
+        .update(stockLots)
+        .set({
+          warehouseId: rmLoc?.warehouseId ?? quarantineLot.warehouseId,
+          locationId: rmLoc?.id ?? quarantineLot.locationId,
+          warehouseLocation: 'WH-SHI/RM',
+          stockStatus: 'available',
+          qcStatus: 'passed',
+          qtyOnHand: qtyPassed.toFixed(2),
+          ownerCompanyId: ownerCoId,
+          physicalCompanyId: shiCompanyId,
+        })
+        .where(eq(stockLots.id, quarantineLot.id));
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: 'WH-SHI/Quarantine',
+        toLocation: 'WH-SHI/RM',
+        qty: qtyPassed.toFixed(3),
+        stockStatus: 'available',
+        sourceDocType: 'qc_validation',
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Lulus 100% ke WH-SHI/RM`,
+      });
+    } else if (qtyPassed === 0 && qtyRejected > 0) {
+      await tx
+        .update(stockLots)
+        .set({
+          warehouseId: rejLoc?.warehouseId ?? quarantineLot.warehouseId,
+          locationId: rejLoc?.id ?? quarantineLot.locationId,
+          warehouseLocation: 'WH-SHI/Reject',
+          stockStatus: 'rejected',
+          qcStatus: 'rejected',
+          rejectSource: 'incoming',
+          qtyOnHand: qtyRejected.toFixed(2),
+          ownerCompanyId: ownerCoId,
+          physicalCompanyId: shiCompanyId,
+        })
+        .where(eq(stockLots.id, quarantineLot.id));
+      rejectLotId = quarantineLot.id;
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: 'WH-SHI/Quarantine',
+        toLocation: 'WH-SHI/Reject',
+        qty: qtyRejected.toFixed(3),
+        stockStatus: 'rejected',
+        sourceDocType: 'qc_validation',
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Reject 100% ke WH-SHI/Reject`,
+      });
+    } else {
+      // Split: passed -> WH-SHI/RM, rejected -> new lot in WH-SHI/Reject
+      await tx
+        .update(stockLots)
+        .set({
+          warehouseId: rmLoc?.warehouseId ?? quarantineLot.warehouseId,
+          locationId: rmLoc?.id ?? quarantineLot.locationId,
+          warehouseLocation: 'WH-SHI/RM',
+          stockStatus: 'available',
+          qcStatus: 'passed',
+          qtyOnHand: qtyPassed.toFixed(2),
+          ownerCompanyId: ownerCoId,
+          physicalCompanyId: shiCompanyId,
+        })
+        .where(eq(stockLots.id, quarantineLot.id));
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: quarantineLot.id,
+        fromLocation: 'WH-SHI/Quarantine',
+        toLocation: 'WH-SHI/RM',
+        qty: qtyPassed.toFixed(3),
+        stockStatus: 'available',
+        sourceDocType: 'qc_validation',
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Qty Lulus (${qtyPassed}) ke WH-SHI/RM`,
+      });
+
+      const [insertedRejectLot] = await tx
+        .insert(stockLots)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          physicalCompanyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          ownershipType: quarantineLot.ownershipType,
+          warehouseId: rejLoc?.warehouseId ?? quarantineLot.warehouseId,
+          locationId: rejLoc?.id ?? null,
+          stockStatus: 'rejected',
+          sourceGrId: quarantineLot.sourceGrId ?? qc.grId,
+          rejectSource: 'incoming',
+          productId: qc.productId,
+          lotNumber: `${quarantineLot.lotNumber}-REJ`,
+          warehouseLocation: 'WH-SHI/Reject',
+          ownerPartnerId: quarantineLot.ownerPartnerId,
+          qtyOnHand: qtyRejected.toFixed(2),
+          qtyReserved: '0.00',
+          expiryDate: quarantineLot.expiryDate,
+          qcStatus: 'rejected',
+        })
+        .returning();
+      rejectLotId = insertedRejectLot.id;
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        productId: qc.productId,
+        lotId: insertedRejectLot.id,
+        fromLocation: 'WH-SHI/Quarantine',
+        toLocation: 'WH-SHI/Reject',
+        qty: qtyRejected.toFixed(3),
+        stockStatus: 'rejected',
+        sourceDocType: 'qc_validation',
+        sourceDocId: qc.id,
+        sourceDocNumber: qc.inspectionNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Validasi Gudang ${qc.inspectionNumber}: Qty Reject (${qtyRejected}) ke WH-SHI/Reject`,
+      });
+    }
+
+    let createdRejectRecord: typeof rejectRecords.$inferSelect | null = null;
+    let vendorReturnDoc: typeof vendorReturns.$inferSelect | null = null;
+
+    if (qtyRejected > 0) {
+      const rejNumber = await getNextCompanySequence(tx, shiCompanyId, 'REJ');
+      const [rejRow] = await tx
+        .insert(rejectRecords)
+        .values({
+          companyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          rejectNumber: rejNumber,
+          rejectSource: 'incoming',
+          productId: qc.productId,
+          lotId: rejectLotId,
+          grId: qc.grId,
+          grLineId: qc.grLineId,
+          qcInspectionId: qc.id,
+          supplierId: gr?.supplierId ?? po?.supplierId ?? null,
+          locationCode: 'WH-SHI/Reject',
+          qtyRejected: qtyRejected.toFixed(3),
+          qtyReturned: '0.000',
+          qtyRemaining: qtyRejected.toFixed(3),
+          reason: input?.reason?.trim() || qc.notes || qc.conditionalNotes || 'Reject QC Incoming',
+          status: 'open_for_return',
+          validatedByUserId: ctx.actorUserId ?? userId,
+        })
+        .returning();
+      createdRejectRecord = rejRow;
+
+      const supplierIdForReturn = gr?.supplierId ?? po?.supplierId;
+      if (po?.id && supplierIdForReturn) {
+        const [existingOpenVr] = await tx
+          .select()
+          .from(vendorReturns)
+          .where(
+            and(
+              eq(vendorReturns.poId, po.id),
+              qc.grId ? eq(vendorReturns.grId, qc.grId) : isNull(vendorReturns.grId),
+              eq(vendorReturns.status, 'waiting_purchasing')
+            )
+          )
+          .limit(1);
+
+        if (existingOpenVr) {
+          vendorReturnDoc = existingOpenVr;
+        } else {
+          const retNumber = await getNextCompanySequence(tx, shiCompanyId, 'RET');
+          const [createdVr] = await tx
+            .insert(vendorReturns)
+            .values({
+              companyId: shiCompanyId,
+              buyerCompanyId: po.buyerCompanyId ?? ownerCoId,
+              ownerCompanyId: ownerCoId,
+              returnNumber: retNumber,
+              poId: po.id,
+              grId: qc.grId,
+              supplierId: supplierIdForReturn,
+              status: 'waiting_purchasing',
+              vendorContactNotes: input?.notes?.trim() || null,
+            })
+            .returning();
+          vendorReturnDoc = createdVr;
+        }
+
+        await tx.insert(vendorReturnLines).values({
+          vendorReturnId: vendorReturnDoc.id,
+          rejectRecordId: rejRow.id,
+          productId: qc.productId,
+          lotId: rejectLotId,
+          qtyRejectedRef: qtyRejected.toFixed(3),
+          qtyPlannedReturn: qtyRejected.toFixed(3),
+          qtyPickedUp: '0.000',
+          notes: rejRow.reason || null,
+        });
+      }
+    }
+
+    const [updatedQc] = await tx
+      .update(qcInspections)
+      .set({
+        workflowStatus: 'stock_validated',
+        stockValidatedByUserId: ctx.actorUserId ?? userId,
+        stockValidatedAt: new Date(),
+      })
+      .where(eq(qcInspections.id, qc.id))
+      .returning();
+
+    if (qc.grId) {
+      const siblingQcs = await tx
+        .select()
+        .from(qcInspections)
+        .where(eq(qcInspections.grId, qc.grId));
+      const allValidated = siblingQcs.every((s) => s.workflowStatus === 'stock_validated');
+      if (allValidated) {
+        const anyPassed = siblingQcs.some((s) => Number(s.qtyPassed || 0) > 0);
+        await tx
+          .update(goodsReceipts)
+          .set({ status: anyPassed ? 'completed' : 'rejected' })
+          .where(eq(goodsReceipts.id, qc.grId));
+      }
+    }
+
+    // Recalculate waiting MOs ONLY AFTER Warehouse validates passed stock into WH-SHI/RM
+    if (qtyPassed > 0) {
+      await recalculateWaitingMosForProduct(tx, userId, qc.productId);
+    }
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'validate_qc_stock_move',
+      entityType: 'qc_inspection',
+      entityId: qc.id,
+      summary: `Gudang SHI memvalidasi stok ${qc.inspectionNumber}: ${qtyPassed} unit -> WH-SHI/RM (Available), ${qtyRejected} unit -> WH-SHI/Reject (owner Trading #${ownerCoId})`,
+      afterJson: JSON.stringify({
+        qtyPassed,
+        qtyRejected,
+        rejectRecordNumber: createdRejectRecord?.rejectNumber ?? null,
+        vendorReturnNumber: vendorReturnDoc?.returnNumber ?? null,
+      }),
+    });
+
+    return {
+      qcInspection: updatedQc,
+      rejectRecord: createdRejectRecord,
+      vendorReturn: vendorReturnDoc,
+    };
+  });
+}
+
+export async function updateVendorReturnPurchasingStage(
+  userId: number,
+  returnId: number,
+  input: {
+    status: 'contacted' | 'waiting_pickup' | 'cancelled';
+    vendorContactNotes?: string;
+    pickupScheduledDate?: string | null;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan aktif diperlukan.');
+  }
+  const activeCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [vr] = await tx
+      .select()
+      .from(vendorReturns)
+      .where(
+        and(
+          eq(vendorReturns.id, returnId),
+          or(
+            eq(vendorReturns.companyId, activeCompanyId),
+            eq(vendorReturns.buyerCompanyId, activeCompanyId),
+            eq(vendorReturns.ownerCompanyId, activeCompanyId)
+          )
+        )
+      )
+      .for('update');
+
+    if (!vr) {
+      throw new Error('Dokumen Retur Vendor tidak ditemukan.');
+    }
+    if (vr.status === 'completed' || vr.status === 'cancelled') {
+      throw new Error(`Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`);
+    }
+
+    const nextStatus = input.status;
+    if (nextStatus !== 'contacted' && nextStatus !== 'waiting_pickup' && nextStatus !== 'cancelled') {
+      throw new Error(
+        'Purchasing hanya dapat mengubah status ke "contacted", "waiting_pickup", atau "cancelled". Penyelesaian akhir melalui validasi pickup Gudang.'
+      );
+    }
+
+    if (nextStatus === 'cancelled') {
+      const lines = await tx
+        .select()
+        .from(vendorReturnLines)
+        .where(eq(vendorReturnLines.vendorReturnId, vr.id));
+      if (lines.some((l) => Number(l.qtyPickedUp || 0) > 0)) {
+        throw new Error('Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.');
+      }
+    }
+
+    const [updated] = await tx
+      .update(vendorReturns)
+      .set({
+        status: nextStatus,
+        ...(input.vendorContactNotes !== undefined
+          ? { vendorContactNotes: input.vendorContactNotes.trim() || null }
+          : {}),
+        ...(input.pickupScheduledDate !== undefined
+          ? { pickupScheduledDate: input.pickupScheduledDate || null }
+          : {}),
+        handledByPurchasingUserId: ctx.actorUserId ?? userId,
+        updatedAt: new Date(),
+      })
+      .where(eq(vendorReturns.id, vr.id))
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: activeCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'update_vendor_return_purchasing',
+      entityType: 'vendor_return',
+      entityId: vr.id,
+      summary: `Purchasing memperbarui Retur Vendor ${vr.returnNumber} ke status "${nextStatus}"`,
+    });
+
+    return updated;
+  });
+}
+
+export async function validateVendorReturnPickup(
+  userId: number,
+  returnId: number,
+  input: {
+    lines: Array<{ lineId: number; qtyPickup: number; notes?: string }>;
+    notes?: string;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.');
+  }
+  const shiCompanyId = ctx.companyId;
+
+  return await db.transaction(async (tx) => {
+    const [vr] = await tx
+      .select()
+      .from(vendorReturns)
+      .where(and(eq(vendorReturns.id, returnId), eq(vendorReturns.companyId, shiCompanyId)))
+      .for('update');
+
+    if (!vr) {
+      throw new Error('Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.');
+    }
+    if (vr.status === 'completed' || vr.status === 'cancelled') {
+      throw new Error(`Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`);
+    }
+    if (vr.status !== 'waiting_pickup' && vr.status !== 'partially_returned') {
+      throw new Error(
+        `Retur Vendor ${vr.returnNumber} masih berstatus "${vr.status}". Koordinasi Purchasing terlebih dahulu hingga status Menunggu Pickup Vendor.`
+      );
+    }
+
+    const dbLines = await tx
+      .select()
+      .from(vendorReturnLines)
+      .where(eq(vendorReturnLines.vendorReturnId, vr.id))
+      .for('update');
+
+    const lineById = new Map(dbLines.map((l) => [l.id, l]));
+    let processedCount = 0;
+
+    for (const item of input.lines || []) {
+      const qtyPickup = Number(item.qtyPickup || 0);
+      if (qtyPickup <= 0) continue;
+      const vrLine = lineById.get(item.lineId);
+      if (!vrLine) {
+        throw new Error(`Baris retur #${item.lineId} tidak ditemukan.`);
+      }
+
+      const remainingLine = Number(
+        (Number(vrLine.qtyPlannedReturn) - Number(vrLine.qtyPickedUp)).toFixed(3)
+      );
+      if (qtyPickup > remainingLine + 0.001) {
+        throw new Error(
+          `Qty pickup (${qtyPickup}) melebihi sisa retur pada baris #${vrLine.id} (${remainingLine}).`
+        );
+      }
+
+      const [rej] = await tx
+        .select()
+        .from(rejectRecords)
+        .where(eq(rejectRecords.id, vrLine.rejectRecordId))
+        .for('update');
+      if (!rej) {
+        throw new Error(`Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`);
+      }
+      if (qtyPickup > Number(rej.qtyRemaining) + 0.001) {
+        throw new Error(`Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`);
+      }
+
+      if (vrLine.lotId) {
+        const [rejLot] = await tx
+          .select()
+          .from(stockLots)
+          .where(eq(stockLots.id, vrLine.lotId))
+          .for('update');
+        if (rejLot) {
+          const nextLotQty = Math.max(0, Number(rejLot.qtyOnHand) - qtyPickup);
+          await tx
+            .update(stockLots)
+            .set({ qtyOnHand: nextLotQty.toFixed(2) })
+            .where(eq(stockLots.id, rejLot.id));
+        }
+      }
+
+      const nextPickedUp = Number((Number(vrLine.qtyPickedUp) + qtyPickup).toFixed(3));
+      const nextRejReturned = Number((Number(rej.qtyReturned) + qtyPickup).toFixed(3));
+      const nextRejRemaining = Number(Math.max(0, Number(rej.qtyRemaining) - qtyPickup).toFixed(3));
+
+      await tx
+        .update(vendorReturnLines)
+        .set({
+          qtyPickedUp: nextPickedUp.toFixed(3),
+          lastPickupAt: new Date(),
+          lastPickupByUserId: ctx.actorUserId ?? userId,
+          ...(item.notes ? { notes: item.notes.trim() } : {}),
+        })
+        .where(eq(vendorReturnLines.id, vrLine.id));
+
+      await tx
+        .update(rejectRecords)
+        .set({
+          qtyReturned: nextRejReturned.toFixed(3),
+          qtyRemaining: nextRejRemaining.toFixed(3),
+          status: nextRejRemaining <= 0.001 ? 'returned_to_vendor' : 'partially_returned',
+        })
+        .where(eq(rejectRecords.id, rej.id));
+
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: vr.ownerCompanyId ?? shiCompanyId,
+        productId: vrLine.productId,
+        lotId: vrLine.lotId,
+        fromLocation: 'WH-SHI/Reject',
+        toLocation: 'Partner Locations/Vendors',
+        qty: qtyPickup.toFixed(3),
+        stockStatus: 'returned_to_vendor',
+        sourceDocType: 'vendor_return',
+        sourceDocId: vr.id,
+        sourceDocNumber: vr.returnNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Pickup Retur Vendor ${vr.returnNumber} (${qtyPickup} unit keluar dari WH-SHI/Reject)`,
+      });
+
+      vrLine.qtyPickedUp = nextPickedUp.toFixed(3);
+      processedCount += 1;
+    }
+
+    if (processedCount === 0) {
+      throw new Error('Masukkan minimal 1 kuantitas pickup > 0.');
+    }
+
+    const totalRemainingAll = dbLines.reduce(
+      (s, l) => s + Math.max(0, Number(l.qtyPlannedReturn) - Number(l.qtyPickedUp)),
+      0
+    );
+    const nextVrStatus = totalRemainingAll <= 0.001 ? 'completed' : 'partially_returned';
+
+    const [updatedVr] = await tx
+      .update(vendorReturns)
+      .set({
+        status: nextVrStatus,
+        ...(input.notes ? { vendorContactNotes: input.notes.trim() } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(vendorReturns.id, vr.id))
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'validate_vendor_return_pickup',
+      entityType: 'vendor_return',
+      entityId: vr.id,
+      summary: `Gudang SHI memvalidasi pickup ${vr.returnNumber} -> status "${nextVrStatus}" (sisa belum diambil: ${totalRemainingAll.toFixed(2)})`,
+    });
+
+    return updatedVr;
+  });
+}
+
+export async function createRejectRecordManual(
+  userId: number,
+  input: {
+    rejectSource: 'production' | 'internal';
+    productId: number;
+    lotId?: number | null;
+    moId?: number | null;
+    qtyRejected: number;
+    reason?: string;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+  }
+  if (ctx.companyRole !== 'manufacturer_maklon') {
+    throw new Error('Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.');
+  }
+  const shiCompanyId = ctx.companyId;
+  if (input.rejectSource !== 'production' && input.rejectSource !== 'internal') {
+    throw new Error('Sumber reject manual harus "production" atau "internal".');
+  }
+  const qtyRej = Number(input.qtyRejected || 0);
+  if (qtyRej <= 0) {
+    throw new Error('Kuantitas reject harus lebih besar dari 0.');
+  }
+
+  return await db.transaction(async (tx) => {
+    const [rejLoc] = await tx
+      .select()
+      .from(warehouseLocations)
+      .where(
+        and(
+          eq(warehouseLocations.companyId, shiCompanyId),
+          eq(warehouseLocations.code, 'WH-SHI/Reject')
+        )
+      )
+      .limit(1);
+
+    let ownerCoId = shiCompanyId;
+    let targetLotId: number | null = null;
+    let fromLoc = input.rejectSource === 'production' ? 'WH-SHI/Production' : 'WH-SHI/RM';
+
+    if (input.lotId) {
+      const [srcLot] = await tx
+        .select()
+        .from(stockLots)
+        .where(eq(stockLots.id, input.lotId))
+        .for('update');
+      if (!srcLot) throw new Error('Lot asal tidak ditemukan.');
+      const avail = Math.max(0, Number(srcLot.qtyOnHand) - Number(srcLot.qtyReserved));
+      if (avail < qtyRej - 0.001) {
+        throw new Error(`Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`);
+      }
+      ownerCoId = srcLot.ownerCompanyId ?? shiCompanyId;
+      fromLoc = srcLot.warehouseLocation || fromLoc;
+      await tx
+        .update(stockLots)
+        .set({ qtyOnHand: Math.max(0, Number(srcLot.qtyOnHand) - qtyRej).toFixed(2) })
+        .where(eq(stockLots.id, srcLot.id));
+
+      const [rejLot] = await tx
+        .insert(stockLots)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          physicalCompanyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          ownershipType: srcLot.ownershipType,
+          warehouseId: rejLoc?.warehouseId ?? srcLot.warehouseId,
+          locationId: rejLoc?.id ?? null,
+          stockStatus: 'rejected',
+          rejectSource: input.rejectSource,
+          productId: input.productId,
+          lotNumber: `${srcLot.lotNumber}-REJ-${Date.now().toString().slice(-3)}`,
+          warehouseLocation: 'WH-SHI/Reject',
+          ownerPartnerId: srcLot.ownerPartnerId,
+          qtyOnHand: qtyRej.toFixed(2),
+          qtyReserved: '0.00',
+          expiryDate: srcLot.expiryDate,
+          qcStatus: 'rejected',
+        })
+        .returning();
+      targetLotId = rejLot.id;
+    } else {
+      const [rejLot] = await tx
+        .insert(stockLots)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          physicalCompanyId: shiCompanyId,
+          ownerCompanyId: ownerCoId,
+          ownershipType: 'shi_owned',
+          warehouseId: rejLoc?.warehouseId ?? null,
+          locationId: rejLoc?.id ?? null,
+          stockStatus: 'rejected',
+          rejectSource: input.rejectSource,
+          productId: input.productId,
+          lotNumber: `LOT-REJ-${Date.now().toString().slice(-5)}`,
+          warehouseLocation: 'WH-SHI/Reject',
+          ownerPartnerId: null,
+          qtyOnHand: qtyRej.toFixed(2),
+          qtyReserved: '0.00',
+          expiryDate: addYearsDate(1),
+          qcStatus: 'rejected',
+        })
+        .returning();
+      targetLotId = rejLot.id;
+    }
+
+    const rejNumber = await getNextCompanySequence(tx, shiCompanyId, 'REJ');
+    const [createdRej] = await tx
+      .insert(rejectRecords)
+      .values({
+        companyId: shiCompanyId,
+        ownerCompanyId: ownerCoId,
+        rejectNumber: rejNumber,
+        rejectSource: input.rejectSource,
+        productId: input.productId,
+        lotId: targetLotId,
+        moId: input.moId ?? null,
+        locationCode: 'WH-SHI/Reject',
+        qtyRejected: qtyRej.toFixed(3),
+        qtyReturned: '0.000',
+        qtyRemaining: qtyRej.toFixed(3),
+        reason: input.reason?.trim() || `Reject ${input.rejectSource}`,
+        status: 'quarantined_reject',
+        validatedByUserId: ctx.actorUserId ?? userId,
+      })
+      .returning();
+
+    await tx.insert(stockMoves).values({
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: ownerCoId,
+      productId: input.productId,
+      lotId: targetLotId,
+      fromLocation: fromLoc,
+      toLocation: 'WH-SHI/Reject',
+      qty: qtyRej.toFixed(3),
+      stockStatus: 'rejected',
+      sourceDocType: 'reject_manual',
+      sourceDocId: createdRej.id,
+      sourceDocNumber: createdRej.rejectNumber,
+      actorUserId: ctx.actorUserId ?? userId,
+      notes: `Reject ${input.rejectSource} (${createdRej.rejectNumber})`,
+    });
+
+    return createdRej;
   });
 }
