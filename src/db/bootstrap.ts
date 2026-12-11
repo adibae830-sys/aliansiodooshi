@@ -465,7 +465,7 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
       multiCompanySchemaMessage = hasMissingV2
-        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..007 pada SQL Editor Supabase Anda.'
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..008 pada SQL Editor Supabase Anda.'
         : hasMissingStep3
           ? 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
           : hasMissingStep4
@@ -477,6 +477,27 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       return;
     }
     throw err;
+  }
+}
+
+async function applyPerfIndexesIfNeeded(): Promise<void> {
+  try {
+    const idxRes = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_indexes
+         WHERE schemaname = 'public' AND indexname = 'idx_perf_stock_lots_company_scope'
+       ) AS exists`
+    );
+    if (!idxRes.rows[0]?.exists) {
+      const sqlPerf = await readMigrationSqlFile('008_perf_indexes.sql');
+      if (sqlPerf) {
+        await pool.query(sqlPerf);
+      }
+    }
+  } catch (err) {
+    if (!isPrivilegeError(err)) {
+      console.warn('[Perf Indexes Bootstrap]', err);
+    }
   }
 }
 
@@ -1104,6 +1125,9 @@ export async function ensureDatabaseTables(): Promise<void> {
       );
       if (multiCompanyReady && rootAdminId !== null) {
         await ensureMultiCompanyBaselineData(rootAdminId);
+      }
+      if (multiCompanyReady) {
+        await applyPerfIndexesIfNeeded();
       }
 
       schemaReady = true;

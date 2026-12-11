@@ -439,6 +439,207 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
   settings: 'general',
 };
 
+const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
+  home: ['registeredUsers'],
+  sales: [
+    'partners',
+    'products',
+    'boms',
+    'bomLines',
+    'salesOrders',
+    'salesOrderLines',
+    'purchaseOrders',
+    'purchaseOrderLines',
+    'manufacturingOrders',
+    'clientMaterialReceipts',
+    'invoices',
+    'accounts',
+    'deliveryInstructions',
+    'customerDeliveryOrders',
+  ],
+  purchase: [
+    'partners',
+    'products',
+    'stockLots',
+    'salesOrders',
+    'salesOrderLines',
+    'manufacturingOrders',
+    'purchaseOrders',
+    'purchaseOrderLines',
+    'clientMaterialReceipts',
+    'invoices',
+    'accounts',
+    'purchaseRequests',
+    'warehouses',
+    'warehouseLocations',
+    'goodsReceipts',
+    'rejectRecords',
+    'vendorReturns',
+    'vendorReturnLines',
+  ],
+  inventory: [
+    'partners',
+    'products',
+    'stockLots',
+    'boms',
+    'bomLines',
+    'salesOrders',
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'purchaseOrders',
+    'purchaseOrderLines',
+    'clientMaterialReceipts',
+    'accounts',
+    'deliveryInstructions',
+    'internalWarehouseDos',
+    'stockMoves',
+    'fgReceiptTransfers',
+    'warehouses',
+    'warehouseLocations',
+    'componentPickingRequests',
+    'componentPickingLines',
+    'productionOutputs',
+    'materialReturns',
+    'materialReturnLines',
+    'goodsReceipts',
+    'goodsReceiptLines',
+    'qcInspections',
+    'qcSortingRecords',
+    'rejectRecords',
+    'vendorReturns',
+    'vendorReturnLines',
+  ],
+  manufacturing: [
+    'partners',
+    'products',
+    'stockLots',
+    'boms',
+    'bomLines',
+    'salesOrders',
+    'salesOrderLines',
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'purchaseOrders',
+    'clientMaterialReceipts',
+    'accounts',
+    'purchaseRequests',
+    'fgReceiptTransfers',
+    'warehouses',
+    'warehouseLocations',
+    'componentPickingRequests',
+    'componentPickingLines',
+    'productionOutputs',
+    'materialReturns',
+    'materialReturnLines',
+  ],
+  quality: [
+    'partners',
+    'products',
+    'stockLots',
+    'boms',
+    'salesOrders',
+    'manufacturingOrders',
+    'purchaseOrders',
+    'clientMaterialReceipts',
+    'externalIntegrations',
+    'quality',
+    'goodsReceipts',
+    'goodsReceiptLines',
+    'qcInspections',
+    'qcSortingRecords',
+  ],
+  shopfloor: [
+    'partners',
+    'products',
+    'boms',
+    'bomLines',
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'componentPickingRequests',
+    'productionOutputs',
+  ],
+  invoicing: [
+    'partners',
+    'products',
+    'stockLots',
+    'salesOrders',
+    'purchaseOrders',
+    'invoices',
+    'accounts',
+    'internalWarehouseDos',
+    'customerDeliveryOrders',
+    'intercompanyTransactions',
+  ],
+  contacts: ['partners'],
+  settings: [
+    'registeredUsers',
+    'userCompanyMatrix',
+    'workspaceMembers',
+    'externalIntegrations',
+    'auditLogs',
+  ],
+};
+
+function mergeWorkspaceSlice(
+  prev: ErpWorkspace | null,
+  next: ErpWorkspace,
+  requestedModules: OdooAppKey[] | 'all'
+): ErpWorkspace {
+  if (
+    !prev ||
+    requestedModules === 'all' ||
+    next.loadedModules?.includes('all')
+  ) {
+    return next;
+  }
+
+  const merged: ErpWorkspace = {
+    ...prev,
+    user: next.user,
+    activeCompany: next.activeCompany,
+    companies: next.companies,
+    selectedCompanyIds: next.selectedCompanyIds,
+    allCompanies: next.allCompanies ?? prev.allCompanies,
+    appSettings: next.appSettings ?? prev.appSettings,
+    multiCompanySchemaReady: next.multiCompanySchemaReady,
+    multiCompanyNotice: next.multiCompanyNotice,
+  };
+
+  for (const mod of requestedModules) {
+    const fields = MODULE_FIELDS[mod] || [];
+    for (const field of fields) {
+      (merged as unknown as Record<string, unknown>)[field] =
+        (next as unknown as Record<string, unknown>)[field];
+    }
+  }
+  return merged;
+}
+
+function buildScopeKey(
+  userId: number | null | undefined,
+  companyId: number | null | undefined,
+  selectedIds: number[]
+): string {
+  if (!userId) return '';
+  const effectiveIds =
+    selectedIds && selectedIds.length > 0
+      ? selectedIds
+      : companyId
+        ? [companyId]
+        : [];
+  return `${userId}:${companyId ?? 0}:${effectiveIds.join(',')}`;
+}
+
+async function runBulkConcurrent<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<unknown>
+) {
+  for (let i = 0; i < items.length; i += concurrency) {
+    await Promise.all(items.slice(i, i + concurrency).map((item) => worker(item)));
+  }
+}
+
 export default function App() {
   const {
     user,
@@ -545,6 +746,13 @@ export default function App() {
     setJumpMoId(null);
   };
 
+  const workspaceCacheRef = useRef<Map<string, ErpWorkspace>>(new Map());
+  const loadedModulesByScopeRef = useRef<Map<string, Set<OdooAppKey>>>(new Map());
+  const inFlightScopeModRef = useRef<Set<string>>(new Set());
+  const fetchSeqRef = useRef(0);
+  const activeAppRef = useRef<OdooAppKey>(activeApp);
+  activeAppRef.current = activeApp;
+
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     setTimeout(() => {
@@ -552,28 +760,145 @@ export default function App() {
     }, 5000);
   };
 
-  const loadWorkspace = useCallback(async () => {
-    if (!user || !isAccountApproved) return;
-    setLoadingData(true);
-    setFetchError(null);
-    try {
-      const data = await apiRequest<ErpWorkspace>('/api/workspace', getToken);
-      setWorkspace(data);
-    } catch (err: unknown) {
-      setFetchError(err instanceof Error ? err.message : 'Gagal memuat data ERP.');
-    } finally {
-      setLoadingData(false);
-    }
-  }, [user, isAccountApproved, getToken]);
+  const activeScopeKey =
+    user && isAccountApproved
+      ? buildScopeKey(
+          user.id,
+          authActiveCompany?.id ?? currentCompany?.id ?? null,
+          activeSelectedCompanyIds
+        )
+      : '';
+
+  const loadWorkspace = useCallback(
+    async (options?: {
+      modules?: OdooAppKey[] | 'all';
+      targetScopeKey?: string;
+      silent?: boolean;
+      merge?: boolean;
+      clearOtherScopes?: boolean;
+      resetCurrentModules?: boolean;
+    }) => {
+      if (!user || !isAccountApproved) return;
+      const scopeKey =
+        options?.targetScopeKey ||
+        buildScopeKey(
+          user.id,
+          authActiveCompany?.id ?? currentCompany?.id ?? null,
+          activeSelectedCompanyIds
+        );
+      const mods: OdooAppKey[] | 'all' =
+        options?.modules ?? [activeAppRef.current];
+      const seq = ++fetchSeqRef.current;
+      const trackedMods =
+        mods === 'all' ? (Object.keys(MODULE_FIELDS) as OdooAppKey[]) : mods;
+      const flightKeys = trackedMods.map((m) => `${scopeKey}:${m}`);
+      flightKeys.forEach((k) => inFlightScopeModRef.current.add(k));
+
+      if (!options?.silent) {
+        setLoadingData(true);
+      }
+      setFetchError(null);
+      try {
+        const query =
+          mods === 'all' ? '' : `?modules=${encodeURIComponent(mods.join(','))}`;
+        const data = await apiRequest<ErpWorkspace>(`/api/workspace${query}`, getToken);
+        if (seq !== fetchSeqRef.current) return;
+
+        if (options?.clearOtherScopes) {
+          const prevEntry = workspaceCacheRef.current.get(scopeKey);
+          workspaceCacheRef.current.clear();
+          loadedModulesByScopeRef.current.clear();
+          if (prevEntry && !options.resetCurrentModules) {
+            workspaceCacheRef.current.set(scopeKey, prevEntry);
+          }
+        } else if (options?.resetCurrentModules) {
+          loadedModulesByScopeRef.current.delete(scopeKey);
+        }
+
+        const responseScopeKey = buildScopeKey(
+          user.id,
+          data.activeCompany?.id ?? authActiveCompany?.id ?? null,
+          data.selectedCompanyIds && data.selectedCompanyIds.length > 0
+            ? data.selectedCompanyIds
+            : activeSelectedCompanyIds
+        );
+        const effectiveScopeKey = responseScopeKey || scopeKey;
+
+        const prevCached =
+          options?.merge === false
+            ? null
+            : workspaceCacheRef.current.get(effectiveScopeKey) ?? null;
+        const merged = mergeWorkspaceSlice(prevCached, data, mods);
+
+        workspaceCacheRef.current.set(effectiveScopeKey, merged);
+        const modSet =
+          options?.resetCurrentModules || !loadedModulesByScopeRef.current.has(effectiveScopeKey)
+            ? new Set<OdooAppKey>()
+            : new Set(loadedModulesByScopeRef.current.get(effectiveScopeKey));
+        if (mods === 'all') {
+          (Object.keys(MODULE_FIELDS) as OdooAppKey[]).forEach((k) => modSet.add(k));
+        } else {
+          mods.forEach((k) => modSet.add(k));
+        }
+        loadedModulesByScopeRef.current.set(effectiveScopeKey, modSet);
+
+        setWorkspace(merged);
+      } catch (err: unknown) {
+        if (seq !== fetchSeqRef.current) return;
+        setFetchError(err instanceof Error ? err.message : 'Gagal memuat data ERP.');
+      } finally {
+        flightKeys.forEach((k) => inFlightScopeModRef.current.delete(k));
+        if (seq === fetchSeqRef.current && !options?.silent) {
+          setLoadingData(false);
+        }
+      }
+    },
+    [user, isAccountApproved, getToken, authActiveCompany?.id, currentCompany?.id, activeSelectedCompanyIds]
+  );
+
+  const refreshAfterMutation = useCallback(
+    async (modulesToRefresh?: OdooAppKey[] | 'all') => {
+      const targetMods: OdooAppKey[] | 'all' =
+        modulesToRefresh && (modulesToRefresh === 'all' || modulesToRefresh.length > 0)
+          ? modulesToRefresh
+          : [activeAppRef.current];
+      await loadWorkspace({
+        modules: targetMods,
+        silent: true,
+        merge: true,
+        clearOtherScopes: true,
+        resetCurrentModules: true,
+      });
+    },
+    [loadWorkspace]
+  );
 
   useEffect(() => {
     if (user && isAccountApproved) {
-      loadWorkspace();
+      const initialScopeKey = buildScopeKey(
+        user.id,
+        authActiveCompany?.id ?? null,
+        selectedCompanyIds
+      );
+      if (
+        !workspaceCacheRef.current.has(initialScopeKey) &&
+        fetchSeqRef.current === 0
+      ) {
+        void loadWorkspace({
+          modules: [activeAppRef.current],
+          targetScopeKey: initialScopeKey,
+        });
+      }
     } else {
+      fetchSeqRef.current = 0;
+      workspaceCacheRef.current.clear();
+      loadedModulesByScopeRef.current.clear();
       setWorkspace(null);
       setActiveApp('home');
     }
-  }, [user, isAccountApproved, loadWorkspace]);
+    // Intentionally triggered only on login/approval/logout transitions
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, isAccountApproved]);
 
   useEffect(() => {
     if (activeApp !== 'home' && !canAccessApp(activeApp)) {
@@ -581,15 +906,43 @@ export default function App() {
     }
   }, [activeApp, canAccessApp]);
 
+  useEffect(() => {
+    if (!user || !isAccountApproved || !workspace || !activeScopeKey) return;
+    if (activeApp !== 'home' && !canAccessApp(activeApp)) return;
+    const loadedSet = loadedModulesByScopeRef.current.get(activeScopeKey);
+    if (
+      loadedSet?.has(activeApp) ||
+      inFlightScopeModRef.current.has(`${activeScopeKey}:${activeApp}`)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    setBusyId(`load-${activeApp}`);
+    void loadWorkspace({
+      modules: [activeApp],
+      targetScopeKey: activeScopeKey,
+      silent: true,
+      merge: true,
+    }).finally(() => {
+      if (!cancelled) {
+        setBusyId((curr) => (curr === `load-${activeApp}` ? null : curr));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeApp, activeScopeKey, user, isAccountApproved, workspace, canAccessApp, loadWorkspace]);
+
   const runAction = async (
     busyKey: string,
     fn: () => Promise<void>,
-    successMsg: string
+    successMsg: string,
+    refreshModules?: OdooAppKey[] | 'all'
   ) => {
     setBusyId(busyKey);
     try {
       await fn();
-      await loadWorkspace();
+      await refreshAfterMutation(refreshModules);
       showToast('ok', successMsg);
     } catch (err: unknown) {
       showToast('err', err instanceof Error ? err.message : 'Terjadi kesalahan.');
@@ -605,7 +958,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      await loadWorkspace();
+      await refreshAfterMutation();
       showToast('ok', 'Produk baru berhasil disimpan.');
       return created?.id;
     } catch (err: unknown) {
@@ -614,6 +967,42 @@ export default function App() {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const switchToScope = async (
+    nextCompanyId: number | null | undefined,
+    nextSelectedIds: number[],
+    nextCompanyRole?: string | null
+  ) => {
+    const resolvedApp: OdooAppKey =
+      nextCompanyRole === 'trading' &&
+      ['manufacturing', 'quality', 'shopfloor'].includes(activeAppRef.current)
+        ? 'home'
+        : activeAppRef.current;
+    if (resolvedApp !== activeAppRef.current) {
+      setActiveApp(resolvedApp);
+    }
+    const targetScopeKey = buildScopeKey(user?.id, nextCompanyId, nextSelectedIds);
+    const cached = workspaceCacheRef.current.get(targetScopeKey);
+    if (cached) {
+      setWorkspace(cached);
+      const loadedSet = loadedModulesByScopeRef.current.get(targetScopeKey);
+      if (loadedSet?.has(resolvedApp)) {
+        void loadWorkspace({
+          modules: [resolvedApp],
+          targetScopeKey,
+          silent: true,
+          merge: true,
+        });
+        return;
+      }
+    }
+    await loadWorkspace({
+      modules: [resolvedApp],
+      targetScopeKey,
+      silent: Boolean(cached),
+      merge: true,
+    });
   };
 
   const handleSwitchCompany = async (companyId: number) => {
@@ -625,7 +1014,16 @@ export default function App() {
     setModal(null);
     try {
       const nextCo = await switchCompany(companyId);
-      await loadWorkspace();
+      const prevSelected = activeSelectedCompanyIds;
+      const nextSelected =
+        prevSelected.length <= 1
+          ? [companyId]
+          : prevSelected.includes(companyId)
+            ? prevSelected
+            : availableCompanies
+                .map((c) => c.id)
+                .filter((id) => id === companyId || prevSelected.includes(id));
+      await switchToScope(companyId, nextSelected, nextCo?.companyRole);
       showToast(
         'ok',
         `Berhasil beralih ke Company Context: ${nextCo?.legalName || nextCo?.shortName || 'Perusahaan Aktif'}.`
@@ -651,8 +1049,13 @@ export default function App() {
     }
     setBusyId('switch-company');
     try {
-      await toggleSelectedCompany(companyId);
-      await loadWorkspace();
+      const nextSelected = await toggleSelectedCompany(companyId);
+      const nextCompanyId =
+        currentCompany?.id === companyId && !nextSelected.includes(companyId)
+          ? nextSelected[0] ?? currentCompany?.id
+          : currentCompany?.id;
+      const nextCoObj = availableCompanies.find((c) => c.id === nextCompanyId);
+      await switchToScope(nextCompanyId, nextSelected, nextCoObj?.companyRole ?? currentCompany?.companyRole);
     } catch (err: unknown) {
       showToast(
         'err',
@@ -666,8 +1069,8 @@ export default function App() {
   const handleSelectAllCompanies = async () => {
     setBusyId('switch-company');
     try {
-      selectAllCompanies();
-      await loadWorkspace();
+      const nextSelected = selectAllCompanies();
+      await switchToScope(currentCompany?.id, nextSelected, currentCompany?.companyRole);
       showToast('ok', `Menampilkan data gabungan ${availableCompanies.length} perusahaan.`);
     } catch (err: unknown) {
       showToast(
@@ -683,8 +1086,8 @@ export default function App() {
     if (!currentCompany) return;
     setBusyId('switch-company');
     try {
-      setSelectedCompanies([currentCompany.id]);
-      await loadWorkspace();
+      const nextSelected = setSelectedCompanies([currentCompany.id]);
+      await switchToScope(currentCompany.id, nextSelected, currentCompany.companyRole);
     } catch (err: unknown) {
       showToast(
         'err',
@@ -1159,7 +1562,7 @@ export default function App() {
         <div className="px-5 py-3 bg-rose-50 border-b border-rose-200 flex items-center justify-between text-xs text-rose-800">
           <span>{fetchError}</span>
           <button
-            onClick={loadWorkspace}
+            onClick={() => void loadWorkspace({ modules: [activeApp], merge: true })}
             className="px-3 py-1 bg-rose-700 text-white rounded font-medium"
           >
             Muat Ulang
@@ -1268,13 +1671,13 @@ export default function App() {
                     await apiRequest(`/api/sales-orders/${created.id}/confirm`, getToken, {
                       method: 'POST',
                     });
-                    await loadWorkspace();
+                    await refreshAfterMutation(['sales']);
                     showToast(
                       'ok',
                       'Penawaran disimpan & dikonfirmasi menjadi Sales Order.'
                     );
                   } else {
-                    await loadWorkspace();
+                    await refreshAfterMutation(['sales']);
                     showToast('ok', 'Penawaran Quotation tersimpan.');
                   }
                   return created?.id;
@@ -1381,79 +1784,79 @@ export default function App() {
               onDuplicateSo={(soIds) =>
                 runAction(
                   'bulk-dup-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}/duplicate`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}/duplicate`, getToken, {
                         method: 'POST',
-                      });
-                    }
-                  },
-                  `${soIds.length} penawaran berhasil digandakan.`
+                      })
+                    ),
+                  `${soIds.length} penawaran berhasil digandakan.`,
+                  ['sales']
                 )
               }
               onDeleteSo={(soIds) =>
                 runAction(
                   'bulk-del-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}`, getToken, {
                         method: 'DELETE',
-                      });
-                    }
-                  },
-                  `${soIds.length} penawaran berhasil dihapus.`
+                      })
+                    ),
+                  `${soIds.length} penawaran berhasil dihapus.`,
+                  ['sales']
                 )
               }
               onCreateInvoiceForSo={(soIds) =>
                 runAction(
                   'bulk-inv-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}/create-invoice`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}/create-invoice`, getToken, {
                         method: 'POST',
-                      });
-                    }
-                  },
-                  `Faktur untuk ${soIds.length} order berhasil diproses.`
+                      })
+                    ),
+                  `Faktur untuk ${soIds.length} order berhasil diproses.`,
+                  ['sales']
                 )
               }
               onBulkConfirmSo={(soIds) =>
                 runAction(
                   'bulk-conf-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}/confirm`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}/confirm`, getToken, {
                         method: 'POST',
-                      });
-                    }
-                  },
-                  `${soIds.length} penawaran dikonfirmasi menjadi Sales Order.`
+                      })
+                    ),
+                  `${soIds.length} penawaran dikonfirmasi menjadi Sales Order.`,
+                  ['sales']
                 )
               }
               onBulkCancelSo={(soIds) =>
                 runAction(
                   'bulk-cancel-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}/cancel`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}/cancel`, getToken, {
                         method: 'POST',
-                      });
-                    }
-                  },
-                  `${soIds.length} penawaran dibatalkan.`
+                      })
+                    ),
+                  `${soIds.length} penawaran dibatalkan.`,
+                  ['sales']
                 )
               }
               onBulkDeliverSo={(soIds) =>
                 runAction(
                   'bulk-deliv-so',
-                  async () => {
-                    for (const id of soIds) {
-                      await apiRequest(`/api/sales-orders/${id}/deliver`, getToken, {
+                  () =>
+                    runBulkConcurrent(soIds, 4, (id) =>
+                      apiRequest(`/api/sales-orders/${id}/deliver`, getToken, {
                         method: 'POST',
-                      });
-                    }
-                  },
-                  `${soIds.length} order ditandai terkirim.`
+                      })
+                    ),
+                  `${soIds.length} order ditandai terkirim.`,
+                  ['sales']
                 )
               }
               onSaveSalesConfig={(payload) =>
@@ -1482,7 +1885,7 @@ export default function App() {
                       body: JSON.stringify(payload || { autoSend: true }),
                     }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(['sales']);
                   showToast(
                     'ok',
                     `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
@@ -1508,7 +1911,7 @@ export default function App() {
                     getToken,
                     { method: 'POST' }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(['sales']);
                   if (created?.id) {
                     setJumpSoId(created.id);
                   }
@@ -1541,7 +1944,7 @@ export default function App() {
                     method: 'POST',
                     body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
                   });
-                  await loadWorkspace();
+                  await refreshAfterMutation(['sales']);
                   const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
                   const prCount = res?.purchaseRequests?.length || 0;
                   const pickingCount = res?.pickings?.length || 0;
@@ -2068,7 +2471,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(['purchase']);
                   showToast('ok', 'Permintaan Penawaran / Order Pembelian berhasil dibuat.');
                   return created?.id;
                 } catch (err: unknown) {
@@ -2134,7 +2537,9 @@ export default function App() {
                     getToken,
                     { method: 'POST' }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(
+                    created?.id && canAccessApp('sales') ? ['purchase', 'sales'] : ['purchase']
+                  );
                   showToast(
                     'ok',
                     `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
@@ -2207,7 +2612,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(['purchase']);
                   showToast(
                     'ok',
                     `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
@@ -2236,7 +2641,7 @@ export default function App() {
                       body: JSON.stringify({ state: state || 'draft' }),
                     }
                   );
-                  await loadWorkspace();
+                  await refreshAfterMutation(['purchase']);
                   showToast(
                     'ok',
                     `Vendor Bill ${created?.invoiceNumber || ''} diterbitkan atas nama Trading (Ship-To Gudang SHI).`
@@ -2478,7 +2883,7 @@ export default function App() {
                   }>(`/api/settings/integrations/${id}/test`, getToken, {
                     method: 'POST',
                   });
-                  await loadWorkspace();
+                  await refreshAfterMutation(['settings']);
                   showToast(res.ok ? 'ok' : 'err', `Hasil Uji API: ${res.statusText}`);
                   return res;
                 } catch (err: unknown) {

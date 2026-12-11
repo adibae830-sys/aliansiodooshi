@@ -889,6 +889,7 @@ export interface ErpWorkspace {
   activeCompany?: CompanyAccessInfo | null;
   companies?: CompanyAccessInfo[];
   selectedCompanyIds?: number[];
+  loadedModules?: string[];
   allCompanies?: CompanyProfile[];
   userCompanyMatrix?: CompanyMatrixRow[];
   warehouses?: WarehouseInfo[];

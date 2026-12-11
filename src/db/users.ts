@@ -3,6 +3,12 @@ import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { db, pool } from './index.ts';
 import { auditLogs, companies, userCompanies, userSessions, users } from './schema.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
+import {
+  invalidateSessionCacheByTokenHash,
+  invalidateSessionCacheByUserId,
+  invalidateUserCompaniesCache,
+  sessionUserCache,
+} from './cache.ts';
 
 export const ALL_ERP_MODULES = [
   'sales',
@@ -362,6 +368,15 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
   if (!token || token.length < 32) return null;
   const tokenHash = hashSessionToken(token);
 
+  const cached = sessionUserCache.get(tokenHash);
+  if (cached && cached.sessionExpiresAtMs > Date.now()) {
+    const cachedUser = cached.user as PublicDbUser;
+    return {
+      ...cachedUser,
+      allowedModules: [...cachedUser.allowedModules],
+    };
+  }
+
   const selectFields = {
     id: users.id,
     uid: users.uid,
@@ -373,6 +388,7 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
     approvalStatus: users.approvalStatus,
     allowedModulesJson: users.allowedModulesJson,
     workspaceOwnerId: users.workspaceOwnerId,
+    sessionExpiresAt: userSessions.expiresAt,
     ...(isMultiCompanySchemaReady() ? { activeCompanyId: userSessions.activeCompanyId } : {}),
   };
 
@@ -385,7 +401,7 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
 
   if (!rows[0]) return null;
   const row = rows[0] as typeof rows[0] & { activeCompanyId?: number | null };
-  return {
+  const publicUser: PublicDbUser = {
     id: row.id,
     uid: row.uid,
     email: row.email,
@@ -401,11 +417,26 @@ export async function getUserBySessionToken(token: string): Promise<PublicDbUser
     workspaceOwnerId: row.workspaceOwnerId ?? null,
     sessionActiveCompanyId: row.activeCompanyId ?? null,
   };
+
+  const sessionExpiresAtMs = row.sessionExpiresAt
+    ? new Date(row.sessionExpiresAt).getTime()
+    : Date.now() + 15000;
+  sessionUserCache.set(
+    tokenHash,
+    { user: publicUser, sessionExpiresAtMs },
+    Math.min(15000, Math.max(1000, sessionExpiresAtMs - Date.now()))
+  );
+
+  return {
+    ...publicUser,
+    allowedModules: [...publicUser.allowedModules],
+  };
 }
 
 export async function deleteSessionByToken(token: string): Promise<void> {
   if (!token) return;
   const tokenHash = hashSessionToken(token);
+  invalidateSessionCacheByTokenHash(tokenHash);
   await db.delete(userSessions).where(eq(userSessions.tokenHash, tokenHash));
 }
 
@@ -626,6 +657,9 @@ export async function updateUserAccess(
     }
   }
 
+  invalidateSessionCacheByUserId(targetUserId);
+  invalidateUserCompaniesCache(targetUserId);
+
   return {
     ...toPublicUser(updated),
     createdAt: updated.createdAt ?? null,
@@ -682,6 +716,9 @@ export async function deleteCompanyUser(adminUser: PublicDbUser, targetUserId: n
       console.warn('Non-blocking user delete audit log warning:', err);
     }
   }
+
+  invalidateSessionCacheByUserId(targetUserId);
+  invalidateUserCompaniesCache(targetUserId);
 
   return toPublicUser(deleted);
 }

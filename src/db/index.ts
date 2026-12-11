@@ -59,6 +59,16 @@ function normalizePgConnection(rawUrl: string): {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const isServerless = Boolean(
+      process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+    );
+    const poolLimits = {
+      max: isServerless ? 5 : 10,
+      idleTimeoutMillis: isServerless ? 10000 : 30000,
+      connectionTimeoutMillis: 15000,
+      allowExitOnIdle: isServerless,
+    };
+
     const rawConnectionString =
       cleanEnvUrl(process.env.DATABASE_URL) ||
       cleanEnvUrl(process.env.POSTGRES_URL) ||
@@ -71,8 +81,7 @@ export const createPool = () => {
       global._postgresPool = new Pool({
         connectionString,
         ssl,
-        max: 10,
-        connectionTimeoutMillis: 15000,
+        ...poolLimits,
       });
     } else if (process.env.POSTGRES_HOST && process.env.POSTGRES_DATABASE) {
       global._postgresPool = new Pool({
@@ -81,8 +90,7 @@ export const createPool = () => {
         password: process.env.POSTGRES_PASSWORD,
         database: process.env.POSTGRES_DATABASE,
         ssl: { rejectUnauthorized: false },
-        max: 10,
-        connectionTimeoutMillis: 15000,
+        ...poolLimits,
       });
     } else {
       global._postgresPool = new Pool({
@@ -90,8 +98,7 @@ export const createPool = () => {
         user: process.env.SQL_USER,
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
-        max: 10,
-        connectionTimeoutMillis: 15000,
+        ...poolLimits,
       });
     }
 

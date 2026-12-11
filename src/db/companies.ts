@@ -15,6 +15,14 @@ import {
   isMultiCompanySchemaReady,
 } from './bootstrap.ts';
 import { ALL_ERP_MODULES, AuthFlowError, hashSessionToken, parseAllowedModules, PublicDbUser } from './users.ts';
+import {
+  invalidateAllCompanyContextCaches,
+  invalidateSessionCacheByTokenHash,
+  invalidateSessionCacheByUserId,
+  invalidateUserCompaniesCache,
+  userCompaniesCache,
+  workspaceCompaniesCache,
+} from './cache.ts';
 
 export interface CompanyAccessInfo {
   id: number;
@@ -421,6 +429,12 @@ export async function listUserCompaniesForUser(
   }
 
   const workspaceOwnerId = user.workspaceOwnerId ?? user.id;
+  const cacheKey = `${user.id}:${workspaceOwnerId}`;
+  const cached = userCompaniesCache.get(cacheKey);
+  if (cached) {
+    return (cached as CompanyAccessInfo[]).map((c) => ({ ...c }));
+  }
+
   await ensureMultiCompanyBaselineData(workspaceOwnerId);
 
   const rows = await db
@@ -439,7 +453,7 @@ export async function listUserCompaniesForUser(
     )
     .orderBy(asc(companies.id));
 
-  return rows.map(({ company, access }) => {
+  const mapped = rows.map(({ company, access }) => {
     const parsedActions = parseAllowedActions(access.allowedActionsJson);
     const effectiveActions =
       Object.keys(parsedActions).length > 0
@@ -474,18 +488,25 @@ export async function listUserCompaniesForUser(
       isDefault: access.isDefault,
     };
   });
+
+  userCompaniesCache.set(cacheKey, mapped, 20000);
+  return mapped.map((c) => ({ ...c }));
 }
 
 export async function resolveActiveCompanyContext(
   user: PublicDbUser,
   requestedCompanyId?: number | null,
-  sessionActiveCompanyId?: number | null
+  sessionActiveCompanyId?: number | null,
+  preloadedCompanies?: CompanyAccessInfo[]
 ): Promise<{
   companies: CompanyAccessInfo[];
   activeCompany: CompanyAccessInfo | null;
   allowedCompanyIds: number[];
 }> {
-  const userCompanyList = await listUserCompaniesForUser(user);
+  const userCompanyList =
+    preloadedCompanies && preloadedCompanies.length > 0
+      ? preloadedCompanies
+      : await listUserCompaniesForUser(user);
   const allowedCompanyIds = userCompanyList.map((c) => c.id);
 
   if (requestedCompanyId !== undefined && requestedCompanyId !== null) {
@@ -520,7 +541,8 @@ export async function resolveActiveCompanyContext(
 export async function switchUserActiveCompany(
   sessionToken: string,
   user: PublicDbUser,
-  targetCompanyId: number
+  targetCompanyId: number,
+  preloadedCompanies?: CompanyAccessInfo[]
 ): Promise<{ activeCompany: CompanyAccessInfo; companies: CompanyAccessInfo[] }> {
   if (!isMultiCompanySchemaReady()) {
     throw new AuthFlowError(
@@ -530,7 +552,12 @@ export async function switchUserActiveCompany(
     );
   }
 
-  const resolved = await resolveActiveCompanyContext(user, targetCompanyId, null);
+  const resolved = await resolveActiveCompanyContext(
+    user,
+    targetCompanyId,
+    null,
+    preloadedCompanies
+  );
   if (!resolved.activeCompany) {
     throw new AuthFlowError(
       'COMPANY_ACCESS_DENIED',
@@ -544,6 +571,8 @@ export async function switchUserActiveCompany(
     .update(userSessions)
     .set({ activeCompanyId: resolved.activeCompany.id })
     .where(eq(userSessions.tokenHash, tokenHash));
+
+  invalidateSessionCacheByTokenHash(tokenHash);
 
   await writeAuditLog(db, {
     companyId: resolved.activeCompany.id,
@@ -572,9 +601,15 @@ export async function switchUserActiveCompany(
 
 export async function listWorkspaceCompanies(workspaceOwnerId: number) {
   if (!isMultiCompanySchemaReady()) return [];
+  const cacheKey = String(workspaceOwnerId);
+  const cached = workspaceCompaniesCache.get(cacheKey);
+  if (cached) {
+    return cached as Array<typeof companies.$inferSelect>;
+  }
+
   await ensureMultiCompanyBaselineData(workspaceOwnerId);
 
-  return db
+  const rows = await db
     .select()
     .from(companies)
     .where(
@@ -584,6 +619,9 @@ export async function listWorkspaceCompanies(workspaceOwnerId: number) {
       )
     )
     .orderBy(asc(companies.id));
+
+  workspaceCompaniesCache.set(cacheKey, rows, 30000);
+  return rows;
 }
 
 function normalizeCompanyCode(raw: string): string {
@@ -712,6 +750,8 @@ export async function updateCompanyProfile(
     .set(patch)
     .where(eq(companies.id, companyId))
     .returning();
+
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
 
   await writeAuditLog(db, {
     companyId: updated.id,
@@ -883,6 +923,7 @@ export async function createWorkspaceCompany(
   });
 
   invalidateCompanyBaselineCache(workspaceOwnerId);
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
 
   await writeAuditLog(db, {
     companyId: created.id,
@@ -974,6 +1015,7 @@ export async function deleteWorkspaceCompany(adminUser: PublicDbUser, companyId:
   });
 
   invalidateCompanyBaselineCache(workspaceOwnerId);
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
 
   await writeAuditLog(db, {
     companyId: adminUser.activeCompanyId ?? null,
@@ -1134,6 +1176,9 @@ export async function upsertUserCompanyAccess(
       }
     }
   });
+
+  invalidateUserCompaniesCache(targetUserId);
+  invalidateSessionCacheByUserId(targetUserId);
 
   await writeAuditLog(db, {
     companyId: adminUser.activeCompanyId ?? null,

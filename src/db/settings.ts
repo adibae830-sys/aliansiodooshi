@@ -4,6 +4,12 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
+  invalidateSettingsMasterCache,
+  invalidateUserCompaniesCache,
+  invalidateWorkspaceCompaniesCache,
+  settingsMasterCache,
+} from './cache.ts';
+import {
   LEGACY_APP_SETTINGS_COLS,
   LEGACY_EXTERNAL_INTEGRATION_COLS,
   LEGACY_WORKSPACE_MEMBER_COLS,
@@ -217,25 +223,47 @@ export async function getSettingsBundle(
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const useCompanyScope = Boolean(mcReady && companyId);
+  const settingsCacheKey = `${userId}:${companyId ?? 0}`;
+  const canUseSettingsCache =
+    !preloaded?.settingsRow && !preloaded?.companySettingsRow && !preloaded?.companyRow;
+  const cachedSettingsMaster = canUseSettingsCache
+    ? settingsMasterCache.get(settingsCacheKey)
+    : undefined;
 
   const [baseSettings, compSettings, compRow, members, integrations] = await Promise.all([
     preloaded?.settingsRow
       ? Promise.resolve(preloaded.settingsRow)
-      : ensureDefaultAppSettings(userId),
+      : cachedSettingsMaster
+        ? Promise.resolve(cachedSettingsMaster.appSettings as typeof appSettings.$inferSelect)
+        : ensureDefaultAppSettings(userId),
     useCompanyScope && companyId
       ? preloaded?.companySettingsRow !== undefined
         ? Promise.resolve(preloaded.companySettingsRow)
-        : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole)
+        : cachedSettingsMaster
+          ? Promise.resolve(
+              (cachedSettingsMaster.companySettings as {
+                compSettings: typeof companySettings.$inferSelect | null;
+                compRow: typeof companies.$inferSelect | null;
+              })?.compSettings ?? null
+            )
+          : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole)
       : Promise.resolve(null),
     useCompanyScope && companyId
       ? preloaded?.companyRow !== undefined
         ? Promise.resolve(preloaded.companyRow)
-        : db
-            .select()
-            .from(companies)
-            .where(eq(companies.id, companyId))
-            .limit(1)
-            .then((r) => r[0] ?? null)
+        : cachedSettingsMaster
+          ? Promise.resolve(
+              (cachedSettingsMaster.companySettings as {
+                compSettings: typeof companySettings.$inferSelect | null;
+                compRow: typeof companies.$inferSelect | null;
+              })?.compRow ?? null
+            )
+          : db
+              .select()
+              .from(companies)
+              .where(eq(companies.id, companyId))
+              .limit(1)
+              .then((r) => r[0] ?? null)
       : Promise.resolve(null),
     preloaded?.members
       ? Promise.resolve(preloaded.members)
@@ -277,6 +305,20 @@ export async function getSettingsBundle(
             .orderBy(desc(externalIntegrations.id))
             .then((rows) => rows.map(normalizeLegacyExternalIntegration)),
   ]);
+
+  if (canUseSettingsCache && !cachedSettingsMaster && baseSettings) {
+    settingsMasterCache.set(
+      settingsCacheKey,
+      {
+        appSettings: baseSettings,
+        companySettings: {
+          compSettings: compSettings ?? null,
+          compRow: compRow ?? null,
+        },
+      },
+      20000
+    );
+  }
 
   const sanitizedIntegrations = integrations
     .filter(
@@ -369,7 +411,7 @@ export async function updateUserAndSettings(
     await ensureCompanySettingsRow(companyId);
   }
 
-  return await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     if (input.displayName !== undefined || input.companyName !== undefined) {
       const userPatch: Partial<typeof users.$inferInsert> = {};
       if (input.displayName !== undefined) {
@@ -519,6 +561,12 @@ export async function updateUserAndSettings(
 
     return updated;
   });
+
+  invalidateSettingsMasterCache(userId);
+  invalidateWorkspaceCompaniesCache();
+  invalidateUserCompaniesCache();
+
+  return result;
 }
 
 export async function createWorkspaceMember(

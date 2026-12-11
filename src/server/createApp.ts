@@ -468,7 +468,8 @@ export function createApiApp(): express.Express {
         const result = await switchUserActiveCompany(
           extracted.token,
           req.dbUser!,
-          companyId
+          companyId,
+          req.allowedCompanies
         );
         return res.json(result);
       } catch (error: unknown) {
@@ -632,11 +633,19 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         const isAdmin = req.dbUser!.role === 'admin';
+        const rawModules = typeof req.query.modules === 'string' ? req.query.modules : '';
+        const requestedModules = rawModules
+          ? rawModules
+              .split(',')
+              .map((m) => m.trim())
+              .filter(Boolean)
+          : undefined;
         const data = await getErpWorkspace(
           req.workspaceUserId!,
           isAdmin,
           req.activeCompany,
-          req.selectedCompanyIds
+          req.selectedCompanyIds,
+          requestedModules
         );
         res.json({
           user: req.dbUser,
