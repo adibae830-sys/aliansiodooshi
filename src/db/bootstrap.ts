@@ -1043,93 +1043,181 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
   );
 }
 
-export async function ensureDatabaseTables(): Promise<void> {
-  if (schemaReady) return;
+const FAST_PROBE_TABLES = Array.from(
+  new Set([
+    ...REQUIRED_BASE_TABLES,
+    ...REQUIRED_MULTI_COMPANY_TABLES,
+    'material_returns',
+    'material_return_lines',
+    'goods_receipts',
+    'goods_receipt_lines',
+    'qc_sorting_records',
+    'reject_records',
+    'vendor_returns',
+    'vendor_return_lines',
+  ])
+);
+
+const REQUIRED_SENTINEL_COLUMN_COUNT = 19;
+
+async function runFastSchemaProbe(): Promise<{
+  allTablesPresent: boolean;
+  allColumnsPresent: boolean;
+  perfReady: boolean;
+}> {
+  const res = await pool.query<{
+    table_count: number;
+    col_count: number;
+    perf_ready: boolean;
+  }>(
+    `SELECT
+       (
+         SELECT COUNT(*)::int FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind IN ('r', 'p')
+           AND c.relname = ANY($1::text[])
+       ) AS table_count,
+       (
+         SELECT COUNT(*)::int FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind IN ('r', 'p')
+           AND a.attnum > 0
+           AND NOT a.attisdropped
+           AND (
+             (c.relname = 'users' AND a.attname IN ('password_hash', 'approval_status')) OR
+             (c.relname = 'sales_orders' AND a.attname IN ('company_id', 'trading_po_ref', 'so_scope', 'planning_status')) OR
+             (c.relname = 'purchase_orders' AND a.attname IN ('source_sales_order_id', 'vendor_ref', 'delivery_location_code', 'shipping_address')) OR
+             (c.relname = 'chart_of_accounts' AND a.attname = 'company_id') OR
+             (c.relname = 'boms' AND a.attname IN ('version_status', 'is_active')) OR
+             (c.relname = 'manufacturing_orders' AND a.attname IN ('bom_version_snapshot', 'waste_qty', 'auto_created_from_so')) OR
+             (c.relname = 'purchase_requests' AND a.attname IN ('buyer_company_id', 'physical_company_id')) OR
+             (c.relname = 'invoices' AND a.attname = 'buyer_company_id')
+           )
+       ) AS col_count,
+       (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready`,
+    [FAST_PROBE_TABLES]
+  );
+  const row = res.rows[0];
+  return {
+    allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT,
+    perfReady: Boolean(row?.perf_ready),
+  };
+}
+
+async function runFullDatabaseBootstrap(): Promise<void> {
+  const [tblRes, allColsRes] = await Promise.all([
+    pool.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+    ),
+    pool.query<{ table_name: string; column_name: string }>(
+      `SELECT table_name, column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices')`
+    ),
+  ]);
+
+  const existing = new Set(tblRes.rows.map((r) => r.table_name));
+  const hasMissing = REQUIRED_BASE_TABLES.some((t) => !existing.has(t));
+  if (hasMissing) {
+    await pool.query(BASE_SCHEMA_DDL);
+  }
+
+  const colMap = new Map<string, Set<string>>();
+  for (const row of allColsRes.rows) {
+    let s = colMap.get(row.table_name);
+    if (!s) {
+      s = new Set<string>();
+      colMap.set(row.table_name, s);
+    }
+    s.add(row.column_name);
+  }
+
+  const userCols = colMap.get('users') ?? new Set<string>();
+  if (!userCols.has('password_hash')) {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+  }
+  if (!userCols.has('approval_status')) {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Menunggu Penempatan'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
+  }
+
+  const adminCheck = await pool.query<{ id: number; workspace_owner_id: number | null }>(
+    `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
+  );
+  let rootAdminId: number | null =
+    adminCheck.rows.length > 0
+      ? adminCheck.rows[0].workspace_owner_id ?? adminCheck.rows[0].id
+      : null;
+
+  if (adminCheck.rows.length === 0) {
+    const firstUser = await pool.query<{ id: number }>(
+      `SELECT id FROM users ORDER BY id ASC LIMIT 1`
+    );
+    if (firstUser.rows.length > 0) {
+      rootAdminId = firstUser.rows[0].id;
+      await pool.query(
+        `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
+        [rootAdminId]
+      );
+    }
+  }
+
+  if (rootAdminId !== null) {
+    await pool.query(
+      `UPDATE users SET workspace_owner_id = $1 WHERE id <> $1 AND workspace_owner_id IS NULL`,
+      [rootAdminId]
+    );
+  }
+
+  await applyMultiCompanyMigrationSqlIfNeeded(
+    existing,
+    colMap.get('sales_orders') ?? new Set<string>(),
+    colMap.get('purchase_orders') ?? new Set<string>(),
+    colMap.get('chart_of_accounts') ?? new Set<string>(),
+    colMap.get('boms') ?? new Set<string>(),
+    colMap.get('manufacturing_orders') ?? new Set<string>(),
+    colMap.get('purchase_requests') ?? new Set<string>(),
+    colMap.get('invoices') ?? new Set<string>()
+  );
+  if (multiCompanyReady && rootAdminId !== null) {
+    await ensureMultiCompanyBaselineData(rootAdminId);
+  }
+  if (multiCompanyReady) {
+    await applyPerfIndexesIfNeeded();
+  }
+}
+
+export async function ensureDatabaseTables(options?: { full?: boolean }): Promise<void> {
+  if (schemaReady && !options?.full) return;
+  if (options?.full) {
+    await runFullDatabaseBootstrap();
+    schemaReady = true;
+    return;
+  }
   if (!schemaPromise) {
     schemaPromise = (async () => {
-      const [tblRes, allColsRes] = await Promise.all([
-        pool.query<{ table_name: string }>(
-          `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
-        ),
-        pool.query<{ table_name: string; column_name: string }>(
-          `SELECT table_name, column_name FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices')`
-        ),
-      ]);
-
-      const existing = new Set(tblRes.rows.map((r) => r.table_name));
-      const hasMissing = REQUIRED_BASE_TABLES.some((t) => !existing.has(t));
-      if (hasMissing) {
-        await pool.query(BASE_SCHEMA_DDL);
-      }
-
-      const colMap = new Map<string, Set<string>>();
-      for (const row of allColsRes.rows) {
-        let s = colMap.get(row.table_name);
-        if (!s) {
-          s = new Set<string>();
-          colMap.set(row.table_name, s);
+      try {
+        const probe = await runFastSchemaProbe();
+        if (probe.allTablesPresent && probe.allColumnsPresent) {
+          multiCompanyReady = true;
+          multiCompanySchemaMessage = null;
+          schemaReady = true;
+          if (!probe.perfReady) {
+            void applyPerfIndexesIfNeeded().catch(() => {});
+          }
+          return;
         }
-        s.add(row.column_name);
+      } catch {
+        // Fall through to full bootstrap if pg_catalog probe cannot run
       }
 
-      const userCols = colMap.get('users') ?? new Set<string>();
-      if (!userCols.has('password_hash')) {
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
-      }
-      if (!userCols.has('approval_status')) {
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Menunggu Penempatan'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
-      }
-
-      const adminCheck = await pool.query<{ id: number; workspace_owner_id: number | null }>(
-        `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
-      );
-      let rootAdminId: number | null =
-        adminCheck.rows.length > 0
-          ? adminCheck.rows[0].workspace_owner_id ?? adminCheck.rows[0].id
-          : null;
-
-      if (adminCheck.rows.length === 0) {
-        const firstUser = await pool.query<{ id: number }>(
-          `SELECT id FROM users ORDER BY id ASC LIMIT 1`
-        );
-        if (firstUser.rows.length > 0) {
-          rootAdminId = firstUser.rows[0].id;
-          await pool.query(
-            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
-            [rootAdminId]
-          );
-        }
-      }
-
-      if (rootAdminId !== null) {
-        await pool.query(
-          `UPDATE users SET workspace_owner_id = $1 WHERE id <> $1 AND workspace_owner_id IS NULL`,
-          [rootAdminId]
-        );
-      }
-
-      await applyMultiCompanyMigrationSqlIfNeeded(
-        existing,
-        colMap.get('sales_orders') ?? new Set<string>(),
-        colMap.get('purchase_orders') ?? new Set<string>(),
-        colMap.get('chart_of_accounts') ?? new Set<string>(),
-        colMap.get('boms') ?? new Set<string>(),
-        colMap.get('manufacturing_orders') ?? new Set<string>(),
-        colMap.get('purchase_requests') ?? new Set<string>(),
-        colMap.get('invoices') ?? new Set<string>()
-      );
-      if (multiCompanyReady && rootAdminId !== null) {
-        await ensureMultiCompanyBaselineData(rootAdminId);
-      }
-      if (multiCompanyReady) {
-        await applyPerfIndexesIfNeeded();
-      }
-
+      await runFullDatabaseBootstrap();
       schemaReady = true;
     })().catch((err) => {
       schemaPromise = null;

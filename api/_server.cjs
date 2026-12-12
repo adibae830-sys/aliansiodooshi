@@ -1436,14 +1436,22 @@ function normalizePgConnection(rawUrl) {
 }
 var createPool = () => {
   if (!global._postgresPool) {
+    const isServerless = Boolean(
+      process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+    );
+    const poolLimits = {
+      max: isServerless ? 5 : 10,
+      idleTimeoutMillis: isServerless ? 1e4 : 3e4,
+      connectionTimeoutMillis: 15e3,
+      allowExitOnIdle: isServerless
+    };
     const rawConnectionString = cleanEnvUrl(process.env.DATABASE_URL) || cleanEnvUrl(process.env.POSTGRES_URL) || cleanEnvUrl(process.env.POSTGRES_PRISMA_URL) || cleanEnvUrl(process.env.SUPABASE_DB_URL);
     if (rawConnectionString) {
       const { connectionString, ssl } = normalizePgConnection(rawConnectionString);
       global._postgresPool = new import_pg.Pool({
         connectionString,
         ssl,
-        max: 10,
-        connectionTimeoutMillis: 15e3
+        ...poolLimits
       });
     } else if (process.env.POSTGRES_HOST && process.env.POSTGRES_DATABASE) {
       global._postgresPool = new import_pg.Pool({
@@ -1452,8 +1460,7 @@ var createPool = () => {
         password: process.env.POSTGRES_PASSWORD,
         database: process.env.POSTGRES_DATABASE,
         ssl: { rejectUnauthorized: false },
-        max: 10,
-        connectionTimeoutMillis: 15e3
+        ...poolLimits
       });
     } else {
       global._postgresPool = new import_pg.Pool({
@@ -1461,8 +1468,7 @@ var createPool = () => {
         user: process.env.SQL_USER,
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
-        max: 10,
-        connectionTimeoutMillis: 15e3
+        ...poolLimits
       });
     }
     global._postgresPool.on("error", (err) => {
@@ -1474,6 +1480,19 @@ var createPool = () => {
 var pool = createPool();
 var rawDb = (0, import_node_postgres.drizzle)(pool, { schema: schema_exports });
 var dbContextStorage = new import_node_async_hooks.AsyncLocalStorage();
+function hasActiveCompanyDbContext() {
+  return Boolean(dbContextStorage.getStore());
+}
+async function runDbTasks(tasks) {
+  if (hasActiveCompanyDbContext()) {
+    const results = [];
+    for (const task of tasks) {
+      results.push(await task());
+    }
+    return results;
+  }
+  return await Promise.all(tasks.map((task) => task()));
+}
 async function runWithCompanyDbContext(ctx, fn) {
   const existingStore = dbContextStorage.getStore();
   if (existingStore) {
@@ -1797,6 +1816,20 @@ var REQUIRED_BASE_TABLES = [
   "external_integrations",
   "chart_of_accounts"
 ];
+var REQUIRED_MULTI_COMPANY_TABLES = [
+  "companies",
+  "user_companies",
+  "company_settings",
+  "company_sequences",
+  "intercompany_transactions",
+  "sales_order_lines",
+  "purchase_order_lines",
+  "delivery_instructions",
+  "internal_warehouse_dos",
+  "customer_delivery_orders",
+  "purchase_requests",
+  "stock_moves"
+];
 function isMultiCompanySchemaReady() {
   return multiCompanyReady;
 }
@@ -1889,11 +1922,31 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..007 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..008 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
     throw err;
+  }
+}
+async function applyPerfIndexesIfNeeded() {
+  try {
+    const idxRes = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_indexes
+         WHERE schemaname = 'public' AND indexname = 'idx_perf_stock_lots_company_scope'
+       ) AS exists`
+    );
+    if (!idxRes.rows[0]?.exists) {
+      const sqlPerf = await readMigrationSqlFile("008_perf_indexes.sql");
+      if (sqlPerf) {
+        await pool.query(sqlPerf);
+      }
+    }
+  } catch (err) {
+    if (!isPrivilegeError(err)) {
+      console.warn("[Perf Indexes Bootstrap]", err);
+    }
   }
 }
 function invalidateCompanyBaselineCache(workspaceOwnerId) {
@@ -2367,79 +2420,158 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
     })
   );
 }
-async function ensureDatabaseTables() {
-  if (schemaReady) return;
+var FAST_PROBE_TABLES = Array.from(
+  /* @__PURE__ */ new Set([
+    ...REQUIRED_BASE_TABLES,
+    ...REQUIRED_MULTI_COMPANY_TABLES,
+    "material_returns",
+    "material_return_lines",
+    "goods_receipts",
+    "goods_receipt_lines",
+    "qc_sorting_records",
+    "reject_records",
+    "vendor_returns",
+    "vendor_return_lines"
+  ])
+);
+var REQUIRED_SENTINEL_COLUMN_COUNT = 19;
+async function runFastSchemaProbe() {
+  const res = await pool.query(
+    `SELECT
+       (
+         SELECT COUNT(*)::int FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind IN ('r', 'p')
+           AND c.relname = ANY($1::text[])
+       ) AS table_count,
+       (
+         SELECT COUNT(*)::int FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind IN ('r', 'p')
+           AND a.attnum > 0
+           AND NOT a.attisdropped
+           AND (
+             (c.relname = 'users' AND a.attname IN ('password_hash', 'approval_status')) OR
+             (c.relname = 'sales_orders' AND a.attname IN ('company_id', 'trading_po_ref', 'so_scope', 'planning_status')) OR
+             (c.relname = 'purchase_orders' AND a.attname IN ('source_sales_order_id', 'vendor_ref', 'delivery_location_code', 'shipping_address')) OR
+             (c.relname = 'chart_of_accounts' AND a.attname = 'company_id') OR
+             (c.relname = 'boms' AND a.attname IN ('version_status', 'is_active')) OR
+             (c.relname = 'manufacturing_orders' AND a.attname IN ('bom_version_snapshot', 'waste_qty', 'auto_created_from_so')) OR
+             (c.relname = 'purchase_requests' AND a.attname IN ('buyer_company_id', 'physical_company_id')) OR
+             (c.relname = 'invoices' AND a.attname = 'buyer_company_id')
+           )
+       ) AS col_count,
+       (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready`,
+    [FAST_PROBE_TABLES]
+  );
+  const row = res.rows[0];
+  return {
+    allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT,
+    perfReady: Boolean(row?.perf_ready)
+  };
+}
+async function runFullDatabaseBootstrap() {
+  const [tblRes, allColsRes] = await Promise.all([
+    pool.query(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+    ),
+    pool.query(
+      `SELECT table_name, column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices')`
+    )
+  ]);
+  const existing = new Set(tblRes.rows.map((r) => r.table_name));
+  const hasMissing = REQUIRED_BASE_TABLES.some((t) => !existing.has(t));
+  if (hasMissing) {
+    await pool.query(BASE_SCHEMA_DDL);
+  }
+  const colMap = /* @__PURE__ */ new Map();
+  for (const row of allColsRes.rows) {
+    let s = colMap.get(row.table_name);
+    if (!s) {
+      s = /* @__PURE__ */ new Set();
+      colMap.set(row.table_name, s);
+    }
+    s.add(row.column_name);
+  }
+  const userCols = colMap.get("users") ?? /* @__PURE__ */ new Set();
+  if (!userCols.has("password_hash")) {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+  }
+  if (!userCols.has("approval_status")) {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Menunggu Penempatan'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
+  }
+  const adminCheck = await pool.query(
+    `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
+  );
+  let rootAdminId = adminCheck.rows.length > 0 ? adminCheck.rows[0].workspace_owner_id ?? adminCheck.rows[0].id : null;
+  if (adminCheck.rows.length === 0) {
+    const firstUser = await pool.query(
+      `SELECT id FROM users ORDER BY id ASC LIMIT 1`
+    );
+    if (firstUser.rows.length > 0) {
+      rootAdminId = firstUser.rows[0].id;
+      await pool.query(
+        `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
+        [rootAdminId]
+      );
+    }
+  }
+  if (rootAdminId !== null) {
+    await pool.query(
+      `UPDATE users SET workspace_owner_id = $1 WHERE id <> $1 AND workspace_owner_id IS NULL`,
+      [rootAdminId]
+    );
+  }
+  await applyMultiCompanyMigrationSqlIfNeeded(
+    existing,
+    colMap.get("sales_orders") ?? /* @__PURE__ */ new Set(),
+    colMap.get("purchase_orders") ?? /* @__PURE__ */ new Set(),
+    colMap.get("chart_of_accounts") ?? /* @__PURE__ */ new Set(),
+    colMap.get("boms") ?? /* @__PURE__ */ new Set(),
+    colMap.get("manufacturing_orders") ?? /* @__PURE__ */ new Set(),
+    colMap.get("purchase_requests") ?? /* @__PURE__ */ new Set(),
+    colMap.get("invoices") ?? /* @__PURE__ */ new Set()
+  );
+  if (multiCompanyReady && rootAdminId !== null) {
+    await ensureMultiCompanyBaselineData(rootAdminId);
+  }
+  if (multiCompanyReady) {
+    await applyPerfIndexesIfNeeded();
+  }
+}
+async function ensureDatabaseTables(options) {
+  if (schemaReady && !options?.full) return;
+  if (options?.full) {
+    await runFullDatabaseBootstrap();
+    schemaReady = true;
+    return;
+  }
   if (!schemaPromise) {
     schemaPromise = (async () => {
-      const [tblRes, allColsRes] = await Promise.all([
-        pool.query(
-          `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
-        ),
-        pool.query(
-          `SELECT table_name, column_name FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices')`
-        )
-      ]);
-      const existing = new Set(tblRes.rows.map((r) => r.table_name));
-      const hasMissing = REQUIRED_BASE_TABLES.some((t) => !existing.has(t));
-      if (hasMissing) {
-        await pool.query(BASE_SCHEMA_DDL);
-      }
-      const colMap = /* @__PURE__ */ new Map();
-      for (const row of allColsRes.rows) {
-        let s = colMap.get(row.table_name);
-        if (!s) {
-          s = /* @__PURE__ */ new Set();
-          colMap.set(row.table_name, s);
+      try {
+        const probe = await runFastSchemaProbe();
+        if (probe.allTablesPresent && probe.allColumnsPresent) {
+          multiCompanyReady = true;
+          multiCompanySchemaMessage = null;
+          schemaReady = true;
+          if (!probe.perfReady) {
+            void applyPerfIndexesIfNeeded().catch(() => {
+            });
+          }
+          return;
         }
-        s.add(row.column_name);
+      } catch {
       }
-      const userCols = colMap.get("users") ?? /* @__PURE__ */ new Set();
-      if (!userCols.has("password_hash")) {
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
-      }
-      if (!userCols.has("approval_status")) {
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'Menunggu Penempatan'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules_json TEXT NOT NULL DEFAULT '[]'`);
-        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS workspace_owner_id INTEGER`);
-      }
-      const adminCheck = await pool.query(
-        `SELECT id, workspace_owner_id FROM users WHERE role = 'admin' AND approval_status = 'approved' ORDER BY id ASC LIMIT 1`
-      );
-      let rootAdminId = adminCheck.rows.length > 0 ? adminCheck.rows[0].workspace_owner_id ?? adminCheck.rows[0].id : null;
-      if (adminCheck.rows.length === 0) {
-        const firstUser = await pool.query(
-          `SELECT id FROM users ORDER BY id ASC LIMIT 1`
-        );
-        if (firstUser.rows.length > 0) {
-          rootAdminId = firstUser.rows[0].id;
-          await pool.query(
-            `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
-            [rootAdminId]
-          );
-        }
-      }
-      if (rootAdminId !== null) {
-        await pool.query(
-          `UPDATE users SET workspace_owner_id = $1 WHERE id <> $1 AND workspace_owner_id IS NULL`,
-          [rootAdminId]
-        );
-      }
-      await applyMultiCompanyMigrationSqlIfNeeded(
-        existing,
-        colMap.get("sales_orders") ?? /* @__PURE__ */ new Set(),
-        colMap.get("purchase_orders") ?? /* @__PURE__ */ new Set(),
-        colMap.get("chart_of_accounts") ?? /* @__PURE__ */ new Set(),
-        colMap.get("boms") ?? /* @__PURE__ */ new Set(),
-        colMap.get("manufacturing_orders") ?? /* @__PURE__ */ new Set(),
-        colMap.get("purchase_requests") ?? /* @__PURE__ */ new Set(),
-        colMap.get("invoices") ?? /* @__PURE__ */ new Set()
-      );
-      if (multiCompanyReady && rootAdminId !== null) {
-        await ensureMultiCompanyBaselineData(rootAdminId);
-      }
+      await runFullDatabaseBootstrap();
       schemaReady = true;
     })().catch((err) => {
       schemaPromise = null;
@@ -2455,6 +2587,101 @@ var import_drizzle_orm4 = require("drizzle-orm");
 // src/db/users.ts
 var import_node_crypto = __toESM(require("node:crypto"), 1);
 var import_drizzle_orm3 = require("drizzle-orm");
+
+// src/db/cache.ts
+var BoundedTtlCache = class {
+  constructor(maxSize = 500) {
+    this.store = /* @__PURE__ */ new Map();
+    this.maxSize = maxSize;
+  }
+  get(key) {
+    const entry = this.store.get(key);
+    if (!entry) return void 0;
+    if (Date.now() > entry.expiresAtMs) {
+      this.store.delete(key);
+      return void 0;
+    }
+    return entry.value;
+  }
+  set(key, value, ttlMs) {
+    if (this.store.size >= this.maxSize && !this.store.has(key)) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== void 0) {
+        this.store.delete(oldestKey);
+      }
+    }
+    this.store.set(key, {
+      value,
+      expiresAtMs: Date.now() + ttlMs
+    });
+  }
+  delete(key) {
+    this.store.delete(key);
+  }
+  deleteByPrefix(prefix) {
+    for (const key of this.store.keys()) {
+      if (key.startsWith(prefix)) {
+        this.store.delete(key);
+      }
+    }
+  }
+  deleteWhere(predicate) {
+    for (const [key, entry] of this.store.entries()) {
+      if (predicate(key, entry.value)) {
+        this.store.delete(key);
+      }
+    }
+  }
+  clear() {
+    this.store.clear();
+  }
+};
+var sessionUserCache = new BoundedTtlCache(500);
+var userCompaniesCache = new BoundedTtlCache(500);
+var workspaceCompaniesCache = new BoundedTtlCache(200);
+var warehouseMasterCache = new BoundedTtlCache(200);
+var settingsMasterCache = new BoundedTtlCache(300);
+function invalidateSessionCacheByTokenHash(tokenHash) {
+  sessionUserCache.delete(tokenHash);
+}
+function invalidateSessionCacheByUserId(userId) {
+  sessionUserCache.deleteWhere((_k, val) => {
+    const u = val?.user;
+    return u?.id === userId;
+  });
+}
+function invalidateAllSessionCaches() {
+  sessionUserCache.clear();
+}
+function invalidateUserCompaniesCache(userId) {
+  if (typeof userId === "number") {
+    userCompaniesCache.deleteByPrefix(`${userId}:`);
+  } else {
+    userCompaniesCache.clear();
+  }
+}
+function invalidateWorkspaceCompaniesCache(workspaceOwnerId) {
+  if (typeof workspaceOwnerId === "number") {
+    workspaceCompaniesCache.delete(String(workspaceOwnerId));
+  } else {
+    workspaceCompaniesCache.clear();
+  }
+}
+function invalidateSettingsMasterCache(userId) {
+  if (typeof userId === "number") {
+    settingsMasterCache.deleteByPrefix(`${userId}:`);
+  } else {
+    settingsMasterCache.clear();
+  }
+}
+function invalidateAllCompanyContextCaches(workspaceOwnerId) {
+  invalidateUserCompaniesCache();
+  invalidateWorkspaceCompaniesCache(workspaceOwnerId);
+  invalidateSettingsMasterCache();
+  invalidateAllSessionCaches();
+}
+
+// src/db/users.ts
 var ALL_ERP_MODULES = [
   "sales",
   "invoicing",
@@ -2695,6 +2922,14 @@ async function createUserSession(userId, rememberDevice = true) {
 async function getUserBySessionToken(token) {
   if (!token || token.length < 32) return null;
   const tokenHash = hashSessionToken(token);
+  const cached = sessionUserCache.get(tokenHash);
+  if (cached && cached.sessionExpiresAtMs > Date.now()) {
+    const cachedUser = cached.user;
+    return {
+      ...cachedUser,
+      allowedModules: [...cachedUser.allowedModules]
+    };
+  }
   const selectFields = {
     id: users.id,
     uid: users.uid,
@@ -2706,12 +2941,13 @@ async function getUserBySessionToken(token) {
     approvalStatus: users.approvalStatus,
     allowedModulesJson: users.allowedModulesJson,
     workspaceOwnerId: users.workspaceOwnerId,
+    sessionExpiresAt: userSessions.expiresAt,
     ...isMultiCompanySchemaReady() ? { activeCompanyId: userSessions.activeCompanyId } : {}
   };
   const rows = await db.select(selectFields).from(userSessions).innerJoin(users, (0, import_drizzle_orm3.eq)(userSessions.userId, users.id)).where((0, import_drizzle_orm3.and)((0, import_drizzle_orm3.eq)(userSessions.tokenHash, tokenHash), (0, import_drizzle_orm3.gt)(userSessions.expiresAt, /* @__PURE__ */ new Date()))).limit(1);
   if (!rows[0]) return null;
   const row = rows[0];
-  return {
+  const publicUser = {
     id: row.id,
     uid: row.uid,
     email: row.email,
@@ -2724,10 +2960,21 @@ async function getUserBySessionToken(token) {
     workspaceOwnerId: row.workspaceOwnerId ?? null,
     sessionActiveCompanyId: row.activeCompanyId ?? null
   };
+  const sessionExpiresAtMs = row.sessionExpiresAt ? new Date(row.sessionExpiresAt).getTime() : Date.now() + 15e3;
+  sessionUserCache.set(
+    tokenHash,
+    { user: publicUser, sessionExpiresAtMs },
+    Math.min(15e3, Math.max(1e3, sessionExpiresAtMs - Date.now()))
+  );
+  return {
+    ...publicUser,
+    allowedModules: [...publicUser.allowedModules]
+  };
 }
 async function deleteSessionByToken(token) {
   if (!token) return;
   const tokenHash = hashSessionToken(token);
+  invalidateSessionCacheByTokenHash(tokenHash);
   await db.delete(userSessions).where((0, import_drizzle_orm3.eq)(userSessions.tokenHash, tokenHash));
 }
 async function listCompanyUsers(workspaceOwnerId) {
@@ -2879,6 +3126,8 @@ async function updateUserAccess(adminUser, targetUserId, input) {
       console.warn("Non-blocking user access audit log warning:", err);
     }
   }
+  invalidateSessionCacheByUserId(targetUserId);
+  invalidateUserCompaniesCache(targetUserId);
   return {
     ...toPublicUser(updated),
     createdAt: updated.createdAt ?? null
@@ -2928,6 +3177,8 @@ async function deleteCompanyUser(adminUser, targetUserId) {
       console.warn("Non-blocking user delete audit log warning:", err);
     }
   }
+  invalidateSessionCacheByUserId(targetUserId);
+  invalidateUserCompaniesCache(targetUserId);
   return toPublicUser(deleted);
 }
 
@@ -3162,8 +3413,12 @@ async function listUserCompaniesForUser(user) {
     ];
   }
   const workspaceOwnerId = user.workspaceOwnerId ?? user.id;
-  await ensureMultiCompanyBaselineData(workspaceOwnerId);
-  const rows = await db.select({
+  const cacheKey = `${user.id}:${workspaceOwnerId}`;
+  const cached = userCompaniesCache.get(cacheKey);
+  if (cached) {
+    return cached.map((c) => ({ ...c }));
+  }
+  const fetchUserCompanies = () => db.select({
     company: companies,
     access: userCompanies
   }).from(userCompanies).innerJoin(companies, (0, import_drizzle_orm4.eq)(userCompanies.companyId, companies.id)).where(
@@ -3173,7 +3428,12 @@ async function listUserCompaniesForUser(user) {
       (0, import_drizzle_orm4.eq)(companies.isActive, true)
     )
   ).orderBy((0, import_drizzle_orm4.asc)(companies.id));
-  return rows.map(({ company, access }) => {
+  let rows = await fetchUserCompanies();
+  if (rows.length === 0) {
+    await ensureMultiCompanyBaselineData(workspaceOwnerId);
+    rows = await fetchUserCompanies();
+  }
+  const mapped = rows.map(({ company, access }) => {
     const parsedActions = parseAllowedActions(access.allowedActionsJson);
     const effectiveActions = Object.keys(parsedActions).length > 0 ? parsedActions : defaultActionsForRole(access.role, company.companyRole);
     const parsedMods = parseAllowedModules(access.allowedModulesJson, access.role);
@@ -3200,9 +3460,11 @@ async function listUserCompaniesForUser(user) {
       isDefault: access.isDefault
     };
   });
+  userCompaniesCache.set(cacheKey, mapped, 2e4);
+  return mapped.map((c) => ({ ...c }));
 }
-async function resolveActiveCompanyContext(user, requestedCompanyId, sessionActiveCompanyId) {
-  const userCompanyList = await listUserCompaniesForUser(user);
+async function resolveActiveCompanyContext(user, requestedCompanyId, sessionActiveCompanyId, preloadedCompanies) {
+  const userCompanyList = preloadedCompanies && preloadedCompanies.length > 0 ? preloadedCompanies : await listUserCompaniesForUser(user);
   const allowedCompanyIds = userCompanyList.map((c) => c.id);
   if (requestedCompanyId !== void 0 && requestedCompanyId !== null) {
     const matched = userCompanyList.find((c) => c.id === requestedCompanyId);
@@ -3228,7 +3490,7 @@ async function resolveActiveCompanyContext(user, requestedCompanyId, sessionActi
     allowedCompanyIds
   };
 }
-async function switchUserActiveCompany(sessionToken, user, targetCompanyId) {
+async function switchUserActiveCompany(sessionToken, user, targetCompanyId, preloadedCompanies) {
   if (!isMultiCompanySchemaReady()) {
     throw new AuthFlowError(
       "MULTI_COMPANY_NOT_MIGRATED",
@@ -3236,7 +3498,12 @@ async function switchUserActiveCompany(sessionToken, user, targetCompanyId) {
       "Migrasi Multi-Company V2 belum diterapkan di database."
     );
   }
-  const resolved = await resolveActiveCompanyContext(user, targetCompanyId, null);
+  const resolved = await resolveActiveCompanyContext(
+    user,
+    targetCompanyId,
+    null,
+    preloadedCompanies
+  );
   if (!resolved.activeCompany) {
     throw new AuthFlowError(
       "COMPANY_ACCESS_DENIED",
@@ -3246,6 +3513,7 @@ async function switchUserActiveCompany(sessionToken, user, targetCompanyId) {
   }
   const tokenHash = hashSessionToken(sessionToken);
   await db.update(userSessions).set({ activeCompanyId: resolved.activeCompany.id }).where((0, import_drizzle_orm4.eq)(userSessions.tokenHash, tokenHash));
+  invalidateSessionCacheByTokenHash(tokenHash);
   await writeAuditLog(db, {
     companyId: resolved.activeCompany.id,
     userId: user.id,
@@ -3271,13 +3539,24 @@ async function switchUserActiveCompany(sessionToken, user, targetCompanyId) {
 }
 async function listWorkspaceCompanies(workspaceOwnerId) {
   if (!isMultiCompanySchemaReady()) return [];
-  await ensureMultiCompanyBaselineData(workspaceOwnerId);
-  return db.select().from(companies).where(
+  const cacheKey = String(workspaceOwnerId);
+  const cached = workspaceCompaniesCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const fetchWorkspaceCompanies = () => db.select().from(companies).where(
     (0, import_drizzle_orm4.or)(
       (0, import_drizzle_orm4.eq)(companies.workspaceOwnerId, workspaceOwnerId),
       (0, import_drizzle_orm4.isNull)(companies.workspaceOwnerId)
     )
   ).orderBy((0, import_drizzle_orm4.asc)(companies.id));
+  let rows = await fetchWorkspaceCompanies();
+  if (rows.length < 2 || !rows.some((c) => c.code === "SHI")) {
+    await ensureMultiCompanyBaselineData(workspaceOwnerId);
+    rows = await fetchWorkspaceCompanies();
+  }
+  workspaceCompaniesCache.set(cacheKey, rows, 3e4);
+  return rows;
 }
 function normalizeCompanyCode(raw) {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12);
@@ -3366,6 +3645,7 @@ async function updateCompanyProfile(adminUser, companyId, input) {
     patch.isActive = Boolean(input.isActive);
   }
   const [updated] = await db.update(companies).set(patch).where((0, import_drizzle_orm4.eq)(companies.id, companyId)).returning();
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
   await writeAuditLog(db, {
     companyId: updated.id,
     userId: adminUser.id,
@@ -3486,6 +3766,7 @@ async function createWorkspaceCompany(adminUser, input) {
     return co;
   });
   invalidateCompanyBaselineCache(workspaceOwnerId);
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
   await writeAuditLog(db, {
     companyId: created.id,
     userId: adminUser.id,
@@ -3559,6 +3840,7 @@ async function deleteWorkspaceCompany(adminUser, companyId) {
     await tx.delete(companies).where((0, import_drizzle_orm4.eq)(companies.id, companyId));
   });
   invalidateCompanyBaselineCache(workspaceOwnerId);
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
   await writeAuditLog(db, {
     companyId: adminUser.activeCompanyId ?? null,
     userId: adminUser.id,
@@ -3668,6 +3950,8 @@ async function upsertUserCompanyAccess(adminUser, targetUserId, assignments) {
       }
     }
   });
+  invalidateUserCompaniesCache(targetUserId);
+  invalidateSessionCacheByUserId(targetUserId);
   await writeAuditLog(db, {
     companyId: adminUser.activeCompanyId ?? null,
     userId: adminUser.id,
@@ -5331,20 +5615,40 @@ async function ensureCompanySettingsRow(companyId, companyRole) {
 async function getSettingsBundle(userId, preloaded, companyId) {
   const mcReady = isMultiCompanySchemaReady();
   const useCompanyScope = Boolean(mcReady && companyId);
-  const [baseSettings, compSettings, compRow, members, integrations] = await Promise.all([
-    preloaded?.settingsRow ? Promise.resolve(preloaded.settingsRow) : ensureDefaultAppSettings(userId),
-    useCompanyScope && companyId ? preloaded?.companySettingsRow !== void 0 ? Promise.resolve(preloaded.companySettingsRow) : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole) : Promise.resolve(null),
-    useCompanyScope && companyId ? preloaded?.companyRow !== void 0 ? Promise.resolve(preloaded.companyRow) : db.select().from(companies).where((0, import_drizzle_orm6.eq)(companies.id, companyId)).limit(1).then((r) => r[0] ?? null) : Promise.resolve(null),
-    preloaded?.members ? Promise.resolve(preloaded.members) : mcReady ? db.select().from(workspaceMembers).where(
+  const settingsCacheKey = `${userId}:${companyId ?? 0}`;
+  const canUseSettingsCache = !preloaded?.settingsRow && !preloaded?.companySettingsRow && !preloaded?.companyRow;
+  const cachedSettingsMaster = canUseSettingsCache ? settingsMasterCache.get(settingsCacheKey) : void 0;
+  const [baseSettings, compSettings, compRow, members, integrations] = await runDbTasks([
+    () => preloaded?.settingsRow ? Promise.resolve(preloaded.settingsRow) : cachedSettingsMaster ? Promise.resolve(cachedSettingsMaster.appSettings) : ensureDefaultAppSettings(userId),
+    () => useCompanyScope && companyId ? preloaded?.companySettingsRow !== void 0 ? Promise.resolve(preloaded.companySettingsRow) : cachedSettingsMaster ? Promise.resolve(
+      cachedSettingsMaster.companySettings?.compSettings ?? null
+    ) : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole) : Promise.resolve(null),
+    () => useCompanyScope && companyId ? preloaded?.companyRow !== void 0 ? Promise.resolve(preloaded.companyRow) : cachedSettingsMaster ? Promise.resolve(
+      cachedSettingsMaster.companySettings?.compRow ?? null
+    ) : db.select().from(companies).where((0, import_drizzle_orm6.eq)(companies.id, companyId)).limit(1).then((r) => r[0] ?? null) : Promise.resolve(null),
+    () => preloaded?.members ? Promise.resolve(preloaded.members) : mcReady ? db.select().from(workspaceMembers).where(
       useCompanyScope && companyId ? (0, import_drizzle_orm6.and)((0, import_drizzle_orm6.eq)(workspaceMembers.userId, userId), (0, import_drizzle_orm6.eq)(workspaceMembers.companyId, companyId)) : (0, import_drizzle_orm6.eq)(workspaceMembers.userId, userId)
     ).orderBy((0, import_drizzle_orm6.desc)(workspaceMembers.id)) : db.select(LEGACY_WORKSPACE_MEMBER_COLS).from(workspaceMembers).where((0, import_drizzle_orm6.eq)(workspaceMembers.userId, userId)).orderBy((0, import_drizzle_orm6.desc)(workspaceMembers.id)).then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
-    preloaded?.integrations ? Promise.resolve(preloaded.integrations) : mcReady ? db.select().from(externalIntegrations).where(
+    () => preloaded?.integrations ? Promise.resolve(preloaded.integrations) : mcReady ? db.select().from(externalIntegrations).where(
       useCompanyScope && companyId ? (0, import_drizzle_orm6.and)(
         (0, import_drizzle_orm6.eq)(externalIntegrations.userId, userId),
         (0, import_drizzle_orm6.eq)(externalIntegrations.companyId, companyId)
       ) : (0, import_drizzle_orm6.eq)(externalIntegrations.userId, userId)
     ).orderBy((0, import_drizzle_orm6.desc)(externalIntegrations.id)) : db.select(LEGACY_EXTERNAL_INTEGRATION_COLS).from(externalIntegrations).where((0, import_drizzle_orm6.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm6.desc)(externalIntegrations.id)).then((rows) => rows.map(normalizeLegacyExternalIntegration))
   ]);
+  if (canUseSettingsCache && !cachedSettingsMaster && baseSettings) {
+    settingsMasterCache.set(
+      settingsCacheKey,
+      {
+        appSettings: baseSettings,
+        companySettings: {
+          compSettings: compSettings ?? null,
+          compRow: compRow ?? null
+        }
+      },
+      2e4
+    );
+  }
   const sanitizedIntegrations = integrations.filter(
     (item) => item.category !== "__internal_qc__" && item.category !== "__internal_product_meta__"
   ).map((item) => ({
@@ -5402,7 +5706,7 @@ async function updateUserAndSettings(userId, input, companyId) {
   if (useCompanyScope && companyId) {
     await ensureCompanySettingsRow(companyId);
   }
-  return await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     if (input.displayName !== void 0 || input.companyName !== void 0) {
       const userPatch = {};
       if (input.displayName !== void 0) {
@@ -5527,6 +5831,10 @@ async function updateUserAndSettings(userId, input, companyId) {
     const [updated] = mcReady ? await tx.update(appSettings).set(settingsPatch).where((0, import_drizzle_orm6.eq)(appSettings.userId, userId)).returning() : (await tx.update(appSettings).set(settingsPatch).where((0, import_drizzle_orm6.eq)(appSettings.userId, userId)).returning(LEGACY_APP_SETTINGS_COLS)).map(normalizeLegacyAppSettings);
     return updated;
   });
+  invalidateSettingsMasterCache(userId);
+  invalidateWorkspaceCompaniesCache();
+  invalidateUserCompaniesCache();
+  return result;
 }
 async function createWorkspaceMember(userId, input, companyId) {
   const validRoles = ["admin", "sales", "manufacturing", "qc", "warehouse", "accounting"];
@@ -6698,6 +7006,70 @@ async function updateQualityConfig(userId, configPatch, companyId) {
 }
 
 // src/db/erp.ts
+var VALID_WORKSPACE_MODULES = /* @__PURE__ */ new Set([
+  "home",
+  "sales",
+  "purchase",
+  "inventory",
+  "manufacturing",
+  "quality",
+  "shopfloor",
+  "invoicing",
+  "contacts",
+  "settings",
+  "all"
+]);
+function resolveWorkspaceDataNeeds(modules) {
+  const clean = (modules || []).map((m) => m.trim().toLowerCase()).filter((m) => VALID_WORKSPACE_MODULES.has(m));
+  const full = clean.length === 0 || clean.includes("all");
+  const modSet = new Set(clean);
+  const has = (...keys) => full || keys.some((k) => modSet.has(k));
+  return {
+    full,
+    normalizedModules: full ? ["all"] : Array.from(modSet),
+    partners: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing", "contacts"),
+    products: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing"),
+    stockLots: has("purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    boms: has("sales", "inventory", "manufacturing", "quality", "shopfloor"),
+    bomLines: has("sales", "inventory", "manufacturing", "shopfloor"),
+    salesOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    salesOrderLines: has("sales", "purchase", "manufacturing"),
+    manufacturingOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor"),
+    moMaterialMoves: has("inventory", "manufacturing", "shopfloor"),
+    purchaseOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    purchaseOrderLines: has("sales", "purchase", "inventory"),
+    clientMaterialReceipts: has("sales", "purchase", "inventory", "manufacturing", "quality"),
+    invoices: has("sales", "purchase", "invoicing"),
+    accounts: has("sales", "purchase", "inventory", "manufacturing", "invoicing"),
+    registeredUsers: has("home", "settings"),
+    userCompanyMatrix: has("settings"),
+    workspaceMembers: has("settings"),
+    externalIntegrations: has("settings", "quality"),
+    quality: has("quality"),
+    purchaseRequests: has("purchase", "manufacturing"),
+    deliveryInstructions: has("sales", "inventory"),
+    internalWarehouseDos: has("inventory", "invoicing"),
+    customerDeliveryOrders: has("sales", "invoicing"),
+    stockMoves: has("inventory"),
+    fgReceiptTransfers: has("inventory", "manufacturing"),
+    intercompanyTransactions: has("invoicing"),
+    auditLogs: has("settings"),
+    warehouses: has("purchase", "inventory", "manufacturing"),
+    warehouseLocations: has("purchase", "inventory", "manufacturing"),
+    componentPickingRequests: has("inventory", "manufacturing", "shopfloor"),
+    componentPickingLines: has("inventory", "manufacturing"),
+    productionOutputs: has("inventory", "manufacturing", "shopfloor"),
+    materialReturns: has("inventory", "manufacturing"),
+    materialReturnLines: has("inventory", "manufacturing"),
+    goodsReceipts: has("purchase", "inventory", "quality"),
+    goodsReceiptLines: has("inventory", "quality"),
+    qcInspections: has("inventory", "quality"),
+    qcSortingRecords: has("inventory", "quality"),
+    rejectRecords: has("purchase", "inventory"),
+    vendorReturns: has("purchase", "inventory"),
+    vendorReturnLines: has("purchase", "inventory")
+  };
+}
 function addYearsDate(years) {
   const d = /* @__PURE__ */ new Date();
   d.setFullYear(d.getFullYear() + years);
@@ -6821,7 +7193,7 @@ async function saveProductMetaEntry(userId, productId, patch) {
   }
   return nextMap;
 }
-async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCompany, selectedCompanyIds) {
+async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCompany, selectedCompanyIds, modules) {
   try {
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady && activeCompany ? activeCompany.id : null;
@@ -6832,8 +7204,10 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
     ) : [];
     const hasScope = targetCompanyIds.length > 0;
     const inScope = (col) => targetCompanyIds.length === 1 ? (0, import_drizzle_orm9.eq)(col, targetCompanyIds[0]) : (0, import_drizzle_orm9.inArray)(col, targetCompanyIds);
-    const fetchAll = () => mcReady ? Promise.all([
-      db.select().from(partners).where(
+    const need = resolveWorkspaceDataNeeds(modules);
+    const fetchWave1 = () => mcReady ? runDbTasks([
+      // 0: partners
+      () => need.partners ? db.select().from(partners).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(partners.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6842,8 +7216,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             (0, import_drizzle_orm9.isNull)(partners.companyId)
           )
         ) : (0, import_drizzle_orm9.eq)(partners.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(partners.id)),
-      db.select().from(products).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(partners.id)) : Promise.resolve([]),
+      // 1: products
+      () => need.products ? db.select().from(products).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(products.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6852,8 +7227,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             (0, import_drizzle_orm9.isNull)(products.companyId)
           )
         ) : (0, import_drizzle_orm9.eq)(products.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(products.id)),
-      db.select().from(stockLots).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(products.id)) : Promise.resolve([]),
+      // 2: stockLots
+      () => need.stockLots ? db.select().from(stockLots).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(stockLots.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6862,8 +7238,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             inScope(stockLots.ownerCompanyId)
           )
         ) : (0, import_drizzle_orm9.eq)(stockLots.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(stockLots.id)),
-      db.select().from(boms).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(stockLots.id)) : Promise.resolve([]),
+      // 3: boms
+      () => need.boms ? db.select().from(boms).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(boms.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6872,12 +7249,13 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             (0, import_drizzle_orm9.isNull)(boms.companyId)
           )
         ) : (0, import_drizzle_orm9.eq)(boms.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(boms.id)),
-      db.select().from(bomLines).where((0, import_drizzle_orm9.eq)(bomLines.userId, userId)),
-      db.select().from(salesOrders).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(boms.id)) : Promise.resolve([]),
+      // 4: salesOrders
+      () => need.salesOrders ? db.select().from(salesOrders).where(
         hasScope ? (0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(salesOrders.userId, userId), inScope(salesOrders.companyId)) : (0, import_drizzle_orm9.eq)(salesOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(salesOrders.id)),
-      db.select().from(manufacturingOrders).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(salesOrders.id)) : Promise.resolve([]),
+      // 5: manufacturingOrders
+      () => need.manufacturingOrders ? db.select().from(manufacturingOrders).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(manufacturingOrders.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6885,8 +7263,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             inScope(manufacturingOrders.ownerCompanyId)
           )
         ) : (0, import_drizzle_orm9.eq)(manufacturingOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(manufacturingOrders.id)),
-      db.select().from(moMaterialMoves).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(manufacturingOrders.id)) : Promise.resolve([]),
+      // 6: moMaterialMoves
+      () => need.moMaterialMoves ? db.select().from(moMaterialMoves).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(moMaterialMoves.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6894,8 +7273,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             inScope(moMaterialMoves.ownerCompanyId)
           )
         ) : (0, import_drizzle_orm9.eq)(moMaterialMoves.userId, userId)
-      ),
-      db.select().from(purchaseOrders).where(
+      ) : Promise.resolve([]),
+      // 7: purchaseOrders
+      () => need.purchaseOrders ? db.select().from(purchaseOrders).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6906,8 +7286,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             inScope(purchaseOrders.intercompanyTargetCompanyId)
           )
         ) : (0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(purchaseOrders.id)),
-      db.select().from(clientMaterialReceipts).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(purchaseOrders.id)) : Promise.resolve([]),
+      // 8: clientMaterialReceipts
+      () => need.clientMaterialReceipts ? db.select().from(clientMaterialReceipts).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(clientMaterialReceipts.userId, userId),
           (0, import_drizzle_orm9.or)(
@@ -6915,47 +7296,170 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
             inScope(clientMaterialReceipts.ownerCompanyId)
           )
         ) : (0, import_drizzle_orm9.eq)(clientMaterialReceipts.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(clientMaterialReceipts.id)),
-      db.select().from(invoices).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(clientMaterialReceipts.id)) : Promise.resolve([]),
+      // 9: invoices
+      () => need.invoices ? db.select().from(invoices).where(
         hasScope ? (0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(invoices.userId, userId), inScope(invoices.companyId)) : (0, import_drizzle_orm9.eq)(invoices.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(invoices.id)),
-      db.select().from(appSettings).where((0, import_drizzle_orm9.eq)(appSettings.userId, userId)).limit(1),
-      db.select().from(workspaceMembers).where(
+      ).orderBy((0, import_drizzle_orm9.desc)(invoices.id)) : Promise.resolve([]),
+      // 10: workspaceMembers
+      () => need.workspaceMembers ? db.select().from(workspaceMembers).where(
         hasScope ? (0, import_drizzle_orm9.and)(
           (0, import_drizzle_orm9.eq)(workspaceMembers.userId, userId),
           inScope(workspaceMembers.companyId)
         ) : (0, import_drizzle_orm9.eq)(workspaceMembers.userId, userId)
-      ).orderBy((0, import_drizzle_orm9.desc)(workspaceMembers.id)),
-      db.select().from(externalIntegrations).where((0, import_drizzle_orm9.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(externalIntegrations.id)),
-      listChartOfAccounts(userId, hasScope ? targetCompanyIds : null),
-      includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([])
-    ]) : Promise.all([
-      db.select(LEGACY_PARTNER_COLS).from(partners).where((0, import_drizzle_orm9.eq)(partners.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(partners.id)).then((rows) => rows.map(normalizeLegacyPartner)),
-      db.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm9.eq)(products.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(products.id)).then((rows) => rows.map(normalizeLegacyProduct)),
-      db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where((0, import_drizzle_orm9.eq)(stockLots.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(stockLots.id)).then((rows) => rows.map(normalizeLegacyStockLot)),
-      db.select(LEGACY_BOM_COLS).from(boms).where((0, import_drizzle_orm9.eq)(boms.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(boms.id)).then((rows) => rows.map(normalizeLegacyBom)),
-      db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm9.eq)(bomLines.userId, userId)).then((rows) => rows.map(normalizeLegacyBomLine)),
-      db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where((0, import_drizzle_orm9.eq)(salesOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(salesOrders.id)).then((rows) => rows.map(normalizeLegacySalesOrder)),
-      db.select(LEGACY_MO_COLS).from(manufacturingOrders).where((0, import_drizzle_orm9.eq)(manufacturingOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(manufacturingOrders.id)).then((rows) => rows.map(normalizeLegacyMo)),
-      db.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where((0, import_drizzle_orm9.eq)(moMaterialMoves.userId, userId)).then((rows) => rows.map(normalizeLegacyMoMove)),
-      db.select(LEGACY_PO_COLS).from(purchaseOrders).where((0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(purchaseOrders.id)).then((rows) => rows.map(normalizeLegacyPo)),
-      db.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where((0, import_drizzle_orm9.eq)(clientMaterialReceipts.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(clientMaterialReceipts.id)).then((rows) => rows.map(normalizeLegacyCmr)),
-      db.select(LEGACY_INVOICE_COLS).from(invoices).where((0, import_drizzle_orm9.eq)(invoices.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(invoices.id)).then((rows) => rows.map(normalizeLegacyInvoice)),
-      db.select(LEGACY_APP_SETTINGS_COLS).from(appSettings).where((0, import_drizzle_orm9.eq)(appSettings.userId, userId)).limit(1).then((rows) => rows.map(normalizeLegacyAppSettings)),
-      db.select(LEGACY_WORKSPACE_MEMBER_COLS).from(workspaceMembers).where((0, import_drizzle_orm9.eq)(workspaceMembers.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(workspaceMembers.id)).then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
-      db.select(LEGACY_EXTERNAL_INTEGRATION_COLS).from(externalIntegrations).where((0, import_drizzle_orm9.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(externalIntegrations.id)).then((rows) => rows.map(normalizeLegacyExternalIntegration)),
-      listChartOfAccounts(userId, companyId),
-      includeRegisteredUsers ? listCompanyUsers(userId) : Promise.resolve([])
+      ).orderBy((0, import_drizzle_orm9.desc)(workspaceMembers.id)) : Promise.resolve([]),
+      // 11: externalIntegrations
+      () => need.externalIntegrations ? db.select().from(externalIntegrations).where((0, import_drizzle_orm9.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(externalIntegrations.id)) : Promise.resolve([]),
+      // 12: productMetaMap (fast single-row query when products requested without all externalIntegrations)
+      () => need.products && !need.externalIntegrations ? readProductMetaMap(userId) : Promise.resolve({ rowId: null, map: {} }),
+      // 13: accounts
+      () => need.accounts ? listChartOfAccounts(userId, hasScope ? targetCompanyIds : null) : Promise.resolve([]),
+      // 14: registeredUsers
+      () => includeRegisteredUsers && need.registeredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+      // 15: allCompanies (30s cached)
+      () => listWorkspaceCompanies(userId),
+      // 16: userCompanyMatrix
+      () => includeRegisteredUsers && need.userCompanyMatrix ? listUserCompanyMatrix(userId) : Promise.resolve([]),
+      // 17: salesOrderLines
+      () => need.salesOrderLines && hasScope ? db.select().from(salesOrderLines).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId))).orderBy((0, import_drizzle_orm9.asc)(salesOrderLines.lineOrder), (0, import_drizzle_orm9.asc)(salesOrderLines.id)) : Promise.resolve([]),
+      // 18: purchaseRequests
+      () => need.purchaseRequests && hasScope ? db.select().from(purchaseRequests).where(
+        (0, import_drizzle_orm9.and)(
+          (0, import_drizzle_orm9.eq)(purchaseRequests.userId, userId),
+          (0, import_drizzle_orm9.or)(
+            inScope(purchaseRequests.companyId),
+            inScope(purchaseRequests.tradingOwnerId),
+            inScope(purchaseRequests.buyerCompanyId),
+            inScope(purchaseRequests.physicalCompanyId)
+          )
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(purchaseRequests.id)) : Promise.resolve([]),
+      // 19: deliveryInstructions
+      () => need.deliveryInstructions && hasScope ? db.select().from(deliveryInstructions).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(deliveryInstructions.companyId),
+          inScope(deliveryInstructions.tradingCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(deliveryInstructions.id)) : Promise.resolve([]),
+      // 20: internalWarehouseDos
+      () => need.internalWarehouseDos && hasScope ? db.select().from(internalWarehouseDos).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(internalWarehouseDos.companyId),
+          inScope(internalWarehouseDos.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(internalWarehouseDos.id)) : Promise.resolve([]),
+      // 21: customerDeliveryOrders
+      () => need.customerDeliveryOrders && hasScope ? db.select().from(customerDeliveryOrders).where(inScope(customerDeliveryOrders.companyId)).orderBy((0, import_drizzle_orm9.desc)(customerDeliveryOrders.id)) : Promise.resolve([]),
+      // 22: stockMoves
+      () => need.stockMoves && hasScope ? db.select().from(stockMoves).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(stockMoves.companyId),
+          inScope(stockMoves.physicalCompanyId),
+          inScope(stockMoves.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(stockMoves.id)).limit(200) : Promise.resolve([]),
+      // 23: fgReceiptTransfers
+      () => need.fgReceiptTransfers && hasScope ? db.select().from(fgReceiptTransfers).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(fgReceiptTransfers.companyId),
+          inScope(fgReceiptTransfers.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(fgReceiptTransfers.id)) : Promise.resolve([]),
+      // 24: intercompanyTransactions
+      () => need.intercompanyTransactions && hasScope ? db.select().from(intercompanyTransactions).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(intercompanyTransactions.sourceCompanyId),
+          inScope(intercompanyTransactions.targetCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(intercompanyTransactions.id)) : Promise.resolve([]),
+      // 25: auditLogs
+      () => need.auditLogs && hasScope ? db.select().from(auditLogs).where(inScope(auditLogs.companyId)).orderBy((0, import_drizzle_orm9.desc)(auditLogs.id)).limit(100) : Promise.resolve([]),
+      // 26: componentPickingRequests
+      () => need.componentPickingRequests && hasScope ? db.select().from(componentPickingRequests).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(componentPickingRequests.companyId),
+          inScope(componentPickingRequests.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(componentPickingRequests.id)) : Promise.resolve([]),
+      // 27: materialReturns
+      () => need.materialReturns && hasScope ? db.select().from(materialReturns).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(materialReturns.companyId),
+          inScope(materialReturns.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(materialReturns.id)) : Promise.resolve([]),
+      // 28: goodsReceipts
+      () => need.goodsReceipts && hasScope ? db.select().from(goodsReceipts).where(
+        (0, import_drizzle_orm9.or)(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(goodsReceipts.id)) : Promise.resolve([]),
+      // 29: qcInspections
+      () => need.qcInspections && hasScope ? db.select().from(qcInspections).where(
+        (0, import_drizzle_orm9.or)(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(qcInspections.id)) : Promise.resolve([]),
+      // 30: qcSortingRecords
+      () => need.qcSortingRecords && hasScope ? db.select().from(qcSortingRecords).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(qcSortingRecords.companyId),
+          inScope(qcSortingRecords.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(qcSortingRecords.id)) : Promise.resolve([]),
+      // 31: rejectRecords
+      () => need.rejectRecords && hasScope ? db.select().from(rejectRecords).where(
+        (0, import_drizzle_orm9.or)(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
+      ).orderBy((0, import_drizzle_orm9.desc)(rejectRecords.id)) : Promise.resolve([]),
+      // 32: vendorReturns
+      () => need.vendorReturns && hasScope ? db.select().from(vendorReturns).where(
+        (0, import_drizzle_orm9.or)(
+          inScope(vendorReturns.companyId),
+          inScope(vendorReturns.buyerCompanyId),
+          inScope(vendorReturns.ownerCompanyId)
+        )
+      ).orderBy((0, import_drizzle_orm9.desc)(vendorReturns.id)) : Promise.resolve([])
+    ]) : runDbTasks([
+      // Legacy single-company schema fallback
+      () => need.partners ? db.select(LEGACY_PARTNER_COLS).from(partners).where((0, import_drizzle_orm9.eq)(partners.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(partners.id)).then((rows) => rows.map(normalizeLegacyPartner)) : Promise.resolve([]),
+      () => need.products ? db.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm9.eq)(products.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(products.id)).then((rows) => rows.map(normalizeLegacyProduct)) : Promise.resolve([]),
+      () => need.stockLots ? db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where((0, import_drizzle_orm9.eq)(stockLots.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(stockLots.id)).then((rows) => rows.map(normalizeLegacyStockLot)) : Promise.resolve([]),
+      () => need.boms ? db.select(LEGACY_BOM_COLS).from(boms).where((0, import_drizzle_orm9.eq)(boms.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(boms.id)).then((rows) => rows.map(normalizeLegacyBom)) : Promise.resolve([]),
+      () => need.salesOrders ? db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where((0, import_drizzle_orm9.eq)(salesOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(salesOrders.id)).then((rows) => rows.map(normalizeLegacySalesOrder)) : Promise.resolve([]),
+      () => need.manufacturingOrders ? db.select(LEGACY_MO_COLS).from(manufacturingOrders).where((0, import_drizzle_orm9.eq)(manufacturingOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(manufacturingOrders.id)).then((rows) => rows.map(normalizeLegacyMo)) : Promise.resolve([]),
+      () => need.moMaterialMoves ? db.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where((0, import_drizzle_orm9.eq)(moMaterialMoves.userId, userId)).then((rows) => rows.map(normalizeLegacyMoMove)) : Promise.resolve([]),
+      () => need.purchaseOrders ? db.select(LEGACY_PO_COLS).from(purchaseOrders).where((0, import_drizzle_orm9.eq)(purchaseOrders.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(purchaseOrders.id)).then((rows) => rows.map(normalizeLegacyPo)) : Promise.resolve([]),
+      () => need.clientMaterialReceipts ? db.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where((0, import_drizzle_orm9.eq)(clientMaterialReceipts.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(clientMaterialReceipts.id)).then((rows) => rows.map(normalizeLegacyCmr)) : Promise.resolve([]),
+      () => need.invoices ? db.select(LEGACY_INVOICE_COLS).from(invoices).where((0, import_drizzle_orm9.eq)(invoices.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(invoices.id)).then((rows) => rows.map(normalizeLegacyInvoice)) : Promise.resolve([]),
+      () => need.workspaceMembers ? db.select(LEGACY_WORKSPACE_MEMBER_COLS).from(workspaceMembers).where((0, import_drizzle_orm9.eq)(workspaceMembers.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(workspaceMembers.id)).then((rows) => rows.map(normalizeLegacyWorkspaceMember)) : Promise.resolve([]),
+      () => need.externalIntegrations ? db.select(LEGACY_EXTERNAL_INTEGRATION_COLS).from(externalIntegrations).where((0, import_drizzle_orm9.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm9.desc)(externalIntegrations.id)).then((rows) => rows.map(normalizeLegacyExternalIntegration)) : Promise.resolve([]),
+      () => need.products && !need.externalIntegrations ? readProductMetaMap(userId) : Promise.resolve({ rowId: null, map: {} }),
+      () => need.accounts ? listChartOfAccounts(userId, companyId) : Promise.resolve([]),
+      () => includeRegisteredUsers && need.registeredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([]),
+      () => Promise.resolve([])
     ]);
-    let results = await fetchAll();
-    if (results[0].length === 0) {
+    let wave1 = await fetchWave1();
+    if (need.partners && wave1[0].length === 0) {
       const totalPartners = await db.select({ count: import_drizzle_orm9.sql`count(*)::int` }).from(partners).where((0, import_drizzle_orm9.eq)(partners.userId, userId));
       if ((totalPartners[0]?.count || 0) === 0) {
         await ensureStarterData(userId);
         if (mcReady) {
           await ensureMultiCompanyBaselineData(userId);
         }
-        results = await fetchAll();
+        wave1 = await fetchWave1();
       }
     }
     const [
@@ -6963,32 +7467,20 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       productRows,
       lotRows,
       bomRows,
-      bomLineRows,
       soRows,
       moRows,
       moMoveRows,
       poRows,
       cmrRows,
       invoiceRows,
-      settingsRows,
       memberRows,
       integrationRows,
+      directProductMeta,
       accountRows,
-      registeredUsers
-    ] = results;
-    const visibleBomIds = new Set(bomRows.map((b) => b.id));
-    const filteredBomLines = bomLineRows.filter((bl) => visibleBomIds.has(bl.bomId));
-    const enrichedSos = soRows.map(enrichSalesOrder);
-    const companyScopedIntegrations = companyId ? integrationRows.filter((r) => r.companyId === companyId) : integrationRows;
-    const visiblePoIds = poRows.map((p) => p.id);
-    const [
-      settingsBundle,
-      productMetaStore,
-      qualityBundle,
+      registeredUsers,
       allCompanies,
       userCompanyMatrix,
       soLineRows,
-      poLineRows,
       prRows,
       diRows,
       intDoRows,
@@ -6996,19 +7488,52 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       stockMoveRows,
       fgTransferRows,
       icTxRows,
-      auditLogRows
-    ] = await Promise.all([
-      getSettingsBundle(
+      auditLogRows,
+      pickingReqRows,
+      materialReturnRows,
+      goodsReceiptRows,
+      qcInspectionRows,
+      qcSortingRows,
+      rejectRecordRows,
+      vendorReturnRows
+    ] = wave1;
+    const enrichedSos = soRows.map(enrichSalesOrder);
+    const companyScopedIntegrations = companyId ? integrationRows.filter((r) => r.companyId === companyId) : integrationRows;
+    const visibleBomIds = bomRows.map((b) => b.id);
+    const visiblePoIds = poRows.map((p) => p.id);
+    const visibleMoIds = moRows.map((m) => m.id);
+    const visiblePickingIds = pickingReqRows.map((p) => p.id);
+    const visibleReturnIds = materialReturnRows.map((r) => r.id);
+    const visibleGrIds = goodsReceiptRows.map((g) => g.id);
+    const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
+    const allCompanyIds = allCompanies.map((c) => c.id);
+    const warehouseCacheKey = allCompanyIds.slice().sort((a, b) => a - b).join(",");
+    const cachedWarehouses = mcReady && (need.warehouses || need.warehouseLocations) && warehouseCacheKey ? warehouseMasterCache.get(warehouseCacheKey) : void 0;
+    const getProductMeta = () => !need.products ? Promise.resolve({ rowId: null, map: {} }) : need.externalIntegrations ? readProductMetaMap(userId, integrationRows) : Promise.resolve(directProductMeta);
+    const [
+      settingsBundle,
+      productMetaStore,
+      qualityBundle,
+      filteredBomLines,
+      poLineRows,
+      productionOutputRows,
+      pickingLineRows,
+      materialReturnLineRows,
+      goodsReceiptLineRows,
+      vendorReturnLineRows,
+      warehouseRows,
+      locationRows
+    ] = await runDbTasks([
+      () => getSettingsBundle(
         userId,
         {
-          settingsRow: settingsRows[0] ?? null,
-          members: memberRows,
-          integrations: companyScopedIntegrations
+          members: need.workspaceMembers ? memberRows : [],
+          integrations: need.externalIntegrations ? companyScopedIntegrations : []
         },
         companyId
       ),
-      readProductMetaMap(userId, integrationRows),
-      getQualityBundle(
+      () => getProductMeta(),
+      () => need.quality ? getQualityBundle(
         userId,
         {
           products: productRows,
@@ -7020,125 +7545,32 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
         },
         integrationRows,
         companyId
-      ),
-      mcReady ? listWorkspaceCompanies(userId) : Promise.resolve([]),
-      mcReady && includeRegisteredUsers ? listUserCompanyMatrix(userId) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(salesOrderLines).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId))).orderBy((0, import_drizzle_orm9.asc)(salesOrderLines.lineOrder), (0, import_drizzle_orm9.asc)(salesOrderLines.id)) : Promise.resolve([]),
-      mcReady && visiblePoIds.length > 0 ? db.select().from(purchaseOrderLines).where((0, import_drizzle_orm9.inArray)(purchaseOrderLines.purchaseOrderId, visiblePoIds)).orderBy((0, import_drizzle_orm9.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm9.asc)(purchaseOrderLines.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(purchaseRequests).where(
-        (0, import_drizzle_orm9.and)(
-          (0, import_drizzle_orm9.eq)(purchaseRequests.userId, userId),
-          (0, import_drizzle_orm9.or)(
-            inScope(purchaseRequests.companyId),
-            inScope(purchaseRequests.tradingOwnerId),
-            inScope(purchaseRequests.buyerCompanyId),
-            inScope(purchaseRequests.physicalCompanyId)
-          )
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(purchaseRequests.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(deliveryInstructions).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(deliveryInstructions.companyId),
-          inScope(deliveryInstructions.tradingCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(deliveryInstructions.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(internalWarehouseDos).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(internalWarehouseDos.companyId),
-          inScope(internalWarehouseDos.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(internalWarehouseDos.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(customerDeliveryOrders).where(inScope(customerDeliveryOrders.companyId)).orderBy((0, import_drizzle_orm9.desc)(customerDeliveryOrders.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(stockMoves).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(stockMoves.companyId),
-          inScope(stockMoves.physicalCompanyId),
-          inScope(stockMoves.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(stockMoves.id)).limit(200) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(fgReceiptTransfers).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(fgReceiptTransfers.companyId),
-          inScope(fgReceiptTransfers.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(fgReceiptTransfers.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(intercompanyTransactions).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(intercompanyTransactions.sourceCompanyId),
-          inScope(intercompanyTransactions.targetCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(intercompanyTransactions.id)) : Promise.resolve([]),
-      mcReady && hasScope ? db.select().from(auditLogs).where(inScope(auditLogs.companyId)).orderBy((0, import_drizzle_orm9.desc)(auditLogs.id)).limit(100) : Promise.resolve([])
+      ) : Promise.resolve(void 0),
+      () => need.bomLines && visibleBomIds.length > 0 ? mcReady ? db.select().from(bomLines).where((0, import_drizzle_orm9.inArray)(bomLines.bomId, visibleBomIds)) : db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm9.inArray)(bomLines.bomId, visibleBomIds)).then((rows) => rows.map(normalizeLegacyBomLine)) : Promise.resolve([]),
+      () => mcReady && need.purchaseOrderLines && visiblePoIds.length > 0 ? db.select().from(purchaseOrderLines).where((0, import_drizzle_orm9.inArray)(purchaseOrderLines.purchaseOrderId, visiblePoIds)).orderBy((0, import_drizzle_orm9.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm9.asc)(purchaseOrderLines.id)) : Promise.resolve([]),
+      () => mcReady && need.productionOutputs && hasScope && visibleMoIds.length > 0 ? db.select().from(productionOutputs).where((0, import_drizzle_orm9.inArray)(productionOutputs.moId, visibleMoIds)).orderBy((0, import_drizzle_orm9.desc)(productionOutputs.id)) : Promise.resolve([]),
+      () => mcReady && need.componentPickingLines && visiblePickingIds.length > 0 ? db.select().from(componentPickingLines).where((0, import_drizzle_orm9.inArray)(componentPickingLines.pickingRequestId, visiblePickingIds)).orderBy((0, import_drizzle_orm9.asc)(componentPickingLines.id)) : Promise.resolve([]),
+      () => mcReady && need.materialReturnLines && visibleReturnIds.length > 0 ? db.select().from(materialReturnLines).where((0, import_drizzle_orm9.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm9.asc)(materialReturnLines.id)) : Promise.resolve([]),
+      () => mcReady && need.goodsReceiptLines && visibleGrIds.length > 0 ? db.select().from(goodsReceiptLines).where((0, import_drizzle_orm9.inArray)(goodsReceiptLines.goodsReceiptId, visibleGrIds)).orderBy((0, import_drizzle_orm9.asc)(goodsReceiptLines.id)) : Promise.resolve([]),
+      () => mcReady && need.vendorReturnLines && visibleVendorReturnIds.length > 0 ? db.select().from(vendorReturnLines).where((0, import_drizzle_orm9.inArray)(vendorReturnLines.vendorReturnId, visibleVendorReturnIds)).orderBy((0, import_drizzle_orm9.asc)(vendorReturnLines.id)) : Promise.resolve([]),
+      () => mcReady && need.warehouses && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(cachedWarehouses.warehouses) : db.select().from(warehouses).where((0, import_drizzle_orm9.inArray)(warehouses.companyId, allCompanyIds)) : Promise.resolve([]),
+      () => mcReady && need.warehouseLocations && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(
+        cachedWarehouses.warehouseLocations
+      ) : db.select().from(warehouseLocations).where((0, import_drizzle_orm9.inArray)(warehouseLocations.companyId, allCompanyIds)) : Promise.resolve([])
     ]);
-    const companyIds = allCompanies.map((c) => c.id);
-    const visibleMoIds = moRows.map((m) => m.id);
-    const [
-      warehouseRows,
-      locationRows,
-      pickingReqRows,
-      productionOutputRows,
-      materialReturnRows
-    ] = mcReady && companyIds.length > 0 ? await Promise.all([
-      db.select().from(warehouses).where((0, import_drizzle_orm9.inArray)(warehouses.companyId, companyIds)),
-      db.select().from(warehouseLocations).where((0, import_drizzle_orm9.inArray)(warehouseLocations.companyId, companyIds)),
-      hasScope ? db.select().from(componentPickingRequests).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(componentPickingRequests.companyId),
-          inScope(componentPickingRequests.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(componentPickingRequests.id)) : Promise.resolve([]),
-      hasScope && visibleMoIds.length > 0 ? db.select().from(productionOutputs).where((0, import_drizzle_orm9.inArray)(productionOutputs.moId, visibleMoIds)).orderBy((0, import_drizzle_orm9.desc)(productionOutputs.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(materialReturns).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(materialReturns.companyId),
-          inScope(materialReturns.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(materialReturns.id)) : Promise.resolve([])
-    ]) : [[], [], [], [], []];
-    const visiblePickingIds = pickingReqRows.map((p) => p.id);
-    const visibleReturnIds = materialReturnRows.map((r) => r.id);
-    const [
-      pickingLineRows,
-      materialReturnLineRows,
-      goodsReceiptRows,
-      qcInspectionRows,
-      qcSortingRows,
-      rejectRecordRows,
-      vendorReturnRows
-    ] = mcReady ? await Promise.all([
-      visiblePickingIds.length > 0 ? db.select().from(componentPickingLines).where((0, import_drizzle_orm9.inArray)(componentPickingLines.pickingRequestId, visiblePickingIds)).orderBy((0, import_drizzle_orm9.asc)(componentPickingLines.id)) : Promise.resolve([]),
-      visibleReturnIds.length > 0 ? db.select().from(materialReturnLines).where((0, import_drizzle_orm9.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm9.asc)(materialReturnLines.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(goodsReceipts).where(
-        (0, import_drizzle_orm9.or)(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm9.desc)(goodsReceipts.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(qcInspections).where(
-        (0, import_drizzle_orm9.or)(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm9.desc)(qcInspections.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(qcSortingRecords).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(qcSortingRecords.companyId),
-          inScope(qcSortingRecords.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(qcSortingRecords.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(rejectRecords).where(
-        (0, import_drizzle_orm9.or)(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm9.desc)(rejectRecords.id)) : Promise.resolve([]),
-      hasScope ? db.select().from(vendorReturns).where(
-        (0, import_drizzle_orm9.or)(
-          inScope(vendorReturns.companyId),
-          inScope(vendorReturns.buyerCompanyId),
-          inScope(vendorReturns.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm9.desc)(vendorReturns.id)) : Promise.resolve([])
-    ]) : [[], [], [], [], [], [], []];
-    const visibleGrIds = goodsReceiptRows.map((g) => g.id);
-    const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
-    const [goodsReceiptLineRows, vendorReturnLineRows] = mcReady ? await Promise.all([
-      visibleGrIds.length > 0 ? db.select().from(goodsReceiptLines).where((0, import_drizzle_orm9.inArray)(goodsReceiptLines.goodsReceiptId, visibleGrIds)).orderBy((0, import_drizzle_orm9.asc)(goodsReceiptLines.id)) : Promise.resolve([]),
-      visibleVendorReturnIds.length > 0 ? db.select().from(vendorReturnLines).where((0, import_drizzle_orm9.inArray)(vendorReturnLines.vendorReturnId, visibleVendorReturnIds)).orderBy((0, import_drizzle_orm9.asc)(vendorReturnLines.id)) : Promise.resolve([])
-    ]) : [[], []];
-    const enrichedProducts = productRows.map((p) => attachProductMeta(p, productMetaStore.map));
+    if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
+      warehouseMasterCache.set(
+        warehouseCacheKey,
+        {
+          warehouses: warehouseRows,
+          warehouseLocations: locationRows
+        },
+        6e4
+      );
+    }
+    const enrichedProducts = need.products ? productRows.map((p) => attachProductMeta(p, productMetaStore.map)) : [];
     return {
+      loadedModules: need.normalizedModules,
       partners: partnerRows,
       products: enrichedProducts,
       stockLots: lotRows,
@@ -9889,22 +10321,23 @@ async function createPurchaseOrder(userId, input, ctx) {
         );
         if (soRef) validSourceSoId = soRef.id;
       }
-      const effectiveInput = (!input.lines || input.lines.length === 0) && linkedPrs.length > 0 && !input.productId ? {
-        ...input,
-        lines: await Promise.all(
-          linkedPrs.map(async (pr) => {
-            const [comp] = await tx.select({ unitCost: products.unitCost }).from(products).where((0, import_drizzle_orm9.eq)(products.id, pr.componentId));
-            return {
-              productId: pr.componentId,
-              description: pr.componentName,
-              uom: pr.uom,
-              qtyOrdered: Math.max(0.01, Number(pr.shortageQty || 1)),
-              unitCost: Math.max(0, Number(comp?.unitCost || 0)),
-              notes: `Dari ${pr.prNumber}`
-            };
-          })
-        )
-      } : input;
+      let effectiveInput = input;
+      if ((!input.lines || input.lines.length === 0) && linkedPrs.length > 0 && !input.productId) {
+        const compIds = Array.from(new Set(linkedPrs.map((pr) => pr.componentId)));
+        const compRows = compIds.length > 0 ? await tx.select({ id: products.id, unitCost: products.unitCost }).from(products).where((0, import_drizzle_orm9.inArray)(products.id, compIds)) : [];
+        const compCostMap = new Map(compRows.map((c) => [c.id, Number(c.unitCost || 0)]));
+        effectiveInput = {
+          ...input,
+          lines: linkedPrs.map((pr) => ({
+            productId: pr.componentId,
+            description: pr.componentName,
+            uom: pr.uom,
+            qtyOrdered: Math.max(0.01, Number(pr.shortageQty || 1)),
+            unitCost: Math.max(0, compCostMap.get(pr.componentId) ?? 0),
+            notes: `Dari ${pr.prNumber}`
+          }))
+        };
+      }
       const resolved = await resolveNormalizedPoLines(tx, userId, effectiveInput);
       let poNumber;
       if (mcReady && buyerCompanyId) {
@@ -12738,7 +13171,9 @@ async function createRejectRecordManual(userId, input, ctx) {
 }
 
 // src/server/createApp.ts
-import_dotenv.default.config();
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  import_dotenv.default.config();
+}
 function createApiApp() {
   const app = (0, import_express.default)();
   app.set("trust proxy", 1);
@@ -12758,7 +13193,7 @@ function createApiApp() {
     }
     try {
       await pool.query("SELECT 1");
-      await ensureDatabaseTables();
+      await ensureDatabaseTables({ full: true });
       const requiredTables = [
         "users",
         "user_sessions",
@@ -13039,7 +13474,8 @@ function createApiApp() {
         const result = await switchUserActiveCompany(
           extracted.token,
           req.dbUser,
-          companyId
+          companyId,
+          req.allowedCompanies
         );
         return res.json(result);
       } catch (error) {
@@ -13180,11 +13616,14 @@ function createApiApp() {
     withCompanyContext(async (req, res) => {
       try {
         const isAdmin = req.dbUser.role === "admin";
+        const rawModules = typeof req.query.modules === "string" ? req.query.modules : "";
+        const requestedModules = rawModules ? rawModules.split(",").map((m) => m.trim()).filter(Boolean) : void 0;
         const data = await getErpWorkspace(
           req.workspaceUserId,
           isAdmin,
           req.activeCompany,
-          req.selectedCompanyIds
+          req.selectedCompanyIds,
+          requestedModules
         );
         res.json({
           user: req.dbUser,

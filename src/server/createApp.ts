@@ -131,7 +131,9 @@ import {
   updateQualityControlPoint,
 } from '../db/quality.ts';
 
-dotenv.config();
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  dotenv.config();
+}
 
 export function createApiApp(): express.Express {
   const app = express();
@@ -161,7 +163,7 @@ export function createApiApp(): express.Express {
     }
     try {
       await pool.query('SELECT 1');
-      await ensureDatabaseTables();
+      await ensureDatabaseTables({ full: true });
       const requiredTables = [
         'users',
         'user_sessions',

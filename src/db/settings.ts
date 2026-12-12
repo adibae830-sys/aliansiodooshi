@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { and, desc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, runDbTasks } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import {
   invalidateSettingsMasterCache,
@@ -230,80 +230,85 @@ export async function getSettingsBundle(
     ? settingsMasterCache.get(settingsCacheKey)
     : undefined;
 
-  const [baseSettings, compSettings, compRow, members, integrations] = await Promise.all([
-    preloaded?.settingsRow
-      ? Promise.resolve(preloaded.settingsRow)
-      : cachedSettingsMaster
-        ? Promise.resolve(cachedSettingsMaster.appSettings as typeof appSettings.$inferSelect)
-        : ensureDefaultAppSettings(userId),
-    useCompanyScope && companyId
-      ? preloaded?.companySettingsRow !== undefined
-        ? Promise.resolve(preloaded.companySettingsRow)
+  const [baseSettings, compSettings, compRow, members, integrations] = await runDbTasks([
+    () =>
+      preloaded?.settingsRow
+        ? Promise.resolve(preloaded.settingsRow)
         : cachedSettingsMaster
-          ? Promise.resolve(
-              (cachedSettingsMaster.companySettings as {
-                compSettings: typeof companySettings.$inferSelect | null;
-                compRow: typeof companies.$inferSelect | null;
-              })?.compSettings ?? null
-            )
-          : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole)
-      : Promise.resolve(null),
-    useCompanyScope && companyId
-      ? preloaded?.companyRow !== undefined
-        ? Promise.resolve(preloaded.companyRow)
-        : cachedSettingsMaster
-          ? Promise.resolve(
-              (cachedSettingsMaster.companySettings as {
-                compSettings: typeof companySettings.$inferSelect | null;
-                compRow: typeof companies.$inferSelect | null;
-              })?.compRow ?? null
-            )
-          : db
+          ? Promise.resolve(cachedSettingsMaster.appSettings as typeof appSettings.$inferSelect)
+          : ensureDefaultAppSettings(userId),
+    () =>
+      useCompanyScope && companyId
+        ? preloaded?.companySettingsRow !== undefined
+          ? Promise.resolve(preloaded.companySettingsRow)
+          : cachedSettingsMaster
+            ? Promise.resolve(
+                (cachedSettingsMaster.companySettings as {
+                  compSettings: typeof companySettings.$inferSelect | null;
+                  compRow: typeof companies.$inferSelect | null;
+                })?.compSettings ?? null
+              )
+            : ensureCompanySettingsRow(companyId, preloaded?.companyRow?.companyRole)
+        : Promise.resolve(null),
+    () =>
+      useCompanyScope && companyId
+        ? preloaded?.companyRow !== undefined
+          ? Promise.resolve(preloaded.companyRow)
+          : cachedSettingsMaster
+            ? Promise.resolve(
+                (cachedSettingsMaster.companySettings as {
+                  compSettings: typeof companySettings.$inferSelect | null;
+                  compRow: typeof companies.$inferSelect | null;
+                })?.compRow ?? null
+              )
+            : db
+                .select()
+                .from(companies)
+                .where(eq(companies.id, companyId))
+                .limit(1)
+                .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+    () =>
+      preloaded?.members
+        ? Promise.resolve(preloaded.members)
+        : mcReady
+          ? db
               .select()
-              .from(companies)
-              .where(eq(companies.id, companyId))
-              .limit(1)
-              .then((r) => r[0] ?? null)
-      : Promise.resolve(null),
-    preloaded?.members
-      ? Promise.resolve(preloaded.members)
-      : mcReady
-        ? db
-            .select()
-            .from(workspaceMembers)
-            .where(
-              useCompanyScope && companyId
-                ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
-                : eq(workspaceMembers.userId, userId)
-            )
-            .orderBy(desc(workspaceMembers.id))
-        : db
-            .select(LEGACY_WORKSPACE_MEMBER_COLS)
-            .from(workspaceMembers)
-            .where(eq(workspaceMembers.userId, userId))
-            .orderBy(desc(workspaceMembers.id))
-            .then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
-    preloaded?.integrations
-      ? Promise.resolve(preloaded.integrations)
-      : mcReady
-        ? db
-            .select()
-            .from(externalIntegrations)
-            .where(
-              useCompanyScope && companyId
-                ? and(
-                    eq(externalIntegrations.userId, userId),
-                    eq(externalIntegrations.companyId, companyId)
-                  )
-                : eq(externalIntegrations.userId, userId)
-            )
-            .orderBy(desc(externalIntegrations.id))
-        : db
-            .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
-            .from(externalIntegrations)
-            .where(eq(externalIntegrations.userId, userId))
-            .orderBy(desc(externalIntegrations.id))
-            .then((rows) => rows.map(normalizeLegacyExternalIntegration)),
+              .from(workspaceMembers)
+              .where(
+                useCompanyScope && companyId
+                  ? and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.companyId, companyId))
+                  : eq(workspaceMembers.userId, userId)
+              )
+              .orderBy(desc(workspaceMembers.id))
+          : db
+              .select(LEGACY_WORKSPACE_MEMBER_COLS)
+              .from(workspaceMembers)
+              .where(eq(workspaceMembers.userId, userId))
+              .orderBy(desc(workspaceMembers.id))
+              .then((rows) => rows.map(normalizeLegacyWorkspaceMember)),
+    () =>
+      preloaded?.integrations
+        ? Promise.resolve(preloaded.integrations)
+        : mcReady
+          ? db
+              .select()
+              .from(externalIntegrations)
+              .where(
+                useCompanyScope && companyId
+                  ? and(
+                      eq(externalIntegrations.userId, userId),
+                      eq(externalIntegrations.companyId, companyId)
+                    )
+                  : eq(externalIntegrations.userId, userId)
+              )
+              .orderBy(desc(externalIntegrations.id))
+          : db
+              .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+              .from(externalIntegrations)
+              .where(eq(externalIntegrations.userId, userId))
+              .orderBy(desc(externalIntegrations.id))
+              .then((rows) => rows.map(normalizeLegacyExternalIntegration)),
   ]);
 
   if (canUseSettingsCache && !cachedSettingsMaster && baseSettings) {

@@ -435,23 +435,28 @@ export async function listUserCompaniesForUser(
     return (cached as CompanyAccessInfo[]).map((c) => ({ ...c }));
   }
 
-  await ensureMultiCompanyBaselineData(workspaceOwnerId);
-
-  const rows = await db
-    .select({
-      company: companies,
-      access: userCompanies,
-    })
-    .from(userCompanies)
-    .innerJoin(companies, eq(userCompanies.companyId, companies.id))
-    .where(
-      and(
-        eq(userCompanies.userId, user.id),
-        eq(userCompanies.isActive, true),
-        eq(companies.isActive, true)
+  const fetchUserCompanies = () =>
+    db
+      .select({
+        company: companies,
+        access: userCompanies,
+      })
+      .from(userCompanies)
+      .innerJoin(companies, eq(userCompanies.companyId, companies.id))
+      .where(
+        and(
+          eq(userCompanies.userId, user.id),
+          eq(userCompanies.isActive, true),
+          eq(companies.isActive, true)
+        )
       )
-    )
-    .orderBy(asc(companies.id));
+      .orderBy(asc(companies.id));
+
+  let rows = await fetchUserCompanies();
+  if (rows.length === 0) {
+    await ensureMultiCompanyBaselineData(workspaceOwnerId);
+    rows = await fetchUserCompanies();
+  }
 
   const mapped = rows.map(({ company, access }) => {
     const parsedActions = parseAllowedActions(access.allowedActionsJson);
@@ -607,18 +612,23 @@ export async function listWorkspaceCompanies(workspaceOwnerId: number) {
     return cached as Array<typeof companies.$inferSelect>;
   }
 
-  await ensureMultiCompanyBaselineData(workspaceOwnerId);
-
-  const rows = await db
-    .select()
-    .from(companies)
-    .where(
-      or(
-        eq(companies.workspaceOwnerId, workspaceOwnerId),
-        isNull(companies.workspaceOwnerId)
+  const fetchWorkspaceCompanies = () =>
+    db
+      .select()
+      .from(companies)
+      .where(
+        or(
+          eq(companies.workspaceOwnerId, workspaceOwnerId),
+          isNull(companies.workspaceOwnerId)
+        )
       )
-    )
-    .orderBy(asc(companies.id));
+      .orderBy(asc(companies.id));
+
+  let rows = await fetchWorkspaceCompanies();
+  if (rows.length < 2 || !rows.some((c) => c.code === 'SHI')) {
+    await ensureMultiCompanyBaselineData(workspaceOwnerId);
+    rows = await fetchWorkspaceCompanies();
+  }
 
   workspaceCompaniesCache.set(cacheKey, rows, 30000);
   return rows;

@@ -124,6 +124,33 @@ export function hasActiveCompanyDbContext(): boolean {
 }
 
 /**
+ * Executes lazy query thunks sequentially when inside an active transaction context
+ * (`tx` backed by a single checked-out pg.PoolClient) so `node-postgres` never receives
+ * concurrent `client.query()` calls on the same client. Outside a transaction, runs
+ * them in parallel across the connection pool.
+ */
+export async function runDbTasks<
+  T extends readonly (() => unknown)[] | readonly [],
+>(
+  tasks: T
+): Promise<{
+  -readonly [P in keyof T]: T[P] extends () => infer R ? Awaited<R> : never;
+}> {
+  if (hasActiveCompanyDbContext()) {
+    const results: unknown[] = [];
+    for (const task of tasks) {
+      results.push(await task());
+    }
+    return results as {
+      -readonly [P in keyof T]: T[P] extends () => infer R ? Awaited<R> : never;
+    };
+  }
+  return (await Promise.all(tasks.map((task) => task()))) as {
+    -readonly [P in keyof T]: T[P] extends () => infer R ? Awaited<R> : never;
+  };
+}
+
+/**
  * Executes `fn` inside a single PostgreSQL transaction with transaction-local
  * session GUCs (`set_config(..., true)`) so PostgreSQL RLS policies and
  * connection poolers (PgBouncer / Supabase Transaction Pooler) stay consistent
