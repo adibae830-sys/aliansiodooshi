@@ -11,6 +11,21 @@ import {
 } from './src/middleware/auth.ts';
 import type { CompanyAccessInfo } from './src/db/companies.ts';
 import type { PublicDbUser } from './src/db/users.ts';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import {
+  recomputeSoDeliveredAndSyncStatus,
+  recomputeSoInvoicedAndSyncStatus,
+} from './src/db/step6.ts';
+import { enrichSalesOrder } from './src/db/erp.ts';
+import {
+  internalWarehouseDoLines,
+  internalWarehouseDos,
+  invoiceLines,
+  invoices,
+  products,
+  salesOrderLines,
+  salesOrders,
+} from './src/db/schema.ts';
 
 interface TestResult {
   id: string;
@@ -234,7 +249,8 @@ record('T3', 'Internal Warehouse DO: picking FEFO (auto/manual) & validasi poton
   assert.match(valBlock, /stockDeducted:\s*true/);
   assert.match(valBlock, /status:\s*'done'/);
   assert.match(valBlock, /intercompanyTransactions\)\s*\.values\(/);
-  assert.match(valBlock, /syncSalesOrderDeliveryAndInvoiceStatuses/);
+  assert.match(valBlock, /recomputeSoDeliveredAndSyncStatus\(tx,\s*shiSo\.id\)/);
+  assert.match(valBlock, /recomputeSoDeliveredAndSyncStatus\(tx,\s*resolvedTradingSoId\)/);
 });
 
 // T4: Idempotency anti double-deduct pada Internal Warehouse DO
@@ -255,7 +271,7 @@ record('T5', 'Customer DO Trading (Surat Jalan) wajib stock_impact=none, anti-du
   assert.match(custDoBlock, /stockImpact:\s*'none'/);
   assert.match(custDoBlock, /trackingStatus:\s*'preparing'/);
   assert.match(custDoBlock, /getNextCompanySequence\(tx,\s*tradingCompanyId,\s*'DO_CUST'\)/);
-  assert.match(custDoBlock, /syncSalesOrderDeliveryAndInvoiceStatuses\(tx,\s*tradingSo\.id\)/);
+  assert.match(custDoBlock, /recomputeSoDeliveredAndSyncStatus\(tx,\s*tradingSo\.id\)/);
   assert.doesNotMatch(custDoBlock, /\.update\(stockLots\)/);
 
   const trackBlock = extractBlock(step6Ts, 'export async function updateCustomerDoTracking');
@@ -286,7 +302,10 @@ record('T7', 'Trading Sales Invoice (trading_customer_sales): Draft -> Post -> P
   assert.match(postBlock, /inv\.state !== 'draft'/);
   assert.match(postBlock, /state:\s*'posted'/);
   assert.match(postBlock, /postedAt:\s*new Date\(\)/);
-  assert.match(postBlock, /qtyInvoiced:/);
+  assert.match(postBlock, /recomputeSoInvoicedAndSyncStatus\(tx,\s*posted\.salesOrderId\)/);
+
+  const recomputeInvBlock = extractBlock(step6Ts, 'export async function recomputeSoInvoicedAndSyncStatus');
+  assert.match(recomputeInvBlock, /qtyInvoiced:/);
 
   const payBlock = extractBlock(step6Ts, 'export async function payStep6Invoice');
   assert.match(payBlock, /inv\.state !== 'posted'/);
@@ -512,8 +531,343 @@ record('T12', 'UI Step 6 terpisah SHI vs Trading & MODULE_FIELDS sinkron di App.
   assert.match(appTsx, /'invoiceLines'/);
 });
 
+// T13: Partial Internal DO validation -> SO qty_delivered, Trading SO sync, invoice post -> qty_invoiced & UI/enrichSalesOrder
+await recordAsync('T13', 'Bugfix qty_delivered & qty_invoiced: Internal DO parsial (900/1000) & invoice post memperbarui SO SHI, SO Trading & UI', async () => {
+  const dialect = new PgDialect();
+  type TableStore = Record<string, unknown>[];
+  const store = new Map<unknown, TableStore>();
+
+  const shiSoRow = {
+    id: 3001,
+    userId: 1,
+    companyId: 1,
+    orderNumber: 'SHI/SO/2026/0003',
+    clientId: 10,
+    productId: 501,
+    bomId: null,
+    soScope: 'shi_maklon_service',
+    tradingCompanyId: 2,
+    sourceIntercompanyPoId: null,
+    finalCustomerId: 20,
+    customerOrderRef: 'BBA/SO/2026/0003',
+    tradingPoRef: 'BBA/PO/2026/0003',
+    qtyOrdered: 1000,
+    unitPrice: 5000,
+    totalAmount: 5000000,
+    state: 'confirmed',
+    deliveryStatus: 'nothing',
+    invoiceStatus: 'no',
+    paymentTerm: 'NET 14',
+    dpPaid: false,
+    notes: null,
+    createdAt: new Date(),
+  };
+
+  const trdSoRow = {
+    ...shiSoRow,
+    id: 3002,
+    companyId: 2,
+    orderNumber: 'BBA/SO/2026/0003',
+    clientId: 20,
+    soScope: 'trading_customer_so',
+    tradingCompanyId: null,
+    unitPrice: 12000,
+    totalAmount: 12000000,
+  };
+
+  const soLineShi = {
+    id: 4001,
+    userId: 1,
+    companyId: 1,
+    salesOrderId: 3001,
+    lineOrder: 1,
+    lineType: 'product',
+    productId: 501,
+    bomId: null,
+    requiresManufacturing: true,
+    description: 'Kapsul Herbal A',
+    uom: 'Botol',
+    qtyOrdered: '1000.00',
+    qtyInstructed: '1000.00',
+    qtyDelivered: '0.00',
+    qtyInvoiced: '0.00',
+    maklonFeePerUnit: 5000,
+    unitPrice: 5000,
+    taxRate: 11,
+    subtotal: 5000000,
+  };
+
+  const soLineTrd = {
+    ...soLineShi,
+    id: 4002,
+    companyId: 2,
+    salesOrderId: 3002,
+    requiresManufacturing: false,
+    maklonFeePerUnit: 0,
+    unitPrice: 12000,
+    subtotal: 12000000,
+  };
+
+  const doRows: TableStore = [
+    {
+      id: 5001,
+      companyId: 1,
+      ownerCompanyId: 2,
+      doNumber: 'SHI/DO-INT/2026/0002',
+      salesOrderId: 3001,
+      tradingSalesOrderId: 3002,
+      status: 'done',
+      stockDeducted: true,
+    },
+  ];
+  const doLineRows: TableStore = [
+    {
+      id: 6001,
+      internalDoId: 5001,
+      soLineId: null, // Deliberately null to verify product/SO fallback resolution
+      diLineId: null,
+      productId: 501,
+      qtyPlanned: '1000.00',
+      qtyIssuedActual: '900.00',
+    },
+  ];
+  const invRows: TableStore = [
+    {
+      id: 7001,
+      userId: 1,
+      companyId: 2,
+      salesOrderId: 3002,
+      moveType: 'out_invoice',
+      state: 'posted',
+      amount: 11988000,
+    },
+    {
+      id: 7002,
+      userId: 1,
+      companyId: 1,
+      salesOrderId: 3001,
+      moveType: 'out_invoice',
+      state: 'posted',
+      amount: 4995000,
+    },
+  ];
+  const invLineRows: TableStore = [
+    {
+      id: 8001,
+      invoiceId: 7001,
+      productId: 501,
+      soLineId: 4002,
+      qty: '900.00',
+    },
+    {
+      id: 8002,
+      invoiceId: 7002,
+      productId: 501,
+      soLineId: null, // Deliberately null to verify product/SO fallback resolution
+      qty: '900.00',
+    },
+  ];
+
+  store.set(salesOrders, [shiSoRow, trdSoRow]);
+  store.set(salesOrderLines, [soLineShi, soLineTrd]);
+  store.set(internalWarehouseDos, doRows);
+  store.set(internalWarehouseDoLines, doLineRows);
+  store.set(invoices, invRows);
+  store.set(invoiceLines, invLineRows);
+  store.set(products, [{ id: 501, name: 'Kapsul Herbal A', uom: 'Botol' }]);
+
+  const matchRow = (row: Record<string, unknown>, sqlStr: string, params: unknown[]): boolean => {
+    // Evaluate table-scoped predicates rendered by Drizzle PgDialect
+    if (sqlStr.includes('"sales_orders"."id" = $1') && params.length === 1) {
+      return row.id === params[0];
+    }
+    if (sqlStr.includes('"sales_order_lines"."sales_order_id" = $1')) {
+      return (
+        row.salesOrderId === params[0] &&
+        (!sqlStr.includes('"line_type"') || row.lineType === params[1])
+      );
+    }
+    if (sqlStr.includes('"internal_warehouse_dos"."sales_order_id" = $1')) {
+      const targetSoId = params[0];
+      return (
+        (row.salesOrderId === targetSoId || row.tradingSalesOrderId === targetSoId) &&
+        row.status === 'done' &&
+        row.stockDeducted === true
+      );
+    }
+    if (sqlStr.includes('"internal_warehouse_do_lines"."internal_do_id" in')) {
+      return params.includes(row.internalDoId);
+    }
+    if (sqlStr.includes('"invoices"."sales_order_id" = $1')) {
+      const targetSoId = params[0];
+      return (
+        row.salesOrderId === targetSoId &&
+        row.moveType === 'out_invoice' &&
+        (row.state === 'posted' || row.state === 'paid')
+      );
+    }
+    if (sqlStr.includes('"invoice_lines"."invoice_id" in')) {
+      return params.includes(row.invoiceId);
+    }
+    if (sqlStr.includes('"sales_order_lines"."id" = $1')) {
+      return row.id === params[0];
+    }
+    return true;
+  };
+
+  const buildSelectChain = (table: unknown) => {
+    let whereExpr: unknown = null;
+    let maxRows: number | null = null;
+    const execute = (): TableStore => {
+      const rows = store.get(table) || [];
+      let filtered = rows;
+      if (whereExpr) {
+        const q = dialect.sqlToQuery(whereExpr as Parameters<typeof dialect.sqlToQuery>[0]);
+        filtered = rows.filter((r) => matchRow(r, q.sql, q.params));
+      }
+      if (maxRows !== null) {
+        filtered = filtered.slice(0, maxRows);
+      }
+      return filtered.map((r) => ({ ...r }));
+    };
+    const chain: Record<string, unknown> = {
+      from(tbl: unknown) {
+        table = tbl;
+        return chain;
+      },
+      where(expr: unknown) {
+        whereExpr = expr;
+        return chain;
+      },
+      orderBy() {
+        return chain;
+      },
+      limit(n: number) {
+        maxRows = n;
+        return chain;
+      },
+      then(resolve: (val: TableStore) => void, reject?: (err: unknown) => void) {
+        return Promise.resolve(execute()).then(resolve, reject);
+      },
+    };
+    return chain;
+  };
+
+  const mockTx = {
+    select() {
+      return buildSelectChain(null);
+    },
+    update(table: unknown) {
+      let patch: Record<string, unknown> = {};
+      return {
+        set(values: Record<string, unknown>) {
+          patch = values;
+          return {
+            where(expr: unknown) {
+              const q = dialect.sqlToQuery(expr as Parameters<typeof dialect.sqlToQuery>[0]);
+              const rows = store.get(table) || [];
+              for (const row of rows) {
+                if (matchRow(row, q.sql, q.params)) {
+                  Object.assign(row, patch);
+                }
+              }
+              return Promise.resolve([]);
+            },
+          };
+        },
+      };
+    },
+  };
+
+  type TxArg = Parameters<typeof recomputeSoDeliveredAndSyncStatus>[0];
+
+  // 1) Partial DO (900 of 1000) updates both SHI SO and Trading SO
+  await recomputeSoDeliveredAndSyncStatus(mockTx as unknown as TxArg, shiSoRow.id);
+  await recomputeSoDeliveredAndSyncStatus(mockTx as unknown as TxArg, trdSoRow.id);
+  assert.equal(soLineShi.qtyDelivered, '900.00');
+  assert.equal(shiSoRow.deliveryStatus, 'partial');
+  assert.equal(shiSoRow.invoiceStatus, 'to_invoice');
+  assert.equal(soLineTrd.qtyDelivered, '900.00');
+  assert.equal(trdSoRow.deliveryStatus, 'partial');
+  assert.equal(trdSoRow.invoiceStatus, 'to_invoice');
+
+  // 2) Posted Trading Sales Invoice & SHI Service Invoice (900 of 1000) updates qty_invoiced & invoice_status
+  await recomputeSoInvoicedAndSyncStatus(mockTx as unknown as TxArg, trdSoRow.id);
+  await recomputeSoInvoicedAndSyncStatus(mockTx as unknown as TxArg, shiSoRow.id);
+  assert.equal(soLineTrd.qtyInvoiced, '900.00');
+  assert.equal(trdSoRow.invoiceStatus, 'partial');
+  assert.equal(soLineShi.qtyInvoiced, '900.00');
+  assert.equal(shiSoRow.invoiceStatus, 'partial');
+
+  // 3) enrichSalesOrder preserves partial qtyDelivered & qtyInvoiced when state='confirmed'
+  const enrichedPartial = enrichSalesOrder(
+    shiSoRow as unknown as Parameters<typeof enrichSalesOrder>[0],
+    { qtyDelivered: 900, qtyInvoiced: 900 }
+  );
+  assert.equal(enrichedPartial.qtyDelivered, '900.00');
+  assert.equal(enrichedPartial.qtyInvoiced, '900.00');
+  assert.equal(enrichedPartial.deliveryStatus, 'partial');
+  assert.equal(enrichedPartial.invoiceStatus, 'partial');
+
+  // 4) Batch 2 (remaining 100) brings SO to full & invoiced
+  doRows.push({
+    id: 5002,
+    companyId: 1,
+    ownerCompanyId: 2,
+    doNumber: 'SHI/DO-INT/2026/0003',
+    salesOrderId: 3001,
+    tradingSalesOrderId: 3002,
+    status: 'done',
+    stockDeducted: true,
+  });
+  doLineRows.push({
+    id: 6002,
+    internalDoId: 5002,
+    soLineId: 4001,
+    diLineId: null,
+    productId: 501,
+    qtyPlanned: '100.00',
+    qtyIssuedActual: '100.00',
+  });
+  invRows.push({
+    id: 7003,
+    userId: 1,
+    companyId: 2,
+    salesOrderId: 3002,
+    moveType: 'out_invoice',
+    state: 'posted',
+    amount: 1332000,
+  });
+  invLineRows.push({
+    id: 8003,
+    invoiceId: 7003,
+    productId: 501,
+    soLineId: 4002,
+    qty: '100.00',
+  });
+
+  await recomputeSoDeliveredAndSyncStatus(mockTx as unknown as TxArg, shiSoRow.id);
+  await recomputeSoDeliveredAndSyncStatus(mockTx as unknown as TxArg, trdSoRow.id);
+  await recomputeSoInvoicedAndSyncStatus(mockTx as unknown as TxArg, trdSoRow.id);
+  assert.equal(soLineShi.qtyDelivered, '1000.00');
+  assert.equal(shiSoRow.deliveryStatus, 'full');
+  assert.equal(soLineTrd.qtyDelivered, '1000.00');
+  assert.equal(trdSoRow.deliveryStatus, 'full');
+  assert.equal(soLineTrd.qtyInvoiced, '1000.00');
+  assert.equal(trdSoRow.invoiceStatus, 'invoiced');
+
+  // 5) Check updateInvoiceState & getErpWorkspace + UI Sales Form/View sync
+  assert.match(erpTs, /await postStep6Invoice\(userId,\s*invoiceId,\s*ctx\)/);
+  assert.match(erpTs, /await recomputeSoInvoicedAndSyncStatus\(tx,\s*inv\.salesOrderId\)/);
+  assert.match(salesFormTsx, /line\.qtyDelivered/);
+  assert.match(salesFormTsx, /line\.qtyInvoiced/);
+  const salesViewTsx = readText('src/components/odoo/OdooSalesView.tsx');
+  assert.match(salesViewTsx, /Terkirim Sebagian/);
+  assert.match(salesViewTsx, /so\.invoiceStatus === 'partial'/);
+});
+
 async function main() {
-  console.log('\n=== STEP 6 VERIFICATION RESULTS (T1 - T12) ===');
+  console.log('\n=== STEP 6 VERIFICATION RESULTS (T1 - T13) ===');
   let passCount = 0;
   for (const r of results) {
     if (r.status === 'PASS') passCount += 1;

@@ -643,6 +643,33 @@ export function OdooSalesView({
   const getSoDeliveredQty = (so: SalesOrder) => {
     const raw = Number(so.qtyDelivered || 0);
     if (raw > 0) return raw;
+    const lineSum = (data.salesOrderLines || [])
+      .filter((l) => l.salesOrderId === so.id && l.lineType === 'product')
+      .reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
+    if (lineSum > 0) return lineSum;
+    const doIds = new Set(
+      (data.internalWarehouseDos || [])
+        .filter(
+          (d) =>
+            (d.salesOrderId === so.id || d.tradingSalesOrderId === so.id) &&
+            d.status === 'done' &&
+            d.stockDeducted
+        )
+        .map((d) => d.id)
+    );
+    if (doIds.size > 0) {
+      const doQtySum = (data.internalWarehouseDoLines || [])
+        .filter((dl) => doIds.has(dl.internalDoId))
+        .reduce(
+          (s, dl) =>
+            s +
+            (Number(dl.qtyIssuedActual || 0) > 0
+              ? Number(dl.qtyIssuedActual)
+              : Number(dl.qtyPlanned || 0)),
+          0
+        );
+      if (doQtySum > 0) return doQtySum;
+    }
     return ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
       so.state
     )
@@ -659,12 +686,34 @@ export function OdooSalesView({
       };
     }
     const invs = data.invoices.filter(
-      (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice'
+      (i) => i.salesOrderId === so.id && i.moveType === 'out_invoice' && i.state !== 'cancelled'
     );
+    const postedInvs = invs.filter((i) => i.state === 'posted' || i.state === 'paid');
     const deliveredQty = getSoDeliveredQty(so);
+    const invoicedQty = Math.max(
+      Number(so.qtyInvoiced || 0),
+      (data.salesOrderLines || [])
+        .filter((l) => l.salesOrderId === so.id && l.lineType === 'product')
+        .reduce((s, l) => s + Number(l.qtyInvoiced || 0), 0)
+    );
+    const orderedQty = Number(so.qtyOrdered || 0);
     const billableAmount = Math.min(so.totalAmount, Math.round(deliveredQty * so.unitPrice));
-    const billed = invs.reduce((s, i) => s + i.amount, 0);
+    const billed = postedInvs.reduce((s, i) => s + i.amount, 0);
 
+    if (so.invoiceStatus === 'invoiced' || (orderedQty > 0 && invoicedQty >= orderedQty - 0.001)) {
+      return {
+        key: 'invoiced',
+        label: 'Sudah Difakturkan',
+        pillClass: 'bg-emerald-100 text-emerald-800',
+      };
+    }
+    if (so.invoiceStatus === 'partial' || (invoicedQty > 0 && invoicedQty < orderedQty - 0.001)) {
+      return {
+        key: 'partial',
+        label: deliveredQty > invoicedQty + 0.001 ? 'Siap Difakturkan (Sebagian)' : 'Difakturkan Sebagian',
+        pillClass: 'bg-teal-100 text-teal-800',
+      };
+    }
     if (deliveredQty <= 0 && invs.length === 0) {
       return {
         key: 'not_invoiced',
@@ -672,14 +721,17 @@ export function OdooSalesView({
         pillClass: 'bg-slate-200/80 text-slate-700',
       };
     }
-    if (deliveredQty > 0 && billed < billableAmount) {
+    if (
+      so.invoiceStatus === 'to_invoice' ||
+      (deliveredQty > 0 && (invoicedQty <= 0.001 || billed < billableAmount))
+    ) {
       return {
         key: 'to_invoice',
-        label: 'Siap Difakturkan',
+        label: invs.some((i) => i.state === 'draft') ? 'Draft Faktur · Siap Post' : 'Siap Difakturkan',
         pillClass: 'bg-cyan-100 text-cyan-800',
       };
     }
-    if (invs.length > 0 && billed >= billableAmount) {
+    if (postedInvs.length > 0 && billed >= billableAmount) {
       return {
         key: 'invoiced',
         label: 'Sudah Difakturkan',
@@ -701,9 +753,15 @@ export function OdooSalesView({
       return { label: 'Quotation', pillClass: 'bg-sky-100 text-sky-800' };
     }
     if (so.state === 'locked') {
+      if (so.deliveryStatus === 'partial') {
+        return { label: 'Locked · Terkirim Sebagian', pillClass: 'bg-amber-100 text-amber-800' };
+      }
       return { label: 'Locked', pillClass: 'bg-[#E9F5EC] text-[#2E7D32]' };
     }
     if (so.state === 'confirmed' || so.state === 'in_production') {
+      if (so.deliveryStatus === 'partial') {
+        return { label: 'Sales Order · Terkirim Sebagian', pillClass: 'bg-amber-100 text-amber-800' };
+      }
       return { label: 'Sales Order', pillClass: 'bg-emerald-50 text-emerald-700' };
     }
     if (so.state === 'ready') {

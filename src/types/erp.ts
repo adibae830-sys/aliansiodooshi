@@ -266,6 +266,7 @@ export interface SalesOrder {
   bomId: number | null;
   qtyOrdered: string;
   qtyDelivered?: string;
+  qtyInvoiced?: string;
   unitPrice: number;
   dpPercent: number;
   dpPaid: boolean;

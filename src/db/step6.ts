@@ -79,9 +79,30 @@ async function resolveTradingChainForShiSo(
       .where(eq(purchaseOrders.id, shiSo.sourceIntercompanyPoId))
       .limit(1);
     maklonPo = po ?? null;
+  } else {
+    const [icPoLink] = await tx
+      .select({ sourceDocId: intercompanyTransactions.sourceDocId })
+      .from(intercompanyTransactions)
+      .where(
+        and(
+          eq(intercompanyTransactions.targetDocType, 'sales_order'),
+          eq(intercompanyTransactions.targetDocId, shiSo.id),
+          eq(intercompanyTransactions.sourceDocType, 'purchase_order')
+        )
+      )
+      .orderBy(desc(intercompanyTransactions.id))
+      .limit(1);
+    if (icPoLink?.sourceDocId) {
+      const [po] = await tx
+        .select()
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.id, icPoLink.sourceDocId))
+        .limit(1);
+      maklonPo = po ?? null;
+    }
   }
 
-  const tradingSalesOrderId = maklonPo?.sourceSalesOrderId ?? null;
+  let tradingSalesOrderId = maklonPo?.sourceSalesOrderId ?? null;
   let tradingSo: typeof salesOrders.$inferSelect | null = null;
   if (tradingSalesOrderId) {
     const [trdSo] = await tx
@@ -90,6 +111,22 @@ async function resolveTradingChainForShiSo(
       .where(eq(salesOrders.id, tradingSalesOrderId))
       .limit(1);
     tradingSo = trdSo ?? null;
+  } else if (shiSo.customerOrderRef && shiSo.tradingCompanyId) {
+    const [trdSo] = await tx
+      .select()
+      .from(salesOrders)
+      .where(
+        and(
+          eq(salesOrders.companyId, shiSo.tradingCompanyId),
+          eq(salesOrders.orderNumber, shiSo.customerOrderRef),
+          ne(salesOrders.state, 'cancelled')
+        )
+      )
+      .limit(1);
+    if (trdSo) {
+      tradingSo = trdSo;
+      tradingSalesOrderId = trdSo.id;
+    }
   }
 
   const tradingCompanyId =
@@ -190,7 +227,7 @@ export async function syncSalesOrderDeliveryAndInvoiceStatuses(
         : 'partial';
 
   const invoiceStatus =
-    totalDelivered <= 0.001
+    totalDelivered <= 0.001 && totalInvoiced <= 0.001
       ? 'no'
       : totalInvoiced <= 0.001
         ? 'to_invoice'
@@ -214,6 +251,207 @@ export async function syncSalesOrderDeliveryAndInvoiceStatuses(
       ...(nextState !== so.state ? { state: nextState } : {}),
     })
     .where(eq(salesOrders.id, soId));
+}
+
+function allocateQtyAcrossSoLines(
+  soLines: Array<typeof salesOrderLines.$inferSelect>,
+  qtyByLineId: Map<number, number>,
+  qtyByProductUnmatched: Map<number, number>
+): Map<number, number> {
+  const allocated = new Map<number, number>();
+  for (const sl of soLines) {
+    allocated.set(sl.id, roundQty(qtyByLineId.get(sl.id) || 0));
+  }
+  for (const [productId, rawQty] of qtyByProductUnmatched.entries()) {
+    let remaining = roundQty(rawQty);
+    if (remaining <= 0) continue;
+    const matching = soLines.filter((sl) => sl.productId === productId);
+    const targets = matching.length > 0 ? matching : soLines.length === 1 ? [soLines[0]] : [];
+    if (targets.length === 0) continue;
+    for (let i = 0; i < targets.length; i += 1) {
+      const target = targets[i];
+      const already = allocated.get(target.id) || 0;
+      const cap = Math.max(0, roundQty(Number(target.qtyOrdered || 0) - already));
+      const add = i === targets.length - 1 ? remaining : Math.min(remaining, cap);
+      if (add > 0) {
+        allocated.set(target.id, roundQty(already + add));
+        remaining = roundQty(remaining - add);
+      }
+      if (remaining <= 0.001) break;
+    }
+  }
+  return allocated;
+}
+
+export async function recomputeSoDeliveredAndSyncStatus(
+  tx: DbTx,
+  soId: number
+): Promise<void> {
+  const [so] = await tx
+    .select()
+    .from(salesOrders)
+    .where(eq(salesOrders.id, soId))
+    .limit(1);
+  if (!so || so.state === 'cancelled') return;
+
+  const soLines = await ensureSoProductLines(tx, so);
+  if (soLines.length === 0) return;
+
+  const validatedDos = await tx
+    .select({ id: internalWarehouseDos.id })
+    .from(internalWarehouseDos)
+    .where(
+      and(
+        or(
+          eq(internalWarehouseDos.salesOrderId, so.id),
+          eq(internalWarehouseDos.tradingSalesOrderId, so.id)
+        ),
+        eq(internalWarehouseDos.status, 'done'),
+        eq(internalWarehouseDos.stockDeducted, true)
+      )
+    );
+
+  if (validatedDos.length > 0) {
+    const validatedDoIds = validatedDos.map((d) => d.id);
+    const validatedDoLines = await tx
+      .select()
+      .from(internalWarehouseDoLines)
+      .where(inArray(internalWarehouseDoLines.internalDoId, validatedDoIds));
+
+    const soLineIdSet = new Set(soLines.map((l) => l.id));
+    const qtyByLineId = new Map<number, number>();
+    const qtyByProductUnmatched = new Map<number, number>();
+
+    for (const dl of validatedDoLines) {
+      const qtyIssued =
+        Number(dl.qtyIssuedActual || 0) > 0
+          ? roundQty(Number(dl.qtyIssuedActual))
+          : roundQty(Number(dl.qtyPlanned || 0));
+      if (qtyIssued <= 0) continue;
+
+      if (dl.soLineId && soLineIdSet.has(dl.soLineId)) {
+        qtyByLineId.set(dl.soLineId, roundQty((qtyByLineId.get(dl.soLineId) || 0) + qtyIssued));
+      } else {
+        qtyByProductUnmatched.set(
+          dl.productId,
+          roundQty((qtyByProductUnmatched.get(dl.productId) || 0) + qtyIssued)
+        );
+      }
+    }
+
+    const finalByLineId = allocateQtyAcrossSoLines(soLines, qtyByLineId, qtyByProductUnmatched);
+    for (const sl of soLines) {
+      const nextDelivered = roundQty(finalByLineId.get(sl.id) || 0);
+      await tx
+        .update(salesOrderLines)
+        .set({ qtyDelivered: nextDelivered.toFixed(2) })
+        .where(eq(salesOrderLines.id, sl.id));
+    }
+  }
+
+  await syncSalesOrderDeliveryAndInvoiceStatuses(tx, so.id);
+}
+
+export async function recomputeSoInvoicedAndSyncStatus(
+  tx: DbTx,
+  soId: number
+): Promise<void> {
+  const [so] = await tx
+    .select()
+    .from(salesOrders)
+    .where(eq(salesOrders.id, soId))
+    .limit(1);
+  if (!so || so.state === 'cancelled') return;
+
+  const soLines = await ensureSoProductLines(tx, so);
+  if (soLines.length === 0) return;
+
+  const postedInvs = await tx
+    .select()
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.salesOrderId, so.id),
+        eq(invoices.moveType, 'out_invoice'),
+        inArray(invoices.state, ['posted', 'paid'])
+      )
+    );
+
+  if (postedInvs.length > 0) {
+    const invIds = postedInvs.map((i) => i.id);
+    const invLineRows = await tx
+      .select()
+      .from(invoiceLines)
+      .where(inArray(invoiceLines.invoiceId, invIds));
+
+    const linesByInvId = new Map<number, Array<typeof invoiceLines.$inferSelect>>();
+    for (const il of invLineRows) {
+      const arr = linesByInvId.get(il.invoiceId) || [];
+      arr.push(il);
+      linesByInvId.set(il.invoiceId, arr);
+    }
+
+    const soLineIdSet = new Set(soLines.map((l) => l.id));
+    const qtyByLineId = new Map<number, number>();
+    const qtyByProductUnmatched = new Map<number, number>();
+
+    for (const inv of postedInvs) {
+      const ilRows = linesByInvId.get(inv.id) || [];
+      if (ilRows.length > 0) {
+        for (const il of ilRows) {
+          const qty = roundQty(Number(il.qty || 0));
+          if (qty <= 0) continue;
+          if (il.soLineId && soLineIdSet.has(il.soLineId)) {
+            qtyByLineId.set(il.soLineId, roundQty((qtyByLineId.get(il.soLineId) || 0) + qty));
+          } else if (il.productId) {
+            qtyByProductUnmatched.set(
+              il.productId,
+              roundQty((qtyByProductUnmatched.get(il.productId) || 0) + qty)
+            );
+          } else if (soLines[0]) {
+            qtyByLineId.set(soLines[0].id, roundQty((qtyByLineId.get(soLines[0].id) || 0) + qty));
+          }
+        }
+      } else {
+        const primaryLine = soLines[0];
+        const refUnitPrice = Number(primaryLine?.unitPrice || so.unitPrice || 0);
+        const estQty =
+          refUnitPrice > 0
+            ? roundQty(Math.max(0, Number(inv.amount || 0) / refUnitPrice))
+            : roundQty(Number(primaryLine?.qtyDelivered || so.qtyOrdered || 0));
+        if (estQty > 0 && primaryLine) {
+          const cap =
+            Number(primaryLine.qtyDelivered || 0) > 0
+              ? Number(primaryLine.qtyDelivered)
+              : Number(primaryLine.qtyOrdered || 0);
+          qtyByLineId.set(
+            primaryLine.id,
+            roundQty((qtyByLineId.get(primaryLine.id) || 0) + Math.min(estQty, cap || estQty))
+          );
+        }
+      }
+    }
+
+    const finalByLineId = allocateQtyAcrossSoLines(soLines, qtyByLineId, qtyByProductUnmatched);
+    for (const sl of soLines) {
+      const nextInvoiced = roundQty(finalByLineId.get(sl.id) || 0);
+      await tx
+        .update(salesOrderLines)
+        .set({ qtyInvoiced: nextInvoiced.toFixed(2) })
+        .where(eq(salesOrderLines.id, sl.id));
+    }
+  } else {
+    for (const sl of soLines) {
+      if (Number(sl.qtyInvoiced || 0) !== 0) {
+        await tx
+          .update(salesOrderLines)
+          .set({ qtyInvoiced: '0.00' })
+          .where(eq(salesOrderLines.id, sl.id));
+      }
+    }
+  }
+
+  await syncSalesOrderDeliveryAndInvoiceStatuses(tx, so.id);
 }
 
 // ============================================================================
@@ -1282,8 +1520,8 @@ export async function validateInternalWarehouseDo(
     const chain = shiSo ? await resolveTradingChainForShiSo(tx, shiSo) : null;
     const resolvedTradingSoId = intDo.tradingSalesOrderId ?? chain?.tradingSalesOrderId ?? null;
     const ownerCompanyId = intDo.ownerCompanyId ?? chain?.tradingCompanyId ?? shiCompanyId;
+    const shiSoLines = shiSo ? await ensureSoProductLines(tx, shiSo) : [];
 
-    const deliveredBySoLine = new Map<number, number>();
     const deliveredByDiLine = new Map<number, number>();
 
     for (const line of doLines) {
@@ -1294,6 +1532,11 @@ export async function validateInternalWarehouseDo(
       if (qtyToIssue <= 0) {
         throw new Error(`Qty pengeluaran pada baris produk ID ${line.productId} harus > 0.`);
       }
+
+      const matchedShiSoLineId =
+        line.soLineId ??
+        shiSoLines.find((sl) => sl.productId === line.productId)?.id ??
+        (shiSoLines.length === 1 ? shiSoLines[0].id : null);
 
       if (line.lotId) {
         const [lot] = await tx
@@ -1324,6 +1567,7 @@ export async function validateInternalWarehouseDo(
         await tx
           .update(internalWarehouseDoLines)
           .set({
+            ...(matchedShiSoLineId && !line.soLineId ? { soLineId: matchedShiSoLineId } : {}),
             batchNumber: lot.lotNumber,
             expiryDate: lot.expiryDate,
             warehouseLocation: lot.warehouseLocation,
@@ -1372,6 +1616,7 @@ export async function validateInternalWarehouseDo(
             await tx
               .update(internalWarehouseDoLines)
               .set({
+                ...(matchedShiSoLineId && !line.soLineId ? { soLineId: matchedShiSoLineId } : {}),
                 lotId: lot.id,
                 batchNumber: lot.lotNumber,
                 expiryDate: lot.expiryDate,
@@ -1383,7 +1628,7 @@ export async function validateInternalWarehouseDo(
           } else {
             await tx.insert(internalWarehouseDoLines).values({
               internalDoId: intDo.id,
-              soLineId: line.soLineId,
+              soLineId: matchedShiSoLineId,
               diLineId: line.diLineId,
               productId: line.productId,
               lotId: lot.id,
@@ -1414,12 +1659,6 @@ export async function validateInternalWarehouseDo(
         }
       }
 
-      if (line.soLineId) {
-        deliveredBySoLine.set(
-          line.soLineId,
-          roundQty((deliveredBySoLine.get(line.soLineId) || 0) + qtyToIssue)
-        );
-      }
       if (line.diLineId) {
         deliveredByDiLine.set(
           line.diLineId,
@@ -1459,25 +1698,6 @@ export async function validateInternalWarehouseDo(
         .where(eq(deliveryInstructions.id, intDo.deliveryInstructionId));
     }
 
-    // Update SHI SO lines qtyDelivered & SO delivery/invoice status
-    for (const [soLineId, qtyDone] of deliveredBySoLine.entries()) {
-      const [sl] = await tx
-        .select()
-        .from(salesOrderLines)
-        .where(eq(salesOrderLines.id, soLineId))
-        .limit(1);
-      if (sl) {
-        await tx
-          .update(salesOrderLines)
-          .set({ qtyDelivered: roundQty(Number(sl.qtyDelivered || 0) + qtyDone).toFixed(2) })
-          .where(eq(salesOrderLines.id, sl.id));
-      }
-    }
-
-    if (shiSo) {
-      await syncSalesOrderDeliveryAndInvoiceStatuses(tx, shiSo.id);
-    }
-
     // Create Intercompany handoff record for Trading Customer DO
     let icTxId = intDo.intercompanyTxId ?? null;
     if (ownerCompanyId && ownerCompanyId !== shiCompanyId) {
@@ -1511,6 +1731,14 @@ export async function validateInternalWarehouseDo(
       })
       .where(eq(internalWarehouseDos.id, intDo.id))
       .returning();
+
+    // Update SHI SO lines qty_delivered + delivery_status & linked Trading SO qty_delivered + delivery_status
+    if (shiSo) {
+      await recomputeSoDeliveredAndSyncStatus(tx, shiSo.id);
+    }
+    if (resolvedTradingSoId && resolvedTradingSoId !== shiSo?.id) {
+      await recomputeSoDeliveredAndSyncStatus(tx, resolvedTradingSoId);
+    }
 
     const finalLines = await tx
       .select()
@@ -1689,29 +1917,9 @@ export async function createCustomerDeliveryOrder(
       )
       .returning();
 
-    // Update Trading SO delivered quantities (without touching stock!)
+    // Sync Trading SO delivered quantities idempotently (without touching stock!)
     if (tradingSo) {
-      const trdLines = await ensureSoProductLines(tx, tradingSo);
-      const qtyByProduct = new Map<number, number>();
-      for (const cl of custLines) {
-        qtyByProduct.set(
-          cl.productId,
-          roundQty((qtyByProduct.get(cl.productId) || 0) + Number(cl.qtyDelivered || 0))
-        );
-      }
-
-      for (const trdLine of trdLines) {
-        if (!trdLine.productId) continue;
-        const addQty = qtyByProduct.get(trdLine.productId) || 0;
-        if (addQty > 0) {
-          const nextDel = roundQty(Number(trdLine.qtyDelivered || 0) + addQty);
-          await tx
-            .update(salesOrderLines)
-            .set({ qtyDelivered: nextDel.toFixed(2) })
-            .where(eq(salesOrderLines.id, trdLine.id));
-        }
-      }
-      await syncSalesOrderDeliveryAndInvoiceStatuses(tx, tradingSo.id);
+      await recomputeSoDeliveredAndSyncStatus(tx, tradingSo.id);
     }
 
     if (intDo.intercompanyTxId) {
@@ -2472,25 +2680,30 @@ export async function postStep6Invoice(
       .from(invoiceLines)
       .where(eq(invoiceLines.invoiceId, inv.id));
 
-    for (const il of lines) {
-      if (il.soLineId) {
-        const [soLine] = await tx
-          .select()
-          .from(salesOrderLines)
-          .where(eq(salesOrderLines.id, il.soLineId))
-          .for('update');
-        if (soLine) {
-          const delivered = Number(soLine.qtyDelivered || 0);
-          const nextInvoiced = roundQty(Number(soLine.qtyInvoiced || 0) + Number(il.qty || 0));
-          if (delivered > 0 && nextInvoiced > delivered + 0.001) {
-            throw new Error(
-              `Validasi ditolak: total ditagihkan (${nextInvoiced}) melebihi qty terkirim (${delivered}) pada ${soLine.description}.`
-            );
+    if (inv.salesOrderId) {
+      const [targetSo] = await tx
+        .select()
+        .from(salesOrders)
+        .where(eq(salesOrders.id, inv.salesOrderId))
+        .limit(1);
+      if (targetSo) {
+        await recomputeSoDeliveredAndSyncStatus(tx, targetSo.id);
+        const soLines = await ensureSoProductLines(tx, targetSo);
+
+        for (const il of lines) {
+          const matchedSoLine =
+            (il.soLineId ? soLines.find((l) => l.id === il.soLineId) : undefined) ||
+            (il.productId ? soLines.find((l) => l.productId === il.productId) : undefined) ||
+            soLines[0];
+          if (matchedSoLine) {
+            const delivered = Number(matchedSoLine.qtyDelivered || 0);
+            const nextInvoiced = roundQty(Number(matchedSoLine.qtyInvoiced || 0) + Number(il.qty || 0));
+            if (delivered > 0 && nextInvoiced > delivered + 0.001) {
+              throw new Error(
+                `Validasi ditolak: total ditagihkan (${nextInvoiced}) melebihi qty terkirim (${delivered}) pada ${matchedSoLine.description}.`
+              );
+            }
           }
-          await tx
-            .update(salesOrderLines)
-            .set({ qtyInvoiced: nextInvoiced.toFixed(2) })
-            .where(eq(salesOrderLines.id, soLine.id));
         }
       }
     }
@@ -2506,7 +2719,7 @@ export async function postStep6Invoice(
       .returning();
 
     if (posted.salesOrderId) {
-      await syncSalesOrderDeliveryAndInvoiceStatuses(tx, posted.salesOrderId);
+      await recomputeSoInvoicedAndSyncStatus(tx, posted.salesOrderId);
     }
 
     await writeAuditLog(tx, {

@@ -213,20 +213,43 @@ function attachDoQtyNote(notes: string | null | undefined, qty: number): string 
   return cleaned ? `${cleaned}\n${tag}` : tag;
 }
 
-function enrichSalesOrder<T extends typeof salesOrders.$inferSelect>(row: T) {
+export function enrichSalesOrder<T extends typeof salesOrders.$inferSelect>(
+  row: T,
+  lineAgg?: { qtyDelivered?: number; qtyInvoiced?: number }
+) {
   const m = row.notes?.match(DO_TAG_REGEX);
   const parsedQty = m ? Number(m[1]) : 0;
   const isDeliveredState = DELIVERED_SO_STATES.has(row.state);
-  const qtyDeliveredNum =
+  const legacyQtyDeliveredNum =
     Number.isFinite(parsedQty) && parsedQty > 0
       ? parsedQty
       : isDeliveredState
         ? Number(row.qtyOrdered || 0)
         : 0;
+  const qtyDeliveredNum = Math.max(legacyQtyDeliveredNum, Number(lineAgg?.qtyDelivered || 0));
+  const qtyInvoicedNum = Math.max(0, Number(lineAgg?.qtyInvoiced || 0));
+  const totalOrdered = Number(row.qtyOrdered || 0);
+  const resolvedDeliveryStatus =
+    qtyDeliveredNum <= 0.001
+      ? row.deliveryStatus || 'nothing'
+      : totalOrdered > 0 && qtyDeliveredNum >= totalOrdered - 0.001
+        ? 'full'
+        : 'partial';
+  const resolvedInvoiceStatus =
+    qtyInvoicedNum > 0.001
+      ? totalOrdered > 0 && qtyInvoicedNum >= totalOrdered - 0.001
+        ? 'invoiced'
+        : 'partial'
+      : qtyDeliveredNum > 0.001 && (!row.invoiceStatus || row.invoiceStatus === 'no')
+        ? 'to_invoice'
+        : row.invoiceStatus || 'no';
   return {
     ...row,
     notes: stripDoQtyTag(row.notes),
     qtyDelivered: qtyDeliveredNum.toFixed(2),
+    qtyInvoiced: qtyInvoicedNum.toFixed(2),
+    deliveryStatus: resolvedDeliveryStatus,
+    invoiceStatus: resolvedInvoiceStatus,
     isLocked: LOCKED_SO_STATES.has(row.state),
   };
 }
@@ -1021,7 +1044,6 @@ export async function getErpWorkspace(
       vendorReturnRows,
     ] = wave1;
 
-    const enrichedSos = soRows.map(enrichSalesOrder);
     const companyScopedIntegrations = companyId
       ? integrationRows.filter((r) => r.companyId === companyId)
       : integrationRows;
@@ -1088,7 +1110,7 @@ export async function getErpWorkspace(
                 stockLots: lotRows,
                 manufacturingOrders: moRows,
                 purchaseOrders: poRows,
-                salesOrders: enrichedSos,
+                salesOrders: soRows.map((so) => enrichSalesOrder(so)),
                 clientMaterialReceipts: cmrRows,
               },
               integrationRows,
@@ -1225,6 +1247,145 @@ export async function getErpWorkspace(
       ? productRows.map((p) => attachProductMeta(p, productMetaStore.map))
       : [];
 
+    // Aggregate authoritative qtyDelivered & qtyInvoiced across sales_order_lines,
+    // validated Internal DOs (done + stock_deducted=true), and posted/paid out_invoices.
+    const validatedIntDoById = new Map<number, typeof internalWarehouseDos.$inferSelect>();
+    for (const d of intDoRows) {
+      if (d.status === 'done' && d.stockDeducted) {
+        validatedIntDoById.set(d.id, d);
+      }
+    }
+    const doQtyBySoLineId = new Map<number, number>();
+    const doQtyBySoAndProduct = new Map<string, number>();
+    const doQtyTotalBySoId = new Map<number, number>();
+    for (const dl of intDoLineRows) {
+      const parentDo = validatedIntDoById.get(dl.internalDoId);
+      if (!parentDo) continue;
+      const q =
+        Number(dl.qtyIssuedActual || 0) > 0
+          ? Number(dl.qtyIssuedActual)
+          : Number(dl.qtyPlanned || 0);
+      if (q <= 0) continue;
+      if (dl.soLineId) {
+        doQtyBySoLineId.set(dl.soLineId, (doQtyBySoLineId.get(dl.soLineId) || 0) + q);
+      }
+      for (const targetSoId of [parentDo.salesOrderId, parentDo.tradingSalesOrderId]) {
+        if (!targetSoId) continue;
+        doQtyTotalBySoId.set(targetSoId, (doQtyTotalBySoId.get(targetSoId) || 0) + q);
+        const prodKey = `${targetSoId}:${dl.productId}`;
+        doQtyBySoAndProduct.set(prodKey, (doQtyBySoAndProduct.get(prodKey) || 0) + q);
+      }
+    }
+
+    const postedInvById = new Map<number, typeof invoices.$inferSelect>();
+    const postedInvFallbackBySoId = new Map<number, number>();
+    for (const inv of invoiceRows) {
+      if (inv.moveType !== 'out_invoice') continue;
+      if (inv.state !== 'posted' && inv.state !== 'paid') continue;
+      postedInvById.set(inv.id, inv);
+    }
+    const invIdsWithLines = new Set<number>();
+    const invQtyBySoLineId = new Map<number, number>();
+    const invQtyBySoAndProduct = new Map<string, number>();
+    const invQtyTotalBySoId = new Map<number, number>();
+    for (const il of invoiceLineRows) {
+      const parentInv = postedInvById.get(il.invoiceId);
+      if (!parentInv) continue;
+      invIdsWithLines.add(il.invoiceId);
+      const q = Number(il.qty || 0);
+      if (q <= 0) continue;
+      if (il.soLineId) {
+        invQtyBySoLineId.set(il.soLineId, (invQtyBySoLineId.get(il.soLineId) || 0) + q);
+      }
+      if (parentInv.salesOrderId) {
+        invQtyTotalBySoId.set(
+          parentInv.salesOrderId,
+          (invQtyTotalBySoId.get(parentInv.salesOrderId) || 0) + q
+        );
+        if (il.productId) {
+          const prodKey = `${parentInv.salesOrderId}:${il.productId}`;
+          invQtyBySoAndProduct.set(prodKey, (invQtyBySoAndProduct.get(prodKey) || 0) + q);
+        }
+      }
+    }
+    const soRowMap = new Map(soRows.map((s) => [s.id, s]));
+    for (const inv of postedInvById.values()) {
+      if (!inv.salesOrderId || invIdsWithLines.has(inv.id)) continue;
+      const soObj = soRowMap.get(inv.salesOrderId);
+      if (soObj && soObj.unitPrice > 0) {
+        const estQty = Math.min(
+          Number(soObj.qtyOrdered || 0),
+          Math.round((inv.amount / soObj.unitPrice) * 100) / 100
+        );
+        postedInvFallbackBySoId.set(
+          inv.salesOrderId,
+          (postedInvFallbackBySoId.get(inv.salesOrderId) || 0) + estQty
+        );
+      }
+    }
+
+    const soProductLinesBySo = new Map<number, Array<typeof salesOrderLines.$inferSelect>>();
+    for (const sl of soLineRows) {
+      if (sl.lineType !== 'product') continue;
+      const arr = soProductLinesBySo.get(sl.salesOrderId) || [];
+      arr.push(sl);
+      soProductLinesBySo.set(sl.salesOrderId, arr);
+    }
+
+    const enrichedSoLines = soLineRows.map((sl) => {
+      if (sl.lineType !== 'product') return sl;
+      const siblings = soProductLinesBySo.get(sl.salesOrderId) || [sl];
+      const sameProdCount = siblings.filter((x) => x.productId === sl.productId).length;
+      const persistedDelivered = Number(sl.qtyDelivered || 0);
+      const doDirect = doQtyBySoLineId.get(sl.id) || 0;
+      const doByProd =
+        sl.productId && sameProdCount <= 1
+          ? doQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0
+          : siblings.length === 1
+            ? doQtyTotalBySoId.get(sl.salesOrderId) || 0
+            : 0;
+      const effDelivered = Math.max(persistedDelivered, doDirect, doByProd);
+
+      const persistedInvoiced = Number(sl.qtyInvoiced || 0);
+      const invDirect = invQtyBySoLineId.get(sl.id) || 0;
+      const invByProd =
+        sl.productId && sameProdCount <= 1
+          ? invQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0
+          : siblings.length === 1
+            ? (invQtyTotalBySoId.get(sl.salesOrderId) || 0) +
+              (postedInvFallbackBySoId.get(sl.salesOrderId) || 0)
+            : 0;
+      const effInvoiced = Math.max(persistedInvoiced, invDirect, invByProd);
+
+      return {
+        ...sl,
+        qtyDelivered: effDelivered.toFixed(2),
+        qtyInvoiced: effInvoiced.toFixed(2),
+      };
+    });
+
+    const soLineAggMap = new Map<number, { qtyDelivered: number; qtyInvoiced: number }>();
+    for (const sl of enrichedSoLines) {
+      if (sl.lineType !== 'product') continue;
+      const cur = soLineAggMap.get(sl.salesOrderId) || { qtyDelivered: 0, qtyInvoiced: 0 };
+      cur.qtyDelivered += Number(sl.qtyDelivered || 0);
+      cur.qtyInvoiced += Number(sl.qtyInvoiced || 0);
+      soLineAggMap.set(sl.salesOrderId, cur);
+    }
+
+    const enrichedSos = soRows.map((so) => {
+      const lineAgg = soLineAggMap.get(so.id);
+      const qtyDelivered = Math.max(
+        lineAgg?.qtyDelivered || 0,
+        doQtyTotalBySoId.get(so.id) || 0
+      );
+      const qtyInvoiced = Math.max(
+        lineAgg?.qtyInvoiced || 0,
+        (invQtyTotalBySoId.get(so.id) || 0) + (postedInvFallbackBySoId.get(so.id) || 0)
+      );
+      return enrichSalesOrder(so, { qtyDelivered, qtyInvoiced });
+    });
+
     return {
       loadedModules: need.normalizedModules,
       partners: partnerRows,
@@ -1246,7 +1407,7 @@ export async function getErpWorkspace(
       userCompanyMatrix,
       warehouses: warehouseRows,
       warehouseLocations: locationRows,
-      salesOrderLines: soLineRows,
+      salesOrderLines: enrichedSoLines,
       purchaseOrderLines: poLineRows,
       purchaseRequests: prRows,
       componentPickingRequests: pickingReqRows,
@@ -5087,6 +5248,24 @@ export async function updateInvoiceState(
       ? and(eq(invoices.id, invoiceId), eq(invoices.userId, userId), eq(invoices.companyId, companyId))
       : and(eq(invoices.id, invoiceId), eq(invoices.userId, userId));
 
+    if (mcReady && companyId && (state === 'posted' || state === 'paid')) {
+      const [existingInv] = await db
+        .select({ id: invoices.id, moveType: invoices.moveType, state: invoices.state })
+        .from(invoices)
+        .where(invScope)
+        .limit(1);
+      if (existingInv && existingInv.moveType === 'out_invoice') {
+        const { postStep6Invoice, payStep6Invoice } = await import('./step6.ts');
+        if (state === 'posted' && existingInv.state === 'draft') {
+          return await postStep6Invoice(userId, invoiceId, ctx);
+        }
+        if (state === 'paid' && existingInv.state === 'posted') {
+          const paidRes = await payStep6Invoice(userId, invoiceId, undefined, ctx);
+          return paidRes.invoice;
+        }
+      }
+    }
+
     return await db.transaction(async (tx) => {
       const [inv] = mcReady
         ? await tx
@@ -5109,6 +5288,11 @@ export async function updateInvoiceState(
           .update(salesOrders)
           .set({ dpPaid: true })
           .where(eq(salesOrders.id, inv.salesOrderId));
+      }
+
+      if (mcReady && inv.salesOrderId && inv.moveType === 'out_invoice') {
+        const { recomputeSoInvoicedAndSyncStatus } = await import('./step6.ts');
+        await recomputeSoInvoicedAndSyncStatus(tx, inv.salesOrderId);
       }
 
       const isCrossCo = Boolean(ctx?.isCrossCompanyFinanceSession);
@@ -5142,7 +5326,10 @@ export async function updateInvoiceState(
     });
   } catch (error) {
     console.error('Database query failed in updateInvoiceState:', error);
-    throw new Error('Gagal memperbarui status pembayaran invoice.', { cause: error });
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memperbarui status pembayaran invoice.',
+      { cause: error }
+    );
   }
 }
 

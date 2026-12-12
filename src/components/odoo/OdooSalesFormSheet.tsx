@@ -77,6 +77,8 @@ interface OrderLineRow {
   bomId: number | null;
   label: string;
   qty: number;
+  qtyDelivered?: number;
+  qtyInvoiced?: number;
   uom: string;
   unitPrice: number;
   taxRate: number;
@@ -467,6 +469,8 @@ export function OdooSalesFormSheet({
             bomId: l.bomId ?? null,
             label: l.description,
             qty: Number(l.qtyOrdered),
+            qtyDelivered: Number(l.qtyDelivered || 0),
+            qtyInvoiced: Number(l.qtyInvoiced || 0),
             uom: l.uom || 'Unit',
             unitPrice: l.unitPrice,
             taxRate: l.taxRate || 0,
@@ -481,6 +485,8 @@ export function OdooSalesFormSheet({
             bomId: selectedSo.bomId ?? null,
             label: prod ? `${prod.name}` : `Formula ${bom?.code || ''}`,
             qty: Number(selectedSo.qtyOrdered),
+            qtyDelivered: Number(selectedSo.qtyDelivered || 0),
+            qtyInvoiced: Number(selectedSo.qtyInvoiced || 0),
             uom: prod?.uom || 'Unit',
             unitPrice: selectedSo.unitPrice,
             taxRate: 0,
@@ -489,7 +495,7 @@ export function OdooSalesFormSheet({
       }
       setQuotationSent(false);
     }
-  }, [isNew, selectedSo?.id, data.salesOrderLines, partnerMap, bomMap, productMap]);
+  }, [isNew, selectedSo?.id, selectedSo?.qtyDelivered, selectedSo?.qtyInvoiced, data.salesOrderLines, partnerMap, bomMap, productMap]);
 
   const activeClient = partnerMap.get(clientId);
   const isEditable = isNew || selectedSo?.state === 'draft';
@@ -816,10 +822,13 @@ export function OdooSalesFormSheet({
       )
     : [];
   const linkedInvs = selectedSo
-    ? data.invoices.filter((i) => i.salesOrderId === selectedSo.id)
+    ? data.invoices.filter((i) => i.salesOrderId === selectedSo.id && i.state !== 'cancelled')
     : [];
   const outInvoices = linkedInvs.filter((inv) => inv.moveType === 'out_invoice');
-  const totalInvoicedAmount = outInvoices.reduce((s, inv) => s + inv.amount, 0);
+  const postedOutInvoices = outInvoices.filter(
+    (inv) => inv.state === 'posted' || inv.state === 'paid'
+  );
+  const totalInvoicedAmount = postedOutInvoices.reduce((s, inv) => s + inv.amount, 0);
 
   const soProductLines = useMemo(() => {
     if (!selectedSo) return [];
@@ -839,6 +848,8 @@ export function OdooSalesFormSheet({
             description: productMap.get(selectedSo.productId)?.name || 'Produk Maklon',
             uom: productMap.get(selectedSo.productId)?.uom || 'Unit',
             qtyOrdered: Number(selectedSo.qtyOrdered || 0),
+            qtyDelivered: Number(selectedSo.qtyDelivered || 0),
+            qtyInvoiced: Number(selectedSo.qtyInvoiced || 0),
             unitPrice: Number(selectedSo.unitPrice || 0),
             taxRate: 0,
             subtotal: Number(selectedSo.totalAmount || 0),
@@ -941,21 +952,53 @@ export function OdooSalesFormSheet({
         linkedCustomerDos.length > 0 ||
         Number(selectedSo.qtyDelivered || 0) > 0)
   );
+  const lineDeliveredSum = soProductLines.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
+  const validatedDoQtySum = linkedInternalDos
+    .filter((d) => d.status === 'done' && d.stockDeducted)
+    .reduce((sum, d) => {
+      const lines = (data.internalWarehouseDoLines || []).filter((l) => l.internalDoId === d.id);
+      return (
+        sum +
+        lines.reduce(
+          (ls, l) =>
+            ls +
+            (Number(l.qtyIssuedActual || 0) > 0
+              ? Number(l.qtyIssuedActual)
+              : Number(l.qtyPlanned || 0)),
+          0
+        )
+      );
+    }, 0);
   const soDeliveredQty =
     !isNew && selectedSo
-      ? Number(selectedSo.qtyDelivered || 0) > 0
-        ? Number(selectedSo.qtyDelivered)
-        : ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
-              selectedSo.state
-            )
-          ? Number(selectedSo.qtyOrdered)
-          : 0
+      ? Math.max(
+          Number(selectedSo.qtyDelivered || 0),
+          lineDeliveredSum,
+          validatedDoQtySum,
+          ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+            selectedSo.state
+          )
+            ? Number(selectedSo.qtyOrdered)
+            : 0
+        )
       : 0;
+  const lineInvoicedSum = soProductLines.reduce((s, l) => s + Number(l.qtyInvoiced || 0), 0);
+  const postedInvLineQtySum = postedOutInvoices.reduce((sum, inv) => {
+    const lines = (data.invoiceLines || []).filter((il) => il.invoiceId === inv.id);
+    return sum + lines.reduce((ls, il) => ls + Number(il.qty || 0), 0);
+  }, 0);
   const soInvoicedQty =
-    !isNew && selectedSo && totalInvoicedAmount > 0 && selectedSo.unitPrice > 0
-      ? Math.min(
-          soDeliveredQty || Number(selectedSo.qtyOrdered),
-          Math.round((totalInvoicedAmount / selectedSo.unitPrice) * 100) / 100
+    !isNew && selectedSo
+      ? Math.max(
+          Number(selectedSo.qtyInvoiced || 0),
+          lineInvoicedSum,
+          postedInvLineQtySum,
+          totalInvoicedAmount > 0 && selectedSo.unitPrice > 0
+            ? Math.min(
+                soDeliveredQty || Number(selectedSo.qtyOrdered),
+                Math.round((totalInvoicedAmount / selectedSo.unitPrice) * 100) / 100
+              )
+            : 0
         )
       : 0;
   const canCreateInvoice = Boolean(
@@ -2100,9 +2143,17 @@ export function OdooSalesFormSheet({
                             ? Math.round(rowGross / (1 + line.taxRate / 100))
                             : rowGross;
                         const deliveredQty =
-                          line.id === primaryLine?.id ? Math.min(line.qty, soDeliveredQty) : 0;
+                          line.qtyDelivered !== undefined && line.qtyDelivered > 0
+                            ? Math.min(line.qty, line.qtyDelivered)
+                            : line.id === primaryLine?.id
+                              ? Math.min(line.qty, soDeliveredQty)
+                              : 0;
                         const invoicedQty =
-                          line.id === primaryLine?.id ? Math.min(line.qty, soInvoicedQty) : 0;
+                          line.qtyInvoiced !== undefined && line.qtyInvoiced > 0
+                            ? Math.min(line.qty, line.qtyInvoiced)
+                            : line.id === primaryLine?.id
+                              ? Math.min(line.qty, soInvoicedQty)
+                              : 0;
 
                         return (
                           <tr key={line.id} className="hover:bg-slate-50/70">
