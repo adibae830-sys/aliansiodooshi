@@ -356,7 +356,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   bomCols: Set<string>,
   moCols: Set<string>,
   prCols: Set<string>,
-  invCols: Set<string>
+  invCols: Set<string>,
+  intDoCols: Set<string>
 ): Promise<void> {
   const hasMissingV2 =
     ['companies', 'user_companies', 'company_settings', 'company_sequences', 'intercompany_transactions', 'sales_order_lines', 'delivery_instructions', 'internal_warehouse_dos', 'customer_delivery_orders', 'purchase_requests', 'stock_moves'].some(
@@ -397,7 +398,19 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !existingTables.has('vendor_returns') ||
     !existingTables.has('vendor_return_lines');
 
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5) {
+  const hasMissingStep6 =
+    !existingTables.has('invoice_lines') ||
+    !invCols.has('posted_at') ||
+    !intDoCols.has('trading_sales_order_id');
+
+  if (
+    !hasMissingV2 &&
+    !hasMissingStep3 &&
+    !hasMissingStep4 &&
+    !hasMissingTahap1 &&
+    !hasMissingStep5 &&
+    !hasMissingStep6
+  ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -459,20 +472,33 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlStep5);
     }
+    if (hasMissingStep6) {
+      const sqlStep6 = await readMigrationSqlFile('009_step6_delivery_invoice.sql');
+      if (!sqlStep6) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 009_step6_delivery_invoice.sql belum diterapkan di database. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep6);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
       multiCompanySchemaMessage = hasMissingV2
-        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..008 pada SQL Editor Supabase Anda.'
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..009 pada SQL Editor Supabase Anda.'
         : hasMissingStep3
           ? 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
           : hasMissingStep4
             ? 'Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda.'
             : hasMissingTahap1
               ? 'Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.'
-              : 'Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.';
+              : hasMissingStep5
+                ? 'Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.'
+                : 'Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1055,10 +1081,11 @@ const FAST_PROBE_TABLES = Array.from(
     'reject_records',
     'vendor_returns',
     'vendor_return_lines',
+    'invoice_lines',
   ])
 );
 
-const REQUIRED_SENTINEL_COLUMN_COUNT = 19;
+const REQUIRED_SENTINEL_COLUMN_COUNT = 21;
 
 async function runFastSchemaProbe(): Promise<{
   allTablesPresent: boolean;
@@ -1094,7 +1121,8 @@ async function runFastSchemaProbe(): Promise<{
              (c.relname = 'boms' AND a.attname IN ('version_status', 'is_active')) OR
              (c.relname = 'manufacturing_orders' AND a.attname IN ('bom_version_snapshot', 'waste_qty', 'auto_created_from_so')) OR
              (c.relname = 'purchase_requests' AND a.attname IN ('buyer_company_id', 'physical_company_id')) OR
-             (c.relname = 'invoices' AND a.attname = 'buyer_company_id')
+             (c.relname = 'invoices' AND a.attname IN ('buyer_company_id', 'posted_at')) OR
+             (c.relname = 'internal_warehouse_dos' AND a.attname = 'trading_sales_order_id')
            )
        ) AS col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready`,
@@ -1115,7 +1143,7 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     ),
     pool.query<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices')`
+       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices', 'internal_warehouse_dos')`
     ),
   ]);
 
@@ -1183,7 +1211,8 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     colMap.get('boms') ?? new Set<string>(),
     colMap.get('manufacturing_orders') ?? new Set<string>(),
     colMap.get('purchase_requests') ?? new Set<string>(),
-    colMap.get('invoices') ?? new Set<string>()
+    colMap.get('invoices') ?? new Set<string>(),
+    colMap.get('internal_warehouse_dos') ?? new Set<string>()
   );
   if (multiCompanyReady && rootAdminId !== null) {
     await ensureMultiCompanyBaselineData(rootAdminId);

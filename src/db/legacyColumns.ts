@@ -381,6 +381,8 @@ export function normalizeLegacyInvoice(
     journalEntryId: null,
     tradingPoRef: null,
     taxAmount: 0,
+    paymentTerm: null,
+    postedAt: null,
     createdByUserId: null,
     validatedByUserId: null,
   };

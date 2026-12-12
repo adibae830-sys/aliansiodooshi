@@ -102,6 +102,18 @@ import {
   validateMoCompletion,
   validateQcIncomingStockMove,
   validateVendorReturnPickup,
+  listFgReadyToShip,
+  createDeliveryInstruction,
+  sendDeliveryInstruction,
+  createInternalWarehouseDo,
+  pickInternalWarehouseDo,
+  validateInternalWarehouseDo,
+  createCustomerDeliveryOrder,
+  updateCustomerDoTracking,
+  createTradingSalesInvoiceDraft,
+  createShiServiceInvoiceDraft,
+  postStep6Invoice,
+  payStep6Invoice,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -2354,6 +2366,352 @@ export function createApiApp(): express.Express {
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui invoice.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // ============================================================================
+  // STEP 6: FG READY, DELIVERY INSTRUCTION, INTERNAL DO, CUSTOMER DO & INVOICING
+  // ============================================================================
+
+  app.get(
+    '/api/deliveries/fg-ready',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'sales', action: 'view' },
+      { module: 'inventory', action: 'view' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await listFgReadyToShip(req.workspaceUserId!, getMutationCtx(req));
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat FG siap kirim.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/delivery-instructions',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('sales', 'create_di'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const salesOrderId = Number(req.body?.salesOrderId);
+        if (!Number.isInteger(salesOrderId) || salesOrderId <= 0) {
+          return res.status(400).json({ error: 'Sales Order SHI wajib dipilih.' });
+        }
+        const result = await createDeliveryInstruction(
+          req.workspaceUserId!,
+          {
+            salesOrderId,
+            tradingSalesOrderId: req.body?.tradingSalesOrderId
+              ? Number(req.body.tradingSalesOrderId)
+              : null,
+            shippingAddress: req.body?.shippingAddress,
+            recipientName: req.body?.recipientName,
+            recipientPhone: req.body?.recipientPhone,
+            requestedShipDate: req.body?.requestedShipDate,
+            instructionNotes: req.body?.instructionNotes,
+            autoSend: Boolean(req.body?.autoSend),
+            autoCreateInternalDo: Boolean(req.body?.autoCreateInternalDo),
+            lines: Array.isArray(req.body?.lines) ? req.body.lines : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Delivery Instruction.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/delivery-instructions/:id/send',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('sales', 'create_di'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const diId = Number(req.params.id);
+        const result = await sendDeliveryInstruction(
+          req.workspaceUserId!,
+          diId,
+          { autoCreateInternalDo: Boolean(req.body?.autoCreateInternalDo) },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengirim Delivery Instruction.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/internal-dos',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'validate_do'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await createInternalWarehouseDo(
+          req.workspaceUserId!,
+          {
+            deliveryInstructionId: req.body?.deliveryInstructionId
+              ? Number(req.body.deliveryInstructionId)
+              : null,
+            salesOrderId: req.body?.salesOrderId ? Number(req.body.salesOrderId) : null,
+            scheduledDate: req.body?.scheduledDate,
+            notes: req.body?.notes,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Internal Warehouse DO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/internal-dos/:id/pick',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'validate_do'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const doId = Number(req.params.id);
+        const result = await pickInternalWarehouseDo(
+          req.workspaceUserId!,
+          doId,
+          {
+            autoFefo: Boolean(req.body?.autoFefo),
+            lines: Array.isArray(req.body?.lines) ? req.body.lines : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal melakukan picking FG pada Internal DO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/internal-dos/:id/validate',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'validate_do'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const doId = Number(req.params.id);
+        const result = await validateInternalWarehouseDo(
+          req.workspaceUserId!,
+          doId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memvalidasi Internal Warehouse DO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/customer-dos',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    requirePermission('sales', 'create_do'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const internalWarehouseDoId = Number(req.body?.internalWarehouseDoId);
+        if (!Number.isInteger(internalWarehouseDoId) || internalWarehouseDoId <= 0) {
+          return res.status(400).json({ error: 'Internal Warehouse DO PT SHI wajib dipilih.' });
+        }
+        const result = await createCustomerDeliveryOrder(
+          req.workspaceUserId!,
+          {
+            internalWarehouseDoId,
+            tradingSalesOrderId: req.body?.tradingSalesOrderId
+              ? Number(req.body.tradingSalesOrderId)
+              : null,
+            shippingAddress: req.body?.shippingAddress,
+            carrierName: req.body?.carrierName,
+            driverName: req.body?.driverName,
+            vehiclePlate: req.body?.vehiclePlate,
+            trackingNumber: req.body?.trackingNumber,
+            notes: req.body?.notes,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menerbitkan Surat Jalan Customer.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/customer-dos/:id/tracking',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    requirePermission('sales', 'validate_do'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const custDoId = Number(req.params.id);
+        const result = await updateCustomerDoTracking(
+          req.workspaceUserId!,
+          custDoId,
+          {
+            carrierName: req.body?.carrierName,
+            driverName: req.body?.driverName,
+            vehiclePlate: req.body?.vehiclePlate,
+            trackingNumber: req.body?.trackingNumber,
+            trackingStatus: req.body?.trackingStatus,
+            notes: req.body?.notes,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui tracking Customer DO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/invoices/trading-sales',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    requireAnyPermission([
+      {
+        module: 'invoicing',
+        action: 'create_draft',
+        requireCrossCompanyFinanceIfHomeShi: true,
+      },
+      { module: 'sales', action: 'create_draft_invoice' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await createTradingSalesInvoiceDraft(
+          req.workspaceUserId!,
+          {
+            customerDoId: req.body?.customerDoId ? Number(req.body.customerDoId) : null,
+            internalWarehouseDoId: req.body?.internalWarehouseDoId
+              ? Number(req.body.internalWarehouseDoId)
+              : null,
+            salesOrderId: req.body?.salesOrderId ? Number(req.body.salesOrderId) : null,
+            dueDate: req.body?.dueDate,
+            paymentTerm: req.body?.paymentTerm,
+            notes: req.body?.notes,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Draft Sales Invoice Trading.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/invoices/shi-service',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'invoicing', action: 'create_draft' },
+      { module: 'sales', action: 'create_draft_invoice' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await createShiServiceInvoiceDraft(
+          req.workspaceUserId!,
+          {
+            internalWarehouseDoId: req.body?.internalWarehouseDoId
+              ? Number(req.body.internalWarehouseDoId)
+              : null,
+            salesOrderId: req.body?.salesOrderId ? Number(req.body.salesOrderId) : null,
+            dueDate: req.body?.dueDate,
+            paymentTerm: req.body?.paymentTerm,
+            notes: req.body?.notes,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat Draft Service Invoice SHI.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/invoices/:id/post',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'post_invoice', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const invoiceId = Number(req.params.id);
+        const result = await postStep6Invoice(
+          req.workspaceUserId!,
+          invoiceId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memposting invoice.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/invoices/:id/pay',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'register_payment', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const invoiceId = Number(req.params.id);
+        const result = await payStep6Invoice(
+          req.workspaceUserId!,
+          invoiceId,
+          {
+            amount: req.body?.amount ? Number(req.body.amount) : undefined,
+            paymentDate: req.body?.paymentDate,
+            reference: req.body?.reference,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mencatat pembayaran invoice.';
         res.status(400).json({ error: msg });
       }
     })

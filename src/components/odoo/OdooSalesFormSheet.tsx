@@ -130,6 +130,15 @@ interface OdooSalesFormSheetProps {
     }
   ) => Promise<number | void>;
   onOpenPurchaseOrder?: (poId: number) => void;
+  onCreateTradingSalesInvoiceDraft?: (payload: {
+    customerDoId?: number | null;
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
+  onCreateShiServiceInvoiceDraft?: (payload: {
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
   onOpenNewPartner: () => void;
   onJumpToMo: (moId: number) => void;
   onOpenDelivery?: () => void;
@@ -202,6 +211,8 @@ export function OdooSalesFormSheet({
   onCreateMaklonPoFromSo,
   onCreateMoFromSo,
   onOpenPurchaseOrder,
+  onCreateTradingSalesInvoiceDraft,
+  onCreateShiServiceInvoiceDraft,
   onOpenNewPartner,
   onJumpToMo,
   onOpenDelivery,
@@ -901,12 +912,34 @@ export function OdooSalesFormSheet({
       selectedSo &&
       (selectedSo.isLocked || ['locked', 'delivered', 'invoiced'].includes(selectedSo.state))
   );
+  const linkedDis = selectedSo
+    ? (data.deliveryInstructions || []).filter(
+        (d) => d.salesOrderId === selectedSo.id && d.status !== 'cancelled'
+      )
+    : [];
+  const linkedInternalDos = selectedSo
+    ? (data.internalWarehouseDos || []).filter(
+        (d) =>
+          (d.salesOrderId === selectedSo.id || d.tradingSalesOrderId === selectedSo.id) &&
+          d.status !== 'cancelled'
+      )
+    : [];
+  const linkedCustomerDos = selectedSo
+    ? (data.customerDeliveryOrders || []).filter(
+        (c) => c.tradingSalesOrderId === selectedSo.id && c.trackingStatus !== 'cancelled'
+      )
+    : [];
+  const hasValidatedStep6Do = linkedInternalDos.some((d) => d.status === 'done' && d.stockDeducted);
   const hasDeliveryOrder = Boolean(
     !isNew &&
       selectedSo &&
       selectedSo.state !== 'draft' &&
       selectedSo.state !== 'cancelled' &&
-      (linkedMos.length > 0 || Number(selectedSo.qtyDelivered || 0) > 0)
+      (linkedMos.length > 0 ||
+        linkedDis.length > 0 ||
+        linkedInternalDos.length > 0 ||
+        linkedCustomerDos.length > 0 ||
+        Number(selectedSo.qtyDelivered || 0) > 0)
   );
   const soDeliveredQty =
     !isNew && selectedSo
@@ -930,7 +963,7 @@ export function OdooSalesFormSheet({
       selectedSo &&
       selectedSo.state !== 'draft' &&
       selectedSo.state !== 'cancelled' &&
-      soDeliveredQty > soInvoicedQty
+      (soDeliveredQty > soInvoicedQty || hasValidatedStep6Do)
   );
 
   // Odoo Statusbar stages: Quotation | Quotation Sent | Sales Order | Locked
@@ -1218,24 +1251,83 @@ export function OdooSalesFormSheet({
                   </button>
                 )}
 
-              {canCreateInvoice && onCreateInvoiceForSo && (
+              {!isTradingRole && onOpenDelivery && (
                 <button
                   type="button"
-                  disabled={busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`}
-                  onClick={() => onCreateInvoiceForSo(selectedSo.id)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
-                  style={{ backgroundColor: accentColor }}
+                  onClick={onOpenDelivery}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  {(busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`) && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  )}
-                  <span>
-                    {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
-                      ? 'Membuat Faktur...'
-                      : 'Buat Faktur'}
-                  </span>
+                  <Truck className="w-3.5 h-3.5 text-[#2E7D32]" />
+                  <span>Delivery Instruction &amp; Internal DO</span>
                 </button>
               )}
+
+              {isTradingRole && onOpenDelivery && hasValidatedStep6Do && (
+                <button
+                  type="button"
+                  onClick={onOpenDelivery}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Truck className="w-3.5 h-3.5 text-[#017E84]" />
+                  <span>Surat Jalan Customer (DO)</span>
+                </button>
+              )}
+
+              {canCreateInvoice &&
+                (isTradingRole && hasValidatedStep6Do && onCreateTradingSalesInvoiceDraft ? (
+                  <button
+                    type="button"
+                    disabled={busyId === `draft-trd-inv-${selectedSo.id}`}
+                    onClick={async () => {
+                      const createdId = await onCreateTradingSalesInvoiceDraft({
+                        salesOrderId: selectedSo.id,
+                      });
+                      if (createdId) onJumpToApp('invoicing');
+                    }}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    {busyId === `draft-trd-inv-${selectedSo.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Buat Draft Faktur Customer</span>
+                  </button>
+                ) : !isTradingRole && hasValidatedStep6Do && onCreateShiServiceInvoiceDraft ? (
+                  <button
+                    type="button"
+                    disabled={busyId === `draft-shi-inv-${selectedSo.id}`}
+                    onClick={async () => {
+                      const createdId = await onCreateShiServiceInvoiceDraft({
+                        salesOrderId: selectedSo.id,
+                      });
+                      if (createdId) onJumpToApp('invoicing');
+                    }}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    {busyId === `draft-shi-inv-${selectedSo.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Buat Draft Invoice Maklon</span>
+                  </button>
+                ) : onCreateInvoiceForSo ? (
+                  <button
+                    type="button"
+                    disabled={busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`}
+                    onClick={() => onCreateInvoiceForSo(selectedSo.id)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform whitespace-nowrap"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    {(busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`) && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
+                        ? 'Membuat Faktur...'
+                        : 'Buat Faktur'}
+                    </span>
+                  </button>
+                ) : null)}
 
               <button
                 type="button"
@@ -1423,10 +1515,22 @@ export function OdooSalesFormSheet({
                   />
                   <div className="text-left">
                     <div className="font-mono font-semibold text-slate-900 leading-none">
-                      1
+                      {isTradingRole
+                        ? linkedCustomerDos.length || linkedInternalDos.length || 1
+                        : linkedInternalDos.length || linkedDis.length || 1}
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      Delivery {soDeliveredQty > 0 ? '(Tervalidasi)' : ''}
+                      {isTradingRole
+                        ? linkedCustomerDos.length > 0
+                          ? `Surat Jalan (${linkedCustomerDos[0].suratJalanNumber})`
+                          : hasValidatedStep6Do
+                            ? 'Siap Surat Jalan'
+                            : 'Delivery'
+                        : linkedInternalDos.length > 0
+                          ? `Internal DO (${linkedInternalDos[0].doNumber})`
+                          : linkedDis.length > 0
+                            ? `DI (${linkedDis[0].diNumber})`
+                            : `Delivery ${soDeliveredQty > 0 ? '(Tervalidasi)' : ''}`}
                     </div>
                   </div>
                 </button>

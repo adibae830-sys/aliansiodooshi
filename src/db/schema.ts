@@ -469,6 +469,9 @@ export const deliveryInstructions = pgTable('delivery_instructions', {
   salesOrderId: integer('sales_order_id')
     .references(() => salesOrders.id, { onDelete: 'cascade' })
     .notNull(),
+  tradingSalesOrderId: integer('trading_sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
   tradingCompanyId: integer('trading_company_id').references(() => companies.id, {
     onDelete: 'set null',
   }),
@@ -518,8 +521,15 @@ export const internalWarehouseDos = pgTable('internal_warehouse_dos', {
   salesOrderId: integer('sales_order_id')
     .references(() => salesOrders.id, { onDelete: 'cascade' })
     .notNull(),
+  tradingSalesOrderId: integer('trading_sales_order_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
   deliveryInstructionId: integer('delivery_instruction_id').references(
     () => deliveryInstructions.id,
+    { onDelete: 'set null' }
+  ),
+  intercompanyTxId: integer('intercompany_tx_id').references(
+    () => intercompanyTransactions.id,
     { onDelete: 'set null' }
   ),
   customerId: integer('customer_id').references(() => partners.id, { onDelete: 'set null' }),
@@ -551,6 +561,8 @@ export const internalWarehouseDoLines = pgTable('internal_warehouse_do_lines', {
     .notNull(),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
   batchNumber: text('batch_number'),
+  expiryDate: text('expiry_date'),
+  warehouseLocation: text('warehouse_location'),
   qtyPlanned: numeric('qty_planned', { precision: 12, scale: 2 }).notNull().default('0'),
   qtyIssuedActual: numeric('qty_issued_actual', { precision: 12, scale: 2 })
     .notNull()
@@ -1358,12 +1370,44 @@ export const invoices = pgTable('invoices', {
   taxAmount: integer('tax_amount').notNull().default(0),
   state: text('state').notNull().default('draft'),
   dueDate: text('due_date').notNull(),
+  paymentTerm: text('payment_term'),
+  postedAt: timestamp('posted_at'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
   validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const invoiceLines = pgTable('invoice_lines', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  invoiceId: integer('invoice_id')
+    .references(() => invoices.id, { onDelete: 'cascade' })
+    .notNull(),
+  lineOrder: integer('line_order').notNull().default(1),
+  productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
+  soLineId: integer('so_line_id').references(() => salesOrderLines.id, { onDelete: 'set null' }),
+  poLineId: integer('po_line_id').references(() => purchaseOrderLines.id, { onDelete: 'set null' }),
+  internalDoLineId: integer('internal_do_line_id').references(
+    () => internalWarehouseDoLines.id,
+    { onDelete: 'set null' }
+  ),
+  customerDoLineId: integer('customer_do_line_id').references(
+    () => customerDeliveryOrderLines.id,
+    { onDelete: 'set null' }
+  ),
+  description: text('description').notNull(),
+  uom: text('uom').notNull().default('Unit'),
+  qty: numeric('qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  unitPrice: integer('unit_price').notNull().default(0),
+  taxRate: integer('tax_rate').notNull().default(0),
+  taxAmount: integer('tax_amount').notNull().default(0),
+  subtotal: integer('subtotal').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

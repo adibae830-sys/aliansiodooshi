@@ -118,6 +118,26 @@ interface OdooAccountingViewProps {
   onCreateInvoice: (payload: CreateInvoicePayload) => Promise<void>;
   onUpdateInvoiceState: (invoiceId: number, state: string) => Promise<void>;
   onCreateVendorBillFromPo?: (poId: number, state?: 'draft' | 'posted') => Promise<void>;
+  onCreateTradingSalesInvoiceDraft?: (payload: {
+    customerDoId?: number | null;
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+    dueDate?: string;
+    paymentTerm?: string;
+    notes?: string;
+  }) => Promise<number | void>;
+  onCreateShiServiceInvoiceDraft?: (payload: {
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+    dueDate?: string;
+    paymentTerm?: string;
+    notes?: string;
+  }) => Promise<number | void>;
+  onPostStep6Invoice?: (invoiceId: number) => Promise<void>;
+  onPayStep6Invoice?: (
+    invoiceId: number,
+    payload?: { amount?: number; paymentDate?: string; paymentMethod?: string; notes?: string }
+  ) => Promise<void>;
   onCreateAccount: (payload: {
     code: string;
     name: string;
@@ -253,6 +273,10 @@ export function OdooAccountingView({
   onCreateInvoice,
   onUpdateInvoiceState,
   onCreateVendorBillFromPo,
+  onCreateTradingSalesInvoiceDraft,
+  onCreateShiServiceInvoiceDraft,
+  onPostStep6Invoice,
+  onPayStep6Invoice,
   onCreateAccount,
   onUpdateAccount,
   onImportAccounts,
@@ -309,9 +333,105 @@ export function OdooAccountingView({
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const isTradingRole = data.activeCompany?.companyRole === 'trading';
   const todayIso = new Date().toISOString().slice(0, 10);
   const monthPrefix = todayIso.slice(0, 7);
   const yearPrefix = todayIso.slice(0, 4);
+
+  const soMap = useMemo(() => new Map(data.salesOrders.map((s) => [s.id, s])), [data.salesOrders]);
+  const poMap = useMemo(() => new Map(data.purchaseOrders.map((p) => [p.id, p])), [data.purchaseOrders]);
+  const internalDos = data.internalWarehouseDos || [];
+  const internalDoMap = useMemo(() => new Map(internalDos.map((d) => [d.id, d])), [internalDos]);
+  const customerDos = data.customerDeliveryOrders || [];
+  const customerDoMap = useMemo(() => new Map(customerDos.map((c) => [c.id, c])), [customerDos]);
+  const allInvoiceLines = data.invoiceLines || [];
+
+  const handleInvoicePostOrPay = async (inv: Invoice, nextState: 'posted' | 'paid') => {
+    if (nextState === 'posted' && inv.moveType === 'out_invoice' && onPostStep6Invoice) {
+      await onPostStep6Invoice(inv.id);
+      return;
+    }
+    if (nextState === 'paid' && inv.moveType === 'out_invoice' && onPayStep6Invoice) {
+      await onPayStep6Invoice(inv.id);
+      return;
+    }
+    await onUpdateInvoiceState(inv.id, nextState);
+  };
+
+  // Step 6: Ready DOs waiting for Draft Invoice (strictly separated by company role)
+  const tradingReadyForCustomerInvoice = useMemo(() => {
+    if (!isTradingRole) return [];
+    const activeSalesInvoices = data.invoices.filter(
+      (i) => i.moveType === 'out_invoice' && i.state !== 'cancelled' && i.invoiceScope !== 'shi_maklon_service'
+    );
+    const invoicedCustDoIds = new Set(
+      activeSalesInvoices.filter((i) => i.customerDoId).map((i) => i.customerDoId!)
+    );
+    const invoicedIntDoIds = new Set(
+      activeSalesInvoices.filter((i) => i.internalWarehouseDoId).map((i) => i.internalWarehouseDoId!)
+    );
+
+    const custRows = customerDos
+      .filter((c) => c.trackingStatus !== 'cancelled' && !invoicedCustDoIds.has(c.id))
+      .map((c) => ({
+        key: `cdo-${c.id}`,
+        customerDoId: c.id as number | null,
+        internalWarehouseDoId: c.internalWarehouseDoId as number | null,
+        salesOrderId: c.tradingSalesOrderId ?? null,
+        docNumber: c.suratJalanNumber,
+        refText: internalDoMap.get(c.internalWarehouseDoId)?.doNumber || '-',
+        partnerName: c.customerId ? partnerMap.get(c.customerId)?.name || 'Customer' : 'Customer',
+        soNumber: c.tradingSalesOrderId ? soMap.get(c.tradingSalesOrderId)?.orderNumber || '-' : '-',
+        dateText: c.issuedAt ? String(c.issuedAt).slice(0, 10) : todayIso,
+      }));
+
+    const intFallbackRows = internalDos
+      .filter(
+        (d) =>
+          d.status === 'done' &&
+          d.stockDeducted &&
+          !invoicedIntDoIds.has(d.id) &&
+          !customerDos.some((c) => c.internalWarehouseDoId === d.id && c.trackingStatus !== 'cancelled')
+      )
+      .map((d) => ({
+        key: `ido-${d.id}`,
+        customerDoId: null as number | null,
+        internalWarehouseDoId: d.id as number | null,
+        salesOrderId: d.tradingSalesOrderId ?? null,
+        docNumber: d.doNumber,
+        refText: 'Validated SHI Internal DO (Belum Surat Jalan)',
+        partnerName: d.customerId ? partnerMap.get(d.customerId)?.name || 'Customer' : 'Customer',
+        soNumber: d.tradingSalesOrderId ? soMap.get(d.tradingSalesOrderId)?.orderNumber || '-' : '-',
+        dateText: d.validatedAt ? String(d.validatedAt).slice(0, 10) : d.scheduledDate,
+      }));
+
+    return [...custRows, ...intFallbackRows];
+  }, [isTradingRole, data.invoices, customerDos, internalDos, internalDoMap, partnerMap, soMap, todayIso]);
+
+  const shiReadyForServiceInvoice = useMemo(() => {
+    if (isTradingRole) return [];
+    const activeServiceInvoices = data.invoices.filter(
+      (i) => i.moveType === 'out_invoice' && i.state !== 'cancelled' && i.invoiceScope !== 'trading_customer_sales'
+    );
+    const invoicedIntDoIds = new Set(
+      activeServiceInvoices.filter((i) => i.internalWarehouseDoId).map((i) => i.internalWarehouseDoId!)
+    );
+    return internalDos
+      .filter((d) => d.status === 'done' && d.stockDeducted && !invoicedIntDoIds.has(d.id))
+      .map((d) => {
+        const so = soMap.get(d.salesOrderId);
+        return {
+          key: `shi-ido-${d.id}`,
+          internalWarehouseDoId: d.id,
+          salesOrderId: d.salesOrderId,
+          doNumber: d.doNumber,
+          soNumber: so?.orderNumber || `SO #${d.salesOrderId}`,
+          tradingPoRef: so?.tradingPoRef || '-',
+          partnerName: so ? partnerMap.get(so.clientId)?.name || 'Trading Company' : 'Trading Company',
+          dateText: d.validatedAt ? String(d.validatedAt).slice(0, 10) : d.scheduledDate,
+        };
+      });
+  }, [isTradingRole, data.invoices, internalDos, soMap, partnerMap]);
 
   // Core Financial Computations from Live PostgreSQL Data
   const customerInvoices = data.invoices.filter((i) => i.moveType === 'out_invoice');
@@ -1227,7 +1347,129 @@ export function OdooAccountingView({
 
         {/* 2. INVOICE / BILL / CREDIT NOTE / JOURNAL LIST & FORM */}
         {isInvoiceListMenu && viewMode === 'list' && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
+          <div className="space-y-4">
+            {subMenu === 'customer_invoices' &&
+              isTradingRole &&
+              onCreateTradingSalesInvoiceDraft &&
+              tradingReadyForCustomerInvoice.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">
+                        Siap Dibuatkan Draft Faktur Penjualan Customer (Trading Company)
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Berdasarkan Surat Jalan / DO terkirim · Dibuat sebagai Draft lalu di-Posting oleh Finance
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-600">
+                      {tradingReadyForCustomerInvoice.length} DO Siap Tagih
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {tradingReadyForCustomerInvoice.map((row) => (
+                      <div
+                        key={row.key}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-slate-50"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-mono font-semibold text-[#017E84]">
+                            {row.docNumber} · {row.soNumber}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {row.partnerName} · {row.refText} · {row.dateText}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyId === `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}`}
+                          onClick={async () => {
+                            const createdId = await onCreateTradingSalesInvoiceDraft({
+                              customerDoId: row.customerDoId,
+                              internalWarehouseDoId: row.internalWarehouseDoId,
+                              salesOrderId: row.salesOrderId,
+                            });
+                            if (createdId) {
+                              setSelectedInvId(createdId);
+                              setCreatingMoveType(null);
+                              setViewMode('form');
+                            }
+                          }}
+                          className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          {busyId === `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}` && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
+                          <span>Buat Draft Faktur Customer</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {subMenu === 'customer_invoices' &&
+              !isTradingRole &&
+              onCreateShiServiceInvoiceDraft &&
+              shiReadyForServiceInvoice.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">
+                        Siap Dibuatkan Draft Invoice Jasa Maklon (PT SHI → Trading)
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Berdasarkan Internal Warehouse DO yang sudah divalidasi Gudang SHI · Terpisah dari Faktur Customer
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-600">
+                      {shiReadyForServiceInvoice.length} Internal DO Siap Tagih
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {shiReadyForServiceInvoice.map((row) => (
+                      <div
+                        key={row.key}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-slate-50"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-mono font-semibold text-[#2E7D32]">
+                            {row.doNumber} · {row.soNumber}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            Ditagihkan ke {row.partnerName} · Ref PO Maklon: {row.tradingPoRef} · {row.dateText}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyId === `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}`}
+                          onClick={async () => {
+                            const createdId = await onCreateShiServiceInvoiceDraft({
+                              internalWarehouseDoId: row.internalWarehouseDoId,
+                              salesOrderId: row.salesOrderId,
+                            });
+                            if (createdId) {
+                              setSelectedInvId(createdId);
+                              setCreatingMoveType(null);
+                              setViewMode('form');
+                            }
+                          }}
+                          className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          {busyId === `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}` && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
+                          <span>Buat Draft Invoice Jasa Maklon</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -1291,7 +1533,17 @@ export function OdooAccountingView({
                                 className="hover:bg-slate-50 cursor-pointer"
                               >
                                 <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                                  {inv.invoiceNumber}
+                                  <div>{inv.invoiceNumber}</div>
+                                  {inv.invoiceScope === 'shi_maklon_service' && (
+                                    <div className="text-[10px] font-sans font-normal text-emerald-700">
+                                      Jasa Maklon (Intercompany)
+                                    </div>
+                                  )}
+                                  {inv.invoiceScope === 'trading_customer_sales' && (
+                                    <div className="text-[10px] font-sans font-normal text-slate-500">
+                                      Faktur Customer (Trading)
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-4 font-medium text-slate-900">
                                   {partner?.name}
@@ -1310,29 +1562,31 @@ export function OdooAccountingView({
                                 >
                                   {inv.state === 'draft' ? (
                                     <button
-                                      disabled={busyId === `inv-${inv.id}`}
-                                      onClick={() => onUpdateInvoiceState(inv.id, 'posted')}
+                                      disabled={busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`}
+                                      onClick={() => handleInvoicePostOrPay(inv, 'posted')}
                                       className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                     >
-                                      {busyId === `inv-${inv.id}` && (
+                                      {(busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`) && (
                                         <Loader2 className="w-3 h-3 animate-spin" />
                                       )}
                                       <span>
-                                        {busyId === `inv-${inv.id}` ? 'Memposting...' : 'Posting'}
+                                        {busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`
+                                          ? 'Memposting...'
+                                          : 'Posting'}
                                       </span>
                                     </button>
                                   ) : inv.state !== 'paid' ? (
                                     <button
-                                      disabled={busyId === `inv-${inv.id}`}
-                                      onClick={() => onUpdateInvoiceState(inv.id, 'paid')}
+                                      disabled={busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`}
+                                      onClick={() => handleInvoicePostOrPay(inv, 'paid')}
                                       className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                                       style={{ backgroundColor: accentColor }}
                                     >
-                                      {busyId === `inv-${inv.id}` && (
+                                      {(busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`) && (
                                         <Loader2 className="w-3 h-3 animate-spin" />
                                       )}
                                       <span>
-                                        {busyId === `inv-${inv.id}`
+                                        {busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`
                                           ? 'Memproses...'
                                           : 'Catat Pembayaran'}
                                       </span>
@@ -1359,6 +1613,7 @@ export function OdooAccountingView({
                 </tbody>
               </table>
             </div>
+          </div>
           </div>
         )}
 
@@ -1414,16 +1669,16 @@ export function OdooAccountingView({
                   <>
                     {selectedInv.state === 'draft' && (
                       <button
-                        disabled={busyId === `inv-${selectedInv.id}`}
-                        onClick={() => onUpdateInvoiceState(selectedInv.id, 'posted')}
+                        disabled={busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`}
+                        onClick={() => handleInvoicePostOrPay(selectedInv, 'posted')}
                         className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        {busyId === `inv-${selectedInv.id}` && (
+                        {(busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`) && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         )}
                         <span>
-                          {busyId === `inv-${selectedInv.id}`
+                          {busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`
                             ? 'Memposting...'
                             : 'Konfirmasi / Posting'}
                         </span>
@@ -1431,16 +1686,16 @@ export function OdooAccountingView({
                     )}
                     {selectedInv.state === 'posted' && (
                       <button
-                        disabled={busyId === `inv-${selectedInv.id}`}
-                        onClick={() => onUpdateInvoiceState(selectedInv.id, 'paid')}
+                        disabled={busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`}
+                        onClick={() => handleInvoicePostOrPay(selectedInv, 'paid')}
                         className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        {busyId === `inv-${selectedInv.id}` && (
+                        {(busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`) && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         )}
                         <span>
-                          {busyId === `inv-${selectedInv.id}`
+                          {busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`
                             ? 'Memproses...'
                             : 'Catat Pembayaran'}
                         </span>
@@ -1485,7 +1740,11 @@ export function OdooAccountingView({
                     ? 'Nota Kredit'
                     : creatingMoveType === 'entry' || selectedInv?.moveType === 'entry'
                       ? 'Entri Jurnal'
-                      : 'Faktur Pelanggan'}
+                      : selectedInv?.invoiceScope === 'shi_maklon_service'
+                        ? 'Invoice Jasa Maklon (PT SHI → Trading)'
+                        : selectedInv?.invoiceScope === 'trading_customer_sales'
+                          ? 'Faktur Penjualan Customer (Trading Company)'
+                          : 'Faktur Pelanggan'}
               </div>
               <h2 className="text-2xl font-bold font-mono text-slate-900 mt-0.5">
                 {creatingMoveType ? 'Draft Baru' : selectedInv?.invoiceNumber}
@@ -1530,6 +1789,61 @@ export function OdooAccountingView({
                     )}
                   </div>
                 </div>
+
+                {!creatingMoveType &&
+                  selectedInv?.moveType === 'out_invoice' &&
+                  (selectedInv.internalWarehouseDoId ||
+                    selectedInv.customerDoId ||
+                    selectedInv.purchaseOrderId ||
+                    selectedInv.tradingPoRef ||
+                    selectedInv.paymentTerm ||
+                    selectedInv.postedAt) && (
+                    <>
+                      {selectedInv.customerDoId && (
+                        <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                          <span className="font-semibold text-slate-700">Surat Jalan Customer</span>
+                          <span className="col-span-2 font-mono text-slate-800">
+                            {customerDoMap.get(selectedInv.customerDoId)?.suratJalanNumber ||
+                              `DO #${selectedInv.customerDoId}`}
+                          </span>
+                        </div>
+                      )}
+                      {selectedInv.internalWarehouseDoId && (
+                        <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                          <span className="font-semibold text-slate-700">Internal Warehouse DO</span>
+                          <span className="col-span-2 font-mono text-slate-800">
+                            {internalDoMap.get(selectedInv.internalWarehouseDoId)?.doNumber ||
+                              `DO-INT #${selectedInv.internalWarehouseDoId}`}
+                          </span>
+                        </div>
+                      )}
+                      {(selectedInv.purchaseOrderId || selectedInv.tradingPoRef) && (
+                        <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                          <span className="font-semibold text-slate-700">Ref. PO Maklon</span>
+                          <span className="col-span-2 font-mono text-slate-800">
+                            {selectedInv.tradingPoRef ||
+                              (selectedInv.purchaseOrderId
+                                ? poMap.get(selectedInv.purchaseOrderId)?.poNumber
+                                : '-')}
+                          </span>
+                        </div>
+                      )}
+                      {selectedInv.paymentTerm && (
+                        <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                          <span className="font-semibold text-slate-700">Termin Pembayaran</span>
+                          <span className="col-span-2 text-slate-800">{selectedInv.paymentTerm}</span>
+                        </div>
+                      )}
+                      {selectedInv.postedAt && (
+                        <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                          <span className="font-semibold text-slate-700">Waktu Posting</span>
+                          <span className="col-span-2 font-mono text-slate-700">
+                            {String(selectedInv.postedAt).slice(0, 16).replace('T', ' ')}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
 
                 {!creatingMoveType &&
                   selectedInv?.moveType === 'in_bill' &&
@@ -1625,58 +1939,111 @@ export function OdooAccountingView({
 
               {formTab === 'lines' ? (
                 <div className="pt-3">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                        <th className="py-2 pr-4">Label / Keterangan</th>
-                        <th className="py-2 px-4">Akun</th>
-                        <th className="py-2 pl-4 text-right">Subtotal</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-b border-slate-100">
-                        <td className="py-3 pr-4">
-                          {creatingMoveType ? (
-                            <input
-                              type="text"
-                              value={formDesc}
-                              onChange={(e) => setFormDesc(e.target.value)}
-                              className="w-full border-b border-slate-300 py-1 focus:outline-none"
-                            />
-                          ) : (
-                            <span className="text-slate-900 font-medium">
-                              {selectedInv?.description}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-slate-600">
-                          {creatingMoveType === 'in_bill'
-                            ? formExpenseAccount
-                            : selectedInv?.moveType === 'in_bill'
-                              ? '51100010 Harga Pokok Penjualan Bahan Baku'
-                              : '41100010 Penjualan Jasa Maklon Herbal'}
-                        </td>
-                        <td className="py-3 pl-4 text-right">
-                          {creatingMoveType ? (
-                            <input
-                              type="number"
-                              min={0}
-                              value={formAmount}
-                              onChange={(e) => setFormAmount(Number(e.target.value))}
-                              className="w-36 text-right border-b border-slate-300 py-1 font-mono tabular-nums focus:outline-none"
-                            />
-                          ) : (
-                            <span className="font-mono tabular-nums font-semibold">
-                              {formatIDR(selectedInv?.amount || 0)}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  {(() => {
+                    const invLines = !creatingMoveType && selectedInv
+                      ? allInvoiceLines.filter((l) => l.invoiceId === selectedInv.id)
+                      : [];
+                    if (invLines.length > 0) {
+                      return (
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-600 font-semibold">
+                              <th className="py-2 pr-3">Deskripsi Item</th>
+                              <th className="py-2 px-3 text-right">Qty</th>
+                              <th className="py-2 px-3 text-right">Harga Satuan</th>
+                              <th className="py-2 px-3 text-right">Pajak</th>
+                              <th className="py-2 pl-3 text-right">Subtotal</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {invLines.map((il) => (
+                              <tr key={il.id}>
+                                <td className="py-2.5 pr-3 text-slate-900 font-medium">
+                                  {il.description}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                                  {formatQty(il.qty)} {il.uom}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                                  {formatIDR(il.unitPrice)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                                  {formatIDR(il.taxAmount)} ({il.taxRate}%)
+                                </td>
+                                <td className="py-2.5 pl-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                                  {formatIDR(il.subtotal)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      );
+                    }
+                    return (
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-600 font-semibold">
+                            <th className="py-2 pr-4">Label / Keterangan</th>
+                            <th className="py-2 px-4">Akun</th>
+                            <th className="py-2 pl-4 text-right">Subtotal</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-slate-100">
+                            <td className="py-3 pr-4">
+                              {creatingMoveType ? (
+                                <input
+                                  type="text"
+                                  value={formDesc}
+                                  onChange={(e) => setFormDesc(e.target.value)}
+                                  className="w-full border-b border-slate-300 py-1 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="text-slate-900 font-medium">
+                                  {selectedInv?.description}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-600">
+                              {creatingMoveType === 'in_bill'
+                                ? formExpenseAccount
+                                : selectedInv?.moveType === 'in_bill'
+                                  ? '51100010 Harga Pokok Penjualan Bahan Baku'
+                                  : selectedInv?.invoiceScope === 'shi_maklon_service'
+                                    ? '41100010 Pendapatan Jasa Maklon Herbal'
+                                    : '41100020 Penjualan Produk Jadi Trading'}
+                            </td>
+                            <td className="py-3 pl-4 text-right">
+                              {creatingMoveType ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={formAmount}
+                                  onChange={(e) => setFormAmount(Number(e.target.value))}
+                                  className="w-36 text-right border-b border-slate-300 py-1 font-mono tabular-nums focus:outline-none"
+                                />
+                              ) : (
+                                <span className="font-mono tabular-nums font-semibold">
+                                  {formatIDR(selectedInv?.amount || 0)}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    );
+                  })()}
 
-                  <div className="mt-4 flex justify-end text-sm font-bold text-slate-900">
-                    <div className="w-64 flex justify-between pt-2 border-t border-slate-200">
+                  <div className="mt-4 flex flex-col items-end gap-1 text-xs text-slate-700">
+                    {!creatingMoveType && Number(selectedInv?.taxAmount || 0) > 0 && (
+                      <div className="w-64 flex justify-between text-slate-600">
+                        <span>Pajak (PPN):</span>
+                        <span className="font-mono tabular-nums">
+                          {formatIDR(selectedInv?.taxAmount || 0)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="w-64 flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
                       <span>Total:</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}

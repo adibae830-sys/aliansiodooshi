@@ -129,6 +129,15 @@ interface OdooSalesViewProps {
     }
   ) => Promise<number | void>;
   onOpenPurchaseOrder?: (poId: number) => void;
+  onCreateTradingSalesInvoiceDraft?: (payload: {
+    customerDoId?: number | null;
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
+  onCreateShiServiceInvoiceDraft?: (payload: {
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
 }
 
 type SalesViewMode =
@@ -343,6 +352,8 @@ export function OdooSalesView({
   onCreateShiSoFromPo,
   onCreateMoFromSo,
   onOpenPurchaseOrder,
+  onCreateTradingSalesInvoiceDraft,
+  onCreateShiServiceInvoiceDraft,
 }: OdooSalesViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const salespersonName =
@@ -3232,6 +3243,8 @@ export function OdooSalesView({
                 onCreateMaklonPoFromSo={onCreateMaklonPoFromSo}
                 onCreateMoFromSo={onCreateMoFromSo}
                 onOpenPurchaseOrder={onOpenPurchaseOrder}
+                onCreateTradingSalesInvoiceDraft={onCreateTradingSalesInvoiceDraft}
+                onCreateShiServiceInvoiceDraft={onCreateShiServiceInvoiceDraft}
                 onOpenNewPartner={onOpenNewPartner}
                 onJumpToMo={onJumpToMo}
                 onOpenDelivery={onOpenDelivery}

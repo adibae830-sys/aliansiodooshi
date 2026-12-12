@@ -444,6 +444,7 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
   sales: [
     'partners',
     'products',
+    'stockLots',
     'boms',
     'bomLines',
     'salesOrders',
@@ -453,9 +454,14 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'manufacturingOrders',
     'clientMaterialReceipts',
     'invoices',
+    'invoiceLines',
     'accounts',
     'deliveryInstructions',
+    'deliveryInstructionLines',
+    'internalWarehouseDos',
+    'internalWarehouseDoLines',
     'customerDeliveryOrders',
+    'customerDeliveryOrderLines',
   ],
   purchase: [
     'partners',
@@ -484,6 +490,7 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'boms',
     'bomLines',
     'salesOrders',
+    'salesOrderLines',
     'manufacturingOrders',
     'moMaterialMoves',
     'purchaseOrders',
@@ -491,7 +498,11 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'clientMaterialReceipts',
     'accounts',
     'deliveryInstructions',
+    'deliveryInstructionLines',
     'internalWarehouseDos',
+    'internalWarehouseDoLines',
+    'customerDeliveryOrders',
+    'customerDeliveryOrderLines',
     'stockMoves',
     'fgReceiptTransfers',
     'warehouses',
@@ -563,11 +574,15 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'products',
     'stockLots',
     'salesOrders',
+    'salesOrderLines',
     'purchaseOrders',
     'invoices',
+    'invoiceLines',
     'accounts',
     'internalWarehouseDos',
+    'internalWarehouseDoLines',
     'customerDeliveryOrders',
+    'customerDeliveryOrderLines',
     'intercompanyTransactions',
   ],
   contacts: ['partners'],
@@ -963,6 +978,77 @@ export default function App() {
       return created?.id;
     } catch (err: unknown) {
       showToast('err', err instanceof Error ? err.message : 'Gagal menyimpan produk.');
+      return undefined;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateTradingSalesInvoiceDraft = async (payload: {
+    customerDoId?: number | null;
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+    dueDate?: string;
+    paymentTerm?: string;
+    notes?: string;
+  }): Promise<number | void> => {
+    const keyId = payload.customerDoId || payload.internalWarehouseDoId || payload.salesOrderId || 'new';
+    setBusyId(`draft-trd-inv-${keyId}`);
+    try {
+      const res = await apiRequest<{ invoice?: { id: number; invoiceNumber: string } }>(
+        '/api/invoices/trading-sales',
+        getToken,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      await refreshAfterMutation(['invoicing', 'sales']);
+      showToast(
+        'ok',
+        `Draft Faktur Penjualan Customer ${res?.invoice?.invoiceNumber || ''} dibuat (siap di-Posting Finance).`
+      );
+      return res?.invoice?.id;
+    } catch (err: unknown) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'Gagal membuat Draft Faktur Penjualan Customer.'
+      );
+      return undefined;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateShiServiceInvoiceDraft = async (payload: {
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+    dueDate?: string;
+    paymentTerm?: string;
+    notes?: string;
+  }): Promise<number | void> => {
+    const keyId = payload.internalWarehouseDoId || payload.salesOrderId || 'new';
+    setBusyId(`draft-shi-inv-${keyId}`);
+    try {
+      const res = await apiRequest<{ invoice?: { id: number; invoiceNumber: string } }>(
+        '/api/invoices/shi-service',
+        getToken,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      await refreshAfterMutation(['invoicing', 'sales']);
+      showToast(
+        'ok',
+        `Draft Invoice Jasa Maklon ${res?.invoice?.invoiceNumber || ''} dibuat ke Trading.`
+      );
+      return res?.invoice?.id;
+    } catch (err: unknown) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'Gagal membuat Draft Invoice Jasa Maklon SHI.'
+      );
       return undefined;
     } finally {
       setBusyId(null);
@@ -1978,6 +2064,8 @@ export default function App() {
                 setActiveApp('purchase');
                 setLastApp('purchase');
               }}
+              onCreateTradingSalesInvoiceDraft={handleCreateTradingSalesInvoiceDraft}
+              onCreateShiServiceInvoiceDraft={handleCreateShiServiceInvoiceDraft}
             />
           )}
 
@@ -2444,6 +2532,91 @@ export default function App() {
                   'Barang reject berhasil dicatat ke WH-SHI/Reject.'
                 )
               }
+              onCreateDi={(payload) =>
+                runAction(
+                  'create-di',
+                  () =>
+                    apiRequest('/api/delivery-instructions', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  payload.autoSend
+                    ? 'Delivery Instruction dibuat & dikirim ke Gudang SHI.'
+                    : 'Draft Delivery Instruction berhasil disimpan.',
+                  ['inventory', 'sales']
+                )
+              }
+              onSendDi={(diId, autoCreateInternalDo) =>
+                runAction(
+                  `send-di-${diId}`,
+                  () =>
+                    apiRequest(`/api/delivery-instructions/${diId}/send`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ autoCreateInternalDo: Boolean(autoCreateInternalDo) }),
+                    }),
+                  'Delivery Instruction dikirim ke Gudang SHI.',
+                  ['inventory', 'sales']
+                )
+              }
+              onCreateInternalDo={(payload) =>
+                runAction(
+                  `create-int-do-di-${payload.deliveryInstructionId || payload.salesOrderId || 'so'}`,
+                  () =>
+                    apiRequest('/api/internal-dos', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Draft Internal Warehouse DO berhasil dibuat.',
+                  ['inventory', 'sales']
+                )
+              }
+              onPickInternalDo={(doId, payload) =>
+                runAction(
+                  `pick-int-do-${doId}`,
+                  () =>
+                    apiRequest(`/api/internal-dos/${doId}/pick`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Picking FG (FEFO) selesai & Internal DO siap divalidasi Gudang.',
+                  ['inventory']
+                )
+              }
+              onValidateInternalDo={(doId) =>
+                runAction(
+                  `val-int-do-${doId}`,
+                  () =>
+                    apiRequest(`/api/internal-dos/${doId}/validate`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Internal DO divalidasi: stok WH-SHI/FG dipotong 1x & siap Surat Jalan Trading.',
+                  ['inventory', 'sales']
+                )
+              }
+              onCreateCustomerDo={(payload) =>
+                runAction(
+                  `create-cust-do-${payload.internalWarehouseDoId}`,
+                  () =>
+                    apiRequest('/api/customer-dos', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Surat Jalan Customer (Trading) berhasil diterbitkan (stock_impact = none).',
+                  ['inventory', 'sales']
+                )
+              }
+              onUpdateCustomerDoTracking={(custDoId, payload) =>
+                runAction(
+                  `track-cdo-${custDoId}`,
+                  () =>
+                    apiRequest(`/api/customer-dos/${custDoId}/tracking`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Status pengiriman Surat Jalan diperbarui.',
+                  ['inventory']
+                )
+              }
               onJumpToMo={(moId) => {
                 setJumpMoId(moId);
                 setSubMenuMap((prev) => ({ ...prev, manufacturing: 'operations' }));
@@ -2721,6 +2894,31 @@ export default function App() {
                       body: JSON.stringify({ state: state || 'draft' }),
                     }),
                   'Vendor Bill atas nama Trading (Ship-To Gudang SHI) berhasil dibuat.'
+                )
+              }
+              onCreateTradingSalesInvoiceDraft={handleCreateTradingSalesInvoiceDraft}
+              onCreateShiServiceInvoiceDraft={handleCreateShiServiceInvoiceDraft}
+              onPostStep6Invoice={(invoiceId) =>
+                runAction(
+                  `post-inv-${invoiceId}`,
+                  () =>
+                    apiRequest(`/api/invoices/${invoiceId}/post`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Faktur berhasil di-Posting Finance & kuantitas tertagih SO diperbarui.',
+                  ['invoicing', 'sales']
+                )
+              }
+              onPayStep6Invoice={(invoiceId, payload) =>
+                runAction(
+                  `pay-inv-${invoiceId}`,
+                  () =>
+                    apiRequest(`/api/invoices/${invoiceId}/pay`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Pembayaran faktur berhasil dicatat (Lunas).',
+                  ['invoicing']
                 )
               }
               onCreateAccount={(payload) =>

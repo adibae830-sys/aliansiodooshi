@@ -51,14 +51,18 @@ import {
   companies,
   componentPickingLines,
   componentPickingRequests,
+  customerDeliveryOrderLines,
   customerDeliveryOrders,
+  deliveryInstructionLines,
   deliveryInstructions,
   externalIntegrations,
   fgReceiptTransfers,
   goodsReceiptLines,
   goodsReceipts,
   intercompanyTransactions,
+  internalWarehouseDoLines,
   internalWarehouseDos,
+  invoiceLines,
   invoices,
   manufacturingOrders,
   materialReturnLines,
@@ -121,13 +125,14 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     boms: has('sales', 'inventory', 'manufacturing', 'quality', 'shopfloor'),
     bomLines: has('sales', 'inventory', 'manufacturing', 'shopfloor'),
     salesOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
-    salesOrderLines: has('sales', 'purchase', 'manufacturing'),
+    salesOrderLines: has('sales', 'purchase', 'inventory', 'manufacturing', 'invoicing'),
     manufacturingOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor'),
     moMaterialMoves: has('inventory', 'manufacturing', 'shopfloor'),
     purchaseOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
     purchaseOrderLines: has('sales', 'purchase', 'inventory'),
     clientMaterialReceipts: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality'),
     invoices: has('sales', 'purchase', 'invoicing'),
+    invoiceLines: has('sales', 'purchase', 'invoicing'),
     accounts: has('sales', 'purchase', 'inventory', 'manufacturing', 'invoicing'),
     registeredUsers: has('home', 'settings'),
     userCompanyMatrix: has('settings'),
@@ -136,8 +141,11 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     quality: has('quality'),
     purchaseRequests: has('purchase', 'manufacturing'),
     deliveryInstructions: has('sales', 'inventory'),
-    internalWarehouseDos: has('inventory', 'invoicing'),
-    customerDeliveryOrders: has('sales', 'invoicing'),
+    deliveryInstructionLines: has('sales', 'inventory'),
+    internalWarehouseDos: has('sales', 'inventory', 'invoicing'),
+    internalWarehouseDoLines: has('sales', 'inventory', 'invoicing'),
+    customerDeliveryOrders: has('sales', 'inventory', 'invoicing'),
+    customerDeliveryOrderLines: has('sales', 'inventory', 'invoicing'),
     stockMoves: has('inventory'),
     fgReceiptTransfers: has('inventory', 'manufacturing'),
     intercompanyTransactions: has('invoicing'),
@@ -1025,6 +1033,10 @@ export async function getErpWorkspace(
     const visibleReturnIds = materialReturnRows.map((r) => r.id);
     const visibleGrIds = goodsReceiptRows.map((g) => g.id);
     const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
+    const visibleDiIds = diRows.map((d) => d.id);
+    const visibleIntDoIds = intDoRows.map((d) => d.id);
+    const visibleCustDoIds = custDoRows.map((d) => d.id);
+    const visibleInvoiceIds = invoiceRows.map((i) => i.id);
     const allCompanyIds = allCompanies.map((c) => c.id);
     const warehouseCacheKey = allCompanyIds.slice().sort((a, b) => a - b).join(',');
     const cachedWarehouses =
@@ -1052,6 +1064,10 @@ export async function getErpWorkspace(
       vendorReturnLineRows,
       warehouseRows,
       locationRows,
+      diLineRows,
+      intDoLineRows,
+      custDoLineRows,
+      invoiceLineRows,
     ] = await runDbTasks([
       () =>
         getSettingsBundle(
@@ -1154,6 +1170,38 @@ export async function getErpWorkspace(
                 .from(warehouseLocations)
                 .where(inArray(warehouseLocations.companyId, allCompanyIds))
           : Promise.resolve([]),
+      () =>
+        mcReady && need.deliveryInstructionLines && visibleDiIds.length > 0
+          ? db
+              .select()
+              .from(deliveryInstructionLines)
+              .where(inArray(deliveryInstructionLines.deliveryInstructionId, visibleDiIds))
+              .orderBy(asc(deliveryInstructionLines.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.internalWarehouseDoLines && visibleIntDoIds.length > 0
+          ? db
+              .select()
+              .from(internalWarehouseDoLines)
+              .where(inArray(internalWarehouseDoLines.internalDoId, visibleIntDoIds))
+              .orderBy(asc(internalWarehouseDoLines.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.customerDeliveryOrderLines && visibleCustDoIds.length > 0
+          ? db
+              .select()
+              .from(customerDeliveryOrderLines)
+              .where(inArray(customerDeliveryOrderLines.customerDoId, visibleCustDoIds))
+              .orderBy(asc(customerDeliveryOrderLines.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.invoiceLines && visibleInvoiceIds.length > 0
+          ? db
+              .select()
+              .from(invoiceLines)
+              .where(inArray(invoiceLines.invoiceId, visibleInvoiceIds))
+              .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id))
+          : Promise.resolve([]),
     ]);
 
     if (
@@ -1190,6 +1238,7 @@ export async function getErpWorkspace(
       purchaseOrders: poRows,
       clientMaterialReceipts: cmrRows,
       invoices: invoiceRows,
+      invoiceLines: invoiceLineRows,
       accounts: accountRows,
       registeredUsers,
       quality: qualityBundle,
@@ -1213,8 +1262,11 @@ export async function getErpWorkspace(
       vendorReturns: vendorReturnRows,
       vendorReturnLines: vendorReturnLineRows,
       deliveryInstructions: diRows,
+      deliveryInstructionLines: diLineRows,
       internalWarehouseDos: intDoRows,
+      internalWarehouseDoLines: intDoLineRows,
       customerDeliveryOrders: custDoRows,
+      customerDeliveryOrderLines: custDoLineRows,
       stockMoves: stockMoveRows,
       fgReceiptTransfers: fgTransferRows,
       intercompanyTransactions: icTxRows,
@@ -4879,6 +4931,27 @@ export async function deliverSalesOrder(
         throw new Error('Penawaran belum dikonfirmasi atau sudah dibatalkan.');
       }
 
+      if (mcReady) {
+        const [existingIntDo] = await tx
+          .select({ id: internalWarehouseDos.id, doNumber: internalWarehouseDos.doNumber })
+          .from(internalWarehouseDos)
+          .where(
+            and(
+              or(
+                eq(internalWarehouseDos.salesOrderId, so.id),
+                eq(internalWarehouseDos.tradingSalesOrderId, so.id)
+              ),
+              sql`${internalWarehouseDos.status} <> 'cancelled'`
+            )
+          )
+          .limit(1);
+        if (existingIntDo) {
+          throw new Error(
+            `Order ${so.orderNumber} sudah menggunakan alur DO 2-Layer (${existingIntDo.doNumber}). Validasi pengiriman melalui antrean Internal DO / Surat Jalan Customer.`
+          );
+        }
+      }
+
       const enriched = enrichSalesOrder(so);
       const orderedQty = Number(so.qtyOrdered);
       const prevDelivered = Number(enriched.qtyDelivered || 0);
@@ -4893,11 +4966,19 @@ export async function deliverSalesOrder(
 
       const isTradingCustomerDo = ctx?.companyRole === 'trading';
       if (shipDelta > 0 && !isTradingCustomerDo && so.productId) {
-        const fgWhere = and(
-          eq(stockLots.userId, userId),
-          eq(stockLots.productId, so.productId),
-          inArray(stockLots.warehouseLocation, ['WH-SHI/FG', 'WH/Finished-Goods'])
-        );
+        const fgWhere = mcReady
+          ? and(
+              eq(stockLots.userId, userId),
+              eq(stockLots.productId, so.productId),
+              inArray(stockLots.warehouseLocation, ['WH-SHI/FG', 'WH/Finished-Goods']),
+              eq(stockLots.stockStatus, 'available'),
+              eq(stockLots.qcStatus, 'passed')
+            )
+          : and(
+              eq(stockLots.userId, userId),
+              eq(stockLots.productId, so.productId),
+              inArray(stockLots.warehouseLocation, ['WH-SHI/FG', 'WH/Finished-Goods'])
+            );
         const fgLots = mcReady
           ? await tx
               .select()
@@ -6829,6 +6910,43 @@ export async function createInvoiceForSalesOrder(
       if (!so) throw new Error('Sales Order tidak ditemukan.');
       if (so.state === 'cancelled') {
         throw new Error(`Order ${so.orderNumber} berstatus Dibatalkan dan tidak dapat difakturkan.`);
+      }
+
+      if (mcReady && companyId) {
+        const [hasStep6Do] = await tx
+          .select({ id: internalWarehouseDos.id })
+          .from(internalWarehouseDos)
+          .where(
+            and(
+              or(
+                eq(internalWarehouseDos.salesOrderId, so.id),
+                eq(internalWarehouseDos.tradingSalesOrderId, so.id)
+              ),
+              eq(internalWarehouseDos.status, 'done'),
+              eq(internalWarehouseDos.stockDeducted, true)
+            )
+          )
+          .limit(1);
+
+        if (hasStep6Do) {
+          const { createShiServiceInvoiceDraft, createTradingSalesInvoiceDraft } = await import(
+            './step6.ts'
+          );
+          if (so.soScope === 'trading_customer_so') {
+            const res = await createTradingSalesInvoiceDraft(
+              userId,
+              { salesOrderId: so.id },
+              ctx
+            );
+            return { invoice: res.invoice, alreadyBilled: false };
+          }
+          const res = await createShiServiceInvoiceDraft(
+            userId,
+            { salesOrderId: so.id },
+            ctx
+          );
+          return { invoice: res.invoice, alreadyBilled: false };
+        }
       }
 
       const enriched = enrichSalesOrder(so);
@@ -9869,3 +9987,19 @@ export async function createRejectRecordManual(
     return createdRej;
   });
 }
+
+export {
+  listFgReadyToShip,
+  createDeliveryInstruction,
+  sendDeliveryInstruction,
+  createInternalWarehouseDo,
+  pickInternalWarehouseDo,
+  validateInternalWarehouseDo,
+  createCustomerDeliveryOrder,
+  updateCustomerDoTracking,
+  createTradingSalesInvoiceDraft,
+  createShiServiceInvoiceDraft,
+  postStep6Invoice,
+  payStep6Invoice,
+} from './step6.ts';
+

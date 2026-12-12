@@ -271,6 +271,8 @@ export interface SalesOrder {
   dpPaid: boolean;
   totalAmount: number;
   state: 'draft' | 'confirmed' | 'locked' | 'in_production' | 'ready' | 'delivered' | 'delivered_unlocked' | 'invoiced' | 'invoiced_unlocked' | 'cancelled' | string;
+  deliveryStatus?: 'nothing' | 'partial' | 'full' | string;
+  invoiceStatus?: 'no' | 'to_invoice' | 'partial' | 'invoiced' | string;
   isLocked?: boolean;
   orderDate: string;
   commitmentDate: string;
@@ -278,6 +280,99 @@ export interface SalesOrder {
   paymentTerm?: string | null;
   shippingPolicy?: string | null;
   notes: string | null;
+}
+
+export interface DeliveryInstruction {
+  id: number;
+  companyId: number;
+  diNumber: string;
+  salesOrderId: number;
+  tradingSalesOrderId?: number | null;
+  tradingCompanyId?: number | null;
+  customerId?: number | null;
+  shippingAddress: string;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
+  requestedShipDate: string;
+  status: 'draft' | 'sent_to_warehouse' | 'in_progress' | 'completed' | 'cancelled' | string;
+  instructionNotes?: string | null;
+  createdByUserId?: number | null;
+  sentAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface DeliveryInstructionLine {
+  id: number;
+  deliveryInstructionId: number;
+  soLineId: number;
+  productId: number;
+  preferredLotId?: number | null;
+  preferredBatchNumber?: string | null;
+  qtyInstructed: string;
+  qtyFulfilled: string;
+}
+
+export interface InternalWarehouseDo {
+  id: number;
+  companyId: number;
+  ownerCompanyId?: number | null;
+  doNumber: string;
+  salesOrderId: number;
+  tradingSalesOrderId?: number | null;
+  deliveryInstructionId?: number | null;
+  intercompanyTxId?: number | null;
+  customerId?: number | null;
+  shippingAddress?: string | null;
+  status: 'draft' | 'picking' | 'ready' | 'done' | 'cancelled' | string;
+  stockDeducted: boolean;
+  scheduledDate: string;
+  validatedByUserId?: number | null;
+  validatedAt?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface InternalWarehouseDoLine {
+  id: number;
+  internalDoId: number;
+  soLineId?: number | null;
+  diLineId?: number | null;
+  productId: number;
+  lotId?: number | null;
+  batchNumber?: string | null;
+  expiryDate?: string | null;
+  warehouseLocation?: string | null;
+  qtyPlanned: string;
+  qtyIssuedActual: string;
+}
+
+export interface CustomerDeliveryOrder {
+  id: number;
+  companyId: number;
+  suratJalanNumber: string;
+  tradingSalesOrderId?: number | null;
+  internalWarehouseDoId: number;
+  customerId?: number | null;
+  shippingAddress: string;
+  carrierName?: string | null;
+  driverName?: string | null;
+  vehiclePlate?: string | null;
+  trackingNumber?: string | null;
+  trackingStatus: 'preparing' | 'dispatched' | 'in_transit' | 'delivered_to_customer' | 'cancelled' | string;
+  stockImpact: 'none' | string;
+  issuedByUserId?: number | null;
+  issuedAt?: string | null;
+  deliveredToCustomerAt?: string | null;
+  notes?: string | null;
+}
+
+export interface CustomerDeliveryOrderLine {
+  id: number;
+  customerDoId: number;
+  internalDoLineId?: number | null;
+  productId: number;
+  batchNumber?: string | null;
+  qtyDelivered: string;
 }
 
 export interface ManufacturingOrder {
@@ -592,10 +687,40 @@ export interface Invoice {
   partnerId: number;
   salesOrderId: number | null;
   purchaseOrderId: number | null;
+  internalWarehouseDoId?: number | null;
+  customerDoId?: number | null;
+  intercompanyTxId?: number | null;
+  tradingPoRef?: string | null;
   description: string;
   amount: number;
-  state: 'draft' | 'posted' | 'paid' | string;
+  taxAmount?: number;
+  state: 'draft' | 'posted' | 'paid' | 'cancelled' | string;
   dueDate: string;
+  paymentTerm?: string | null;
+  postedAt?: string | null;
+  createdByUserId?: number | null;
+  validatedByUserId?: number | null;
+  createdAt?: string | null;
+}
+
+export interface InvoiceLine {
+  id: number;
+  companyId: number;
+  invoiceId: number;
+  lineOrder: number;
+  productId?: number | null;
+  soLineId?: number | null;
+  poLineId?: number | null;
+  internalDoLineId?: number | null;
+  customerDoLineId?: number | null;
+  description: string;
+  uom: string;
+  qty: string;
+  unitPrice: number;
+  taxRate: number;
+  taxAmount: number;
+  subtotal: number;
+  createdAt?: string | null;
 }
 
 export interface AppSettings {
@@ -909,9 +1034,12 @@ export interface ErpWorkspace {
   rejectRecords?: RejectRecord[];
   vendorReturns?: VendorReturn[];
   vendorReturnLines?: VendorReturnLine[];
-  deliveryInstructions?: Array<Record<string, unknown>>;
-  internalWarehouseDos?: Array<Record<string, unknown>>;
-  customerDeliveryOrders?: Array<Record<string, unknown>>;
+  deliveryInstructions?: DeliveryInstruction[];
+  deliveryInstructionLines?: DeliveryInstructionLine[];
+  internalWarehouseDos?: InternalWarehouseDo[];
+  internalWarehouseDoLines?: InternalWarehouseDoLine[];
+  customerDeliveryOrders?: CustomerDeliveryOrder[];
+  customerDeliveryOrderLines?: CustomerDeliveryOrderLine[];
   stockMoves?: StockMove[];
   fgReceiptTransfers?: FgReceiptTransfer[];
   intercompanyTransactions?: IntercompanyTransaction[];
@@ -929,6 +1057,7 @@ export interface ErpWorkspace {
   purchaseOrders: PurchaseOrder[];
   clientMaterialReceipts: ClientMaterialReceipt[];
   invoices: Invoice[];
+  invoiceLines?: InvoiceLine[];
   accounts: ChartAccount[];
   appSettings: AppSettings;
   workspaceMembers: WorkspaceMember[];

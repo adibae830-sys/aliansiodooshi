@@ -22,6 +22,12 @@ import {
 import { ErpWorkspace } from '../../types/erp';
 import { formatQty } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
+import {
+  CreateCustomerDoPayload,
+  CreateDiPayload,
+  OdooStep6DeliveryPanel,
+  PickInternalDoPayload,
+} from './OdooStep6DeliveryPanel';
 
 interface OdooInventoryReceiptsViewProps {
   mode?: 'receipts' | 'deliveries';
@@ -36,6 +42,28 @@ interface OdooInventoryReceiptsViewProps {
     qty: number;
     unitCost: number;
   }) => Promise<void>;
+  onCreateDi?: (payload: CreateDiPayload) => Promise<void>;
+  onSendDi?: (diId: number, autoCreateInternalDo?: boolean) => Promise<void>;
+  onCreateInternalDo?: (payload: {
+    deliveryInstructionId?: number | null;
+    salesOrderId?: number | null;
+    scheduledDate?: string;
+    notes?: string;
+  }) => Promise<void>;
+  onPickInternalDo?: (doId: number, payload: PickInternalDoPayload) => Promise<void>;
+  onValidateInternalDo?: (doId: number) => Promise<void>;
+  onCreateCustomerDo?: (payload: CreateCustomerDoPayload) => Promise<void>;
+  onUpdateCustomerDoTracking?: (
+    custDoId: number,
+    payload: {
+      trackingStatus?: 'preparing' | 'dispatched' | 'in_transit' | 'delivered_to_customer';
+      carrierName?: string;
+      driverName?: string;
+      vehiclePlate?: string;
+      trackingNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -180,9 +208,17 @@ export function OdooInventoryReceiptsView({
   onReceivePo,
   onDeliverSo,
   onRunReplenishmentPo,
+  onCreateDi,
+  onSendDi,
+  onCreateInternalDo,
+  onPickInternalDo,
+  onValidateInternalDo,
+  onCreateCustomerDo,
+  onUpdateCustomerDoTracking,
   onJumpToApp,
 }: OdooInventoryReceiptsViewProps) {
   const isDelivery = mode === 'deliveries';
+  const [showLegacyDeliveries, setShowLegacyDeliveries] = useState(false);
   const storagePrefix = isDelivery ? 'herbamaklon_deliveries' : 'herbamaklon_receipts';
   const STORAGE_COLS_KEY = `${storagePrefix}_cols_v1`;
   const STORAGE_CUSTOM_FIELDS_KEY = `${storagePrefix}_custom_fields_v1`;
@@ -890,8 +926,52 @@ export function OdooInventoryReceiptsView({
 
   const selectedProductObj = productMap.get(newPoProductId) || data.products[0];
 
+  if (isDelivery && !showLegacyDeliveries) {
+    return (
+      <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10 p-4 sm:p-5 space-y-4">
+        <OdooStep6DeliveryPanel
+          data={data}
+          busyId={busyId}
+          onCreateDi={onCreateDi}
+          onSendDi={onSendDi}
+          onCreateInternalDo={onCreateInternalDo}
+          onPickInternalDo={onPickInternalDo}
+          onValidateInternalDo={onValidateInternalDo}
+          onCreateCustomerDo={onCreateCustomerDo}
+          onUpdateCustomerDoTracking={onUpdateCustomerDoTracking}
+          onJumpToApp={onJumpToApp}
+        />
+        {allReceipts.length > 0 && (
+          <div className="pt-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowLegacyDeliveries(true)}
+              className="text-xs text-slate-500 hover:text-slate-800 underline"
+            >
+              Tampilkan Riwayat Pengiriman Legacy ({allReceipts.length} SO)
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+      {isDelivery && showLegacyDeliveries && (
+        <div className="bg-slate-100 border-b border-slate-200 px-4 py-2 flex items-center justify-between text-xs">
+          <span className="text-slate-700 font-medium">
+            Mode Riwayat Pengiriman Legacy (SO lama tanpa DI / Internal DO)
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowLegacyDeliveries(false)}
+            className="px-2.5 py-1 bg-white border border-slate-300 rounded font-medium text-slate-800 hover:bg-slate-50"
+          >
+            ← Kembali ke Alur Step 6 (DI / Internal DO / Surat Jalan)
+          </button>
+        </div>
+      )}
       {/* TOP CONTROL PANEL (Matches image_1a1b3cfb.png & image_c1fb24a0.png) */}
       <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 relative">

@@ -32,6 +32,11 @@ import {
   CreateGoodsReceiptPayload,
   OdooWarehouseQuarantineRejectView,
 } from './OdooWarehouseQuarantineRejectView';
+import {
+  CreateCustomerDoPayload,
+  CreateDiPayload,
+  PickInternalDoPayload,
+} from './OdooStep6DeliveryPanel';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type InventorySubMenu =
@@ -111,6 +116,28 @@ interface OdooInventoryViewProps {
     qtyRejected: number;
     reason?: string;
   }) => Promise<void>;
+  onCreateDi?: (payload: CreateDiPayload) => Promise<void>;
+  onSendDi?: (diId: number, autoCreateInternalDo?: boolean) => Promise<void>;
+  onCreateInternalDo?: (payload: {
+    deliveryInstructionId?: number | null;
+    salesOrderId?: number | null;
+    scheduledDate?: string;
+    notes?: string;
+  }) => Promise<void>;
+  onPickInternalDo?: (doId: number, payload: PickInternalDoPayload) => Promise<void>;
+  onValidateInternalDo?: (doId: number) => Promise<void>;
+  onCreateCustomerDo?: (payload: CreateCustomerDoPayload) => Promise<void>;
+  onUpdateCustomerDoTracking?: (
+    custDoId: number,
+    payload: {
+      trackingStatus?: 'preparing' | 'dispatched' | 'in_transit' | 'delivered_to_customer';
+      carrierName?: string;
+      driverName?: string;
+      vehiclePlate?: string;
+      trackingNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
   onJumpToMo?: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
@@ -164,6 +191,13 @@ export function OdooInventoryView({
   onValidateQcIncomingStock,
   onValidateVendorReturnPickup,
   onCreateRejectManual,
+  onCreateDi,
+  onSendDi,
+  onCreateInternalDo,
+  onPickInternalDo,
+  onValidateInternalDo,
+  onCreateCustomerDo,
+  onUpdateCustomerDoTracking,
   onJumpToMo,
   onJumpToApp,
 }: OdooInventoryViewProps) {
@@ -543,6 +577,13 @@ export function OdooInventoryView({
         onReceivePo={onReceivePo}
         onDeliverSo={onDeliverSo}
         onRunReplenishmentPo={onRunReplenishmentPo}
+        onCreateDi={onCreateDi}
+        onSendDi={onSendDi}
+        onCreateInternalDo={onCreateInternalDo}
+        onPickInternalDo={onPickInternalDo}
+        onValidateInternalDo={onValidateInternalDo}
+        onCreateCustomerDo={onCreateCustomerDo}
+        onUpdateCustomerDoTracking={onUpdateCustomerDoTracking}
         onJumpToApp={onJumpToApp}
       />
     );
