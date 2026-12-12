@@ -14,6 +14,7 @@ import {
   internalWarehouseDos,
   invoiceLines,
   invoices,
+  journalItems,
   partners,
   payments,
   products,
@@ -24,6 +25,7 @@ import {
   stockLots,
   stockMoves,
 } from './schema.ts';
+import { createPaymentJournalInTx, generateJournalForInvoiceInTx } from './step7.ts';
 
 export interface Step6Context {
   companyId?: number | null;
@@ -2714,6 +2716,7 @@ export async function postStep6Invoice(
         state: 'posted',
         validatedByUserId: ctx.actorUserId ?? userId,
         postedAt: new Date(),
+        residualAmount: inv.residualAmount ?? inv.amount,
       })
       .where(eq(invoices.id, inv.id))
       .returning();
@@ -2722,29 +2725,40 @@ export async function postStep6Invoice(
       await recomputeSoInvoicedAndSyncStatus(tx, posted.salesOrderId);
     }
 
+    const journalResult = await generateJournalForInvoiceInTx(tx, userId, posted.id, ctx);
+    const finalPosted = journalResult?.invoice ?? posted;
+
     await writeAuditLog(tx, {
       companyId: activeCompanyId,
       userId: ctx.actorUserId ?? userId,
       action: 'post_invoice',
       entityType: 'invoice',
-      entityId: posted.id,
-      summary: `Validasi & Posting Invoice ${posted.invoiceNumber} (${posted.invoiceScope})`,
+      entityId: finalPosted.id,
+      summary: `Validasi & Posting Invoice ${finalPosted.invoiceNumber} (${finalPosted.invoiceScope})${journalResult?.entry ? ` · Jurnal ${journalResult.entry.entryNumber}` : ''}`,
       afterJson: JSON.stringify({
-        invoiceNumber: posted.invoiceNumber,
-        invoiceScope: posted.invoiceScope,
-        amount: posted.amount,
+        invoiceNumber: finalPosted.invoiceNumber,
+        invoiceScope: finalPosted.invoiceScope,
+        amount: finalPosted.amount,
+        journalEntryId: journalResult?.entry?.id ?? null,
         state: 'posted',
       }),
     });
 
-    return posted;
+    return finalPosted;
   });
 }
 
 export async function payStep6Invoice(
   userId: number,
   invoiceId: number,
-  input?: { amount?: number; paymentDate?: string; reference?: string },
+  input?: {
+    amount?: number;
+    paymentDate?: string;
+    paymentMethod?: 'bank' | 'cash' | 'transfer' | 'giro';
+    journalId?: number | null;
+    reference?: string;
+    notes?: string;
+  },
   ctx?: Step6Context
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
@@ -2774,40 +2788,137 @@ export async function payStep6Invoice(
       );
     }
 
-    const payAmount = Number(input?.amount ?? inv.amount);
+    let activeInv = inv;
+    if (!activeInv.journalEntryId) {
+      const backfilled = await generateJournalForInvoiceInTx(tx, userId, activeInv.id, ctx);
+      if (backfilled?.invoice) {
+        activeInv = backfilled.invoice;
+      }
+    }
+
+    const paidSoFar = Math.max(0, Number(activeInv.amountPaid || 0));
+    const currentResidual =
+      activeInv.residualAmount !== null && activeInv.residualAmount !== undefined
+        ? Math.max(0, Number(activeInv.residualAmount))
+        : Math.max(0, Number(activeInv.amount || 0) - paidSoFar);
+
+    if (currentResidual <= 0) {
+      throw new Error(`Dokumen ${activeInv.invoiceNumber} sudah lunas.`);
+    }
+
+    const payAmount = Math.round(Number(input?.amount ?? currentResidual));
     if (!Number.isFinite(payAmount) || payAmount <= 0) {
       throw new Error('Nominal pembayaran harus lebih besar dari 0.');
     }
+    if (payAmount > currentResidual) {
+      throw new Error(
+        `Nominal pembayaran (Rp ${payAmount.toLocaleString('id-ID')}) melebihi sisa tagihan (Rp ${currentResidual.toLocaleString('id-ID')}).`
+      );
+    }
 
-    const paymentNumber = `PAY-${activeCompanyId}-${Date.now().toString().slice(-6)}`;
+    const paymentDate = (input?.paymentDate || todayDate()).slice(0, 10);
+    const paymentMethod = input?.paymentMethod || 'bank';
+    const paymentNumber = await getNextCompanySequence(
+      tx,
+      activeCompanyId,
+      'PAY',
+      Number(paymentDate.slice(0, 4)) || new Date().getFullYear()
+    );
+    const isInbound = activeInv.moveType === 'out_invoice' || activeInv.moveType === 'in_refund';
+
     const [createdPay] = await tx
       .insert(payments)
       .values({
         companyId: activeCompanyId,
         paymentNumber,
-        paymentType: inv.moveType === 'out_invoice' ? 'inbound' : 'outbound',
-        partnerId: inv.partnerId,
-        invoiceId: inv.id,
-        amount: Math.round(payAmount),
-        paymentDate: input?.paymentDate || todayDate(),
-        reference: input?.reference?.trim() || inv.invoiceNumber,
-        intercompanyTxId: inv.intercompanyTxId ?? null,
+        paymentType: isInbound ? 'inbound' : 'outbound',
+        paymentMethod,
+        partnerId: activeInv.partnerId,
+        journalId: input?.journalId ?? null,
+        invoiceId: activeInv.id,
+        amount: payAmount,
+        paymentDate,
+        reference: input?.reference?.trim() || activeInv.invoiceNumber,
+        notes: input?.notes?.trim() || null,
+        intercompanyTxId: activeInv.intercompanyTxId ?? null,
         state: 'posted',
         createdByUserId: ctx.actorUserId ?? userId,
       })
       .returning();
 
-    const [paidInv] = await tx
-      .update(invoices)
-      .set({ state: 'paid' })
-      .where(eq(invoices.id, inv.id))
+    const payJournal = await createPaymentJournalInTx(
+      tx,
+      userId,
+      {
+        invoice: activeInv,
+        paymentId: createdPay.id,
+        paymentNumber: createdPay.paymentNumber,
+        payAmount,
+        paymentDate,
+        paymentMethod,
+        journalId: input?.journalId ?? null,
+        reference: createdPay.reference,
+      },
+      ctx
+    );
+
+    const [updatedPay] = await tx
+      .update(payments)
+      .set({
+        journalId: payJournal.journalId,
+        coaAccountId: payJournal.coaAccountId,
+        journalEntryId: payJournal.entry.id,
+      })
+      .where(eq(payments.id, createdPay.id))
       .returning();
 
-    if (paidInv.salesOrderId && paidInv.moveType === 'out_invoice') {
-      await tx
-        .update(salesOrders)
-        .set({ dpPaid: true })
-        .where(eq(salesOrders.id, paidInv.salesOrderId));
+    const nextPaid = paidSoFar + payAmount;
+    const nextResidual = Math.max(0, Number(activeInv.amount || 0) - nextPaid);
+    const isFullyPaid = nextResidual === 0;
+
+    const [paidInv] = await tx
+      .update(invoices)
+      .set({
+        amountPaid: nextPaid,
+        residualAmount: nextResidual,
+        state: isFullyPaid ? 'paid' : 'posted',
+      })
+      .where(eq(invoices.id, activeInv.id))
+      .returning();
+
+    if (isFullyPaid) {
+      const relPayments = await tx
+        .select({ journalEntryId: payments.journalEntryId })
+        .from(payments)
+        .where(and(eq(payments.invoiceId, activeInv.id), eq(payments.companyId, activeCompanyId)));
+      const jeIds = Array.from(
+        new Set(
+          [
+            activeInv.journalEntryId,
+            payJournal.entry.id,
+            ...relPayments.map((p) => p.journalEntryId),
+          ].filter((id): id is number => id !== null && Number.isInteger(id) && id > 0)
+        )
+      );
+      if (jeIds.length > 0) {
+        await tx
+          .update(journalItems)
+          .set({ reconciled: true, reconcileRef: updatedPay.paymentNumber })
+          .where(
+            and(
+              eq(journalItems.companyId, activeCompanyId),
+              inArray(journalItems.journalEntryId, jeIds),
+              eq(journalItems.accountId, payJournal.counterpartCoaId)
+            )
+          );
+      }
+
+      if (paidInv.salesOrderId && paidInv.moveType === 'out_invoice') {
+        await tx
+          .update(salesOrders)
+          .set({ dpPaid: true })
+          .where(eq(salesOrders.id, paidInv.salesOrderId));
+      }
     }
 
     await writeAuditLog(tx, {
@@ -2816,15 +2927,23 @@ export async function payStep6Invoice(
       action: 'register_payment',
       entityType: 'invoice',
       entityId: paidInv.id,
-      summary: `Mencatat pembayaran ${createdPay.paymentNumber} untuk Invoice ${paidInv.invoiceNumber}`,
+      summary: `${isFullyPaid ? 'Pelunasan' : 'Pembayaran parsial'} ${updatedPay.paymentNumber} untuk ${paidInv.invoiceNumber} (Rp ${payAmount.toLocaleString('id-ID')})`,
       afterJson: JSON.stringify({
-        paymentNumber: createdPay.paymentNumber,
+        paymentNumber: updatedPay.paymentNumber,
         invoiceNumber: paidInv.invoiceNumber,
-        amount: createdPay.amount,
-        state: 'paid',
+        amount: updatedPay.amount,
+        amountPaid: nextPaid,
+        residualAmount: nextResidual,
+        journalEntryId: payJournal.entry.id,
+        state: paidInv.state,
       }),
     });
 
-    return { invoice: paidInv, payment: createdPay };
+    return {
+      invoice: paidInv,
+      payment: updatedPay,
+      journalEntry: payJournal.entry,
+      journalItems: payJournal.items,
+    };
   });
 }

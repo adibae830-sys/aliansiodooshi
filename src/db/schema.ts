@@ -1283,6 +1283,61 @@ export const bankAccounts = pgTable('bank_accounts', {
   isActive: boolean('is_active').notNull().default(true),
 });
 
+export const companyAccountingConfigs = pgTable('company_accounting_configs', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  arAccountId: integer('ar_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  arIntercompanyAccountId: integer('ar_intercompany_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  apAccountId: integer('ap_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  apIntercompanyAccountId: integer('ap_intercompany_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  salesRevenueAccountId: integer('sales_revenue_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  maklonRevenueAccountId: integer('maklon_revenue_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  inventoryClearingAccountId: integer('inventory_clearing_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  expenseDefaultAccountId: integer('expense_default_account_id').references(
+    () => chartOfAccounts.id,
+    { onDelete: 'set null' }
+  ),
+  ppnOutAccountId: integer('ppn_out_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  ppnInAccountId: integer('ppn_in_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  bankDefaultAccountId: integer('bank_default_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  cashDefaultAccountId: integer('cash_default_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  cogsAccountId: integer('cogs_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const journalEntries = pgTable('journal_entries', {
   id: serial('id').primaryKey(),
   companyId: integer('company_id')
@@ -1301,6 +1356,13 @@ export const journalEntries = pgTable('journal_entries', {
     onDelete: 'set null',
   }),
   state: text('state').notNull().default('draft'), // 'draft' | 'posted' | 'reversed'
+  totalDebit: integer('total_debit').notNull().default(0),
+  totalCredit: integer('total_credit').notNull().default(0),
+  reversalOfId: integer('reversal_of_id'),
+  notes: text('notes'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   postedByUserId: integer('posted_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
@@ -1324,6 +1386,9 @@ export const journalItems = pgTable('journal_items', {
   debit: integer('debit').notNull().default(0),
   credit: integer('credit').notNull().default(0),
   reconciled: boolean('reconciled').notNull().default(false),
+  entryDate: text('entry_date'),
+  currency: text('currency').notNull().default('IDR'),
+  reconcileRef: text('reconcile_ref'),
 });
 
 export const invoices = pgTable('invoices', {
@@ -1361,13 +1426,21 @@ export const invoices = pgTable('invoices', {
   intercompanyTxId: integer('intercompany_tx_id').references(() => intercompanyTransactions.id, {
     onDelete: 'set null',
   }),
+  journalId: integer('journal_id').references(() => journals.id, {
+    onDelete: 'set null',
+  }),
   journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  reversalEntryId: integer('reversal_entry_id').references(() => journalEntries.id, {
     onDelete: 'set null',
   }),
   tradingPoRef: text('trading_po_ref'),
   description: text('description').notNull(),
   amount: integer('amount').notNull(),
   taxAmount: integer('tax_amount').notNull().default(0),
+  amountPaid: integer('amount_paid').notNull().default(0),
+  residualAmount: integer('residual_amount'),
   state: text('state').notNull().default('draft'),
   dueDate: text('due_date').notNull(),
   paymentTerm: text('payment_term'),
@@ -1418,12 +1491,17 @@ export const payments = pgTable('payments', {
     .notNull(),
   paymentNumber: text('payment_number').notNull(),
   paymentType: text('payment_type').notNull(), // 'inbound' | 'outbound'
+  paymentMethod: text('payment_method').notNull().default('bank'), // 'bank' | 'cash' | 'transfer' | 'giro'
   partnerId: integer('partner_id').references(() => partners.id, { onDelete: 'set null' }),
   journalId: integer('journal_id').references(() => journals.id, { onDelete: 'set null' }),
+  coaAccountId: integer('coa_account_id').references(() => chartOfAccounts.id, {
+    onDelete: 'set null',
+  }),
   invoiceId: integer('invoice_id').references(() => invoices.id, { onDelete: 'set null' }),
   amount: integer('amount').notNull(),
   paymentDate: text('payment_date').notNull(),
   reference: text('reference'),
+  notes: text('notes'),
   intercompanyTxId: integer('intercompany_tx_id').references(() => intercompanyTransactions.id, {
     onDelete: 'set null',
   }),
@@ -1431,6 +1509,7 @@ export const payments = pgTable('payments', {
     onDelete: 'set null',
   }),
   state: text('state').notNull().default('posted'),
+  reversedAt: timestamp('reversed_at'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),

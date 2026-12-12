@@ -310,7 +310,7 @@ record('T7', 'Trading Sales Invoice (trading_customer_sales): Draft -> Post -> P
   const payBlock = extractBlock(step6Ts, 'export async function payStep6Invoice');
   assert.match(payBlock, /inv\.state !== 'posted'/);
   assert.match(payBlock, /payments\)\s*\.values\(/);
-  assert.match(payBlock, /state:\s*'paid'/);
+  assert.match(payBlock, /state:\s*(?:isFullyPaid \? 'paid' : 'posted'|'paid')/);
 });
 
 // T8: Anti over-invoicing

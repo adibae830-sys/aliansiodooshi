@@ -317,6 +317,10 @@ export function isMultiCompanySchemaReady(): boolean {
   return multiCompanyReady;
 }
 
+export function setMultiCompanySchemaReady(ready: boolean): void {
+  multiCompanyReady = ready;
+}
+
 export function getMultiCompanySchemaNotice(): string | null {
   return multiCompanySchemaMessage;
 }
@@ -357,7 +361,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   moCols: Set<string>,
   prCols: Set<string>,
   invCols: Set<string>,
-  intDoCols: Set<string>
+  intDoCols: Set<string>,
+  jeCols: Set<string>,
+  payCols: Set<string>
 ): Promise<void> {
   const hasMissingV2 =
     ['companies', 'user_companies', 'company_settings', 'company_sequences', 'intercompany_transactions', 'sales_order_lines', 'delivery_instructions', 'internal_warehouse_dos', 'customer_delivery_orders', 'purchase_requests', 'stock_moves'].some(
@@ -403,13 +409,21 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !invCols.has('posted_at') ||
     !intDoCols.has('trading_sales_order_id');
 
+  const hasMissingStep7 =
+    !existingTables.has('company_accounting_configs') ||
+    !invCols.has('amount_paid') ||
+    !invCols.has('residual_amount') ||
+    !jeCols.has('total_debit') ||
+    !payCols.has('payment_method');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
     !hasMissingStep4 &&
     !hasMissingTahap1 &&
     !hasMissingStep5 &&
-    !hasMissingStep6
+    !hasMissingStep6 &&
+    !hasMissingStep7
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -483,13 +497,24 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlStep6);
     }
+    if (hasMissingStep7) {
+      const sqlStep7 = await readMigrationSqlFile('010_step7_accounting.sql');
+      if (!sqlStep7) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 010_step7_accounting.sql belum diterapkan di database. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlStep7);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
       multiCompanySchemaMessage = hasMissingV2
-        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..009 pada SQL Editor Supabase Anda.'
+        ? 'Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda.'
         : hasMissingStep3
           ? 'Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda.'
           : hasMissingStep4
@@ -498,7 +523,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
               ? 'Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda.'
               : hasMissingStep5
                 ? 'Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.'
-                : 'Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.';
+                : hasMissingStep6
+                  ? 'Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.'
+                  : 'Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1082,10 +1109,19 @@ const FAST_PROBE_TABLES = Array.from(
     'vendor_returns',
     'vendor_return_lines',
     'invoice_lines',
+    'journals',
+    'tax_configurations',
+    'fiscal_periods',
+    'bank_accounts',
+    'journal_entries',
+    'journal_items',
+    'payments',
+    'company_accounting_configs',
   ])
 );
 
 const REQUIRED_SENTINEL_COLUMN_COUNT = 21;
+const STEP7_SENTINEL_COLUMN_COUNT = 4;
 
 async function runFastSchemaProbe(): Promise<{
   allTablesPresent: boolean;
@@ -1095,6 +1131,7 @@ async function runFastSchemaProbe(): Promise<{
   const res = await pool.query<{
     table_count: number;
     col_count: number;
+    step7_col_count: number;
     perf_ready: boolean;
   }>(
     `SELECT
@@ -1125,13 +1162,29 @@ async function runFastSchemaProbe(): Promise<{
              (c.relname = 'internal_warehouse_dos' AND a.attname = 'trading_sales_order_id')
            )
        ) AS col_count,
+       (
+         SELECT COUNT(*)::int FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind IN ('r', 'p')
+           AND a.attnum > 0
+           AND NOT a.attisdropped
+           AND (
+             (c.relname = 'invoices' AND a.attname IN ('amount_paid', 'residual_amount')) OR
+             (c.relname = 'journal_entries' AND a.attname = 'total_debit') OR
+             (c.relname = 'payments' AND a.attname = 'payment_method')
+           )
+       ) AS step7_col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
   return {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
-    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT,
+    allColumnsPresent:
+      (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT &&
+      (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
     perfReady: Boolean(row?.perf_ready),
   };
 }
@@ -1143,7 +1196,7 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     ),
     pool.query<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices', 'internal_warehouse_dos')`
+       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices', 'internal_warehouse_dos', 'journal_entries', 'payments')`
     ),
   ]);
 
@@ -1212,7 +1265,9 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     colMap.get('manufacturing_orders') ?? new Set<string>(),
     colMap.get('purchase_requests') ?? new Set<string>(),
     colMap.get('invoices') ?? new Set<string>(),
-    colMap.get('internal_warehouse_dos') ?? new Set<string>()
+    colMap.get('internal_warehouse_dos') ?? new Set<string>(),
+    colMap.get('journal_entries') ?? new Set<string>(),
+    colMap.get('payments') ?? new Set<string>()
   );
   if (multiCompanyReady && rootAdminId !== null) {
     await ensureMultiCompanyBaselineData(rootAdminId);

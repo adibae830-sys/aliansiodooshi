@@ -142,6 +142,18 @@ import {
   updateQualityConfig,
   updateQualityControlPoint,
 } from '../db/quality.ts';
+import {
+  AccountingReportType,
+  backfillMissingJournalsForCompany,
+  createManualJournalEntry,
+  generateAccountingReport,
+  getCompanyAccountingSnapshot,
+  listJournalEntriesWithItems,
+  postJournalEntry,
+  reverseJournalEntry,
+  updateCompanyAccountingConfig,
+  updateFiscalPeriodStatus,
+} from '../db/step7.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -2703,9 +2715,14 @@ export function createApiApp(): express.Express {
           req.workspaceUserId!,
           invoiceId,
           {
-            amount: req.body?.amount ? Number(req.body.amount) : undefined,
+            amount: req.body?.amount !== undefined && req.body?.amount !== null && req.body?.amount !== ''
+              ? Number(req.body.amount)
+              : undefined,
             paymentDate: req.body?.paymentDate,
+            paymentMethod: req.body?.paymentMethod,
+            journalId: req.body?.journalId ? Number(req.body.journalId) : undefined,
             reference: req.body?.reference,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
           },
           getMutationCtx(req)
         );
@@ -2827,6 +2844,262 @@ export function createApiApp(): express.Express {
         res.json(deleted);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghapus akun.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // ============================================================================
+  // STEP 7: MULTI-COMPANY ACCOUNTING CONFIG, JOURNALS, BACKFILL & REPORTS
+  // ============================================================================
+
+  app.get(
+    '/api/accounting/config',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const snapshot = await getCompanyAccountingSnapshot(
+          req.workspaceUserId!,
+          getMutationCtx(req)
+        );
+        res.json(snapshot);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat konfigurasi akuntansi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.put(
+    '/api/accounting/config',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const updated = await updateCompanyAccountingConfig(
+          req.workspaceUserId!,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui konfigurasi akuntansi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/accounting/fiscal-periods/:id',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'close_period', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const periodId = Number(req.params.id);
+        if (!Number.isInteger(periodId) || periodId <= 0) {
+          return res.status(400).json({ error: 'ID periode fiskal tidak valid.' });
+        }
+        const status = req.body?.status as 'open' | 'locked' | 'closed';
+        const updated = await updateFiscalPeriodStatus(
+          req.workspaceUserId!,
+          periodId,
+          status,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui periode fiskal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/accounting/journal-entries',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+        const journalId = req.query.journalId ? Number(req.query.journalId) : undefined;
+        const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+        const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+        const limit = req.query.limit ? Number(req.query.limit) : undefined;
+        const result = await listJournalEntriesWithItems(getMutationCtx(req), {
+          state,
+          journalId: journalId && Number.isInteger(journalId) ? journalId : undefined,
+          dateFrom,
+          dateTo,
+          limit: limit && Number.isInteger(limit) ? limit : undefined,
+        });
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat entri jurnal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/accounting/journal-entries',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'create_draft', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+        if (lines.length < 2) {
+          return res.status(400).json({ error: 'Jurnal manual minimal memiliki 2 baris (Debit & Credit).' });
+        }
+        const created = await createManualJournalEntry(
+          req.workspaceUserId!,
+          {
+            journalId: req.body?.journalId ? Number(req.body.journalId) : undefined,
+            entryDate: typeof req.body?.entryDate === 'string' ? req.body.entryDate : undefined,
+            ref: typeof req.body?.ref === 'string' ? req.body.ref : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+            autoPost: req.body?.autoPost !== false,
+            lines: lines.map((l: Record<string, unknown>) => ({
+              accountId: Number(l.accountId),
+              partnerId: l.partnerId ? Number(l.partnerId) : null,
+              label: typeof l.label === 'string' ? l.label : 'Baris Jurnal',
+              debit: Number(l.debit || 0),
+              credit: Number(l.credit || 0),
+            })),
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat jurnal manual.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/accounting/journal-entries/:id/post',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'post_invoice', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const entryId = Number(req.params.id);
+        if (!Number.isInteger(entryId) || entryId <= 0) {
+          return res.status(400).json({ error: 'ID jurnal tidak valid.' });
+        }
+        const result = await postJournalEntry(
+          req.workspaceUserId!,
+          entryId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memposting jurnal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/accounting/journal-entries/:id/reverse',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'post_invoice', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const entryId = Number(req.params.id);
+        if (!Number.isInteger(entryId) || entryId <= 0) {
+          return res.status(400).json({ error: 'ID jurnal tidak valid.' });
+        }
+        const result = await reverseJournalEntry(
+          req.workspaceUserId!,
+          entryId,
+          {
+            entryDate: typeof req.body?.entryDate === 'string' ? req.body.entryDate : undefined,
+            reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membalik jurnal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/accounting/backfill-journals',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'post_invoice', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await backfillMissingJournalsForCompany(
+          req.workspaceUserId!,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal melengkapi jurnal historis.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/accounting/reports',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const reportType = String(req.query.type || 'trial_balance') as AccountingReportType;
+        const allowed: AccountingReportType[] = [
+          'trial_balance',
+          'profit_loss',
+          'balance_sheet',
+          'ar_aging',
+          'ap_aging',
+          'general_ledger',
+        ];
+        if (!allowed.includes(reportType)) {
+          return res.status(400).json({ error: `Tipe laporan "${reportType}" tidak dikenal.` });
+        }
+        const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+        const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+        const accountId = req.query.accountId ? Number(req.query.accountId) : null;
+        const report = await generateAccountingReport(
+          req.workspaceUserId!,
+          reportType,
+          {
+            dateFrom,
+            dateTo,
+            accountId: accountId && Number.isInteger(accountId) ? accountId : null,
+          },
+          getMutationCtx(req)
+        );
+        res.json(report);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menghitung laporan akuntansi.';
         res.status(400).json({ error: msg });
       }
     })

@@ -23,6 +23,7 @@ import {
   userCompaniesCache,
   workspaceCompaniesCache,
 } from './cache.ts';
+import { ensureCompanyAccountingDefaults } from './coa.ts';
 
 export interface CompanyAccessInfo {
   id: number;
@@ -928,6 +929,8 @@ export async function createWorkspaceCompany(
         isActive: true,
       });
     }
+
+    await ensureCompanyAccountingDefaults(tx, workspaceOwnerId, co.id, co.code, co.companyRole);
 
     return co;
   });

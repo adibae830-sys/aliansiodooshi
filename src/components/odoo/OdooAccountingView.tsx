@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  BookOpen,
   Building2,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
+  CreditCard,
   FileSpreadsheet,
   FileText,
   Landmark,
@@ -13,11 +16,24 @@ import {
   Loader2,
   Lock,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Settings,
+  Trash2,
+  Unlock,
   Upload,
+  X,
 } from 'lucide-react';
-import { ErpWorkspace, Invoice } from '../../types/erp';
+import { CompanyAccountingConfig, ErpWorkspace, Invoice } from '../../types/erp';
 import { formatIDR, formatQty, INVOICE_STATE_LABEL } from '../../lib/format';
+import {
+  computeAgingFromWorkspace,
+  computeBalanceSheetFromWorkspace,
+  computeLedgerCashAndLiquidity,
+  computeProfitAndLossFromWorkspace,
+  computeTaxSummaryFromLedger,
+  computeTrialBalanceFromWorkspace,
+} from '../../lib/accountingLedger';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooChartOfAccountsView } from './OdooChartOfAccountsView';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
@@ -136,8 +152,44 @@ interface OdooAccountingViewProps {
   onPostStep6Invoice?: (invoiceId: number) => Promise<void>;
   onPayStep6Invoice?: (
     invoiceId: number,
-    payload?: { amount?: number; paymentDate?: string; paymentMethod?: string; notes?: string }
+    payload?: {
+      amount?: number;
+      paymentDate?: string;
+      paymentMethod?: string;
+      journalId?: number | null;
+      reference?: string;
+      notes?: string;
+    }
   ) => Promise<void>;
+  onCreateManualJournal?: (payload: {
+    journalId?: number | null;
+    entryDate?: string;
+    ref?: string;
+    notes?: string;
+    autoPost?: boolean;
+    lines: Array<{
+      accountId: number;
+      partnerId?: number | null;
+      label: string;
+      debit: number;
+      credit: number;
+    }>;
+  }) => Promise<void>;
+  onPostJournalEntry?: (entryId: number) => Promise<void>;
+  onReverseJournalEntry?: (
+    entryId: number,
+    payload?: { entryDate?: string; reason?: string }
+  ) => Promise<void>;
+  onUpdateAccountingConfig?: (payload: Partial<CompanyAccountingConfig>) => Promise<void>;
+  onUpdateFiscalPeriodStatus?: (
+    periodId: number,
+    status: 'open' | 'locked' | 'closed'
+  ) => Promise<void>;
+  onBackfillJournals?: () => Promise<void>;
+  onFetchAccountingReport?: (
+    reportType: string,
+    params?: { dateFrom?: string; dateTo?: string; accountId?: number | null }
+  ) => Promise<Record<string, unknown>>;
   onCreateAccount: (payload: {
     code: string;
     name: string;
@@ -198,12 +250,12 @@ const SUB_TITLES: Record<AccountingSubMenu, string> = {
   vendor_payments: 'Pembayaran Vendor',
   vendor_products: 'Produk Pembelian',
   vendors: 'Vendor',
-  journal_entries: 'Entri Jurnal',
+  journal_entries: 'Entri Jurnal (General Ledger)',
   assets: 'Aktiva Tetap',
   loans: 'Pinjaman & Pembiayaan',
   reconciliation: 'Rekonsiliasi Bank & Faktur',
   tax_return: 'SPT Masa PPN',
-  lock_dates: 'Kunci Tanggal Akuntansi',
+  lock_dates: 'Kunci Periode & Tanggal Akuntansi',
   lock_entries: 'Amankan Entri Jurnal',
   journal_items: 'Item Jurnal (Debit / Kredit)',
   audit_trail: 'Audit Trail',
@@ -216,16 +268,16 @@ const SUB_TITLES: Record<AccountingSubMenu, string> = {
   billed_not_received: 'Ditagih Belum Diterima',
   invoices_to_issue: 'Faktur Untuk Diterbitkan',
   invoiced_not_delivered: 'Difaktur Belum Dikirim',
-  balance_sheet: 'Neraca Keuangan',
-  profit_loss: 'Laba dan Rugi',
+  balance_sheet: 'Neraca Keuangan (Balance Sheet)',
+  profit_loss: 'Laba dan Rugi (Profit & Loss)',
   cash_flow: 'Laporan Alur Kas',
   depreciation: 'Jadwal Depresiasi',
-  trial_balance: 'Neraca Saldo',
-  general_ledger: 'Buku Besar Umum',
-  partner_ledger: 'Buku Besar Mitra',
+  trial_balance: 'Neraca Saldo (Trial Balance)',
+  general_ledger: 'Buku Besar Umum (General Ledger)',
+  partner_ledger: 'Buku Besar Mitra (Partner Ledger)',
   aged_receivable_summary: 'Laporan Pelanggan',
-  aged_receivable: 'Umur Piutang',
-  aged_payable: 'Umur Utang Dagang',
+  aged_receivable: 'Umur Piutang (AR Aging)',
+  aged_payable: 'Umur Utang Dagang (AP Aging)',
   tax_report: 'Laporan Pajak (PPN)',
   fiscal_report: 'Laporan Fiskal',
   invoice_analysis: 'Analisis Faktur',
@@ -233,11 +285,11 @@ const SUB_TITLES: Record<AccountingSubMenu, string> = {
   analytic_report: 'Laporan Analitik',
   executive_summary: 'Ringkasan Eksekutif',
   loan_analysis: 'Analisis Pinjaman',
-  config_settings: 'Pengaturan Akuntansi',
+  config_settings: 'Pengaturan Akuntansi & Pemetaan Akun',
   config_online_payments: 'Online Payments',
   chart_of_accounts: 'Bagan Akun (CoA)',
-  taxes: 'Pajak',
-  journals: 'Jurnal Akuntansi',
+  taxes: 'Konfigurasi Pajak (PPN)',
+  journals: 'Jurnal Akuntansi & Rekening Bank',
   currencies: 'Mata Uang',
   fiscal_positions: 'Posisi Fiskal',
   multi_ledger: 'Multi-Ledger',
@@ -265,6 +317,14 @@ function addDaysIso(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function getInvoiceResidual(inv: Invoice): number {
+  if (inv.state === 'paid' || inv.state === 'cancelled') return 0;
+  if (inv.residualAmount !== null && inv.residualAmount !== undefined) {
+    return Math.max(0, Number(inv.residualAmount));
+  }
+  return Math.max(0, Number(inv.amount || 0) - Number(inv.amountPaid || 0));
+}
+
 export function OdooAccountingView({
   data,
   subMenu,
@@ -277,6 +337,13 @@ export function OdooAccountingView({
   onCreateShiServiceInvoiceDraft,
   onPostStep6Invoice,
   onPayStep6Invoice,
+  onCreateManualJournal,
+  onPostJournalEntry,
+  onReverseJournalEntry,
+  onUpdateAccountingConfig,
+  onUpdateFiscalPeriodStatus,
+  onBackfillJournals,
+  onFetchAccountingReport,
   onCreateAccount,
   onUpdateAccount,
   onImportAccounts,
@@ -286,6 +353,11 @@ export function OdooAccountingView({
   onOpenNewPartner,
   onJumpToApp,
 }: OdooAccountingViewProps) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const yearStartIso = `${todayIso.slice(0, 4)}-01-01`;
+  const monthPrefix = todayIso.slice(0, 7);
+  const yearPrefix = todayIso.slice(0, 4);
+
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>(
     subMenu === 'dashboard' ? ['favorite'] : []
@@ -308,14 +380,40 @@ export function OdooAccountingView({
   const [formDueDate, setFormDueDate] = useState<string>(addDaysIso(14));
   const [formExpenseProductId, setFormExpenseProductId] = useState<number>(0);
   const [formExpenseAccount, setFormExpenseAccount] = useState<string>(
-    '51100010 Harga Pokok Penjualan Bahan Baku'
+    '61600010 Beban Operasional & Bahan'
   );
   const [formTab, setFormTab] = useState<'lines' | 'journal'>('lines');
 
-  // Lock dates local UI state
-  const [taxLockDate, setTaxLockDate] = useState('2026-11-30');
-  const [periodLockDate, setPeriodLockDate] = useState('2026-11-30');
-  const [lockSavedMsg, setLockSavedMsg] = useState(false);
+  // Step 7 Payment Register modal state
+  const [paymentModalInv, setPaymentModalInv] = useState<Invoice | null>(null);
+  const [payAmountInput, setPayAmountInput] = useState<number>(0);
+  const [payMethodInput, setPayMethodInput] = useState<'bank' | 'cash' | 'transfer' | 'giro'>('bank');
+  const [payJournalIdInput, setPayJournalIdInput] = useState<number>(0);
+  const [payDateInput, setPayDateInput] = useState<string>(todayIso);
+  const [payRefInput, setPayRefInput] = useState<string>('');
+  const [payNotesInput, setPayNotesInput] = useState<string>('');
+
+  // Step 7 Manual Journal Entry modal + expanded row state
+  const [expandedJeId, setExpandedJeId] = useState<number | null>(null);
+  const [showManualJournalModal, setShowManualJournalModal] = useState(false);
+  const [manualJeJournalId, setManualJeJournalId] = useState<number>(0);
+  const [manualJeDate, setManualJeDate] = useState<string>(todayIso);
+  const [manualJeRef, setManualJeRef] = useState<string>('');
+  const [manualJeNotes, setManualJeNotes] = useState<string>('');
+  const [manualJeAutoPost, setManualJeAutoPost] = useState<boolean>(true);
+  const [manualJeLines, setManualJeLines] = useState<
+    Array<{ accountId: number; partnerId: number; label: string; debit: number; credit: number }>
+  >([]);
+
+  // Step 7 Report date filters + server sync timestamp
+  const [reportDateFrom, setReportDateFrom] = useState<string>(yearStartIso);
+  const [reportDateTo, setReportDateTo] = useState<string>(todayIso);
+  const [glAccountFilter, setGlAccountFilter] = useState<number>(0);
+  const [serverReportNote, setServerReportNote] = useState<string | null>(null);
+  const [loadingServerReport, setLoadingServerReport] = useState(false);
+
+  // Step 7 Accounting Config local edit state
+  const [configDraft, setConfigDraft] = useState<Partial<CompanyAccountingConfig>>({});
 
   useEffect(() => {
     setViewMode('list');
@@ -328,16 +426,19 @@ export function OdooAccountingView({
     setCustomFilters([]);
     setGroupBy('');
     setCollapsedGroups({});
+    setServerReportNote(null);
   }, [subMenu]);
 
-  const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
-  const productMap = new Map(data.products.map((p) => [p.id, p]));
-  const accentColor = data.appSettings?.accentColor || '#2E7D32';
-  const isTradingRole = data.activeCompany?.companyRole === 'trading';
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const monthPrefix = todayIso.slice(0, 7);
-  const yearPrefix = todayIso.slice(0, 4);
+  useEffect(() => {
+    if (data.accountingConfig) {
+      setConfigDraft({ ...data.accountingConfig });
+    }
+  }, [data.accountingConfig]);
 
+  const activeCompanyId = data.activeCompany?.id ?? null;
+  const partnerMap = useMemo(() => new Map(data.partners.map((p) => [p.id, p])), [data.partners]);
+  const productMap = useMemo(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
+  const accountMap = useMemo(() => new Map(data.accounts.map((a) => [a.id, a])), [data.accounts]);
   const soMap = useMemo(() => new Map(data.salesOrders.map((s) => [s.id, s])), [data.salesOrders]);
   const poMap = useMemo(() => new Map(data.purchaseOrders.map((p) => [p.id, p])), [data.purchaseOrders]);
   const internalDos = data.internalWarehouseDos || [];
@@ -346,29 +447,135 @@ export function OdooAccountingView({
   const customerDoMap = useMemo(() => new Map(customerDos.map((c) => [c.id, c])), [customerDos]);
   const allInvoiceLines = data.invoiceLines || [];
 
-  const handleInvoicePostOrPay = async (inv: Invoice, nextState: 'posted' | 'paid') => {
-    if (nextState === 'posted' && inv.moveType === 'out_invoice' && onPostStep6Invoice) {
+  const companyJournals = useMemo(
+    () => (data.journals || []).filter((j) => !activeCompanyId || j.companyId === activeCompanyId),
+    [data.journals, activeCompanyId]
+  );
+  const journalMap = useMemo(() => new Map(companyJournals.map((j) => [j.id, j])), [companyJournals]);
+
+  const companyTaxConfigs = useMemo(
+    () =>
+      (data.taxConfigurations || []).filter(
+        (t) => !activeCompanyId || t.companyId === activeCompanyId
+      ),
+    [data.taxConfigurations, activeCompanyId]
+  );
+  const companyFiscalPeriods = useMemo(
+    () =>
+      (data.fiscalPeriods || []).filter(
+        (p) => !activeCompanyId || p.companyId === activeCompanyId
+      ),
+    [data.fiscalPeriods, activeCompanyId]
+  );
+  const companyBankAccounts = useMemo(
+    () =>
+      (data.bankAccounts || []).filter(
+        (b) => !activeCompanyId || b.companyId === activeCompanyId
+      ),
+    [data.bankAccounts, activeCompanyId]
+  );
+
+  const companyJournalEntries = useMemo(
+    () =>
+      (data.journalEntries || []).filter(
+        (je) => !activeCompanyId || je.companyId === activeCompanyId
+      ),
+    [data.journalEntries, activeCompanyId]
+  );
+  const jeMap = useMemo(
+    () => new Map(companyJournalEntries.map((je) => [je.id, je])),
+    [companyJournalEntries]
+  );
+  const companyJournalItems = useMemo(
+    () =>
+      (data.journalItems || []).filter(
+        (ji) => !activeCompanyId || ji.companyId === activeCompanyId
+      ),
+    [data.journalItems, activeCompanyId]
+  );
+  const companyPayments = useMemo(
+    () =>
+      (data.payments || []).filter((p) => !activeCompanyId || p.companyId === activeCompanyId),
+    [data.payments, activeCompanyId]
+  );
+
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const isTradingRole = data.activeCompany?.companyRole === 'trading';
+
+  const handleInvoicePost = async (inv: Invoice) => {
+    if (inv.moveType === 'out_invoice' && onPostStep6Invoice) {
       await onPostStep6Invoice(inv.id);
       return;
     }
-    if (nextState === 'paid' && inv.moveType === 'out_invoice' && onPayStep6Invoice) {
-      await onPayStep6Invoice(inv.id);
-      return;
+    await onUpdateInvoiceState(inv.id, 'posted');
+  };
+
+  const openPaymentModal = (inv: Invoice) => {
+    const residual = getInvoiceResidual(inv);
+    const defaultBankJournal =
+      companyJournals.find((j) => j.code === 'BNK1' || j.journalType === 'bank') ||
+      companyJournals.find((j) => j.journalType === 'cash') ||
+      companyJournals[0];
+    setPaymentModalInv(inv);
+    setPayAmountInput(residual);
+    setPayMethodInput(defaultBankJournal?.journalType === 'cash' ? 'cash' : 'bank');
+    setPayJournalIdInput(defaultBankJournal?.id || 0);
+    setPayDateInput(todayIso);
+    setPayRefInput(inv.invoiceNumber);
+    setPayNotesInput('');
+  };
+
+  const submitPaymentModal = async () => {
+    if (!paymentModalInv) return;
+    if (onPayStep6Invoice) {
+      await onPayStep6Invoice(paymentModalInv.id, {
+        amount: payAmountInput,
+        paymentDate: payDateInput,
+        paymentMethod: payMethodInput,
+        journalId: payJournalIdInput || null,
+        reference: payRefInput,
+        notes: payNotesInput,
+      });
+    } else {
+      await onUpdateInvoiceState(paymentModalInv.id, 'paid');
     }
-    await onUpdateInvoiceState(inv.id, nextState);
+    setPaymentModalInv(null);
+  };
+
+  const openManualJournalModal = () => {
+    const miscJournal =
+      companyJournals.find((j) => j.code === 'MISC' || j.journalType === 'general') ||
+      companyJournals[0];
+    const firstAcct = data.accounts[0]?.id || 0;
+    const secondAcct = data.accounts[1]?.id || firstAcct;
+    setManualJeJournalId(miscJournal?.id || 0);
+    setManualJeDate(todayIso);
+    setManualJeRef('');
+    setManualJeNotes('');
+    setManualJeAutoPost(true);
+    setManualJeLines([
+      { accountId: firstAcct, partnerId: 0, label: 'Debit penyesuaian', debit: 0, credit: 0 },
+      { accountId: secondAcct, partnerId: 0, label: 'Kredit penyesuaian', debit: 0, credit: 0 },
+    ]);
+    setShowManualJournalModal(true);
   };
 
   // Step 6: Ready DOs waiting for Draft Invoice (strictly separated by company role)
   const tradingReadyForCustomerInvoice = useMemo(() => {
     if (!isTradingRole) return [];
     const activeSalesInvoices = data.invoices.filter(
-      (i) => i.moveType === 'out_invoice' && i.state !== 'cancelled' && i.invoiceScope !== 'shi_maklon_service'
+      (i) =>
+        i.moveType === 'out_invoice' &&
+        i.state !== 'cancelled' &&
+        i.invoiceScope !== 'shi_maklon_service'
     );
     const invoicedCustDoIds = new Set(
       activeSalesInvoices.filter((i) => i.customerDoId).map((i) => i.customerDoId!)
     );
     const invoicedIntDoIds = new Set(
-      activeSalesInvoices.filter((i) => i.internalWarehouseDoId).map((i) => i.internalWarehouseDoId!)
+      activeSalesInvoices
+        .filter((i) => i.internalWarehouseDoId)
+        .map((i) => i.internalWarehouseDoId!)
     );
 
     const custRows = customerDos
@@ -391,7 +598,9 @@ export function OdooAccountingView({
           d.status === 'done' &&
           d.stockDeducted &&
           !invoicedIntDoIds.has(d.id) &&
-          !customerDos.some((c) => c.internalWarehouseDoId === d.id && c.trackingStatus !== 'cancelled')
+          !customerDos.some(
+            (c) => c.internalWarehouseDoId === d.id && c.trackingStatus !== 'cancelled'
+          )
       )
       .map((d) => ({
         key: `ido-${d.id}`,
@@ -406,15 +615,29 @@ export function OdooAccountingView({
       }));
 
     return [...custRows, ...intFallbackRows];
-  }, [isTradingRole, data.invoices, customerDos, internalDos, internalDoMap, partnerMap, soMap, todayIso]);
+  }, [
+    isTradingRole,
+    data.invoices,
+    customerDos,
+    internalDos,
+    internalDoMap,
+    partnerMap,
+    soMap,
+    todayIso,
+  ]);
 
   const shiReadyForServiceInvoice = useMemo(() => {
     if (isTradingRole) return [];
     const activeServiceInvoices = data.invoices.filter(
-      (i) => i.moveType === 'out_invoice' && i.state !== 'cancelled' && i.invoiceScope !== 'trading_customer_sales'
+      (i) =>
+        i.moveType === 'out_invoice' &&
+        i.state !== 'cancelled' &&
+        i.invoiceScope !== 'trading_customer_sales'
     );
     const invoicedIntDoIds = new Set(
-      activeServiceInvoices.filter((i) => i.internalWarehouseDoId).map((i) => i.internalWarehouseDoId!)
+      activeServiceInvoices
+        .filter((i) => i.internalWarehouseDoId)
+        .map((i) => i.internalWarehouseDoId!)
     );
     return internalDos
       .filter((d) => d.status === 'done' && d.stockDeducted && !invoicedIntDoIds.has(d.id))
@@ -427,35 +650,48 @@ export function OdooAccountingView({
           doNumber: d.doNumber,
           soNumber: so?.orderNumber || `SO #${d.salesOrderId}`,
           tradingPoRef: so?.tradingPoRef || '-',
-          partnerName: so ? partnerMap.get(so.clientId)?.name || 'Trading Company' : 'Trading Company',
+          partnerName: so
+            ? partnerMap.get(so.clientId)?.name || 'Trading Company'
+            : 'Trading Company',
           dateText: d.validatedAt ? String(d.validatedAt).slice(0, 10) : d.scheduledDate,
         };
       });
   }, [isTradingRole, data.invoices, internalDos, soMap, partnerMap]);
 
-  // Core Financial Computations from Live PostgreSQL Data
+  // Core Financial Computations from Real Multi-Company Ledger (PostgreSQL)
   const customerInvoices = data.invoices.filter((i) => i.moveType === 'out_invoice');
   const creditNotes = data.invoices.filter((i) => i.moveType === 'out_refund');
   const vendorBills = data.invoices.filter((i) => i.moveType === 'in_bill');
   const vendorRefunds = data.invoices.filter((i) => i.moveType === 'in_refund');
-  const manualEntries = data.invoices.filter((i) => i.moveType === 'entry');
 
-  const totalCustomerInvoiced = customerInvoices.reduce((s, i) => s + i.amount, 0);
-  const totalVendorBilled = vendorBills.reduce((s, i) => s + i.amount, 0);
-  const collectedCash = customerInvoices
-    .filter((i) => i.state === 'paid')
-    .reduce((s, i) => s + i.amount, 0);
-  const paidBills = vendorBills
-    .filter((i) => i.state === 'paid')
-    .reduce((s, i) => s + i.amount, 0);
-  const netCash = collectedCash - paidBills;
+  const unjournaledPostedCount = useMemo(
+    () =>
+      data.invoices.filter(
+        (i) => (i.state === 'posted' || i.state === 'paid') && i.amount > 0 && !i.journalEntryId
+      ).length,
+    [data.invoices]
+  );
 
-  const receivableTotal = customerInvoices
-    .filter((i) => i.state !== 'paid')
+  const totalCustomerInvoiced = customerInvoices
+    .filter((i) => i.state !== 'cancelled')
     .reduce((s, i) => s + i.amount, 0);
+  const totalVendorBilled = vendorBills
+    .filter((i) => i.state !== 'cancelled')
+    .reduce((s, i) => s + i.amount, 0);
+
+  const liquidityInfo = useMemo(() => computeLedgerCashAndLiquidity(data), [data]);
+  const netCash = liquidityInfo.balance;
+
+  const openCustomerReceivables = customerInvoices.filter((i) => i.state === 'posted');
+  const receivableTotal = openCustomerReceivables.reduce((s, i) => s + getInvoiceResidual(i), 0);
+  const intercompanyReceivableTotal = openCustomerReceivables
+    .filter((i) => i.invoiceScope === 'shi_maklon_service')
+    .reduce((s, i) => s + getInvoiceResidual(i), 0);
+  const tradeReceivableTotal = Math.max(0, receivableTotal - intercompanyReceivableTotal);
+
   const payableTotal = vendorBills
-    .filter((i) => i.state !== 'paid')
-    .reduce((s, i) => s + i.amount, 0);
+    .filter((i) => i.state === 'posted')
+    .reduce((s, i) => s + getInvoiceResidual(i), 0);
 
   const inventoryValue = data.stockLots.reduce((sum, lot) => {
     const prod = productMap.get(lot.productId);
@@ -463,13 +699,40 @@ export function OdooAccountingView({
     return sum + Number(lot.qtyOnHand) * (prod.unitCost || 0);
   }, 0);
 
-  const ppnKeluaran = Math.round(totalCustomerInvoiced * 0.11);
-  const ppnMasukan = Math.round(totalVendorBilled * 0.11);
-  const ppnKurangBayar = Math.max(0, ppnKeluaran - ppnMasukan);
+  const taxSummary = useMemo(() => computeTaxSummaryFromLedger(data), [data]);
+  const ppnKeluaran = taxSummary.ppnKeluaran;
+  const ppnMasukan = taxSummary.ppnMasukan;
+  const ppnKurangBayar = Math.max(0, taxSummary.ppnNet);
+
+  // Real ledger statements
+  const trialBalance = useMemo(
+    () => computeTrialBalanceFromWorkspace(data, reportDateFrom, reportDateTo),
+    [data, reportDateFrom, reportDateTo]
+  );
+  const profitAndLoss = useMemo(
+    () => computeProfitAndLossFromWorkspace(data, reportDateFrom, reportDateTo),
+    [data, reportDateFrom, reportDateTo]
+  );
+  const balanceSheet = useMemo(
+    () => computeBalanceSheetFromWorkspace(data, reportDateTo),
+    [data, reportDateTo]
+  );
+  const arAging = useMemo(
+    () => computeAgingFromWorkspace(data, 'ar_aging', reportDateTo),
+    [data, reportDateTo]
+  );
+  const apAging = useMemo(
+    () => computeAgingFromWorkspace(data, 'ap_aging', reportDateTo),
+    [data, reportDateTo]
+  );
 
   const openCreateForm = (
     moveType: 'out_invoice' | 'out_refund' | 'in_bill' | 'in_refund' | 'entry'
   ) => {
+    if (moveType === 'entry' && onCreateManualJournal) {
+      openManualJournalModal();
+      return;
+    }
     const preferredPartner =
       moveType === 'in_bill' || moveType === 'in_refund'
         ? data.partners.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both')
@@ -478,7 +741,9 @@ export function OdooAccountingView({
     setFormPartnerId(preferredPartner?.id || data.partners[0]?.id || 0);
     setFormDesc(
       moveType === 'out_invoice'
-        ? 'Jasa Maklon Obat Herbal'
+        ? isTradingRole
+          ? 'Penjualan Produk Herbal'
+          : 'Jasa Maklon Obat Herbal'
         : moveType === 'in_bill'
           ? 'Pembelian Bahan Baku Herbal'
           : moveType === 'out_refund'
@@ -492,8 +757,10 @@ export function OdooAccountingView({
     setFormExpenseProductId(0);
     setFormExpenseAccount(
       moveType === 'in_bill'
-        ? '51100010 Harga Pokok Penjualan Bahan Baku'
-        : '41100010 Penjualan Jasa Maklon Herbal'
+        ? '11300210 Persediaan Bahan Clearing / Pembelian'
+        : isTradingRole
+          ? '41100020 Penjualan Produk Jadi Trading'
+          : '41100010 Penjualan Jasa Maklon Herbal'
     );
     setSelectedInvId(null);
     setCreatingMoveType(moveType);
@@ -507,23 +774,15 @@ export function OdooAccountingView({
   };
 
   const selectedInv =
-    selectedInvId !== null
-      ? data.invoices.find((i) => i.id === selectedInvId) || null
-      : null;
+    selectedInvId !== null ? data.invoices.find((i) => i.id === selectedInvId) || null : null;
 
   // Determine which invoice list matches the current submenu
   const getMoveListForMenu = (): Invoice[] => {
     let base: Invoice[] = data.invoices;
     if (subMenu === 'customer_invoices') base = customerInvoices;
     else if (subMenu === 'credit_notes') base = creditNotes;
-    else if (subMenu === 'customer_payments')
-      base = customerInvoices.filter((i) => i.state === 'paid');
     else if (subMenu === 'vendor_bills') base = vendorBills;
     else if (subMenu === 'vendor_refunds') base = vendorRefunds;
-    else if (subMenu === 'vendor_payments')
-      base = vendorBills.filter((i) => i.state === 'paid');
-    else if (subMenu === 'journal_entries') base = data.invoices;
-    else if (subMenu === 'audit_trail' || subMenu === 'audit_journals') base = data.invoices;
 
     return base.filter((inv) => {
       const partnerName = partnerMap.get(inv.partnerId)?.name || '';
@@ -531,8 +790,12 @@ export function OdooAccountingView({
         if (fk === 'draft' && inv.state !== 'draft') return false;
         if (fk === 'posted' && inv.state !== 'posted') return false;
         if (fk === 'paid' && inv.state !== 'paid') return false;
-        if (fk === 'to_pay' && inv.state === 'paid') return false;
-        if (fk === 'overdue' && !(inv.state !== 'paid' && inv.dueDate < todayIso)) return false;
+        if (fk === 'to_pay' && (inv.state === 'paid' || inv.state === 'cancelled')) return false;
+        if (
+          fk === 'overdue' &&
+          !(inv.state === 'posted' && getInvoiceResidual(inv) > 0 && inv.dueDate < todayIso)
+        )
+          return false;
         if (fk === 'due_today' && inv.dueDate !== todayIso) return false;
         if (fk === 'due_month' && !inv.dueDate.startsWith(monthPrefix)) return false;
         if (fk === 'due_year' && !inv.dueDate.startsWith(yearPrefix)) return false;
@@ -561,12 +824,12 @@ export function OdooAccountingView({
   const isInvoiceListMenu = [
     'customer_invoices',
     'credit_notes',
-    'customer_payments',
     'vendor_bills',
     'vendor_refunds',
-    'vendor_payments',
-    'journal_entries',
   ].includes(subMenu);
+
+  const isPaymentMenu = subMenu === 'customer_payments' || subMenu === 'vendor_payments';
+  const isJournalEntriesMenu = subMenu === 'journal_entries';
 
   const groupedMoves = useMemo(() => {
     const list = getMoveListForMenu();
@@ -598,7 +861,10 @@ export function OdooAccountingView({
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
   }, [data.invoices, data.partners, subMenu, activeFilters, customFilters, search, groupBy]);
 
-  const dashboardCardVisible = (cardKey: 'sale' | 'purchase' | 'bank' | 'cash' | 'tax', title: string) => {
+  const dashboardCardVisible = (
+    cardKey: 'sale' | 'purchase' | 'bank' | 'cash' | 'tax',
+    title: string
+  ) => {
     for (const fk of activeFilters) {
       if (fk === 'type_sale' && cardKey !== 'sale') return false;
       if (fk === 'type_purchase' && cardKey !== 'purchase') return false;
@@ -626,68 +892,143 @@ export function OdooAccountingView({
     return 'out_invoice';
   };
 
-  // Double-entry Journal Items derived from invoices
-  const journalItemLines = data.invoices
-    .flatMap((inv) => {
-      const partnerName = partnerMap.get(inv.partnerId)?.name || '-';
-      const isOutbound = inv.moveType === 'out_invoice' || inv.moveType === 'in_refund';
-      const accDebit = isOutbound
-        ? '11210010 Piutang Dagang'
-        : '51100010 Harga Pokok Penjualan Bahan Baku';
-      const accCredit = isOutbound
-        ? '41100010 Penjualan Jasa Maklon Herbal'
-        : '21110010 Utang Usaha';
-      return [
-        {
-          id: `${inv.id}-dr`,
-          date: inv.dueDate,
-          move: inv.invoiceNumber,
+  // REAL Double-entry Journal Items from PostgreSQL (strictly active company)
+  const realJournalItemRows = useMemo(() => {
+    return companyJournalItems
+      .map((ji) => {
+        const je = jeMap.get(ji.journalEntryId);
+        const acc = accountMap.get(ji.accountId);
+        const partnerName = ji.partnerId ? partnerMap.get(ji.partnerId)?.name || '-' : '-';
+        return {
+          id: ji.id,
+          journalEntryId: ji.journalEntryId,
+          date: ji.entryDate || je?.entryDate || '',
+          move: je?.entryNumber || `JRN #${ji.journalEntryId}`,
+          ref: je?.ref || '',
+          state: je?.state || 'posted',
+          accountId: ji.accountId,
+          account: acc ? `${acc.code} ${acc.name}` : `Akun #${ji.accountId}`,
           partner: partnerName,
-          account: accDebit,
-          label: inv.description,
-          debit: inv.amount,
-          credit: 0,
-          state: inv.state,
-        },
-        {
-          id: `${inv.id}-cr`,
-          date: inv.dueDate,
-          move: inv.invoiceNumber,
-          partner: partnerName,
-          account: accCredit,
-          label: inv.description,
-          debit: 0,
-          credit: inv.amount,
-          state: inv.state,
-        },
-      ];
-    })
-    .filter((row) => {
-      for (const fk of activeFilters) {
-        if (fk === 'draft' && row.state !== 'draft') return false;
-        if (fk === 'posted' && row.state !== 'posted') return false;
-        if (fk === 'paid' && row.state !== 'paid') return false;
-      }
-      for (const cf of customFilters) {
-        const needle = cf.value.trim().toLowerCase();
-        if (!needle) continue;
-        const target =
-          cf.field === 'partner'
-            ? row.partner
-            : cf.field === 'description'
-              ? row.label
-              : row.move;
-        if (!target.toLowerCase().includes(needle)) return false;
-      }
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        row.move.toLowerCase().includes(q) ||
-        row.account.toLowerCase().includes(q) ||
-        row.partner.toLowerCase().includes(q) ||
-        row.label.toLowerCase().includes(q)
-      );
-    });
+          label: ji.label,
+          debit: Number(ji.debit || 0),
+          credit: Number(ji.credit || 0),
+          reconciled: Boolean(ji.reconciled),
+          reconcileRef: ji.reconcileRef || null,
+        };
+      })
+      .filter((row) => {
+        if (subMenu === 'general_ledger' && glAccountFilter > 0 && row.accountId !== glAccountFilter) {
+          return false;
+        }
+        if (subMenu === 'general_ledger' || subMenu === 'partner_ledger') {
+          if (row.state !== 'posted') return false;
+          if (row.date && (row.date < reportDateFrom || row.date > reportDateTo)) return false;
+        }
+        for (const fk of activeFilters) {
+          if (fk === 'draft' && row.state !== 'draft') return false;
+          if (fk === 'posted' && row.state !== 'posted') return false;
+          if (fk === 'paid' && !row.reconciled) return false;
+        }
+        for (const cf of customFilters) {
+          const needle = cf.value.trim().toLowerCase();
+          if (!needle) continue;
+          const target =
+            cf.field === 'partner'
+              ? row.partner
+              : cf.field === 'description'
+                ? row.label
+                : row.move;
+          if (!target.toLowerCase().includes(needle)) return false;
+        }
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        return (
+          row.move.toLowerCase().includes(q) ||
+          row.account.toLowerCase().includes(q) ||
+          row.partner.toLowerCase().includes(q) ||
+          row.label.toLowerCase().includes(q) ||
+          row.ref.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  }, [
+    companyJournalItems,
+    jeMap,
+    accountMap,
+    partnerMap,
+    subMenu,
+    glAccountFilter,
+    reportDateFrom,
+    reportDateTo,
+    activeFilters,
+    customFilters,
+    search,
+  ]);
+
+  // Filtered Journal Entries list
+  const filteredJournalEntries = useMemo(() => {
+    return [...companyJournalEntries]
+      .filter((je) => {
+        for (const fk of activeFilters) {
+          if (fk === 'draft' && je.state !== 'draft') return false;
+          if (fk === 'posted' && je.state !== 'posted') return false;
+        }
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        const jName = je.journalId ? journalMap.get(je.journalId)?.name || '' : '';
+        return (
+          je.entryNumber.toLowerCase().includes(q) ||
+          (je.ref || '').toLowerCase().includes(q) ||
+          (je.notes || '').toLowerCase().includes(q) ||
+          jName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.id - a.id);
+  }, [companyJournalEntries, journalMap, activeFilters, search]);
+
+  // Filtered Payments list
+  const filteredPayments = useMemo(() => {
+    const targetType = subMenu === 'customer_payments' ? 'inbound' : 'outbound';
+    const invMap = new Map(data.invoices.map((i) => [i.id, i]));
+    return [...companyPayments]
+      .filter((p) => p.paymentType === targetType)
+      .filter((p) => {
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        const partnerName = p.partnerId ? partnerMap.get(p.partnerId)?.name || '' : '';
+        const invNo = p.invoiceId ? invMap.get(p.invoiceId)?.invoiceNumber || '' : '';
+        return (
+          p.paymentNumber.toLowerCase().includes(q) ||
+          partnerName.toLowerCase().includes(q) ||
+          invNo.toLowerCase().includes(q) ||
+          (p.reference || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate) || b.id - a.id);
+  }, [companyPayments, subMenu, data.invoices, partnerMap, search]);
+
+  // Selected Invoice's real journal items (plus payment journals)
+  const selectedInvJournalData = useMemo(() => {
+    if (!selectedInv) return { invoiceEntry: null, rows: [] as typeof realJournalItemRows, payments: [] as typeof companyPayments };
+    const invoiceEntry =
+      (selectedInv.journalEntryId ? jeMap.get(selectedInv.journalEntryId) : undefined) ||
+      companyJournalEntries.find(
+        (je) => je.sourceDocType === 'invoice' && je.sourceDocId === selectedInv.id && je.state !== 'reversed'
+      ) ||
+      null;
+    const relPayments = companyPayments.filter((p) => p.invoiceId === selectedInv.id);
+    const jeIds = new Set<number>(
+      [
+        invoiceEntry?.id,
+        selectedInv.reversalEntryId,
+        ...relPayments.map((p) => p.journalEntryId),
+      ].filter((id): id is number => typeof id === 'number' && id > 0)
+    );
+    const rows = realJournalItemRows
+      .filter((r) => jeIds.has(r.journalEntryId))
+      .sort((a, b) => a.id - b.id);
+    return { invoiceEntry, rows, payments: relPayments };
+  }, [selectedInv, jeMap, companyJournalEntries, companyPayments, realJournalItemRows]);
 
   if (subMenu === 'chart_of_accounts') {
     return (
@@ -740,6 +1081,64 @@ export function OdooAccountingView({
     );
   }
 
+  const isFinancialReportMenu = [
+    'balance_sheet',
+    'profit_loss',
+    'cash_flow',
+    'trial_balance',
+    'aged_receivable',
+    'aged_receivable_summary',
+    'aged_payable',
+    'invoice_analysis',
+    'cash_flow_analysis',
+    'analytic_report',
+    'executive_summary',
+  ].includes(subMenu);
+
+  const serverReportKeyForSubMenu = (): string | null => {
+    if (subMenu === 'trial_balance') return 'trial_balance';
+    if (subMenu === 'profit_loss') return 'profit_loss';
+    if (subMenu === 'balance_sheet') return 'balance_sheet';
+    if (subMenu === 'aged_receivable' || subMenu === 'aged_receivable_summary') return 'ar_aging';
+    if (subMenu === 'aged_payable') return 'ap_aging';
+    if (subMenu === 'general_ledger') return 'general_ledger';
+    return null;
+  };
+
+  const triggerServerReportRefresh = async () => {
+    const rType = serverReportKeyForSubMenu();
+    if (!rType || !onFetchAccountingReport) return;
+    setLoadingServerReport(true);
+    try {
+      await onFetchAccountingReport(rType, {
+        dateFrom: reportDateFrom,
+        dateTo: reportDateTo,
+        accountId: glAccountFilter || null,
+      });
+      setServerReportNote(
+        `Terverifikasi langsung dari PostgreSQL GL (${new Date().toLocaleTimeString('id-ID')})`
+      );
+    } catch (e: unknown) {
+      setServerReportNote(
+        e instanceof Error ? `Gagal verifikasi server: ${e.message}` : 'Gagal verifikasi server'
+      );
+    } finally {
+      setLoadingServerReport(false);
+    }
+  };
+
+  const openPostableInvoicesForPayment = data.invoices.filter((inv) => {
+    if (inv.state !== 'posted' || getInvoiceResidual(inv) <= 0) return false;
+    if (subMenu === 'customer_payments') return inv.moveType === 'out_invoice' || inv.moveType === 'in_refund';
+    if (subMenu === 'vendor_payments') return inv.moveType === 'in_bill' || inv.moveType === 'out_refund';
+    return true;
+  });
+
+  const manualJeTotalDebit = manualJeLines.reduce((s, l) => s + Number(l.debit || 0), 0);
+  const manualJeTotalCredit = manualJeLines.reduce((s, l) => s + Number(l.credit || 0), 0);
+  const manualJeBalanced =
+    manualJeTotalDebit > 0 && manualJeTotalDebit === manualJeTotalCredit && manualJeLines.length >= 2;
+
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
@@ -752,6 +1151,16 @@ export function OdooAccountingView({
               style={{ backgroundColor: accentColor }}
             >
               <Plus className="w-3.5 h-3.5" /> Baru
+            </button>
+          )}
+
+          {isJournalEntriesMenu && (
+            <button
+              onClick={openManualJournalModal}
+              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              style={{ backgroundColor: accentColor }}
+            >
+              <Plus className="w-3.5 h-3.5" /> Jurnal Manual
             </button>
           )}
 
@@ -795,8 +1204,13 @@ export function OdooAccountingView({
               </div>
             </div>
           ) : (
-            <div className="text-sm font-semibold text-slate-900">
-              {SUB_TITLES[subMenu]}
+            <div>
+              <div className="text-sm font-semibold text-slate-900">{SUB_TITLES[subMenu]}</div>
+              {data.activeCompany && (
+                <div className="text-[10px] text-slate-500">
+                  Buku Besar Terisolasi: <span className="font-semibold">{data.activeCompany.shortName}</span> ({data.activeCompany.code})
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -838,7 +1252,7 @@ export function OdooAccountingView({
                         [
                           { key: 'draft', label: 'Draft' },
                           { key: 'posted', label: 'Posted (Terbuka)' },
-                          { key: 'paid', label: 'Lunas' },
+                          { key: 'paid', label: 'Lunas / Rekonsiliasi' },
                         ],
                         [
                           { key: 'to_pay', label: 'Belum Lunas' },
@@ -927,7 +1341,7 @@ export function OdooAccountingView({
         {/* Right Controls */}
         {subMenu === 'dashboard' ? (
           <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
-            <span className="font-mono tabular-nums">1-5 / 5</span>
+            <span className="font-mono tabular-nums">{companyJournals.length || 5} Jurnal Aktif</span>
             <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
               <button
                 onClick={() => onChangeSubMenu('customer_invoices')}
@@ -979,18 +1393,41 @@ export function OdooAccountingView({
 
       {/* BODY */}
       <div className="p-4 sm:p-5 flex-1">
-        {/* 1. ODOO ACCOUNTING DASHBOARD (Matching Screenshots 1-6) */}
+        {/* 1. ODOO ACCOUNTING DASHBOARD */}
         {subMenu === 'dashboard' && (
           <div className="space-y-4">
-            {/* Top 5 KPI Cards + Atur Layout Faktur Anda */}
+            {unjournaledPostedCount > 0 && onBackfillJournals && (
+              <div className="bg-amber-50 border border-amber-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 text-amber-900">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Terdapat <span className="font-bold">{unjournaledPostedCount}</span> dokumen Posted/Lunas historis yang belum memiliki Entri Jurnal Step 7 di Buku Besar {data.activeCompany?.shortName}.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === 'backfill-journals'}
+                  onClick={() => onBackfillJournals()}
+                  className="px-3 py-1 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {busyId === 'backfill-journals' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>Lengkapi Jurnal Histori</span>
+                </button>
+              </div>
+            )}
+
+            {/* Top KPI Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               <button
                 onClick={() => onChangeSubMenu('customer_invoices')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Faktur</div>
+                <div className="text-xs text-slate-600 font-medium">Faktur Terbit</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(totalCustomerInvoiced)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {customerInvoices.length} dokumen
                 </div>
               </button>
 
@@ -998,19 +1435,25 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('vendor_bills')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Pengeluaran</div>
+                <div className="text-xs text-slate-600 font-medium">Tagihan Vendor</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(totalVendorBilled)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {vendorBills.length} tagihan
                 </div>
               </button>
 
               <button
-                onClick={() => onChangeSubMenu('cash_flow')}
+                onClick={() => onChangeSubMenu('trial_balance')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Kas</div>
+                <div className="text-xs text-slate-600 font-medium">Kas &amp; Bank (GL)</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(netCash)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {liquidityInfo.fromLedger ? 'Dari Buku Besar' : 'Dari Pembayaran'}
                 </div>
               </button>
 
@@ -1018,30 +1461,47 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('aged_receivable')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Piutang</div>
+                <div className="text-xs text-slate-600 font-medium">Sisa Piutang (AR)</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(receivableTotal)}
                 </div>
+                {intercompanyReceivableTotal > 0 ? (
+                  <div className="text-[10px] text-emerald-700 mt-0.5">
+                    Intercompany: {formatIDR(intercompanyReceivableTotal)}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Dagang: {formatIDR(tradeReceivableTotal)}
+                  </div>
+                )}
               </button>
 
               <button
                 onClick={() => onChangeSubMenu('aged_payable')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Utang</div>
+                <div className="text-xs text-slate-600 font-medium">Sisa Utang (AP)</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(payableTotal)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {companyJournalEntries.filter((e) => e.state === 'posted').length} Jurnal Posted
                 </div>
               </button>
 
               <button
-                onClick={() => onJumpToApp('settings')}
+                onClick={() => onChangeSubMenu('journal_entries')}
                 className="bg-slate-100/70 hover:bg-slate-100 border border-dashed border-slate-300 rounded px-4 py-3 flex items-center justify-between text-left transition-colors"
               >
-                <span className="text-xs font-semibold text-slate-700">
-                  Atur Layout Faktur Anda
-                </span>
-                <FileText className="w-5 h-5 text-[#714B67] shrink-0" />
+                <div>
+                  <span className="text-xs font-semibold text-slate-700 block">
+                    Buku Besar &amp; Jurnal
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {companyJournalEntries.length} entri · {companyPayments.length} pembayaran
+                  </span>
+                </div>
+                <BookOpen className="w-5 h-5 text-[#714B67] shrink-0" />
               </button>
             </div>
 
@@ -1049,303 +1509,312 @@ export function OdooAccountingView({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Penjualan Card */}
               {dashboardCardVisible('sale', 'Penjualan') && (
-              <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <button
+                        onClick={() => onChangeSubMenu('customer_invoices')}
+                        className="text-sm font-bold text-[#017E84] hover:underline"
+                      >
+                        Penjualan ({isTradingRole ? 'Trading Customer' : 'Jasa Maklon SHI'})
+                      </button>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {isTradingRole
+                          ? 'Faktur Penjualan ke Customer (AR 11210010 & Pendapatan 41100020).'
+                          : 'Invoice Jasa Maklon ke Trading (AR Intercompany 11210015 & Jasa 41100010).'}
+                      </p>
+                    </div>
+                    <div className="text-right text-xs">
+                      <div className="font-mono tabular-nums font-semibold text-slate-800">
+                        {openCustomerReceivables.length} Faktur Terbuka
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                        {formatIDR(receivableTotal)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="my-4 flex items-center justify-between gap-4">
+                    <button
+                      onClick={() => {
+                        onChangeSubMenu('customer_invoices');
+                        openCreateForm('out_invoice');
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded shrink-0"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Baru
+                    </button>
+
+                    <div className="flex-1 flex items-center justify-center gap-6 text-xs">
+                      <button
+                        onClick={() => onChangeSubMenu('config_settings')}
+                        className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
+                      >
+                        <Building2 className="w-7 h-7 text-slate-400" />
+                        <span>Pemetaan COA</span>
+                      </button>
+                      <span className="text-slate-400">dan</span>
+                      <button
+                        onClick={() => onChangeSubMenu('trial_balance')}
+                        className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
+                      >
+                        <FileSpreadsheet className="w-7 h-7 text-slate-400" />
+                        <span>Neraca Saldo</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Total Faktur Terbit: {customerInvoices.length}</span>
                     <button
                       onClick={() => onChangeSubMenu('customer_invoices')}
-                      className="text-sm font-bold text-[#017E84] hover:underline"
+                      className="text-[#017E84] font-medium hover:underline"
                     >
-                      Penjualan
-                    </button>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Dapatkan Bayar online. Kirim faktur elektronik.
-                    </p>
-                  </div>
-                  <div className="text-right text-xs">
-                    <div className="font-mono tabular-nums font-semibold text-slate-800">
-                      {customerInvoices.filter((i) => i.state !== 'paid').length} Faktur Terbuka
-                    </div>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {formatIDR(receivableTotal)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="my-4 flex items-center justify-between gap-4">
-                  <button
-                    onClick={() => {
-                      onChangeSubMenu('customer_invoices');
-                      openCreateForm('out_invoice');
-                    }}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded shrink-0"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    Baru
-                  </button>
-
-                  <div className="flex-1 flex items-center justify-center gap-6 text-xs">
-                    <button
-                      onClick={() => onJumpToApp('settings')}
-                      className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
-                    >
-                      <Building2 className="w-7 h-7 text-slate-400" />
-                      <span>Tetapkan Data Perusahaan</span>
-                    </button>
-                    <span className="text-slate-400">dan</span>
-                    <button
-                      onClick={() => onChangeSubMenu('taxes')}
-                      className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
-                    >
-                      <FileSpreadsheet className="w-7 h-7 text-slate-400" />
-                      <span>Aktifkan Faktur Elektronik</span>
+                      Lihat Semua Faktur
                     </button>
                   </div>
                 </div>
-
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Total Faktur Terbit: {customerInvoices.length}</span>
-                  <button
-                    onClick={() => onChangeSubMenu('customer_invoices')}
-                    className="text-[#017E84] font-medium hover:underline"
-                  >
-                    Lihat Semua Faktur
-                  </button>
-                </div>
-              </div>
               )}
 
               {/* Pembelian Card */}
               {dashboardCardVisible('purchase', 'Pembelian') && (
-              <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <button
+                        onClick={() => onChangeSubMenu('vendor_bills')}
+                        className="text-sm font-bold text-[#017E84] hover:underline"
+                      >
+                        Pembelian &amp; Vendor Bill
+                      </button>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Tagihan vendor bahan baku &amp; jasa (Clearing 11300210 / Beban vs AP 21110010).
+                      </p>
+                    </div>
+                    <div className="text-right text-xs">
+                      <div className="font-mono tabular-nums font-semibold text-slate-800">
+                        {vendorBills.filter((i) => i.state === 'posted').length} Tagihan Terbuka
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                        {formatIDR(payableTotal)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="my-4 flex items-center justify-between gap-4">
+                    <button
+                      onClick={() => {
+                        onChangeSubMenu('vendor_bills');
+                        openCreateForm('in_bill');
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 shrink-0"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Buat Tagihan
+                    </button>
+
+                    <div className="flex-1 flex items-center justify-center gap-6 text-xs">
+                      <button
+                        onClick={() => onChangeSubMenu('bills_to_receive')}
+                        className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
+                      >
+                        <FileText className="w-7 h-7 text-slate-400" />
+                        <span>PO Siap Ditagih</span>
+                      </button>
+                      <span className="text-slate-400">atau</span>
+                      <button
+                        onClick={() => onChangeSubMenu('vendor_payments')}
+                        className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
+                      >
+                        <CreditCard className="w-7 h-7 text-slate-400" />
+                        <span>Pembayaran Vendor</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Total Tagihan Supplier: {vendorBills.length}</span>
                     <button
                       onClick={() => onChangeSubMenu('vendor_bills')}
-                      className="text-sm font-bold text-[#017E84] hover:underline"
+                      className="text-[#017E84] font-medium hover:underline"
                     >
-                      Pembelian
-                    </button>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Catat tagihan pembelian bahan baku & kemasan supplier.
-                    </p>
-                  </div>
-                  <div className="text-right text-xs">
-                    <div className="font-mono tabular-nums font-semibold text-slate-800">
-                      {vendorBills.filter((i) => i.state !== 'paid').length} Tagihan Terbuka
-                    </div>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {formatIDR(payableTotal)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="my-4 flex items-center justify-between gap-4">
-                  <button
-                    onClick={() => {
-                      onChangeSubMenu('vendor_bills');
-                      openCreateForm('in_bill');
-                    }}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 shrink-0"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Unggah
-                  </button>
-
-                  <div className="flex-1 flex items-center justify-center gap-6 text-xs">
-                    <button
-                      onClick={() => {
-                        onChangeSubMenu('vendor_bills');
-                        openCreateForm('in_bill');
-                      }}
-                      className="flex flex-col items-center gap-1.5"
-                    >
-                      <FileText className="w-7 h-7 text-slate-400" />
-                      <span className="px-2.5 py-0.5 border border-dashed border-[#714B67] text-slate-700 rounded text-[11px] font-medium">
-                        Tarik &amp; lepas
-                      </span>
-                    </button>
-                    <span className="text-slate-400">atau</span>
-                    <button
-                      onClick={() => {
-                        onChangeSubMenu('vendor_bills');
-                        openCreateForm('in_bill');
-                      }}
-                      className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
-                    >
-                      <FileSpreadsheet className="w-7 h-7 text-slate-400" />
-                      <span>Buat tagihan secara manual</span>
+                      Lihat Semua Tagihan
                     </button>
                   </div>
                 </div>
-
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Total Tagihan Supplier: {vendorBills.length}</span>
-                  <button
-                    onClick={() => onChangeSubMenu('vendor_bills')}
-                    className="text-[#017E84] font-medium hover:underline"
-                  >
-                    Lihat Semua Tagihan
-                  </button>
-                </div>
-              </div>
               )}
 
               {/* Bank Card */}
               {dashboardCardVisible('bank', 'Bank') && (
-              <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
-                <div>
-                  <button
-                    onClick={() => onChangeSubMenu('reconciliation')}
-                    className="text-sm font-bold text-[#017E84] hover:underline"
-                  >
-                    Bank
-                  </button>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Hubungkan bank Anda. Cocokkan faktur secara otomatis.
-                  </p>
-                </div>
-
-                <div className="mt-4 grid grid-cols-4 sm:grid-cols-8 gap-2">
-                  <button
-                    onClick={() => onChangeSubMenu('reconciliation')}
-                    className="aspect-square rounded p-2 text-white text-[11px] font-semibold flex items-center justify-center text-center leading-tight"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    Cari bank Indonesia
-                  </button>
-                  {BANK_TILES.map((bank) => (
-                    <button
-                      key={bank.name}
-                      onClick={() => onChangeSubMenu('reconciliation')}
-                      className="aspect-square rounded border border-slate-200 bg-slate-50/70 hover:border-[#017E84] hover:bg-white p-1.5 flex items-center justify-center transition-colors"
-                    >
-                      <span
-                        className="text-[11px] font-bold tracking-tight text-center leading-tight"
-                        style={{ color: bank.color }}
+                <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <button
+                        onClick={() => onChangeSubMenu('reconciliation')}
+                        className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        {bank.name}
-                      </span>
+                        Bank &amp; Rekonsiliasi
+                      </button>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {companyBankAccounts[0]
+                          ? `${companyBankAccounts[0].bankName} (${companyBankAccounts[0].accountNumber})`
+                          : 'Rekening operasional perusahaan aktif.'}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => onChangeSubMenu('journals')}
+                      className="text-[11px] text-[#017E84] hover:underline font-medium"
+                    >
+                      {companyJournals.length} Jurnal
                     </button>
-                  ))}
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-4 sm:grid-cols-8 gap-2">
+                    <button
+                      onClick={() => onChangeSubMenu('reconciliation')}
+                      className="aspect-square rounded p-2 text-white text-[11px] font-semibold flex items-center justify-center text-center leading-tight"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Rekonsiliasi
+                    </button>
+                    {BANK_TILES.map((bank) => (
+                      <button
+                        key={bank.name}
+                        onClick={() => onChangeSubMenu('reconciliation')}
+                        className="aspect-square rounded border border-slate-200 bg-slate-50/70 hover:border-[#017E84] hover:bg-white p-1.5 flex items-center justify-center transition-colors"
+                      >
+                        <span
+                          className="text-[11px] font-bold tracking-tight text-center leading-tight"
+                          style={{ color: bank.color }}
+                        >
+                          {bank.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
               )}
 
               {/* Tunai Card */}
               {dashboardCardVisible('cash', 'Tunai') && (
-              <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between relative overflow-hidden">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <button
-                      onClick={() => onChangeSubMenu('customer_payments')}
-                      className="text-sm font-bold text-[#017E84] hover:underline"
-                    >
-                      Tunai
-                    </button>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Catatan kas masuk &amp; pembayaran tunai maklon.
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[11px] text-slate-500">Saldo Kas Bersih</div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {formatIDR(netCash)}
+                <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between relative overflow-hidden">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <button
+                        onClick={() => onChangeSubMenu('customer_payments')}
+                        className="text-sm font-bold text-[#017E84] hover:underline"
+                      >
+                        Kas &amp; Pembayaran
+                      </button>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Mutasi kas &amp; bank real dari register pembayaran ({companyPayments.length} transaksi).
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[11px] text-slate-500">Saldo Kas &amp; Bank</div>
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {formatIDR(netCash)}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="mt-4 z-10">
-                  <button
-                    onClick={() => onChangeSubMenu('customer_payments')}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
-                    style={{ backgroundColor: accentColor }}
+                  <div className="mt-4 z-10 flex items-center gap-2">
+                    <button
+                      onClick={() => onChangeSubMenu('customer_payments')}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Penerimaan
+                    </button>
+                    <button
+                      onClick={() => onChangeSubMenu('vendor_payments')}
+                      className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
+                    >
+                      Pengeluaran
+                    </button>
+                  </div>
+
+                  <svg
+                    viewBox="0 0 400 80"
+                    className="w-full h-16 mt-4 -mb-2 text-slate-200"
+                    preserveAspectRatio="none"
                   >
-                    Transaksi
-                  </button>
+                    <path
+                      d="M0,65 C80,60 120,25 200,45 C280,65 330,15 400,25 L400,80 L0,80 Z"
+                      fill="currentColor"
+                      fillOpacity="0.4"
+                    />
+                    <path
+                      d="M0,65 C80,60 120,25 200,45 C280,65 330,15 400,25"
+                      fill="none"
+                      stroke="#CBD5E1"
+                      strokeWidth="2"
+                    />
+                  </svg>
                 </div>
-
-                {/* Subtle Sparkline Wave matching Odoo Tunai Card */}
-                <svg
-                  viewBox="0 0 400 80"
-                  className="w-full h-16 mt-4 -mb-2 text-slate-200"
-                  preserveAspectRatio="none"
-                >
-                  <path
-                    d="M0,65 C80,60 120,25 200,45 C280,65 330,15 400,25 L400,80 L0,80 Z"
-                    fill="currentColor"
-                    fillOpacity="0.4"
-                  />
-                  <path
-                    d="M0,65 C80,60 120,25 200,45 C280,65 330,15 400,25"
-                    fill="none"
-                    stroke="#CBD5E1"
-                    strokeWidth="2"
-                  />
-                </svg>
-              </div>
               )}
 
               {/* SPT Card */}
               {dashboardCardVisible('tax', 'SPT') && (
-              <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <button
+                        onClick={() => onChangeSubMenu('tax_return')}
+                        className="text-sm font-bold text-[#017E84] hover:underline"
+                      >
+                        SPT &amp; PPN 11%
+                      </button>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        PPN Keluaran &amp; Masukan dari jurnal dokumen terposting.
+                      </p>
+                    </div>
+                    <div className="text-right text-xs">
+                      <button
+                        onClick={() => onChangeSubMenu('tax_report')}
+                        className="text-[#017E84] font-medium hover:underline"
+                      >
+                        Laporan PPN
+                      </button>
+                      <div className="text-[11px] font-mono text-amber-700 mt-0.5">
+                        Kurang Bayar: {formatIDR(ppnKurangBayar)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-2">
                     <button
                       onClick={() => onChangeSubMenu('tax_return')}
-                      className="text-sm font-bold text-[#017E84] hover:underline"
+                      className="px-3.5 py-1.5 text-xs font-bold bg-[#E5A00D] hover:bg-[#cc8e0b] text-slate-900 rounded"
                     >
-                      SPT
+                      SPT Masa PPN
                     </button>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Sederhanakan pelaporan pajak. Otomatisasi persiapan SPT.
-                    </p>
-                  </div>
-                  <div className="text-right text-xs">
-                    <button
-                      onClick={() => onChangeSubMenu('tax_report')}
-                      className="text-[#017E84] font-medium hover:underline"
-                    >
-                      Laporan PPN
-                    </button>
-                    <div className="text-[11px] font-mono text-amber-700 mt-0.5">
-                      Kurang Bayar: {formatIDR(ppnKurangBayar)}
+                    <div className="pt-1 space-y-1 text-xs">
+                      <button
+                        onClick={() => onChangeSubMenu('lock_dates')}
+                        className="flex items-center gap-2 text-[#017E84] hover:underline"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
+                        Kunci Periode Fiskal
+                      </button>
+                      <button
+                        onClick={() => onChangeSubMenu('chart_of_accounts')}
+                        className="flex items-center gap-2 text-[#017E84] hover:underline"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
+                        Tinjau Bagan Akun
+                      </button>
                     </div>
                   </div>
                 </div>
-
-                <div className="mt-4 space-y-2">
-                  <button
-                    onClick={() => onChangeSubMenu('tax_return')}
-                    className="px-3.5 py-1.5 text-xs font-bold bg-[#E5A00D] hover:bg-[#cc8e0b] text-slate-900 rounded"
-                  >
-                    SPT
-                  </button>
-                  <div className="pt-1 space-y-1 text-xs">
-                    <button
-                      onClick={() => onChangeSubMenu('lock_dates')}
-                      className="flex items-center gap-2 text-[#017E84] hover:underline"
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
-                      Tetapkan Periode
-                    </button>
-                    <button
-                      onClick={() => onChangeSubMenu('chart_of_accounts')}
-                      className="flex items-center gap-2 text-[#017E84] hover:underline"
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
-                      Tinjau Bagan Akun
-                    </button>
-                  </div>
-                </div>
-              </div>
               )}
             </div>
           </div>
         )}
 
-        {/* 2. INVOICE / BILL / CREDIT NOTE / JOURNAL LIST & FORM */}
+        {/* 2. INVOICE / BILL / CREDIT NOTE LIST */}
         {isInvoiceListMenu && viewMode === 'list' && (
           <div className="space-y-4">
             {subMenu === 'customer_invoices' &&
@@ -1382,7 +1851,10 @@ export function OdooAccountingView({
                         </div>
                         <button
                           type="button"
-                          disabled={busyId === `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}`}
+                          disabled={
+                            busyId ===
+                            `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}`
+                          }
                           onClick={async () => {
                             const createdId = await onCreateTradingSalesInvoiceDraft({
                               customerDoId: row.customerDoId,
@@ -1398,7 +1870,8 @@ export function OdooAccountingView({
                           className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
                           style={{ backgroundColor: accentColor }}
                         >
-                          {busyId === `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}` && (
+                          {busyId ===
+                            `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
                           <span>Buat Draft Faktur Customer</span>
@@ -1438,12 +1911,16 @@ export function OdooAccountingView({
                             {row.doNumber} · {row.soNumber}
                           </div>
                           <div className="text-[11px] text-slate-600">
-                            Ditagihkan ke {row.partnerName} · Ref PO Maklon: {row.tradingPoRef} · {row.dateText}
+                            Ditagihkan ke {row.partnerName} · Ref PO Maklon: {row.tradingPoRef} ·{' '}
+                            {row.dateText}
                           </div>
                         </div>
                         <button
                           type="button"
-                          disabled={busyId === `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}`}
+                          disabled={
+                            busyId ===
+                            `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}`
+                          }
                           onClick={async () => {
                             const createdId = await onCreateShiServiceInvoiceDraft({
                               internalWarehouseDoId: row.internalWarehouseDoId,
@@ -1458,7 +1935,8 @@ export function OdooAccountingView({
                           className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
                           style={{ backgroundColor: accentColor }}
                         >
-                          {busyId === `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}` && (
+                          {busyId ===
+                            `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
                           <span>Buat Draft Invoice Jasa Maklon</span>
@@ -1470,150 +1948,458 @@ export function OdooAccountingView({
               )}
 
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Nomor &amp; Jurnal</th>
+                      <th className="py-2.5 px-4">Mitra</th>
+                      <th className="py-2.5 px-4">Keterangan</th>
+                      <th className="py-2.5 px-4">Jatuh Tempo</th>
+                      <th className="py-2.5 px-4 text-right">Total</th>
+                      <th className="py-2.5 px-4 text-right">Sisa Tagihan</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {groupedMoves.map((grp) => {
+                      const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                      const grpSum = grp.rows.reduce((s, x) => s + x.amount, 0);
+                      return (
+                        <Fragment key={grp.label || 'all'}>
+                          {groupBy && (
+                            <tr className="bg-slate-50/90 font-semibold text-slate-800">
+                              <td colSpan={8} className="py-2 px-4">
+                                <div className="flex items-center justify-between">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedGroups((prev) => ({
+                                        ...prev,
+                                        [grp.label]: !prev[grp.label],
+                                      }))
+                                    }
+                                    className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                  >
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform ${
+                                        isCollapsed ? '-rotate-90' : ''
+                                      }`}
+                                    />
+                                    <span>
+                                      {grp.label} ({grp.rows.length})
+                                    </span>
+                                  </button>
+                                  <span className="font-mono tabular-nums text-slate-700">
+                                    {formatIDR(grpSum)}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                          {!isCollapsed &&
+                            grp.rows.map((inv) => {
+                              const partner = partnerMap.get(inv.partnerId);
+                              const st = INVOICE_STATE_LABEL[inv.state] || {
+                                label: inv.state,
+                                tone: '',
+                              };
+                              const residual = getInvoiceResidual(inv);
+                              const linkedJe = inv.journalEntryId
+                                ? jeMap.get(inv.journalEntryId)
+                                : undefined;
+                              return (
+                                <tr
+                                  key={inv.id}
+                                  onClick={() => openExistingForm(inv)}
+                                  className="hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                    <div>{inv.invoiceNumber}</div>
+                                    {inv.invoiceScope === 'shi_maklon_service' && (
+                                      <div className="text-[10px] font-sans font-normal text-emerald-700">
+                                        Jasa Maklon (Intercompany)
+                                      </div>
+                                    )}
+                                    {inv.invoiceScope === 'trading_customer_sales' && (
+                                      <div className="text-[10px] font-sans font-normal text-slate-500">
+                                        Faktur Customer (Trading)
+                                      </div>
+                                    )}
+                                    {linkedJe && (
+                                      <div className="text-[10px] font-mono font-normal text-slate-500">
+                                        GL: {linkedJe.entryNumber}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-medium text-slate-900">
+                                    {partner?.name}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-slate-700">{inv.description}</td>
+                                  <td className="py-2.5 px-4 font-mono text-slate-600">
+                                    {inv.dueDate}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                                    {formatIDR(inv.amount)}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                                    {formatIDR(residual)}
+                                  </td>
+                                  <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
+                                  <td
+                                    className="py-2.5 px-4 text-right"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {inv.state === 'draft' ? (
+                                      <button
+                                        disabled={
+                                          busyId === `inv-${inv.id}` ||
+                                          busyId === `post-inv-${inv.id}`
+                                        }
+                                        onClick={() => handleInvoicePost(inv)}
+                                        className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
+                                      >
+                                        {(busyId === `inv-${inv.id}` ||
+                                          busyId === `post-inv-${inv.id}`) && (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        )}
+                                        <span>
+                                          {busyId === `inv-${inv.id}` ||
+                                          busyId === `post-inv-${inv.id}`
+                                            ? 'Memposting...'
+                                            : 'Posting'}
+                                        </span>
+                                      </button>
+                                    ) : inv.state === 'posted' && residual > 0 ? (
+                                      <button
+                                        disabled={
+                                          busyId === `inv-${inv.id}` ||
+                                          busyId === `pay-inv-${inv.id}`
+                                        }
+                                        onClick={() => openPaymentModal(inv)}
+                                        className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
+                                        style={{ backgroundColor: accentColor }}
+                                      >
+                                        {(busyId === `inv-${inv.id}` ||
+                                          busyId === `pay-inv-${inv.id}`) && (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        )}
+                                        <span>Catat Pembayaran</span>
+                                      </button>
+                                    ) : inv.state === 'paid' ? (
+                                      <span className="text-[11px] text-emerald-700 font-medium">
+                                        Lunas
+                                      </span>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400">Dibatalkan</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </Fragment>
+                      );
+                    })}
+                    {getMoveListForMenu().length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
+                          Belum ada dokumen pada kategori ini. Klik &quot;Baru&quot; untuk membuat dokumen.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2B. CUSTOMER / VENDOR PAYMENTS REGISTER (REAL PAYMENTS TABLE) */}
+        {isPaymentMenu && (
+          <div className="space-y-4">
+            {openPostableInvoicesForPayment.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-slate-900">
+                    Tagihan Terbuka Siap Dibayar ({openPostableInvoicesForPayment.length})
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Pilih dokumen untuk mencatat pembayaran penuh atau parsial (otomatis membuat entri jurnal Bank/Kas).
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {openPostableInvoicesForPayment.slice(0, 5).map((inv) => (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => openPaymentModal(inv)}
+                      className="px-3 py-1.5 rounded text-white font-semibold inline-flex items-center gap-1.5"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>
+                        Bayar {inv.invoiceNumber} ({formatIDR(getInvoiceResidual(inv))})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">No. Pembayaran</th>
+                      <th className="py-2.5 px-4">Tanggal</th>
+                      <th className="py-2.5 px-4">Mitra</th>
+                      <th className="py-2.5 px-4">Dokumen Invoice / Bill</th>
+                      <th className="py-2.5 px-4">Jurnal &amp; Metode</th>
+                      <th className="py-2.5 px-4">Jurnal GL</th>
+                      <th className="py-2.5 px-4 text-right">Nominal</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPayments.map((pay) => {
+                      const partner = pay.partnerId ? partnerMap.get(pay.partnerId) : undefined;
+                      const inv = pay.invoiceId
+                        ? data.invoices.find((i) => i.id === pay.invoiceId)
+                        : undefined;
+                      const journal = pay.journalId ? journalMap.get(pay.journalId) : undefined;
+                      const je = pay.journalEntryId ? jeMap.get(pay.journalEntryId) : undefined;
+                      return (
+                        <tr key={pay.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            {pay.paymentNumber}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">
+                            {pay.paymentDate}
+                          </td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">
+                            {partner?.name || '-'}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-700">
+                            {inv ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onChangeSubMenu(
+                                    inv.moveType === 'in_bill' ? 'vendor_bills' : 'customer_invoices'
+                                  );
+                                  openExistingForm(inv);
+                                }}
+                                className="text-[#017E84] hover:underline"
+                              >
+                                {inv.invoiceNumber}
+                              </button>
+                            ) : (
+                              pay.reference || '-'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            {journal ? `${journal.code} · ${journal.name}` : pay.paymentMethod.toUpperCase()}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">
+                            {je?.entryNumber || '-'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                            {formatIDR(pay.amount)}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={`font-medium ${
+                                pay.state === 'posted' ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {pay.state === 'posted' ? 'Posted' : 'Reversed'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredPayments.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-slate-500">
+                          Belum ada riwayat pembayaran pada kategori ini. Gunakan tombol &quot;Catat Pembayaran&quot; pada faktur/tagihan Posted.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2C. REAL JOURNAL ENTRIES LIST & EXPANDABLE GL LINES */}
+        {isJournalEntriesMenu && (
+          <div className="bg-white border border-slate-200 rounded overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">Nomor</th>
-                    <th className="py-2.5 px-4">Mitra</th>
-                    <th className="py-2.5 px-4">Keterangan</th>
-                    <th className="py-2.5 px-4">Jatuh Tempo</th>
-                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4">No. Jurnal</th>
+                    <th className="py-2.5 px-4">Tanggal</th>
+                    <th className="py-2.5 px-4">Jurnal</th>
+                    <th className="py-2.5 px-4">Referensi &amp; Sumber</th>
+                    <th className="py-2.5 px-4 text-right">Total Debit</th>
+                    <th className="py-2.5 px-4 text-right">Total Kredit</th>
                     <th className="py-2.5 px-4">Status</th>
                     <th className="py-2.5 px-4 text-right">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {groupedMoves.map((grp) => {
-                    const isCollapsed = Boolean(collapsedGroups[grp.label]);
-                    const grpSum = grp.rows.reduce((s, x) => s + x.amount, 0);
+                <tbody className="divide-y divide-slate-100">
+                  {filteredJournalEntries.map((je) => {
+                    const j = je.journalId ? journalMap.get(je.journalId) : undefined;
+                    const isExpanded = expandedJeId === je.id;
+                    const jeItems = companyJournalItems.filter((ji) => ji.journalEntryId === je.id);
                     return (
-                      <Fragment key={grp.label || 'all'}>
-                        {groupBy && (
-                          <tr className="bg-slate-50/90 font-semibold text-slate-800">
-                            <td colSpan={7} className="py-2 px-4">
-                              <div className="flex items-center justify-between">
+                      <Fragment key={je.id}>
+                        <tr
+                          onClick={() => setExpandedJeId(isExpanded ? null : je.id)}
+                          className="hover:bg-slate-50 cursor-pointer"
+                        >
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            <div className="flex items-center gap-1.5">
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${
+                                  isExpanded ? '' : '-rotate-90'
+                                }`}
+                              />
+                              <span>{je.entryNumber}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">{je.entryDate}</td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            {j ? `${j.code} · ${j.name}` : 'Jurnal Umum'}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            <div>{je.ref || je.notes || '-'}</div>
+                            {je.sourceDocType && (
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                {je.sourceDocType}
+                                {je.sourceDocId ? ` #${je.sourceDocId}` : ''}
+                                {je.intercompanyTxId ? ` · IC#${je.intercompanyTxId}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(je.totalDebit)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(je.totalCredit)}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={`font-semibold ${
+                                je.state === 'posted'
+                                  ? 'text-emerald-700'
+                                  : je.state === 'reversed'
+                                    ? 'text-amber-700'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {je.state === 'posted'
+                                ? 'Posted'
+                                : je.state === 'reversed'
+                                  ? 'Reversed'
+                                  : 'Draft'}
+                            </span>
+                          </td>
+                          <td
+                            className="py-2.5 px-4 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {je.state === 'draft' && onPostJournalEntry && (
+                              <button
+                                type="button"
+                                disabled={busyId === `post-je-${je.id}`}
+                                onClick={() => onPostJournalEntry(je.id)}
+                                className="px-2.5 py-1 bg-[#017E84] text-white rounded text-[11px] font-semibold"
+                              >
+                                Posting
+                              </button>
+                            )}
+                            {je.state === 'posted' &&
+                              !je.reversalOfId &&
+                              onReverseJournalEntry && (
                                 <button
                                   type="button"
+                                  disabled={busyId === `rev-je-${je.id}`}
                                   onClick={() =>
-                                    setCollapsedGroups((prev) => ({
-                                      ...prev,
-                                      [grp.label]: !prev[grp.label],
-                                    }))
+                                    onReverseJournalEntry(je.id, {
+                                      reason: `Pembalikan manual ${je.entryNumber}`,
+                                    })
                                   }
-                                  className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded text-[11px] font-medium inline-flex items-center gap-1"
                                 >
-                                  <ChevronDown
-                                    className={`w-3.5 h-3.5 transition-transform ${
-                                      isCollapsed ? '-rotate-90' : ''
-                                    }`}
-                                  />
-                                  <span>
-                                    {grp.label} ({grp.rows.length})
-                                  </span>
+                                  <RotateCcw className="w-3 h-3" /> Reverse
                                 </button>
-                                <span className="font-mono tabular-nums text-slate-700">
-                                  {formatIDR(grpSum)}
-                                </span>
-                              </div>
+                              )}
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-slate-50/70">
+                            <td colSpan={8} className="px-8 py-3">
+                              <table className="w-full text-left border-collapse text-[11px] bg-white border border-slate-200 rounded">
+                                <thead>
+                                  <tr className="border-b border-slate-200 bg-slate-100/70 text-slate-600">
+                                    <th className="py-1.5 px-3">Akun COA</th>
+                                    <th className="py-1.5 px-3">Mitra</th>
+                                    <th className="py-1.5 px-3">Keterangan Baris</th>
+                                    <th className="py-1.5 px-3 text-right">Debit</th>
+                                    <th className="py-1.5 px-3 text-right">Kredit</th>
+                                    <th className="py-1.5 px-3">Rekonsiliasi</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {jeItems.map((it) => {
+                                    const acc = accountMap.get(it.accountId);
+                                    const p = it.partnerId ? partnerMap.get(it.partnerId) : undefined;
+                                    return (
+                                      <tr key={it.id}>
+                                        <td className="py-1.5 px-3 font-mono text-slate-800">
+                                          {acc ? `${acc.code} ${acc.name}` : `Akun #${it.accountId}`}
+                                        </td>
+                                        <td className="py-1.5 px-3 text-slate-700">
+                                          {p?.name || '-'}
+                                        </td>
+                                        <td className="py-1.5 px-3 text-slate-600">{it.label}</td>
+                                        <td className="py-1.5 px-3 text-right font-mono tabular-nums">
+                                          {formatIDR(it.debit)}
+                                        </td>
+                                        <td className="py-1.5 px-3 text-right font-mono tabular-nums">
+                                          {formatIDR(it.credit)}
+                                        </td>
+                                        <td className="py-1.5 px-3 font-mono text-[10px] text-emerald-700">
+                                          {it.reconciled
+                                            ? `Matched ${it.reconcileRef || ''}`
+                                            : '-'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
                             </td>
                           </tr>
                         )}
-                        {!isCollapsed &&
-                          grp.rows.map((inv) => {
-                            const partner = partnerMap.get(inv.partnerId);
-                            const st = INVOICE_STATE_LABEL[inv.state] || {
-                              label: inv.state,
-                              tone: '',
-                            };
-                            return (
-                              <tr
-                                key={inv.id}
-                                onClick={() => openExistingForm(inv)}
-                                className="hover:bg-slate-50 cursor-pointer"
-                              >
-                                <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                                  <div>{inv.invoiceNumber}</div>
-                                  {inv.invoiceScope === 'shi_maklon_service' && (
-                                    <div className="text-[10px] font-sans font-normal text-emerald-700">
-                                      Jasa Maklon (Intercompany)
-                                    </div>
-                                  )}
-                                  {inv.invoiceScope === 'trading_customer_sales' && (
-                                    <div className="text-[10px] font-sans font-normal text-slate-500">
-                                      Faktur Customer (Trading)
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-4 font-medium text-slate-900">
-                                  {partner?.name}
-                                </td>
-                                <td className="py-2.5 px-4 text-slate-700">{inv.description}</td>
-                                <td className="py-2.5 px-4 font-mono text-slate-600">
-                                  {inv.dueDate}
-                                </td>
-                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                                  {formatIDR(inv.amount)}
-                                </td>
-                                <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>
-                                <td
-                                  className="py-2.5 px-4 text-right"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {inv.state === 'draft' ? (
-                                    <button
-                                      disabled={busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`}
-                                      onClick={() => handleInvoicePostOrPay(inv, 'posted')}
-                                      className="px-3 py-1 text-xs font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-                                    >
-                                      {(busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`) && (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                      )}
-                                      <span>
-                                        {busyId === `inv-${inv.id}` || busyId === `post-inv-${inv.id}`
-                                          ? 'Memposting...'
-                                          : 'Posting'}
-                                      </span>
-                                    </button>
-                                  ) : inv.state !== 'paid' ? (
-                                    <button
-                                      disabled={busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`}
-                                      onClick={() => handleInvoicePostOrPay(inv, 'paid')}
-                                      className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-                                      style={{ backgroundColor: accentColor }}
-                                    >
-                                      {(busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`) && (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                      )}
-                                      <span>
-                                        {busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`
-                                          ? 'Memproses...'
-                                          : 'Catat Pembayaran'}
-                                      </span>
-                                    </button>
-                                  ) : (
-                                    <span className="text-[11px] text-emerald-700 font-medium">
-                                      Lunas
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
                       </Fragment>
                     );
                   })}
-                  {getMoveListForMenu().length === 0 && (
+                  {filteredJournalEntries.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
-                        Belum ada dokumen pada kategori ini. Klik &quot;Baru&quot; untuk membuat dokumen.
+                      <td colSpan={8} className="py-10 text-center text-slate-500">
+                        Belum ada Entri Jurnal di Buku Besar perusahaan ini. Posting faktur/tagihan atau buat Jurnal Manual.
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-          </div>
           </div>
         )}
 
@@ -1669,36 +2455,41 @@ export function OdooAccountingView({
                   <>
                     {selectedInv.state === 'draft' && (
                       <button
-                        disabled={busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`}
-                        onClick={() => handleInvoicePostOrPay(selectedInv, 'posted')}
+                        disabled={
+                          busyId === `inv-${selectedInv.id}` ||
+                          busyId === `post-inv-${selectedInv.id}`
+                        }
+                        onClick={() => handleInvoicePost(selectedInv)}
                         className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        {(busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`) && (
+                        {(busyId === `inv-${selectedInv.id}` ||
+                          busyId === `post-inv-${selectedInv.id}`) && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         )}
                         <span>
-                          {busyId === `inv-${selectedInv.id}` || busyId === `post-inv-${selectedInv.id}`
+                          {busyId === `inv-${selectedInv.id}` ||
+                          busyId === `post-inv-${selectedInv.id}`
                             ? 'Memposting...'
                             : 'Konfirmasi / Posting'}
                         </span>
                       </button>
                     )}
-                    {selectedInv.state === 'posted' && (
+                    {selectedInv.state === 'posted' && getInvoiceResidual(selectedInv) > 0 && (
                       <button
-                        disabled={busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`}
-                        onClick={() => handleInvoicePostOrPay(selectedInv, 'paid')}
+                        disabled={
+                          busyId === `inv-${selectedInv.id}` ||
+                          busyId === `pay-inv-${selectedInv.id}`
+                        }
+                        onClick={() => openPaymentModal(selectedInv)}
                         className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                         style={{ backgroundColor: accentColor }}
                       >
-                        {(busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`) && (
+                        {(busyId === `inv-${selectedInv.id}` ||
+                          busyId === `pay-inv-${selectedInv.id}`) && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         )}
-                        <span>
-                          {busyId === `inv-${selectedInv.id}` || busyId === `pay-inv-${selectedInv.id}`
-                            ? 'Memproses...'
-                            : 'Catat Pembayaran'}
-                        </span>
+                        <span>Catat Pembayaran</span>
                       </button>
                     )}
                     {selectedInv.moveType === 'out_invoice' && (
@@ -1733,22 +2524,34 @@ export function OdooAccountingView({
             </div>
 
             <div className="bg-white border border-slate-300 rounded p-6 sm:p-8 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium">
-                {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
-                  ? 'Tagihan Vendor'
-                  : creatingMoveType === 'out_refund' || selectedInv?.moveType === 'out_refund'
-                    ? 'Nota Kredit'
-                    : creatingMoveType === 'entry' || selectedInv?.moveType === 'entry'
-                      ? 'Entri Jurnal'
-                      : selectedInv?.invoiceScope === 'shi_maklon_service'
-                        ? 'Invoice Jasa Maklon (PT SHI → Trading)'
-                        : selectedInv?.invoiceScope === 'trading_customer_sales'
-                          ? 'Faktur Penjualan Customer (Trading Company)'
-                          : 'Faktur Pelanggan'}
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs text-slate-500 font-medium">
+                    {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
+                      ? 'Tagihan Vendor'
+                      : creatingMoveType === 'out_refund' || selectedInv?.moveType === 'out_refund'
+                        ? 'Nota Kredit'
+                        : creatingMoveType === 'entry' || selectedInv?.moveType === 'entry'
+                          ? 'Entri Jurnal'
+                          : selectedInv?.invoiceScope === 'shi_maklon_service'
+                            ? 'Invoice Jasa Maklon (PT SHI → Trading)'
+                            : selectedInv?.invoiceScope === 'trading_customer_sales'
+                              ? 'Faktur Penjualan Customer (Trading Company)'
+                              : 'Faktur Pelanggan'}
+                  </div>
+                  <h2 className="text-2xl font-bold font-mono text-slate-900 mt-0.5">
+                    {creatingMoveType ? 'Draft Baru' : selectedInv?.invoiceNumber}
+                  </h2>
+                </div>
+                {!creatingMoveType && selectedInvJournalData.invoiceEntry && (
+                  <div className="text-right text-xs">
+                    <div className="text-slate-500">Nomor Entri Jurnal GL</div>
+                    <div className="font-mono font-bold text-[#017E84]">
+                      {selectedInvJournalData.invoiceEntry.entryNumber}
+                    </div>
+                  </div>
+                )}
               </div>
-              <h2 className="text-2xl font-bold font-mono text-slate-900 mt-0.5">
-                {creatingMoveType ? 'Draft Baru' : selectedInv?.invoiceNumber}
-              </h2>
 
               <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-3 text-xs">
                 <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
@@ -1789,6 +2592,23 @@ export function OdooAccountingView({
                     )}
                   </div>
                 </div>
+
+                {!creatingMoveType && selectedInv && (
+                  <>
+                    <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                      <span className="font-semibold text-slate-700">Sudah Dibayar</span>
+                      <span className="col-span-2 font-mono text-emerald-700 font-semibold">
+                        {formatIDR(Number(selectedInv.amountPaid || 0))}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
+                      <span className="font-semibold text-slate-700">Sisa Tagihan</span>
+                      <span className="col-span-2 font-mono text-slate-900 font-semibold">
+                        {formatIDR(getInvoiceResidual(selectedInv))}
+                      </span>
+                    </div>
+                  </>
+                )}
 
                 {!creatingMoveType &&
                   selectedInv?.moveType === 'out_invoice' &&
@@ -1853,7 +2673,10 @@ export function OdooAccountingView({
                         <span className="font-semibold text-slate-700">Pembeli Resmi</span>
                         <span className="col-span-2 font-medium text-teal-800">
                           {(() => {
-                            const buyerCo = [...(data.allCompanies || []), ...(data.companies || [])].find(
+                            const buyerCo = [
+                              ...(data.allCompanies || []),
+                              ...(data.companies || []),
+                            ].find(
                               (c) => c.id === (selectedInv.buyerCompanyId ?? selectedInv.companyId)
                             );
                             return buyerCo?.legalName || buyerCo?.shortName || 'Trading Company';
@@ -1885,7 +2708,7 @@ export function OdooAccountingView({
                             setFormDesc(`[${chosen.sku}] ${chosen.name}`);
                             setFormAmount(chosen.unitCost || 0);
                             setFormExpenseAccount(
-                              chosen.expenseAccount || '61100010 Beban Operasional & Bahan'
+                              chosen.expenseAccount || '61600010 Beban Operasional & Bahan'
                             );
                           }
                         }}
@@ -1899,7 +2722,7 @@ export function OdooAccountingView({
                           .map((p) => (
                             <option key={p.id} value={p.id}>
                               [{p.sku}] {p.name} ({formatIDR(p.unitCost)}) ·{' '}
-                              {p.expenseAccount || '61100010 Beban'}
+                              {p.expenseAccount || '61600010 Beban'}
                             </option>
                           ))}
                       </select>
@@ -1933,16 +2756,17 @@ export function OdooAccountingView({
                       : 'text-slate-600'
                   }`}
                 >
-                  Item Jurnal
+                  Item Jurnal ({selectedInvJournalData.rows.length || 'Preview'})
                 </button>
               </div>
 
               {formTab === 'lines' ? (
                 <div className="pt-3">
                   {(() => {
-                    const invLines = !creatingMoveType && selectedInv
-                      ? allInvoiceLines.filter((l) => l.invoiceId === selectedInv.id)
-                      : [];
+                    const invLines =
+                      !creatingMoveType && selectedInv
+                        ? allInvoiceLines.filter((l) => l.invoiceId === selectedInv.id)
+                        : [];
                     if (invLines.length > 0) {
                       return (
                         <table className="w-full text-left border-collapse text-xs">
@@ -2008,7 +2832,7 @@ export function OdooAccountingView({
                               {creatingMoveType === 'in_bill'
                                 ? formExpenseAccount
                                 : selectedInv?.moveType === 'in_bill'
-                                  ? '51100010 Harga Pokok Penjualan Bahan Baku'
+                                  ? '11300210 Persediaan Bahan Clearing / Pembelian'
                                   : selectedInv?.invoiceScope === 'shi_maklon_service'
                                     ? '41100010 Pendapatan Jasa Maklon Herbal'
                                     : '41100020 Penjualan Produk Jadi Trading'}
@@ -2052,46 +2876,107 @@ export function OdooAccountingView({
                   </div>
                 </div>
               ) : (
-                <div className="pt-3">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                        <th className="py-2 pr-4">Akun</th>
-                        <th className="py-2 px-4 text-right">Debit</th>
-                        <th className="py-2 pl-4 text-right">Kredit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      <tr>
-                        <td className="py-2.5 pr-4 font-mono">
-                          {creatingMoveType === 'in_bill'
-                            ? formExpenseAccount
-                            : selectedInv?.moveType === 'in_bill'
-                              ? '51100010 Harga Pokok Penjualan Bahan Baku'
-                              : '11210010 Piutang Dagang'}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
-                        </td>
-                        <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
-                          {formatIDR(0)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 pr-4 font-mono">
-                          {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
-                            ? '21110010 Utang Usaha'
-                            : '41100010 Penjualan Jasa Maklon Herbal'}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {formatIDR(0)}
-                        </td>
-                        <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
-                          {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                <div className="pt-3 space-y-4">
+                  {!creatingMoveType && selectedInvJournalData.rows.length > 0 ? (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-600 font-semibold">
+                          <th className="py-2 pr-3">Entri Jurnal</th>
+                          <th className="py-2 px-3">Akun COA</th>
+                          <th className="py-2 px-3">Label</th>
+                          <th className="py-2 px-3 text-right">Debit</th>
+                          <th className="py-2 pl-3 text-right">Kredit</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {selectedInvJournalData.rows.map((jr) => (
+                          <tr key={jr.id}>
+                            <td className="py-2 pr-3 font-mono text-[#017E84]">{jr.move}</td>
+                            <td className="py-2 px-3 font-mono text-slate-800">{jr.account}</td>
+                            <td className="py-2 px-3 text-slate-600">{jr.label}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(jr.debit)}
+                            </td>
+                            <td className="py-2 pl-3 text-right font-mono tabular-nums">
+                              {formatIDR(jr.credit)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-1.5">
+                        Preview jurnal otomatis (akan diposting ke Buku Besar {data.activeCompany?.shortName} saat dokumen di-Posting):
+                      </div>
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-600 font-semibold">
+                            <th className="py-2 pr-4">Akun</th>
+                            <th className="py-2 px-4 text-right">Debit</th>
+                            <th className="py-2 pl-4 text-right">Kredit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          <tr>
+                            <td className="py-2.5 pr-4 font-mono">
+                              {creatingMoveType === 'in_bill'
+                                ? formExpenseAccount
+                                : selectedInv?.moveType === 'in_bill'
+                                  ? '11300210 Persediaan Bahan Clearing / Pembelian'
+                                  : selectedInv?.invoiceScope === 'shi_maklon_service'
+                                    ? '11210015 Piutang Intercompany Jasa Maklon'
+                                    : '11210010 Piutang Dagang'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
+                            </td>
+                            <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
+                              {formatIDR(0)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 pr-4 font-mono">
+                              {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
+                                ? '21110010 Utang Usaha'
+                                : selectedInv?.invoiceScope === 'shi_maklon_service'
+                                  ? '41100010 Penjualan Jasa Maklon Herbal'
+                                  : '41100020 Penjualan Produk Jadi Trading'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatIDR(0)}
+                            </td>
+                            <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
+                              {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {!creatingMoveType && selectedInvJournalData.payments.length > 0 && (
+                    <div className="pt-3 border-t border-slate-200">
+                      <div className="text-xs font-semibold text-slate-800 mb-2">
+                        Riwayat Pembayaran Terhubung ({selectedInvJournalData.payments.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {selectedInvJournalData.payments.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex flex-wrap items-center justify-between text-xs bg-emerald-50/60 border border-emerald-200 rounded px-3 py-1.5"
+                          >
+                            <span className="font-mono font-semibold text-emerald-900">
+                              {p.paymentNumber} · {p.paymentDate} ({p.paymentMethod.toUpperCase()})
+                            </span>
+                            <span className="font-mono font-bold text-emerald-800">
+                              {formatIDR(p.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2156,10 +3041,8 @@ export function OdooAccountingView({
                       {subMenu === 'customer_products' ? 'Harga Jual' : 'Biaya Beli'}
                     </span>
                     <span className="font-mono font-semibold text-slate-900">
-                      {formatIDR(
-                        subMenu === 'customer_products' ? p.salePrice : p.unitCost
-                      )}{' '}
-                      / {p.uom}
+                      {formatIDR(subMenu === 'customer_products' ? p.salePrice : p.unitCost)} /{' '}
+                      {p.uom}
                     </span>
                   </div>
                 </button>
@@ -2219,7 +3102,7 @@ export function OdooAccountingView({
                 Rekonsiliasi Mutasi Bank dengan Faktur &amp; Tagihan Terbuka
               </div>
               <span className="text-xs text-slate-500">
-                {data.invoices.filter((i) => i.state !== 'paid').length} item belum lunas
+                {data.invoices.filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0).length} item terbuka
               </span>
             </div>
             <table className="w-full text-left border-collapse text-xs">
@@ -2228,13 +3111,13 @@ export function OdooAccountingView({
                   <th className="py-2.5 px-4">Dokumen</th>
                   <th className="py-2.5 px-4">Mitra</th>
                   <th className="py-2.5 px-4">Keterangan</th>
-                  <th className="py-2.5 px-4 text-right">Nominal</th>
+                  <th className="py-2.5 px-4 text-right">Sisa Tagihan</th>
                   <th className="py-2.5 px-4 text-right">Cocokkan Bank</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.invoices
-                  .filter((i) => i.state !== 'paid')
+                  .filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0)
                   .map((inv) => (
                     <tr key={inv.id}>
                       <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
@@ -2245,23 +3128,23 @@ export function OdooAccountingView({
                       </td>
                       <td className="py-2.5 px-4 text-slate-600">{inv.description}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                        {formatIDR(inv.amount)}
+                        {formatIDR(getInvoiceResidual(inv))}
                       </td>
                       <td className="py-2.5 px-4 text-right">
                         <button
-                          disabled={busyId === `inv-${inv.id}`}
-                          onClick={() => onUpdateInvoiceState(inv.id, 'paid')}
+                          disabled={busyId === `inv-${inv.id}` || busyId === `pay-inv-${inv.id}`}
+                          onClick={() => openPaymentModal(inv)}
                           className="px-3 py-1 bg-[#017E84] text-white text-xs font-semibold rounded"
                         >
-                          Rekonsiliasi &amp; Lunasi
+                          Rekonsiliasi &amp; Bayar
                         </button>
                       </td>
                     </tr>
                   ))}
-                {data.invoices.filter((i) => i.state !== 'paid').length === 0 && (
+                {data.invoices.filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0).length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-slate-500">
-                      Semua faktur dan tagihan sudah direkonsiliasi.
+                      Semua faktur dan tagihan Posted sudah direkonsiliasi / lunas.
                     </td>
                   </tr>
                 )}
@@ -2270,42 +3153,42 @@ export function OdooAccountingView({
           </div>
         )}
 
-        {/* 5. SPT / TAX RETURN & TAX REPORT */}
+        {/* 5. SPT / TAX RETURN & TAX REPORT (FROM REAL LEDGER) */}
         {(subMenu === 'tax_return' || subMenu === 'tax_report' || subMenu === 'fiscal_report') && (
           <div className="max-w-4xl mx-auto bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  {SUB_TITLES[subMenu]} — PPN 11%
+                  {SUB_TITLES[subMenu]} — PPN 11% ({data.activeCompany?.shortName})
                 </h2>
                 <p className="text-slate-500 mt-0.5">
-                  Ringkasan pajak keluaran dan pajak masukan dari transaksi maklon.
+                  Ringkasan PPN Keluaran &amp; PPN Masukan dari {taxSummary.fromLedger ? 'jurnal Buku Besar terposting' : 'dokumen faktur & tagihan terposting'}.
                 </p>
               </div>
-              <span className="font-mono font-semibold text-[#017E84]">Periode 2026</span>
+              <span className="font-mono font-semibold text-[#017E84]">Tahun Buku {yearPrefix}</span>
             </div>
 
             <div className="divide-y divide-slate-100">
               <div className="py-3 flex justify-between">
-                <span>DPP Penjualan Maklon ({customerInvoices.length} Faktur)</span>
+                <span>DPP Penjualan / Jasa Posted ({taxSummary.salesCount} Faktur)</span>
                 <span className="font-mono tabular-nums font-semibold">
-                  {formatIDR(totalCustomerInvoiced)}
+                  {formatIDR(taxSummary.dppSales)}
                 </span>
               </div>
               <div className="py-3 flex justify-between text-slate-800">
-                <span>PPN Keluaran (11%)</span>
+                <span>PPN Keluaran (21210010)</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(ppnKeluaran)}
                 </span>
               </div>
               <div className="py-3 flex justify-between">
-                <span>DPP Pembelian Bahan Baku ({vendorBills.length} Tagihan)</span>
+                <span>DPP Pembelian Posted ({taxSummary.billsCount} Tagihan)</span>
                 <span className="font-mono tabular-nums font-semibold">
-                  {formatIDR(totalVendorBilled)}
+                  {formatIDR(taxSummary.dppBills)}
                 </span>
               </div>
               <div className="py-3 flex justify-between text-slate-800">
-                <span>PPN Masukan (11%)</span>
+                <span>PPN Masukan (11210030)</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(ppnMasukan)}
                 </span>
@@ -2313,98 +3196,226 @@ export function OdooAccountingView({
               <div className="py-3 flex justify-between text-sm font-bold text-slate-900">
                 <span>PPN Kurang / (Lebih) Bayar</span>
                 <span className="font-mono tabular-nums text-[#714B67]">
-                  {formatIDR(ppnKurangBayar)}
+                  {formatIDR(taxSummary.ppnNet)}
                 </span>
               </div>
             </div>
           </div>
         )}
 
-        {/* 6. LOCK DATES */}
+        {/* 6. REAL FISCAL PERIODS / LOCK DATES */}
         {(subMenu === 'lock_dates' || subMenu === 'lock_entries') && (
-          <div className="max-w-xl bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
-            <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-              <Lock className="w-4 h-4 text-[#714B67]" />
-              {SUB_TITLES[subMenu]}
+          <div className="max-w-4xl bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                <Lock className="w-4 h-4 text-[#714B67]" />
+                {SUB_TITLES[subMenu]} — {data.activeCompany?.shortName}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Posting jurnal otomatis pada periode berstatus &quot;locked&quot; akan ditolak server.
+              </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Kunci Tanggal Pajak (SPT)
-                </label>
-                <input
-                  type="date"
-                  value={taxLockDate}
-                  onChange={(e) => setTaxLockDate(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Kunci Tanggal Tutup Buku
-                </label>
-                <input
-                  type="date"
-                  value={periodLockDate}
-                  onChange={(e) => setPeriodLockDate(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono"
-                />
-              </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2 px-3">Periode</th>
+                    <th className="py-2 px-3">Mulai</th>
+                    <th className="py-2 px-3">Akhir</th>
+                    <th className="py-2 px-3">Status</th>
+                    <th className="py-2 px-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {companyFiscalPeriods.map((fp) => (
+                    <tr key={fp.id}>
+                      <td className="py-2 px-3 font-semibold text-slate-800">{fp.name}</td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{fp.startDate}</td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{fp.endDate}</td>
+                      <td className="py-2 px-3">
+                        <span
+                          className={`font-semibold uppercase text-[11px] ${
+                            fp.status === 'open'
+                              ? 'text-emerald-700'
+                              : fp.status === 'locked'
+                                ? 'text-amber-700'
+                                : 'text-rose-700'
+                          }`}
+                        >
+                          {fp.status}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        {onUpdateFiscalPeriodStatus && (
+                          <button
+                            type="button"
+                            disabled={busyId === `fp-${fp.id}`}
+                            onClick={() =>
+                              onUpdateFiscalPeriodStatus(
+                                fp.id,
+                                fp.status === 'open' ? 'locked' : 'open'
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 ${
+                              fp.status === 'open'
+                                ? 'bg-amber-600 text-white hover:bg-amber-700'
+                                : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                            }`}
+                          >
+                            {fp.status === 'open' ? (
+                              <>
+                                <Lock className="w-3 h-3" /> Kunci Periode
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="w-3 h-3" /> Buka Kembali
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {companyFiscalPeriods.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                        Belum ada periode fiskal terdaftar.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
-            <button
-              onClick={() => setLockSavedMsg(true)}
-              className="px-4 py-1.5 text-white font-semibold rounded"
-              style={{ backgroundColor: accentColor }}
-            >
-              Terapkan Kunci Tanggal
-            </button>
-            {lockSavedMsg && (
-              <div className="text-emerald-700 font-medium flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Kunci tanggal periode berhasil diterapkan.
-              </div>
-            )}
           </div>
         )}
 
-        {/* 7. JOURNAL ITEMS / AUDIT TRAIL */}
+        {/* 7. REAL JOURNAL ITEMS / GENERAL LEDGER / AUDIT TRAIL */}
         {(subMenu === 'journal_items' ||
           subMenu === 'audit_trail' ||
           subMenu === 'audit_journals' ||
           subMenu === 'general_ledger' ||
           subMenu === 'partner_ledger') && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">Tanggal</th>
-                  <th className="py-2.5 px-4">Entri Jurnal</th>
-                  <th className="py-2.5 px-4">Akun</th>
-                  <th className="py-2.5 px-4">Mitra</th>
-                  <th className="py-2.5 px-4">Label</th>
-                  <th className="py-2.5 px-4 text-right">Debit</th>
-                  <th className="py-2.5 px-4 text-right">Kredit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {journalItemLines.map((row) => (
-                  <tr key={row.id}>
-                    <td className="py-2 px-4 font-mono text-slate-600">{row.date}</td>
-                    <td className="py-2 px-4 font-mono font-semibold text-[#017E84]">
-                      {row.move}
-                    </td>
-                    <td className="py-2 px-4 font-mono text-slate-800">{row.account}</td>
-                    <td className="py-2 px-4 text-slate-800">{row.partner}</td>
-                    <td className="py-2 px-4 text-slate-600">{row.label}</td>
-                    <td className="py-2 px-4 text-right font-mono tabular-nums">
-                      {formatIDR(row.debit)}
-                    </td>
-                    <td className="py-2 px-4 text-right font-mono tabular-nums">
-                      {formatIDR(row.credit)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-3">
+            {(subMenu === 'general_ledger' || subMenu === 'partner_ledger') && (
+              <div className="bg-white border border-slate-200 rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-600 font-medium">Dari:</span>
+                    <input
+                      type="date"
+                      value={reportDateFrom}
+                      onChange={(e) => setReportDateFrom(e.target.value)}
+                      className="px-2 py-1 border border-slate-300 rounded font-mono"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-600 font-medium">Sampai:</span>
+                    <input
+                      type="date"
+                      value={reportDateTo}
+                      onChange={(e) => setReportDateTo(e.target.value)}
+                      className="px-2 py-1 border border-slate-300 rounded font-mono"
+                    />
+                  </div>
+                  {subMenu === 'general_ledger' && (
+                    <select
+                      value={glAccountFilter}
+                      onChange={(e) => setGlAccountFilter(Number(e.target.value))}
+                      className="px-2 py-1 border border-slate-300 rounded max-w-xs"
+                    >
+                      <option value={0}>Semua Akun COA</option>
+                      {data.accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.code} — {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                {onFetchAccountingReport && serverReportKeyForSubMenu() && (
+                  <button
+                    type="button"
+                    disabled={loadingServerReport}
+                    onClick={triggerServerReportRefresh}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-medium inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingServerReport ? 'animate-spin' : ''}`} />
+                    <span>Verifikasi Server GL</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">Tanggal</th>
+                      <th className="py-2.5 px-4">Entri Jurnal</th>
+                      <th className="py-2.5 px-4">Akun</th>
+                      <th className="py-2.5 px-4">Mitra</th>
+                      <th className="py-2.5 px-4">Label</th>
+                      <th className="py-2.5 px-4 text-right">Debit</th>
+                      <th className="py-2.5 px-4 text-right">Kredit</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {realJournalItemRows.map((row) => (
+                      <tr key={row.id}>
+                        <td className="py-2 px-4 font-mono text-slate-600">{row.date}</td>
+                        <td className="py-2 px-4 font-mono font-semibold text-[#017E84]">
+                          {row.move}
+                        </td>
+                        <td className="py-2 px-4 font-mono text-slate-800">{row.account}</td>
+                        <td className="py-2 px-4 text-slate-800">{row.partner}</td>
+                        <td className="py-2 px-4 text-slate-600">{row.label}</td>
+                        <td className="py-2 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(row.debit)}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(row.credit)}
+                        </td>
+                        <td className="py-2 px-4 text-[11px]">
+                          {row.reconciled ? (
+                            <span className="text-emerald-700 font-semibold">
+                              Matched {row.reconcileRef || ''}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 capitalize">{row.state}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {realJournalItemRows.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-slate-500">
+                          Belum ada item jurnal pada filter ini.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {realJournalItemRows.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                        <td colSpan={5} className="py-2.5 px-4 text-right">
+                          Total ({realJournalItemRows.length} baris):
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(realJournalItemRows.reduce((s, r) => s + r.debit, 0))}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatIDR(realJournalItemRows.reduce((s, r) => s + r.credit, 0))}
+                        </td>
+                        <td className="py-2.5 px-4" />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -2439,7 +3450,7 @@ export function OdooAccountingView({
                       <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
                       <td className="py-2.5 px-4 font-medium text-slate-900">{prod?.name}</td>
                       <td className="py-2.5 px-4 text-slate-600">
-                        {isClient ? 'Titipan Klien (Rp 0)' : 'Milik Pabrik'}
+                        {isClient ? 'Titipan Klien (Rp 0)' : 'Milik Perusahaan'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {formatQty(lot.qtyOnHand)} {prod?.uom}
@@ -2475,7 +3486,10 @@ export function OdooAccountingView({
                   .filter((po) => po.poScope !== 'intercompany_maklon')
                   .map((po) => {
                     const existingBill = data.invoices.find(
-                      (i) => i.purchaseOrderId === po.id && i.moveType === 'in_bill' && i.state !== 'cancelled'
+                      (i) =>
+                        i.purchaseOrderId === po.id &&
+                        i.moveType === 'in_bill' &&
+                        i.state !== 'cancelled'
                     );
                     const canCreateBill =
                       data.activeCompany?.companyRole === 'trading' &&
@@ -2504,7 +3518,10 @@ export function OdooAccountingView({
                           {existingBill ? (
                             <button
                               type="button"
-                              onClick={() => openExistingForm(existingBill)}
+                              onClick={() => {
+                                onChangeSubMenu('vendor_bills');
+                                openExistingForm(existingBill);
+                              }}
                               className="text-xs font-mono font-semibold text-[#017E84] hover:underline"
                             >
                               {existingBill.invoiceNumber}
@@ -2548,7 +3565,7 @@ export function OdooAccountingView({
               <tbody className="divide-y divide-slate-100">
                 {data.salesOrders.map((so) => {
                   const billed = data.invoices
-                    .filter((i) => i.salesOrderId === so.id)
+                    .filter((i) => i.salesOrderId === so.id && i.state !== 'cancelled')
                     .reduce((s, i) => s + i.amount, 0);
                   const unbilled = Math.max(0, so.totalAmount - billed);
                   return (
@@ -2574,107 +3591,458 @@ export function OdooAccountingView({
           </div>
         )}
 
-        {/* 10. FINANCIAL STATEMENTS (NERACA, LABA RUGI, ALUR KAS, UMUR PIUTANG/UTANG) */}
-        {(subMenu === 'balance_sheet' ||
-          subMenu === 'profit_loss' ||
-          subMenu === 'cash_flow' ||
-          subMenu === 'trial_balance' ||
-          subMenu === 'aged_receivable' ||
-          subMenu === 'aged_receivable_summary' ||
-          subMenu === 'aged_payable' ||
-          subMenu === 'invoice_analysis' ||
-          subMenu === 'cash_flow_analysis' ||
-          subMenu === 'analytic_report' ||
-          subMenu === 'executive_summary') && (
-          <div className="max-w-4xl mx-auto bg-white border border-slate-200 rounded p-6 sm:p-8 space-y-5 text-xs">
-            <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
+        {/* 10. REAL LEDGER FINANCIAL STATEMENTS */}
+        {isFinancialReportMenu && (
+          <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded p-6 sm:p-8 space-y-5 text-xs">
+            <div className="border-b border-slate-200 pb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">{SUB_TITLES[subMenu]}</h2>
-                <p className="text-slate-500">{data.user.companyName}</p>
+                <p className="text-slate-500">
+                  {data.activeCompany?.legalName || data.user.companyName} ({data.activeCompany?.code || 'ERP'})
+                </p>
+                {serverReportNote && (
+                  <p className="text-[11px] text-emerald-700 font-medium mt-1">{serverReportNote}</p>
+                )}
               </div>
-              <span className="font-mono text-slate-500">Tahun Buku 2026 (IDR)</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={reportDateFrom}
+                  onChange={(e) => setReportDateFrom(e.target.value)}
+                  className="px-2 py-1 border border-slate-300 rounded font-mono text-[11px]"
+                />
+                <span className="text-slate-400">s/d</span>
+                <input
+                  type="date"
+                  value={reportDateTo}
+                  onChange={(e) => setReportDateTo(e.target.value)}
+                  className="px-2 py-1 border border-slate-300 rounded font-mono text-[11px]"
+                />
+                {onFetchAccountingReport && serverReportKeyForSubMenu() && (
+                  <button
+                    type="button"
+                    disabled={loadingServerReport}
+                    onClick={triggerServerReportRefresh}
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-medium inline-flex items-center gap-1"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingServerReport ? 'animate-spin' : ''}`}
+                    />
+                    <span>Verifikasi GL</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {subMenu === 'balance_sheet' && (
-              <div className="space-y-4">
-                <div className="font-bold text-slate-800 uppercase tracking-wider">ASET</div>
-                <div className="pl-3 space-y-2">
-                  <div className="flex justify-between">
-                    <span>Kas &amp; Bank Bersih</span>
-                    <span className="font-mono tabular-nums">{formatIDR(netCash)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Piutang Usaha Maklon</span>
-                    <span className="font-mono tabular-nums">{formatIDR(receivableTotal)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Persediaan Bahan &amp; Barang Jadi Pabrik</span>
-                    <span className="font-mono tabular-nums">{formatIDR(inventoryValue)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold pt-2 border-t border-slate-200">
-                    <span>Total Aset</span>
-                    <span className="font-mono tabular-nums">
-                      {formatIDR(netCash + receivableTotal + inventoryValue)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="font-bold text-slate-800 uppercase tracking-wider pt-3">
-                  KEWAJIBAN &amp; EKUITAS
-                </div>
-                <div className="pl-3 space-y-2">
-                  <div className="flex justify-between">
-                    <span>Utang Usaha Supplier</span>
-                    <span className="font-mono tabular-nums">{formatIDR(payableTotal)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Laba Tahun Berjalan</span>
-                    <span className="font-mono tabular-nums">
-                      {formatIDR(totalCustomerInvoiced - totalVendorBilled)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {subMenu !== 'balance_sheet' && (
+            {/* 10A. TRIAL BALANCE */}
+            {subMenu === 'trial_balance' && (
               <div className="space-y-3">
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span>Pendapatan Penjualan Maklon</span>
-                  <span className="font-mono tabular-nums font-semibold text-emerald-700">
-                    {formatIDR(totalCustomerInvoiced)}
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">
+                    Berdasarkan {trialBalance.postedEntryCount} Entri Jurnal Posted s/d {reportDateTo}
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded font-semibold ${
+                      trialBalance.isBalanced
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {trialBalance.isBalanced ? 'Balanced (Debit = Kredit)' : 'Tidak Seimbang'}
                   </span>
                 </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span>Beban Pembelian Bahan Baku</span>
-                  <span className="font-mono tabular-nums font-semibold text-rose-700">
-                    ({formatIDR(totalVendorBilled)})
-                  </span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span>Kas Masuk Diterima</span>
-                  <span className="font-mono tabular-nums">{formatIDR(collectedCash)}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span>Piutang Belum Tertagih</span>
-                  <span className="font-mono tabular-nums">{formatIDR(receivableTotal)}</span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-slate-100">
-                  <span>Utang Supplier Berjalan</span>
-                  <span className="font-mono tabular-nums">{formatIDR(payableTotal)}</span>
-                </div>
-                <div className="flex justify-between pt-2 text-sm font-bold text-slate-900">
-                  <span>Laba Kotor Operasional</span>
-                  <span className="font-mono tabular-nums">
-                    {formatIDR(totalCustomerInvoiced - totalVendorBilled)}
-                  </span>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-3">Kode</th>
+                        <th className="py-2 px-3">Nama Akun</th>
+                        <th className="py-2 px-3 text-right">Saldo Awal Dr</th>
+                        <th className="py-2 px-3 text-right">Saldo Awal Cr</th>
+                        <th className="py-2 px-3 text-right">Mutasi Dr</th>
+                        <th className="py-2 px-3 text-right">Mutasi Cr</th>
+                        <th className="py-2 px-3 text-right">Akhir Dr</th>
+                        <th className="py-2 px-3 text-right">Akhir Cr</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {trialBalance.rows.map((r) => (
+                        <tr key={r.accountId}>
+                          <td className="py-2 px-3 font-mono text-slate-700">{r.code}</td>
+                          <td className="py-2 px-3 font-medium text-slate-900">{r.name}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatIDR(r.openingDebit)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatIDR(r.openingCredit)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatIDR(r.periodDebit)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {formatIDR(r.periodCredit)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(r.endingDebit)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(r.endingCredit)}
+                          </td>
+                        </tr>
+                      ))}
+                      {trialBalance.rows.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-slate-500">
+                            Belum ada mutasi jurnal terposting pada periode ini.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
+                        <td colSpan={2} className="py-2.5 px-3">
+                          TOTAL NERACA SALDO
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.openingDebit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.openingCredit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.periodDebit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.periodCredit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.endingDebit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatIDR(trialBalance.totals.endingCredit)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
               </div>
             )}
+
+            {/* 10B. BALANCE SHEET */}
+            {subMenu === 'balance_sheet' && (
+              <div className="space-y-5">
+                <div className="flex justify-end">
+                  <span
+                    className={`px-2.5 py-0.5 rounded font-semibold ${
+                      balanceSheet.isBalanced
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {balanceSheet.isBalanced
+                      ? 'Neraca Seimbang (Aset = Kewajiban + Ekuitas)'
+                      : 'Neraca Tidak Seimbang'}
+                  </span>
+                </div>
+
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    ASET
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {balanceSheet.assetRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums">{formatIDR(r.balance)}</span>
+                      </div>
+                    ))}
+                    {balanceSheet.assetRows.length === 0 && (
+                      <div className="py-3 text-slate-400">Belum ada saldo aset di Buku Besar.</div>
+                    )}
+                    <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
+                      <span>Total Aset</span>
+                      <span className="font-mono tabular-nums">
+                        {formatIDR(balanceSheet.totalAssets)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    KEWAJIBAN
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {balanceSheet.liabilityRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums">{formatIDR(r.balance)}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between font-semibold py-2 border-t border-slate-200">
+                      <span>Total Kewajiban</span>
+                      <span className="font-mono tabular-nums">
+                        {formatIDR(balanceSheet.totalLiabilities)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    EKUITAS
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {balanceSheet.equityRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums">{formatIDR(r.balance)}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
+                      <span>Total Kewajiban &amp; Ekuitas</span>
+                      <span className="font-mono tabular-nums">
+                        {formatIDR(balanceSheet.totalLiabilitiesAndEquity)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 10C. AR AGING & AP AGING */}
+            {(subMenu === 'aged_receivable' ||
+              subMenu === 'aged_receivable_summary' ||
+              subMenu === 'aged_payable') && (
+              <div className="space-y-3">
+                {(() => {
+                  const aging = subMenu === 'aged_payable' ? apAging : arAging;
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                            <th className="py-2 px-3">Mitra</th>
+                            <th className="py-2 px-3 text-right">Belum Jatuh Tempo</th>
+                            <th className="py-2 px-3 text-right">1–30 Hari</th>
+                            <th className="py-2 px-3 text-right">31–60 Hari</th>
+                            <th className="py-2 px-3 text-right">61–90 Hari</th>
+                            <th className="py-2 px-3 text-right">&gt;90 Hari</th>
+                            <th className="py-2 px-3 text-right">Total Sisa</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {aging.rows.map((r) => (
+                            <Fragment key={r.partnerId}>
+                              <tr className="font-medium bg-slate-50/40">
+                                <td className="py-2 px-3 text-slate-900">
+                                  <span>{r.partnerName}</span>
+                                  {r.hasIntercompany && (
+                                    <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      Intercompany
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                  {formatIDR(r.current)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                  {formatIDR(r.days1_30)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                  {formatIDR(r.days31_60)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                  {formatIDR(r.days61_90)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                  {formatIDR(r.over90)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums font-bold">
+                                  {formatIDR(r.total)}
+                                </td>
+                              </tr>
+                              {r.documents.map((doc) => (
+                                <tr key={doc.invoiceId} className="text-[11px] text-slate-600">
+                                  <td className="py-1.5 pl-8 pr-3 font-mono">
+                                    {doc.invoiceNumber} · JT: {doc.dueDate}
+                                    {doc.daysOverdue > 0 ? ` (${doc.daysOverdue} hr lewat)` : ''}
+                                  </td>
+                                  <td colSpan={5} className="py-1.5 px-3 text-right">
+                                    Total {formatIDR(doc.totalAmount)} · Terbayar{' '}
+                                    {formatIDR(doc.amountPaid)}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-800">
+                                    {formatIDR(doc.residualAmount)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </Fragment>
+                          ))}
+                          {aging.rows.length === 0 && (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-slate-500">
+                                Tidak ada saldo terbuka per {reportDateTo}.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
+                            <td className="py-2.5 px-3">TOTAL</td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.current)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.days1_30)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.days31_60)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.days61_90)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.over90)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatIDR(aging.totals.total)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* 10D. PROFIT & LOSS & MANAGEMENT SUMMARIES */}
+            {subMenu !== 'trial_balance' &&
+              subMenu !== 'balance_sheet' &&
+              subMenu !== 'aged_receivable' &&
+              subMenu !== 'aged_receivable_summary' &&
+              subMenu !== 'aged_payable' && (
+                <div className="space-y-4">
+                  <div>
+                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                      PENDAPATAN (4*)
+                    </div>
+                    <div className="pl-2 divide-y divide-slate-100">
+                      {profitAndLoss.revenueRows.map((r) => (
+                        <div key={r.accountId} className="py-2 flex justify-between">
+                          <span>
+                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                            {r.name}
+                          </span>
+                          <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                            {formatIDR(r.amount)}
+                          </span>
+                        </div>
+                      ))}
+                      {profitAndLoss.revenueRows.length === 0 && (
+                        <div className="py-2 text-slate-400">Belum ada pendapatan terposting pada periode ini.</div>
+                      )}
+                      <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
+                        <span>Total Pendapatan</span>
+                        <span className="font-mono tabular-nums text-emerald-700">
+                          {formatIDR(profitAndLoss.totalRevenue)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                      HARGA POKOK PENJUALAN (5*)
+                    </div>
+                    <div className="pl-2 divide-y divide-slate-100">
+                      {profitAndLoss.cogsRows.map((r) => (
+                        <div key={r.accountId} className="py-2 flex justify-between">
+                          <span>
+                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                            {r.name}
+                          </span>
+                          <span className="font-mono tabular-nums text-rose-700">
+                            ({formatIDR(r.amount)})
+                          </span>
+                        </div>
+                      ))}
+                      <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
+                        <span>Laba Kotor</span>
+                        <span className="font-mono tabular-nums">
+                          {formatIDR(profitAndLoss.grossProfit)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                      BEBAN OPERASIONAL &amp; LAINNYA (6*, 8*)
+                    </div>
+                    <div className="pl-2 divide-y divide-slate-100">
+                      {profitAndLoss.expenseRows.map((r) => (
+                        <div key={r.accountId} className="py-2 flex justify-between">
+                          <span>
+                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                            {r.name}
+                          </span>
+                          <span className="font-mono tabular-nums text-rose-700">
+                            ({formatIDR(r.amount)})
+                          </span>
+                        </div>
+                      ))}
+                      {profitAndLoss.otherIncomeRows.map((r) => (
+                        <div key={r.accountId} className="py-2 flex justify-between">
+                          <span>
+                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                            {r.name}
+                          </span>
+                          <span className="font-mono tabular-nums text-emerald-700">
+                            {formatIDR(r.amount)}
+                          </span>
+                        </div>
+                      ))}
+                      {profitAndLoss.otherExpenseRows.map((r) => (
+                        <div key={r.accountId} className="py-2 flex justify-between">
+                          <span>
+                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                            {r.name}
+                          </span>
+                          <span className="font-mono tabular-nums text-rose-700">
+                            ({formatIDR(r.amount)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between pt-3 border-t-2 border-slate-300 text-sm font-bold text-slate-900">
+                    <span>Laba / (Rugi) Bersih</span>
+                    <span
+                      className={`font-mono tabular-nums ${
+                        profitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatIDR(profitAndLoss.netProfit)}
+                    </span>
+                  </div>
+                </div>
+              )}
           </div>
         )}
 
-        {/* 11. REMAINING CONFIG / SCHEDULE VIEWS */}
+        {/* 11. REAL CONFIG VIEWS (JOURNALS, TAXES, ACCOUNTING CONFIG, SCHEDULES) */}
         {(subMenu === 'config_settings' ||
           subMenu === 'config_online_payments' ||
           subMenu === 'taxes' ||
@@ -2705,11 +4073,11 @@ export function OdooAccountingView({
           subMenu === 'deferred_expenses' ||
           subMenu === 'depreciation' ||
           subMenu === 'loan_analysis') && (
-          <div className="max-w-3xl bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+          <div className="max-w-4xl bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                 <Settings className="w-4 h-4 text-[#714B67]" />
-                {SUB_TITLES[subMenu]}
+                {SUB_TITLES[subMenu]} — {data.activeCompany?.shortName}
               </div>
               <button
                 onClick={() => onJumpToApp('settings')}
@@ -2721,64 +4089,557 @@ export function OdooAccountingView({
 
             {subMenu === 'taxes' && (
               <div className="divide-y divide-slate-100">
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">PPN 11% (Penjualan Maklon)</span>
-                  <span className="font-mono text-emerald-700">Aktif · Default</span>
-                </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">PPN 12% (Non-Luxury Good)</span>
-                  <span className="font-mono text-slate-600">Aktif</span>
-                </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">0% (Bebas Pajak / Ekspor)</span>
-                  <span className="font-mono text-slate-600">Aktif</span>
-                </div>
+                {companyTaxConfigs.map((tc) => {
+                  const taxAcc = tc.taxAccountId ? accountMap.get(tc.taxAccountId) : undefined;
+                  return (
+                    <div key={tc.id} className="py-2.5 flex flex-wrap justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-900">{tc.name}</span>
+                        <span className="ml-2 font-mono text-[11px] text-slate-500">
+                          [{tc.code}] · Scope: {tc.taxScope}
+                        </span>
+                      </div>
+                      <div className="font-mono text-right">
+                        <span className="text-emerald-700 font-semibold">{tc.rate}%</span>
+                        {taxAcc && (
+                          <span className="ml-2 text-slate-500">
+                            → {taxAcc.code} {taxAcc.name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {companyTaxConfigs.length === 0 && (
+                  <div className="py-6 text-center text-slate-500">
+                    Belum ada konfigurasi pajak untuk perusahaan ini.
+                  </div>
+                )}
               </div>
             )}
 
             {subMenu === 'journals' && (
-              <div className="divide-y divide-slate-100">
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">Faktur Pelanggan (INV)</span>
-                  <span className="font-mono text-slate-500">Penjualan</span>
+              <div className="space-y-4">
+                <div className="divide-y divide-slate-100">
+                  {companyJournals.map((j) => {
+                    const defAcc = j.defaultAccountId ? accountMap.get(j.defaultAccountId) : undefined;
+                    return (
+                      <div key={j.id} className="py-2.5 flex flex-wrap justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            {j.name} ({j.code})
+                          </span>
+                          {defAcc && (
+                            <div className="text-[11px] font-mono text-slate-500">
+                              Akun Default: {defAcc.code} {defAcc.name}
+                            </div>
+                          )}
+                        </div>
+                        <span className="font-mono uppercase text-slate-600">{j.journalType}</span>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">Tagihan Vendor (BILL)</span>
-                  <span className="font-mono text-slate-500">Pembelian</span>
+                {companyBankAccounts.length > 0 && (
+                  <div className="pt-3 border-t border-slate-200">
+                    <div className="font-semibold text-slate-800 mb-2">Rekening Bank Perusahaan</div>
+                    {companyBankAccounts.map((ba) => (
+                      <div key={ba.id} className="flex justify-between py-1.5 text-slate-700">
+                        <span>
+                          {ba.accountName} — {ba.bankName}
+                        </span>
+                        <span className="font-mono">{ba.accountNumber}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {subMenu === 'config_settings' && (
+              <div className="space-y-4">
+                <p className="text-slate-600">
+                  Pemetaan akun otomatis Step 7 untuk entitas{' '}
+                  <span className="font-semibold text-slate-900">{data.activeCompany?.legalName}</span>.
+                  Setiap posting invoice, bill, dan pembayaran akan otomatis menjurnal ke akun COA milik perusahaan ini.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {(
+                    [
+                      ['arAccountId', 'Piutang Dagang (Customer AR)'],
+                      ['arIntercompanyAccountId', 'Piutang Intercompany (Jasa Maklon)'],
+                      ['apAccountId', 'Utang Usaha Vendor (AP)'],
+                      ['apIntercompanyAccountId', 'Utang Intercompany Maklon'],
+                      ['salesRevenueAccountId', 'Pendapatan Penjualan Trading'],
+                      ['maklonRevenueAccountId', 'Pendapatan Jasa Maklon SHI'],
+                      ['inventoryClearingAccountId', 'Pembelian / Persediaan Clearing'],
+                      ['expenseDefaultAccountId', 'Beban Operasional Default'],
+                      ['ppnOutAccountId', 'PPN Keluaran (21210010)'],
+                      ['ppnInAccountId', 'PPN Masukan (11210030)'],
+                      ['bankDefaultAccountId', 'Bank Operasional Default'],
+                      ['cashDefaultAccountId', 'Kas Tunai Default'],
+                    ] as Array<[keyof CompanyAccountingConfig, string]>
+                  ).map(([field, label]) => (
+                    <div key={field} className="space-y-1">
+                      <label className="block font-semibold text-slate-700">{label}</label>
+                      <select
+                        value={Number(configDraft[field] || 0)}
+                        onChange={(e) =>
+                          setConfigDraft((prev) => ({
+                            ...prev,
+                            [field]: e.target.value ? Number(e.target.value) : null,
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-[11px] bg-white"
+                      >
+                        <option value={0}>-- Pilih Akun COA --</option>
+                        {data.accounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.code} — {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
                 </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">Bank Operasional (BNK1)</span>
-                  <span className="font-mono text-slate-500">Bank</span>
-                </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">Kas Tunai (CSH1)</span>
-                  <span className="font-mono text-slate-500">Kas</span>
-                </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">Operasi Lainnya (MISC)</span>
-                  <span className="font-mono text-slate-500">Jurnal Umum</span>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  {onUpdateAccountingConfig && (
+                    <button
+                      type="button"
+                      disabled={busyId === 'save-acc-config'}
+                      onClick={() => onUpdateAccountingConfig(configDraft)}
+                      className="px-4 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      {busyId === 'save-acc-config' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Simpan Pemetaan Akun</span>
+                    </button>
+                  )}
+                  {onBackfillJournals && (
+                    <button
+                      type="button"
+                      disabled={busyId === 'backfill-journals'}
+                      onClick={() => onBackfillJournals()}
+                      className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded inline-flex items-center gap-1.5"
+                    >
+                      {busyId === 'backfill-journals' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Lengkapi Jurnal Histori</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
-            {subMenu !== 'taxes' && subMenu !== 'journals' && (
+            {subMenu !== 'taxes' && subMenu !== 'journals' && subMenu !== 'config_settings' && (
               <div className="text-slate-600 space-y-2">
                 <p>
-                  Konfigurasi <span className="font-semibold text-slate-800">{SUB_TITLES[subMenu]}</span> siap digunakan untuk pembukuan <span className="font-semibold">{data.user.companyName}</span>.
+                  Konfigurasi{' '}
+                  <span className="font-semibold text-slate-800">{SUB_TITLES[subMenu]}</span> aktif
+                  untuk pembukuan{' '}
+                  <span className="font-semibold">{data.activeCompany?.legalName || data.user.companyName}</span>.
                 </p>
                 <p>
-                  Mata uang dasar: <span className="font-mono font-semibold">IDR (Rupiah Indonesia)</span> · Termin default:{' '}
+                  Mata uang dasar: <span className="font-mono font-semibold">IDR (Rupiah Indonesia)</span>{' '}
+                  · Termin default:{' '}
                   <span className="font-mono font-semibold">
                     DP {data.appSettings?.defaultDpPercent ?? 50}% + Pelunasan
                   </span>{' '}
                   · Total Entri Jurnal aktif:{' '}
-                  <span className="font-mono font-semibold">{manualEntries.length + data.invoices.length}</span>.
+                  <span className="font-mono font-semibold">{companyJournalEntries.length}</span> ·
+                  Pembayaran tercatat:{' '}
+                  <span className="font-mono font-semibold">{companyPayments.length}</span>.
                 </p>
               </div>
             )}
           </div>
         )}
       </div>
+
+      {/* PAYMENT REGISTER MODAL (PARTIAL / FULL) */}
+      {paymentModalInv && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-md w-full p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Catat Pembayaran (Payment Register)</h3>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  {paymentModalInv.invoiceNumber} · Sisa: {formatIDR(getInvoiceResidual(paymentModalInv))}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModalInv(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Jurnal Kas / Bank
+                </label>
+                <select
+                  value={payJournalIdInput}
+                  onChange={(e) => {
+                    const jId = Number(e.target.value);
+                    setPayJournalIdInput(jId);
+                    const j = journalMap.get(jId);
+                    if (j?.journalType === 'cash') setPayMethodInput('cash');
+                    else if (j?.journalType === 'bank') setPayMethodInput('bank');
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
+                >
+                  {companyJournals
+                    .filter((j) => j.journalType === 'bank' || j.journalType === 'cash')
+                    .map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.code} — {j.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Metode Pembayaran
+                  </label>
+                  <select
+                    value={payMethodInput}
+                    onChange={(e) =>
+                      setPayMethodInput(e.target.value as 'bank' | 'cash' | 'transfer' | 'giro')
+                    }
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
+                  >
+                    <option value="bank">Bank</option>
+                    <option value="transfer">Transfer</option>
+                    <option value="cash">Kas Tunai</option>
+                    <option value="giro">Giro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Tanggal Pembayaran
+                  </label>
+                  <input
+                    type="date"
+                    value={payDateInput}
+                    onChange={(e) => setPayDateInput(e.target.value)}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold text-slate-700">Nominal Pembayaran (IDR)</label>
+                  <button
+                    type="button"
+                    onClick={() => setPayAmountInput(getInvoiceResidual(paymentModalInv))}
+                    className="text-[11px] text-[#017E84] hover:underline"
+                  >
+                    Bayar Penuh ({formatIDR(getInvoiceResidual(paymentModalInv))})
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={getInvoiceResidual(paymentModalInv)}
+                  value={payAmountInput}
+                  onChange={(e) => setPayAmountInput(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono font-semibold text-right"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Referensi / Bukti</label>
+                <input
+                  type="text"
+                  value={payRefInput}
+                  onChange={(e) => setPayRefInput(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Catatan (Opsional)</label>
+                <input
+                  type="text"
+                  value={payNotesInput}
+                  onChange={(e) => setPayNotesInput(e.target.value)}
+                  placeholder="Contoh: Termin 1 / Pelunasan transfer BCA"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPaymentModalInv(null)}
+                className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  payAmountInput <= 0 ||
+                  payAmountInput > getInvoiceResidual(paymentModalInv) ||
+                  busyId === `pay-inv-${paymentModalInv.id}`
+                }
+                onClick={submitPaymentModal}
+                className="px-4 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                style={{ backgroundColor: accentColor }}
+              >
+                {busyId === `pay-inv-${paymentModalInv.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Validasi Pembayaran &amp; Jurnal</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MANUAL JOURNAL ENTRY MODAL */}
+      {showManualJournalModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-3xl w-full p-5 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Buat Entri Jurnal Manual ({data.activeCompany?.shortName})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Debit &amp; Kredit harus seimbang sebelum diposting ke Buku Besar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManualJournalModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Jurnal</label>
+                <select
+                  value={manualJeJournalId}
+                  onChange={(e) => setManualJeJournalId(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                >
+                  {companyJournals.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.code} — {j.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Tanggal Entri</label>
+                <input
+                  type="date"
+                  value={manualJeDate}
+                  onChange={(e) => setManualJeDate(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Referensi</label>
+                <input
+                  type="text"
+                  value={manualJeRef}
+                  onChange={(e) => setManualJeRef(e.target.value)}
+                  placeholder="Memorial / Penyesuaian"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2 px-2">Akun COA</th>
+                    <th className="py-2 px-2">Label</th>
+                    <th className="py-2 px-2 text-right">Debit</th>
+                    <th className="py-2 px-2 text-right">Kredit</th>
+                    <th className="py-2 px-2 w-8" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {manualJeLines.map((line, idx) => (
+                    <tr key={idx}>
+                      <td className="py-1.5 px-2">
+                        <select
+                          value={line.accountId}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setManualJeLines((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, accountId: val } : row))
+                            );
+                          }}
+                          className="w-full px-2 py-1 border border-slate-300 rounded font-mono text-[11px]"
+                        >
+                          {data.accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.code} — {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-1.5 px-2">
+                        <input
+                          type="text"
+                          value={line.label}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setManualJeLines((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, label: val } : row))
+                            );
+                          }}
+                          className="w-full px-2 py-1 border border-slate-300 rounded"
+                        />
+                      </td>
+                      <td className="py-1.5 px-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={line.debit}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value || 0));
+                            setManualJeLines((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, debit: val, credit: val > 0 ? 0 : row.credit } : row
+                              )
+                            );
+                          }}
+                          className="w-28 text-right px-2 py-1 border border-slate-300 rounded font-mono"
+                        />
+                      </td>
+                      <td className="py-1.5 px-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={line.credit}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value || 0));
+                            setManualJeLines((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, credit: val, debit: val > 0 ? 0 : row.debit } : row
+                              )
+                            );
+                          }}
+                          className="w-28 text-right px-2 py-1 border border-slate-300 rounded font-mono"
+                        />
+                      </td>
+                      <td className="py-1.5 px-2 text-center">
+                        {manualJeLines.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManualJeLines((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-50 border-t border-slate-200 font-bold">
+                    <td colSpan={2} className="py-2 px-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManualJeLines((prev) => [
+                            ...prev,
+                            {
+                              accountId: data.accounts[0]?.id || 0,
+                              partnerId: 0,
+                              label: 'Baris tambahan',
+                              debit: 0,
+                              credit: 0,
+                            },
+                          ])
+                        }
+                        className="text-[#017E84] font-semibold hover:underline"
+                      >
+                        + Tambah Baris
+                      </button>
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono">{formatIDR(manualJeTotalDebit)}</td>
+                    <td className="py-2 px-2 text-right font-mono">{formatIDR(manualJeTotalCredit)}</td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+              <label className="inline-flex items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={manualJeAutoPost}
+                  onChange={(e) => setManualJeAutoPost(e.target.checked)}
+                />
+                <span>Langsung Posting ke Buku Besar</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`font-semibold ${
+                    manualJeBalanced ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {manualJeBalanced ? 'Seimbang' : 'Debit ≠ Kredit'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowManualJournalModal(false)}
+                  className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={!manualJeBalanced || !onCreateManualJournal || busyId === 'create-manual-journal'}
+                  onClick={async () => {
+                    if (!onCreateManualJournal) return;
+                    await onCreateManualJournal({
+                      journalId: manualJeJournalId || null,
+                      entryDate: manualJeDate,
+                      ref: manualJeRef || 'Jurnal Manual',
+                      notes: manualJeNotes || undefined,
+                      autoPost: manualJeAutoPost,
+                      lines: manualJeLines.map((l) => ({
+                        accountId: l.accountId,
+                        partnerId: l.partnerId || null,
+                        label: l.label || 'Baris Jurnal',
+                        debit: l.debit,
+                        credit: l.credit,
+                      })),
+                    });
+                    setShowManualJournalModal(false);
+                  }}
+                  className="px-4 py-1.5 text-white font-semibold rounded disabled:opacity-50"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  {manualJeAutoPost ? 'Simpan & Posting' : 'Simpan Draft'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

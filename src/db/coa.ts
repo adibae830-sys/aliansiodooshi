@@ -1,9 +1,16 @@
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { writeAuditLog } from './companies.ts';
 import { LEGACY_COA_COLS, normalizeLegacyCoa } from './legacyColumns.ts';
-import { chartOfAccounts } from './schema.ts';
+import {
+  bankAccounts,
+  chartOfAccounts,
+  companyAccountingConfigs,
+  fiscalPeriods,
+  journals,
+  taxConfigurations,
+} from './schema.ts';
 
 export interface CoaAuditContext {
   actorUserId?: number | null;
@@ -49,12 +56,14 @@ const DEFAULT_INDONESIAN_COA: Array<{
   { code: '11210012', name: 'Piutang PPN', accountType: 'Piutang', allowReconcile: true },
   { code: '11210013', name: 'Piutang PPN Barang Mewah', accountType: 'Piutang', allowReconcile: true },
   { code: '11210014', name: 'PPh 28A', accountType: 'Piutang', allowReconcile: true },
+  { code: '11210015', name: 'Piutang Intercompany Jasa Maklon', accountType: 'Piutang', allowReconcile: true },
   { code: '11210030', name: 'PPN Masukan', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11210040', name: 'Biaya Dibayar Dimuka', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11210050', name: 'Pendapatan yang Masih Harus Diterima', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11300180', name: 'Persediaan', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11300190', name: 'Persediaan Bahan Baku Herbal & Kemas', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11300200', name: 'Persediaan Barang Jadi Maklon', accountType: 'Aktiva Lancar', allowReconcile: false },
+  { code: '11300210', name: 'Persediaan Dalam Perjalanan / Clearing Pembelian', accountType: 'Aktiva Lancar', allowReconcile: false },
   { code: '11410010', name: 'Sewa Gedung', accountType: 'Prabayar', allowReconcile: false },
   { code: '11410020', name: 'Asuransi Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
   { code: '11410030', name: 'Iklan Dibayar Dimuka', accountType: 'Prabayar', allowReconcile: false },
@@ -76,6 +85,7 @@ const DEFAULT_INDONESIAN_COA: Array<{
   // Prefix 2 - Kewajiban
   { code: '21110010', name: 'Utang Usaha', accountType: 'Utang', allowReconcile: true },
   { code: '21110020', name: 'Utang Usaha Supplier Bahan Baku', accountType: 'Utang', allowReconcile: true },
+  { code: '21110025', name: 'Utang Intercompany Jasa Maklon', accountType: 'Utang', allowReconcile: true },
   { code: '21110030', name: 'Penerimaan Barang Belum Ditagih', accountType: 'Kewajiban Lancar', allowReconcile: true },
   { code: '21210010', name: 'PPN Keluaran', accountType: 'Kewajiban Lancar', allowReconcile: false },
   { code: '21210020', name: 'Utang Pajak PPh 21', accountType: 'Kewajiban Lancar', allowReconcile: false },
@@ -159,24 +169,22 @@ function coaScopeWhere(userId: number, companyScope?: number | number[] | null) 
 
 export async function ensureDefaultChartOfAccounts(
   userId: number,
-  companyId?: number | null
+  companyId?: number | null,
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0] = db
 ) {
   const mcReady = isMultiCompanySchemaReady();
   const scopedWhere =
     mcReady && companyId
-      ? and(
-          eq(chartOfAccounts.userId, userId),
-          or(eq(chartOfAccounts.companyId, companyId), isNull(chartOfAccounts.companyId))
-        )
+      ? eq(chartOfAccounts.companyId, companyId)
       : eq(chartOfAccounts.userId, userId);
 
-  const countRow = await db
-    .select({ count: sql<number>`count(*)::int` })
+  const existing = await txOrDb
+    .select({ code: chartOfAccounts.code })
     .from(chartOfAccounts)
     .where(scopedWhere);
 
-  if ((countRow[0]?.count || 0) === 0) {
-    await db.insert(chartOfAccounts).values(
+  if (existing.length === 0) {
+    await txOrDb.insert(chartOfAccounts).values(
       DEFAULT_INDONESIAN_COA.map((acc) => ({
         userId,
         ...(mcReady && companyId ? { companyId } : {}),
@@ -186,7 +194,267 @@ export async function ensureDefaultChartOfAccounts(
         allowReconcile: acc.allowReconcile,
       }))
     );
+    return;
   }
+
+  // Idempotently add newly introduced Step 7 standard accounts (e.g. intercompany AR/AP, clearing)
+  const existingCodes = new Set(existing.map((r) => r.code));
+  const criticalCodes = new Set([
+    '11110001',
+    '11120004',
+    '11210010',
+    '11210015',
+    '11210030',
+    '11300180',
+    '11300210',
+    '21110010',
+    '21110025',
+    '21210010',
+    '41100010',
+    '41100020',
+    '51100010',
+    '61600010',
+  ]);
+  const missing = DEFAULT_INDONESIAN_COA.filter(
+    (acc) => criticalCodes.has(acc.code) && !existingCodes.has(acc.code)
+  );
+  if (missing.length > 0) {
+    await txOrDb.insert(chartOfAccounts).values(
+      missing.map((acc) => ({
+        userId,
+        ...(mcReady && companyId ? { companyId } : {}),
+        code: acc.code,
+        name: acc.name,
+        accountType: acc.accountType,
+        allowReconcile: acc.allowReconcile,
+      }))
+    );
+  }
+}
+
+export async function ensureCompanyAccountingDefaults(
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: number,
+  companyId: number,
+  companyCode: string,
+  companyRole = 'trading'
+) {
+  await ensureDefaultChartOfAccounts(userId, companyId, txOrDb);
+
+  const coaRows = await txOrDb
+    .select()
+    .from(chartOfAccounts)
+    .where(eq(chartOfAccounts.companyId, companyId))
+    .orderBy(asc(chartOfAccounts.code), asc(chartOfAccounts.id));
+
+  const byCode = new Map(coaRows.map((a) => [a.code, a.id]));
+  const pick = (...codes: string[]) => {
+    for (const c of codes) {
+      const id = byCode.get(c);
+      if (id) return id;
+    }
+    return null;
+  };
+
+  const cshId = pick('11110001', '11110010');
+  const bnkId = pick('11120004', '11120001');
+  const arId = pick('11210010');
+  const arIcId = pick('11210015', '11210010');
+  const ppnInId = pick('11210030');
+  const clrId = pick('11300210', '11300180');
+  const apId = pick('21110010', '21110020');
+  const apIcId = pick('21110025', '21110010');
+  const ppnOutId = pick('21210010');
+  const maklonRevId = pick('41100010');
+  const salesRevId = pick('41100020', '41100010');
+  const cogsId = pick('51100010');
+  const expId = pick('61600010', '61300010');
+
+  // 1. Default Journals
+  const existingJournals = await txOrDb
+    .select()
+    .from(journals)
+    .where(eq(journals.companyId, companyId));
+  const jrnByCode = new Set(existingJournals.map((j) => j.code));
+  const defaultJournals = [
+    {
+      code: 'SAL',
+      name: `Jurnal Penjualan (${companyCode})`,
+      journalType: 'sales',
+      defaultAccountId: companyRole === 'manufacturer_maklon' ? maklonRevId : salesRevId,
+    },
+    {
+      code: 'PUR',
+      name: `Jurnal Pembelian (${companyCode})`,
+      journalType: 'purchase',
+      defaultAccountId: clrId,
+    },
+    {
+      code: 'BNK1',
+      name: `Bank Operasional (${companyCode})`,
+      journalType: 'bank',
+      defaultAccountId: bnkId,
+    },
+    {
+      code: 'CSH1',
+      name: `Kas Tunai (${companyCode})`,
+      journalType: 'cash',
+      defaultAccountId: cshId,
+    },
+    {
+      code: 'MISC',
+      name: `Jurnal Memorial & Penyesuaian (${companyCode})`,
+      journalType: 'general',
+      defaultAccountId: null,
+    },
+    {
+      code: 'INV',
+      name: `Penilaian Persediaan (${companyCode})`,
+      journalType: 'inventory',
+      defaultAccountId: clrId,
+    },
+  ];
+  const missingJournals = defaultJournals.filter((j) => !jrnByCode.has(j.code));
+  if (missingJournals.length > 0) {
+    await txOrDb.insert(journals).values(
+      missingJournals.map((j) => ({
+        companyId,
+        code: j.code,
+        name: j.name,
+        journalType: j.journalType,
+        defaultAccountId: j.defaultAccountId,
+        isActive: true,
+      }))
+    );
+  }
+
+  const allJournals =
+    missingJournals.length > 0
+      ? await txOrDb.select().from(journals).where(eq(journals.companyId, companyId))
+      : existingJournals;
+
+  // 2. Tax Configurations
+  const existingTaxes = await txOrDb
+    .select()
+    .from(taxConfigurations)
+    .where(eq(taxConfigurations.companyId, companyId));
+  const taxCodes = new Set(existingTaxes.map((t) => t.code));
+  const defaultTaxes = [
+    {
+      code: 'PPN-OUT-11',
+      name: 'PPN Keluaran 11%',
+      taxScope: 'sales',
+      rate: '11.00',
+      taxAccountId: ppnOutId,
+    },
+    {
+      code: 'PPN-IN-11',
+      name: 'PPN Masukan 11%',
+      taxScope: 'purchase',
+      rate: '11.00',
+      taxAccountId: ppnInId,
+    },
+    {
+      code: 'PPN-0',
+      name: 'Bebas PPN (0%)',
+      taxScope: 'sales',
+      rate: '0.00',
+      taxAccountId: null,
+    },
+  ];
+  const missingTaxes = defaultTaxes.filter((t) => !taxCodes.has(t.code));
+  if (missingTaxes.length > 0) {
+    await txOrDb.insert(taxConfigurations).values(
+      missingTaxes.map((t) => ({
+        companyId,
+        code: t.code,
+        name: t.name,
+        taxScope: t.taxScope,
+        rate: t.rate,
+        taxAccountId: t.taxAccountId,
+        isActive: true,
+      }))
+    );
+  }
+
+  // 3. Default Bank Account
+  const existingBanks = await txOrDb
+    .select({ id: bankAccounts.id })
+    .from(bankAccounts)
+    .where(eq(bankAccounts.companyId, companyId))
+    .limit(1);
+  if (existingBanks.length === 0) {
+    const bnkJournal = allJournals.find((j) => j.code === 'BNK1') || allJournals.find((j) => j.journalType === 'bank');
+    await txOrDb.insert(bankAccounts).values({
+      companyId,
+      accountName: `Rekening Operasional ${companyCode}`,
+      bankName: 'Bank BCA',
+      accountNumber: `880-${String(companyId).padStart(4, '0')}-001`,
+      coaAccountId: bnkId,
+      journalId: bnkJournal?.id ?? null,
+      isActive: true,
+    });
+  }
+
+  // 4. Current-year Fiscal Periods
+  const yr = new Date().getFullYear();
+  const existingPeriods = await txOrDb
+    .select({ month: fiscalPeriods.month })
+    .from(fiscalPeriods)
+    .where(and(eq(fiscalPeriods.companyId, companyId), eq(fiscalPeriods.year, yr)));
+  const existingMonths = new Set(existingPeriods.map((p) => p.month));
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const missingPeriods = [];
+  for (let m = 1; m <= 12; m++) {
+    if (!existingMonths.has(m)) {
+      const mm = String(m).padStart(2, '0');
+      const lastDay = new Date(yr, m, 0).getDate();
+      missingPeriods.push({
+        companyId,
+        name: `${monthNames[m - 1]} ${yr}`,
+        year: yr,
+        month: m,
+        startDate: `${yr}-${mm}-01`,
+        endDate: `${yr}-${mm}-${String(lastDay).padStart(2, '0')}`,
+        status: 'open',
+      });
+    }
+  }
+  if (missingPeriods.length > 0) {
+    await txOrDb.insert(fiscalPeriods).values(missingPeriods);
+  }
+
+  // 5. Company Accounting Config
+  const [existingCfg] = await txOrDb
+    .select()
+    .from(companyAccountingConfigs)
+    .where(eq(companyAccountingConfigs.companyId, companyId))
+    .limit(1);
+
+  if (!existingCfg) {
+    const [createdCfg] = await txOrDb
+      .insert(companyAccountingConfigs)
+      .values({
+        companyId,
+        arAccountId: arId,
+        arIntercompanyAccountId: arIcId,
+        apAccountId: apId,
+        apIntercompanyAccountId: apIcId,
+        salesRevenueAccountId: salesRevId,
+        maklonRevenueAccountId: maklonRevId,
+        inventoryClearingAccountId: clrId,
+        expenseDefaultAccountId: expId,
+        ppnOutAccountId: ppnOutId,
+        ppnInAccountId: ppnInId,
+        bankDefaultAccountId: bnkId,
+        cashDefaultAccountId: cshId,
+        cogsAccountId: cogsId,
+      })
+      .returning();
+    return { config: createdCfg, journals: allJournals, accounts: coaRows };
+  }
+
+  return { config: existingCfg, journals: allJournals, accounts: coaRows };
 }
 
 export async function listChartOfAccounts(

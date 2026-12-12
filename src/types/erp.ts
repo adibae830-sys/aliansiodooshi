@@ -684,17 +684,22 @@ export interface Invoice {
   shippingAddress?: string | null;
   invoiceScope?: string | null;
   invoiceNumber: string;
-  moveType: 'out_invoice' | 'in_bill' | string;
+  moveType: 'out_invoice' | 'in_bill' | 'out_refund' | 'in_refund' | 'entry' | string;
   partnerId: number;
   salesOrderId: number | null;
   purchaseOrderId: number | null;
   internalWarehouseDoId?: number | null;
   customerDoId?: number | null;
   intercompanyTxId?: number | null;
+  journalId?: number | null;
+  journalEntryId?: number | null;
+  reversalEntryId?: number | null;
   tradingPoRef?: string | null;
   description: string;
   amount: number;
   taxAmount?: number;
+  amountPaid?: number;
+  residualAmount?: number | null;
   state: 'draft' | 'posted' | 'paid' | 'cancelled' | string;
   dueDate: string;
   paymentTerm?: string | null;
@@ -775,10 +780,132 @@ export interface ExternalIntegration {
 export interface ChartAccount {
   id: number;
   userId: number;
+  companyId?: number | null;
   code: string;
   name: string;
   accountType: string;
   allowReconcile: boolean;
+}
+
+export interface AccountingJournal {
+  id: number;
+  companyId: number;
+  code: string;
+  name: string;
+  journalType: 'sales' | 'purchase' | 'bank' | 'cash' | 'general' | 'inventory' | string;
+  defaultAccountId: number | null;
+  isActive: boolean;
+  createdAt?: string | null;
+}
+
+export interface TaxConfiguration {
+  id: number;
+  companyId: number;
+  code: string;
+  name: string;
+  taxScope: 'sales' | 'purchase' | string;
+  rate: string;
+  taxAccountId: number | null;
+  isActive: boolean;
+}
+
+export interface FiscalPeriod {
+  id: number;
+  companyId: number;
+  name: string;
+  year: number;
+  month: number;
+  startDate: string;
+  endDate: string;
+  status: 'open' | 'locked' | 'closed' | string;
+}
+
+export interface BankAccountInfo {
+  id: number;
+  companyId: number;
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  coaAccountId: number | null;
+  journalId: number | null;
+  isActive: boolean;
+}
+
+export interface CompanyAccountingConfig {
+  id: number;
+  companyId: number;
+  arAccountId: number | null;
+  arIntercompanyAccountId: number | null;
+  apAccountId: number | null;
+  apIntercompanyAccountId: number | null;
+  salesRevenueAccountId: number | null;
+  maklonRevenueAccountId: number | null;
+  inventoryClearingAccountId: number | null;
+  expenseDefaultAccountId: number | null;
+  ppnOutAccountId: number | null;
+  ppnInAccountId: number | null;
+  bankDefaultAccountId: number | null;
+  cashDefaultAccountId: number | null;
+  cogsAccountId: number | null;
+}
+
+export interface JournalEntry {
+  id: number;
+  companyId: number;
+  journalId: number | null;
+  fiscalPeriodId: number | null;
+  entryNumber: string;
+  entryDate: string;
+  ref: string | null;
+  sourceDocType: string | null;
+  sourceDocId: number | null;
+  intercompanyTxId: number | null;
+  state: 'draft' | 'posted' | 'reversed' | string;
+  totalDebit: number;
+  totalCredit: number;
+  reversalOfId: number | null;
+  notes: string | null;
+  createdByUserId?: number | null;
+  postedByUserId?: number | null;
+  postedAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface JournalItem {
+  id: number;
+  companyId: number;
+  journalEntryId: number;
+  accountId: number;
+  partnerId: number | null;
+  label: string;
+  debit: number;
+  credit: number;
+  reconciled: boolean;
+  entryDate?: string | null;
+  currency?: string;
+  reconcileRef?: string | null;
+}
+
+export interface AccountingPayment {
+  id: number;
+  companyId: number;
+  paymentNumber: string;
+  paymentType: 'inbound' | 'outbound' | string;
+  paymentMethod: 'bank' | 'cash' | 'transfer' | 'giro' | string;
+  partnerId: number | null;
+  journalId: number | null;
+  coaAccountId: number | null;
+  invoiceId: number | null;
+  amount: number;
+  paymentDate: string;
+  reference: string | null;
+  notes?: string | null;
+  intercompanyTxId: number | null;
+  journalEntryId: number | null;
+  state: 'posted' | 'reversed' | string;
+  reversedAt?: string | null;
+  createdByUserId?: number | null;
+  createdAt?: string | null;
 }
 
 export interface QualityControlPoint {
@@ -1060,6 +1187,14 @@ export interface ErpWorkspace {
   invoices: Invoice[];
   invoiceLines?: InvoiceLine[];
   accounts: ChartAccount[];
+  journals?: AccountingJournal[];
+  taxConfigurations?: TaxConfiguration[];
+  fiscalPeriods?: FiscalPeriod[];
+  bankAccounts?: BankAccountInfo[];
+  accountingConfig?: CompanyAccountingConfig | null;
+  journalEntries?: JournalEntry[];
+  journalItems?: JournalItem[];
+  payments?: AccountingPayment[];
   appSettings: AppSettings;
   workspaceMembers: WorkspaceMember[];
   registeredUsers: RegisteredCompanyUser[];

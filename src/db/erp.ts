@@ -45,10 +45,12 @@ import {
 import {
   appSettings,
   auditLogs,
+  bankAccounts,
   bomLines,
   boms,
   clientMaterialReceipts,
   companies,
+  companyAccountingConfigs,
   componentPickingLines,
   componentPickingRequests,
   customerDeliveryOrderLines,
@@ -57,6 +59,7 @@ import {
   deliveryInstructions,
   externalIntegrations,
   fgReceiptTransfers,
+  fiscalPeriods,
   goodsReceiptLines,
   goodsReceipts,
   intercompanyTransactions,
@@ -64,11 +67,15 @@ import {
   internalWarehouseDos,
   invoiceLines,
   invoices,
+  journalEntries,
+  journalItems,
+  journals,
   manufacturingOrders,
   materialReturnLines,
   materialReturns,
   moMaterialMoves,
   partners,
+  payments,
   productionOutputs,
   products,
   purchaseOrderLines,
@@ -81,6 +88,7 @@ import {
   salesOrders,
   stockLots,
   stockMoves,
+  taxConfigurations,
   vendorReturnLines,
   vendorReturns,
   warehouseLocations,
@@ -89,7 +97,7 @@ import {
 } from './schema.ts';
 import { ensureStarterData } from './seed.ts';
 import { getSettingsBundle } from './settings.ts';
-import { listChartOfAccounts } from './coa.ts';
+import { ensureCompanyAccountingDefaults, listChartOfAccounts } from './coa.ts';
 import { listCompanyUsers } from './users.ts';
 import { getQualityBundle } from './quality.ts';
 import { warehouseMasterCache } from './cache.ts';
@@ -164,6 +172,14 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     rejectRecords: has('purchase', 'inventory'),
     vendorReturns: has('purchase', 'inventory'),
     vendorReturnLines: has('purchase', 'inventory'),
+    journals: has('invoicing'),
+    taxConfigurations: has('invoicing'),
+    fiscalPeriods: has('invoicing'),
+    bankAccounts: has('invoicing'),
+    accountingConfig: has('invoicing'),
+    journalEntries: has('invoicing'),
+    journalItems: has('invoicing'),
+    payments: has('invoicing'),
   };
 }
 
@@ -854,6 +870,66 @@ export async function getErpWorkspace(
                     )
                     .orderBy(desc(vendorReturns.id))
                 : Promise.resolve([]),
+            // 33: journals
+            () =>
+              need.journals && hasScope
+                ? db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id))
+                : Promise.resolve([]),
+            // 34: taxConfigurations
+            () =>
+              need.taxConfigurations && hasScope
+                ? db
+                    .select()
+                    .from(taxConfigurations)
+                    .where(inScope(taxConfigurations.companyId))
+                    .orderBy(asc(taxConfigurations.id))
+                : Promise.resolve([]),
+            // 35: fiscalPeriods
+            () =>
+              need.fiscalPeriods && hasScope
+                ? db
+                    .select()
+                    .from(fiscalPeriods)
+                    .where(inScope(fiscalPeriods.companyId))
+                    .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month))
+                : Promise.resolve([]),
+            // 36: bankAccounts
+            () =>
+              need.bankAccounts && hasScope
+                ? db
+                    .select()
+                    .from(bankAccounts)
+                    .where(inScope(bankAccounts.companyId))
+                    .orderBy(asc(bankAccounts.id))
+                : Promise.resolve([]),
+            // 37: accountingConfigs
+            () =>
+              need.accountingConfig && hasScope
+                ? db
+                    .select()
+                    .from(companyAccountingConfigs)
+                    .where(inScope(companyAccountingConfigs.companyId))
+                : Promise.resolve([]),
+            // 38: journalEntries
+            () =>
+              need.journalEntries && hasScope
+                ? db
+                    .select()
+                    .from(journalEntries)
+                    .where(inScope(journalEntries.companyId))
+                    .orderBy(desc(journalEntries.entryDate), desc(journalEntries.id))
+                    .limit(300)
+                : Promise.resolve([]),
+            // 39: payments
+            () =>
+              need.payments && hasScope
+                ? db
+                    .select()
+                    .from(payments)
+                    .where(inScope(payments.companyId))
+                    .orderBy(desc(payments.paymentDate), desc(payments.id))
+                    .limit(300)
+                : Promise.resolve([]),
           ])
         : runDbTasks([
             // Legacy single-company schema fallback
@@ -991,6 +1067,13 @@ export async function getErpWorkspace(
             () => Promise.resolve([]),
             () => Promise.resolve([]),
             () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
+            () => Promise.resolve([]),
           ]);
 
     let wave1 = await fetchWave1();
@@ -1042,7 +1125,62 @@ export async function getErpWorkspace(
       qcSortingRows,
       rejectRecordRows,
       vendorReturnRows,
+      journalRowsRaw,
+      taxConfigRowsRaw,
+      fiscalPeriodRowsRaw,
+      bankAccountRowsRaw,
+      accountingConfigRowsRaw,
+      journalEntryRows,
+      paymentRows,
     ] = wave1;
+
+    let journalRows = journalRowsRaw;
+    let taxConfigRows = taxConfigRowsRaw;
+    let fiscalPeriodRows = fiscalPeriodRowsRaw;
+    let bankAccountRows = bankAccountRowsRaw;
+    let accountingConfigRows = accountingConfigRowsRaw;
+
+    if (
+      mcReady &&
+      companyId &&
+      need.journals &&
+      (journalRows.length === 0 || accountingConfigRows.length === 0)
+    ) {
+      await ensureCompanyAccountingDefaults(
+        db,
+        userId,
+        companyId,
+        activeCompany?.code || 'CO',
+        activeCompany?.companyRole || 'trading'
+      );
+      [journalRows, taxConfigRows, fiscalPeriodRows, bankAccountRows, accountingConfigRows] =
+        await runDbTasks([
+          () => db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id)),
+          () =>
+            db
+              .select()
+              .from(taxConfigurations)
+              .where(inScope(taxConfigurations.companyId))
+              .orderBy(asc(taxConfigurations.id)),
+          () =>
+            db
+              .select()
+              .from(fiscalPeriods)
+              .where(inScope(fiscalPeriods.companyId))
+              .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month)),
+          () =>
+            db
+              .select()
+              .from(bankAccounts)
+              .where(inScope(bankAccounts.companyId))
+              .orderBy(asc(bankAccounts.id)),
+          () =>
+            db
+              .select()
+              .from(companyAccountingConfigs)
+              .where(inScope(companyAccountingConfigs.companyId)),
+        ]);
+    }
 
     const companyScopedIntegrations = companyId
       ? integrationRows.filter((r) => r.companyId === companyId)
@@ -1059,6 +1197,7 @@ export async function getErpWorkspace(
     const visibleIntDoIds = intDoRows.map((d) => d.id);
     const visibleCustDoIds = custDoRows.map((d) => d.id);
     const visibleInvoiceIds = invoiceRows.map((i) => i.id);
+    const visibleJournalEntryIds = journalEntryRows.map((j) => j.id);
     const allCompanyIds = allCompanies.map((c) => c.id);
     const warehouseCacheKey = allCompanyIds.slice().sort((a, b) => a - b).join(',');
     const cachedWarehouses =
@@ -1090,6 +1229,7 @@ export async function getErpWorkspace(
       intDoLineRows,
       custDoLineRows,
       invoiceLineRows,
+      journalItemRows,
     ] = await runDbTasks([
       () =>
         getSettingsBundle(
@@ -1223,6 +1363,14 @@ export async function getErpWorkspace(
               .from(invoiceLines)
               .where(inArray(invoiceLines.invoiceId, visibleInvoiceIds))
               .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.journalItems && visibleJournalEntryIds.length > 0
+          ? db
+              .select()
+              .from(journalItems)
+              .where(inArray(journalItems.journalEntryId, visibleJournalEntryIds))
+              .orderBy(asc(journalItems.id))
           : Promise.resolve([]),
     ]);
 
@@ -1401,6 +1549,14 @@ export async function getErpWorkspace(
       invoices: invoiceRows,
       invoiceLines: invoiceLineRows,
       accounts: accountRows,
+      journals: journalRows,
+      taxConfigurations: taxConfigRows,
+      fiscalPeriods: fiscalPeriodRows,
+      bankAccounts: bankAccountRows,
+      accountingConfig: accountingConfigRows.find((c) => c.companyId === companyId) ?? accountingConfigRows[0] ?? null,
+      journalEntries: journalEntryRows,
+      journalItems: journalItemRows,
+      payments: paymentRows,
       registeredUsers,
       quality: qualityBundle,
       allCompanies,
@@ -5248,21 +5404,42 @@ export async function updateInvoiceState(
       ? and(eq(invoices.id, invoiceId), eq(invoices.userId, userId), eq(invoices.companyId, companyId))
       : and(eq(invoices.id, invoiceId), eq(invoices.userId, userId));
 
-    if (mcReady && companyId && (state === 'posted' || state === 'paid')) {
+    if (mcReady && companyId && (state === 'posted' || state === 'paid' || state === 'cancelled')) {
       const [existingInv] = await db
-        .select({ id: invoices.id, moveType: invoices.moveType, state: invoices.state })
+        .select({
+          id: invoices.id,
+          moveType: invoices.moveType,
+          state: invoices.state,
+          journalEntryId: invoices.journalEntryId,
+        })
         .from(invoices)
         .where(invScope)
         .limit(1);
-      if (existingInv && existingInv.moveType === 'out_invoice') {
-        const { postStep6Invoice, payStep6Invoice } = await import('./step6.ts');
-        if (state === 'posted' && existingInv.state === 'draft') {
-          return await postStep6Invoice(userId, invoiceId, ctx);
+      if (existingInv && (state === 'posted' || state === 'paid')) {
+        if (existingInv.moveType === 'out_invoice') {
+          const { postStep6Invoice, payStep6Invoice } = await import('./step6.ts');
+          if (state === 'posted' && existingInv.state === 'draft') {
+            return await postStep6Invoice(userId, invoiceId, ctx);
+          }
+          if (state === 'paid' && existingInv.state === 'posted') {
+            const paidRes = await payStep6Invoice(userId, invoiceId, undefined, ctx);
+            return paidRes.invoice;
+          }
+        } else {
+          const { postInvoiceWithJournal, registerInvoicePayment } = await import('./step7.ts');
+          if (state === 'posted' && existingInv.state === 'draft') {
+            const res = await postInvoiceWithJournal(userId, invoiceId, ctx);
+            return res.invoice;
+          }
+          if (state === 'paid' && existingInv.state === 'posted') {
+            const paidRes = await registerInvoicePayment(userId, invoiceId, undefined, ctx);
+            return paidRes.invoice;
+          }
         }
-        if (state === 'paid' && existingInv.state === 'posted') {
-          const paidRes = await payStep6Invoice(userId, invoiceId, undefined, ctx);
-          return paidRes.invoice;
-        }
+      }
+      if (existingInv && state === 'cancelled' && existingInv.state === 'posted' && existingInv.journalEntryId) {
+        const { reverseJournalEntry } = await import('./step7.ts');
+        await reverseJournalEntry(userId, existingInv.journalEntryId, { reason: 'Pembatalan dokumen' }, ctx);
       }
     }
 
@@ -5270,7 +5447,10 @@ export async function updateInvoiceState(
       const [inv] = mcReady
         ? await tx
             .update(invoices)
-            .set({ state })
+            .set({
+              state,
+              ...(state === 'cancelled' ? { residualAmount: 0 } : {}),
+            })
             .where(invScope)
             .returning()
         : (
@@ -5381,6 +5561,8 @@ export async function createManualInvoice(
       invoiceNumber = `${prefixMap[input.moveType]}-${String(seq).padStart(3, '0')}`;
     }
 
+    const amountInt = Math.max(0, Math.round(input.amount));
+    const targetState = input.state === 'posted' ? 'posted' : 'draft';
     const manualInvValues = {
       userId,
       ...(companyId
@@ -5395,6 +5577,8 @@ export async function createManualInvoice(
                 : ctx?.companyRole === 'trading'
                   ? 'trading_customer_sales'
                   : 'shi_maklon_service',
+            residualAmount: amountInt,
+            ...(targetState === 'posted' ? { postedAt: new Date(), validatedByUserId: ctx?.actorUserId ?? userId } : {}),
           }
         : {}),
       invoiceNumber,
@@ -5403,18 +5587,30 @@ export async function createManualInvoice(
       salesOrderId: null,
       purchaseOrderId: null,
       description: input.description.trim(),
-      amount: Math.max(0, Math.round(input.amount)),
-      state: input.state === 'posted' ? 'posted' : 'draft',
+      amount: amountInt,
+      state: targetState,
       dueDate: input.dueDate || addDaysDate(14),
     };
-    const [created] = mcReady
-      ? await db.insert(invoices).values(manualInvValues).returning()
-      : (
-          await db
-            .insert(invoices)
-            .values(manualInvValues)
-            .returning(LEGACY_INVOICE_COLS)
-        ).map(normalizeLegacyInvoice);
+    let created = mcReady
+      ? (await db.insert(invoices).values(manualInvValues).returning())[0]
+      : normalizeLegacyInvoice(
+          (
+            await db
+              .insert(invoices)
+              .values(manualInvValues)
+              .returning(LEGACY_INVOICE_COLS)
+          )[0]
+        );
+
+    if (mcReady && companyId && targetState === 'posted' && input.moveType !== 'entry') {
+      const { generateJournalForInvoiceInTx } = await import('./step7.ts');
+      const jr = await db.transaction((tx) =>
+        generateJournalForInvoiceInTx(tx, userId, created.id, ctx!)
+      );
+      if (jr?.invoice) {
+        created = jr.invoice;
+      }
+    }
 
     const isCrossCo = Boolean(ctx?.isCrossCompanyFinanceSession);
     await writeAuditLog(db, {
@@ -5561,11 +5757,22 @@ export async function createVendorBillFromPurchaseOrder(
             }`,
           amount,
           taxAmount,
+          residualAmount: amount,
           state: targetState,
+          ...(targetState === 'posted' ? { postedAt: new Date(), validatedByUserId: ctx.actorUserId ?? userId } : {}),
           dueDate: input?.dueDate || addDaysDate(30),
           createdByUserId: ctx.actorUserId ?? userId,
         })
         .returning();
+
+      let finalBill = createdBill;
+      if (targetState === 'posted') {
+        const { generateJournalForInvoiceInTx } = await import('./step7.ts');
+        const journalRes = await generateJournalForInvoiceInTx(tx, userId, createdBill.id, ctx);
+        if (journalRes?.invoice) {
+          finalBill = journalRes.invoice;
+        }
+      }
 
       const isCrossCo = Boolean(ctx.isCrossCompanyFinanceSession);
       await writeAuditLog(tx, {
@@ -5575,21 +5782,22 @@ export async function createVendorBillFromPurchaseOrder(
           ? 'cross_company_finance_create_bill'
           : 'create_vendor_bill_from_po',
         entityType: 'invoice',
-        entityId: createdBill.id,
-        summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Menerbitkan Vendor Bill ${createdBill.invoiceNumber} atas nama Trading dari PO ${po.poNumber} (Ship-To Gudang SHI)`,
+        entityId: finalBill.id,
+        summary: `${isCrossCo ? '[Cross-Company Finance] ' : ''}Menerbitkan Vendor Bill ${finalBill.invoiceNumber} atas nama Trading dari PO ${po.poNumber} (Ship-To Gudang SHI)`,
         afterJson: JSON.stringify({
-          invoiceNumber: createdBill.invoiceNumber,
+          invoiceNumber: finalBill.invoiceNumber,
           purchaseOrderId: po.id,
           poNumber: po.poNumber,
           buyerCompanyId: billCompanyId,
           physicalCompanyId: po.physicalCompanyId ?? null,
           shippingAddress: shipToAddress,
           amount,
+          journalEntryId: finalBill.journalEntryId ?? null,
           state: targetState,
         }),
       });
 
-      return createdBill;
+      return finalBill;
     });
   } catch (error) {
     console.error('Database query failed in createVendorBillFromPurchaseOrder:', error);

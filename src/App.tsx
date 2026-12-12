@@ -579,6 +579,14 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'invoices',
     'invoiceLines',
     'accounts',
+    'journals',
+    'taxConfigurations',
+    'fiscalPeriods',
+    'bankAccounts',
+    'accountingConfig',
+    'journalEntries',
+    'journalItems',
+    'payments',
     'internalWarehouseDos',
     'internalWarehouseDoLines',
     'customerDeliveryOrders',
@@ -2917,10 +2925,92 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload || {}),
                     }),
-                  'Pembayaran faktur berhasil dicatat (Lunas).',
+                  'Pembayaran berhasil dicatat & jurnal pembayaran otomatis terposting.',
+                  ['invoicing', 'sales']
+                )
+              }
+              onCreateManualJournal={(payload) =>
+                runAction(
+                  'create-manual-journal',
+                  () =>
+                    apiRequest('/api/accounting/journal-entries', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Entri jurnal manual berhasil disimpan.',
                   ['invoicing']
                 )
               }
+              onPostJournalEntry={(entryId) =>
+                runAction(
+                  `post-je-${entryId}`,
+                  () =>
+                    apiRequest(`/api/accounting/journal-entries/${entryId}/post`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Jurnal berhasil diposting ke Buku Besar.',
+                  ['invoicing']
+                )
+              }
+              onReverseJournalEntry={(entryId, payload) =>
+                runAction(
+                  `rev-je-${entryId}`,
+                  () =>
+                    apiRequest(`/api/accounting/journal-entries/${entryId}/reverse`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Jurnal pembalik (reversal) berhasil diterbitkan.',
+                  ['invoicing']
+                )
+              }
+              onUpdateAccountingConfig={(payload) =>
+                runAction(
+                  'save-acc-config',
+                  () =>
+                    apiRequest('/api/accounting/config', getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pemetaan akun default perusahaan berhasil diperbarui.',
+                  ['invoicing']
+                )
+              }
+              onUpdateFiscalPeriodStatus={(periodId, status) =>
+                runAction(
+                  `fp-${periodId}`,
+                  () =>
+                    apiRequest(`/api/accounting/fiscal-periods/${periodId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ status }),
+                    }),
+                  status === 'open'
+                    ? 'Periode fiskal dibuka kembali.'
+                    : `Periode fiskal dikunci (${status}).`,
+                  ['invoicing']
+                )
+              }
+              onBackfillJournals={() =>
+                runAction(
+                  'backfill-journals',
+                  () =>
+                    apiRequest('/api/accounting/backfill-journals', getToken, {
+                      method: 'POST',
+                    }),
+                  'Jurnal otomatis untuk dokumen historis berhasil dilengkapi.',
+                  ['invoicing']
+                )
+              }
+              onFetchAccountingReport={(reportType, params) => {
+                const qs = new URLSearchParams({ type: reportType });
+                if (params?.dateFrom) qs.set('dateFrom', params.dateFrom);
+                if (params?.dateTo) qs.set('dateTo', params.dateTo);
+                if (params?.accountId) qs.set('accountId', String(params.accountId));
+                return apiRequest<Record<string, unknown>>(
+                  `/api/accounting/reports?${qs.toString()}`,
+                  getToken
+                );
+              }}
               onCreateAccount={(payload) =>
                 runAction(
                   'create-coa',
