@@ -595,9 +595,12 @@ record('T10', 'Sinkronisasi UI Accounting, Dashboard Home, pembersihan hardcode 
   assert.match(accountingViewTsx, /executive_summary/);
   assert.match(accountingViewTsx, /invoice_analysis/);
 
-  // 2) Executive Dashboard embedded at Home + Settings integrity check panel
-  assert.match(appSwitcherTsx, /OdooExecutiveDashboard/);
+  // 2) Clean Odoo-style Home (App Launcher + Dashboard icon) & dedicated Dashboard module + Settings integrity panel
+  assert.doesNotMatch(appSwitcherTsx, /<OdooExecutiveDashboard/);
+  assert.match(appSwitcherTsx, /key:\s*'dashboard'/);
   assert.match(settingsViewTsx, /Audit Integritas Data ERP/);
+  assert.match(appTsx, /activeApp === 'dashboard'/);
+  assert.match(appTsx, /<OdooExecutiveDashboard/);
   assert.match(appTsx, /onFetchDashboardSummary/);
   assert.match(appTsx, /\/api\/dashboard\/summary/);
   assert.match(appTsx, /\/api\/reports\/operational/);

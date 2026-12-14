@@ -104,6 +104,7 @@ import { warehouseMasterCache } from './cache.ts';
 
 const VALID_WORKSPACE_MODULES = new Set([
   'home',
+  'dashboard',
   'sales',
   'purchase',
   'inventory',

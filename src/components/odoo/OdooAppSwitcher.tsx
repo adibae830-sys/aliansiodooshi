@@ -1,13 +1,9 @@
 import { useState } from 'react';
 import { ErpWorkspace } from '../../types/erp';
-import {
-  DashboardSummaryData,
-  IntegrityCheckReport,
-  OdooExecutiveDashboard,
-} from './OdooExecutiveDashboard';
 
 export type OdooAppKey =
   | 'home'
+  | 'dashboard'
   | 'sales'
   | 'manufacturing'
   | 'quality'
@@ -22,35 +18,21 @@ interface OdooAppSwitcherProps {
   data: ErpWorkspace;
   onSelectApp: (app: OdooAppKey) => void;
   onOpenUserApprovals?: () => void;
-  onJumpToSubMenu?: (app: Exclude<OdooAppKey, 'home'>, subMenu: string) => void;
-  onFetchDashboardSummary?: (params: {
-    dateFrom: string;
-    dateTo: string;
-  }) => Promise<DashboardSummaryData>;
-  onFetchOperationalReport?: (
-    reportType: string,
-    params: { dateFrom: string; dateTo: string }
-  ) => Promise<Record<string, unknown>>;
-  onFetchIntercompanyReport?: (params: {
-    dateFrom: string;
-    dateTo: string;
-  }) => Promise<Record<string, unknown>>;
-  onFetchIntegrityCheck?: () => Promise<IntegrityCheckReport>;
-  onRepairIntegrityCheck?: () => Promise<{
-    repaired: {
-      residualsRepaired: number;
-      generatedInvoiceJournals: number;
-      generatedPaymentJournals: number;
-      sosResynced: number;
-    };
-    report: IntegrityCheckReport;
-  }>;
 }
 
 const SHI_LOGO_PATH = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
 
 function AppIconSvg({ appKey }: { appKey: OdooAppKey }) {
   switch (appKey) {
+    case 'dashboard':
+      return (
+        <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
+          <rect x="6" y="7" width="12" height="11" rx="2.5" fill="#2E7D32" />
+          <rect x="22" y="7" width="12" height="16" rx="2.5" fill="#0F766E" />
+          <rect x="6" y="22" width="12" height="11" rx="2.5" fill="#66B82D" />
+          <rect x="22" y="27" width="12" height="6" rx="2" fill="#F59E0B" />
+        </svg>
+      );
     case 'sales':
       return (
         <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
@@ -155,16 +137,11 @@ export function OdooAppSwitcher({
   data,
   onSelectApp,
   onOpenUserApprovals,
-  onJumpToSubMenu,
-  onFetchDashboardSummary,
-  onFetchOperationalReport,
-  onFetchIntercompanyReport,
-  onFetchIntegrityCheck,
-  onRepairIntegrityCheck,
 }: OdooAppSwitcherProps) {
   const [logoFailed, setLogoFailed] = useState(false);
 
   const baseApps: Array<{ key: OdooAppKey; label: string }> = [
+    { key: 'dashboard', label: 'Dashboard' },
     { key: 'sales', label: 'Sales' },
     { key: 'invoicing', label: 'Akuntansi' },
     { key: 'purchase', label: 'Purchase' },
@@ -215,9 +192,10 @@ export function OdooAppSwitcher({
       if (isTradingContext && ['manufacturing', 'quality', 'shopfloor'].includes(a.key)) {
         return false;
       }
-      const hasUserPermission = isCompanyAdmin || userAllowedSet.has(a.key);
+      const hasUserPermission =
+        a.key === 'dashboard' || isCompanyAdmin || userAllowedSet.has(a.key);
       if (!hasUserPermission) return false;
-      return a.key === 'settings' || visibleKeys.includes(a.key);
+      return a.key === 'dashboard' || a.key === 'settings' || visibleKeys.includes(a.key);
     })
     .map((a) => ({
       ...a,
@@ -236,8 +214,8 @@ export function OdooAppSwitcher({
     companyTitle.toLowerCase().includes('lengkapi nama badan hukum');
 
   return (
-    <div className="min-h-[calc(100vh-48px)] relative overflow-hidden flex flex-col items-center pt-10 sm:pt-14 px-6 pb-16 bg-transparent">
-      <div className="relative z-10 w-full max-w-[740px] flex flex-col items-center">
+    <div className="min-h-[calc(100vh-48px)] relative overflow-hidden flex flex-col items-center justify-center px-6 py-10 bg-transparent">
+      <div className="relative z-10 w-full max-w-[680px] flex flex-col items-center">
         {/* Corporate Identity Header */}
         <div className="mb-10 flex flex-col items-center text-center">
           {!isTradingContext && !logoFailed ? (
@@ -272,7 +250,7 @@ export function OdooAppSwitcher({
         </div>
 
         {needsTradingLegalName && (
-          <div className="mb-5 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+          <div className="mb-6 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
             <div className="text-xs text-amber-950 leading-snug">
               Nama badan hukum resmi <span className="font-bold">Trading Company</span> belum dilengkapi. Lengkapi di Pengaturan Umum agar dokumen PO &amp; Faktur akurat.
             </div>
@@ -304,8 +282,8 @@ export function OdooAppSwitcher({
           </div>
         )}
 
-        {/* App Launcher Grid */}
-        <div className="w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-x-6 gap-y-8 justify-items-center print:hidden">
+        {/* Odoo-style App Launcher Grid */}
+        <div className="w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-x-6 gap-y-8 justify-items-center">
           {apps.map((app) => (
             <button
               key={app.key}
@@ -325,22 +303,6 @@ export function OdooAppSwitcher({
           ))}
         </div>
       </div>
-
-      {/* Role-Aware Executive & Operational Dashboard + Reports Hub */}
-      {onFetchDashboardSummary && (
-        <div className="relative z-10 w-full flex justify-center">
-          <OdooExecutiveDashboard
-            data={data}
-            onSelectApp={onSelectApp}
-            onJumpToSubMenu={onJumpToSubMenu}
-            onFetchDashboardSummary={onFetchDashboardSummary}
-            onFetchOperationalReport={onFetchOperationalReport}
-            onFetchIntercompanyReport={onFetchIntercompanyReport}
-            onFetchIntegrityCheck={onFetchIntegrityCheck}
-            onRepairIntegrityCheck={onRepairIntegrityCheck}
-          />
-        </div>
-      )}
     </div>
   );
 }

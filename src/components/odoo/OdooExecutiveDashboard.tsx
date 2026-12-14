@@ -145,6 +145,8 @@ interface OdooExecutiveDashboardProps {
     };
     report: IntegrityCheckReport;
   }>;
+  activeTab?: 'overview' | 'operational' | 'intercompany' | 'integrity';
+  onSelectTab?: (tab: 'overview' | 'operational' | 'intercompany' | 'integrity') => void;
 }
 
 type OpReportType =
@@ -182,6 +184,8 @@ export function OdooExecutiveDashboard({
   onFetchIntercompanyReport,
   onFetchIntegrityCheck,
   onRepairIntegrityCheck,
+  activeTab: controlledTab,
+  onSelectTab,
 }: OdooExecutiveDashboardProps) {
   const todayIso = new Date().toISOString().slice(0, 10);
   const monthStartIso = `${todayIso.slice(0, 7)}-01`;
@@ -194,7 +198,12 @@ export function OdooExecutiveDashboard({
 
   const [dateFrom, setDateFrom] = useState(yearStartIso);
   const [dateTo, setDateTo] = useState(todayIso);
-  const [activeTab, setActiveTab] = useState<'overview' | 'operational' | 'intercompany' | 'integrity'>('overview');
+  const [internalTab, setInternalTab] = useState<'overview' | 'operational' | 'intercompany' | 'integrity'>('overview');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: 'overview' | 'operational' | 'intercompany' | 'integrity') => {
+    setInternalTab(tab);
+    onSelectTab?.(tab);
+  };
 
   const [summary, setSummary] = useState<DashboardSummaryData | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
@@ -474,7 +483,7 @@ export function OdooExecutiveDashboard({
   };
 
   return (
-    <div className="w-full max-w-[1140px] mt-10 space-y-4 text-xs">
+    <div className="w-full max-w-[1200px] space-y-4 text-xs">
       {/* Header & Controls */}
       <div className="bg-white/95 backdrop-blur-xs border border-[#2E7D32]/20 rounded-xl p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">

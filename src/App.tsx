@@ -19,6 +19,7 @@ import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
 import {
   DashboardSummaryData,
   IntegrityCheckReport,
+  OdooExecutiveDashboard,
 } from './components/odoo/OdooExecutiveDashboard';
 import { OdooSalesView, SalesSubMenu } from './components/odoo/OdooSalesView';
 import {
@@ -50,6 +51,7 @@ import { ErpActionsProvider } from './context/ErpActionsContext';
 
 const APP_TITLES: Record<OdooAppKey, string> = {
   home: 'Aplikasi',
+  dashboard: 'Dashboard',
   sales: 'Sales',
   manufacturing: 'Manufaktur',
   quality: 'Kualitas',
@@ -75,6 +77,12 @@ interface TopMenuGroup {
 }
 
 const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
+  dashboard: [
+    { id: 'dash_overview', label: 'Ringkasan Eksekutif', directKey: 'overview', items: [] },
+    { id: 'dash_operational', label: 'Laporan Operasional', directKey: 'operational', items: [] },
+    { id: 'dash_intercompany', label: 'Laporan Intercompany', directKey: 'intercompany', items: [] },
+    { id: 'dash_integrity', label: 'Audit Integritas Data', directKey: 'integrity', items: [] },
+  ],
   sales: [
     {
       id: 'sales_order',
@@ -432,6 +440,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
 };
 
 const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
+  dashboard: 'overview',
   sales: 'quotations',
   manufacturing: 'operations',
   quality: 'overview',
@@ -445,6 +454,7 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
 
 const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
   home: ['registeredUsers'],
+  dashboard: ['registeredUsers', 'allCompanies'],
   sales: [
     'partners',
     'products',
@@ -737,6 +747,7 @@ export default function App() {
     (app: OdooAppKey): boolean => {
       if (app === 'home') return true;
       if (!effectiveUser || effectiveUser.approvalStatus !== 'approved') return false;
+      if (app === 'dashboard') return true;
       if (
         currentCompany?.companyRole === 'trading' &&
         ['manufacturing', 'quality', 'shopfloor'].includes(app)
@@ -1225,7 +1236,7 @@ export default function App() {
   }
 
   const firstAllowedApp = (
-    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings'] as OdooAppKey[]
+    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings', 'dashboard'] as OdooAppKey[]
   ).find((appKey) => canAccessApp(appKey));
   const fallbackReturnApp = canAccessApp(lastApp) ? lastApp : firstAllowedApp;
 
@@ -1238,13 +1249,23 @@ export default function App() {
   const companyShortLabel = currentCompany?.shortName || companyBrandName;
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
+  const canViewDashIntercompany = Boolean(
+    isAdminUser ||
+      currentCompany?.role === 'admin' ||
+      currentCompany?.canCrossCompanyFinance ||
+      (currentCompany?.allowedModules ?? effectiveUser?.allowedModules ?? []).includes('invoicing')
+  );
   const currentMenuGroups = !isHome
-    ? MODULE_DROPDOWNS[activeApp].filter(
-        (group) =>
-          activeApp !== 'settings' ||
-          isAdminUser ||
-          (group.id !== 'set_usr' && group.id !== 'set_api')
-      )
+    ? MODULE_DROPDOWNS[activeApp].filter((group) => {
+        if (activeApp === 'settings') {
+          return isAdminUser || (group.id !== 'set_usr' && group.id !== 'set_api');
+        }
+        if (activeApp === 'dashboard') {
+          if (group.id === 'dash_integrity') return isAdminUser;
+          if (group.id === 'dash_intercompany') return canViewDashIntercompany;
+        }
+        return true;
+      })
     : [];
   const currentSubMenu = !isHome ? subMenuMap[activeApp] : '';
 
@@ -1327,7 +1348,9 @@ export default function App() {
               <nav className="hidden md:flex items-center gap-1 text-xs">
                 {currentMenuGroups.map((group) => {
                   const isOpen = openDropdownId === group.id;
-                  const containsActive = group.items.some((i) => i.key === currentSubMenu);
+                  const containsActive =
+                    (Boolean(group.directKey) && group.directKey === currentSubMenu) ||
+                    group.items.some((i) => i.key === currentSubMenu);
 
                   return (
                     <div key={group.id} className="relative">
@@ -1746,56 +1769,70 @@ export default function App() {
                     }
                   : undefined
               }
-              onJumpToSubMenu={(app, sub) => {
-                setAppSubMenu(app, sub);
-                selectApp(app);
-              }}
-              onFetchDashboardSummary={({ dateFrom, dateTo }) => {
-                const qs = new URLSearchParams({ dateFrom, dateTo });
-                return apiRequest<DashboardSummaryData>(
-                  `/api/dashboard/summary?${qs.toString()}`,
-                  getToken
-                );
-              }}
-              onFetchOperationalReport={(reportType, { dateFrom, dateTo }) => {
-                const qs = new URLSearchParams({ type: reportType, dateFrom, dateTo });
-                return apiRequest<Record<string, unknown>>(
-                  `/api/reports/operational?${qs.toString()}`,
-                  getToken
-                );
-              }}
-              onFetchIntercompanyReport={({ dateFrom, dateTo }) => {
-                const qs = new URLSearchParams({ dateFrom, dateTo });
-                return apiRequest<Record<string, unknown>>(
-                  `/api/reports/intercompany?${qs.toString()}`,
-                  getToken
-                );
-              }}
-              onFetchIntegrityCheck={
-                isAdminUser
-                  ? () => apiRequest<IntegrityCheckReport>('/api/admin/integrity-check', getToken)
-                  : undefined
-              }
-              onRepairIntegrityCheck={
-                isAdminUser
-                  ? async () => {
-                      const res = await apiRequest<{
-                        repaired: {
-                          residualsRepaired: number;
-                          generatedInvoiceJournals: number;
-                          generatedPaymentJournals: number;
-                          sosResynced: number;
-                        };
-                        report: IntegrityCheckReport;
-                      }>('/api/admin/integrity-check/repair', getToken, {
-                        method: 'POST',
-                      });
-                      await refreshAfterMutation(['invoicing', 'sales']);
-                      return res;
-                    }
-                  : undefined
-              }
             />
+          )}
+
+          {activeApp === 'dashboard' && (
+            <div className="px-4 sm:px-6 py-5 flex justify-center">
+              <OdooExecutiveDashboard
+                data={workspace}
+                activeTab={
+                  (subMenuMap.dashboard as 'overview' | 'operational' | 'intercompany' | 'integrity') ||
+                  'overview'
+                }
+                onSelectTab={(tab) => setAppSubMenu('dashboard', tab)}
+                onSelectApp={selectApp}
+                onJumpToSubMenu={(app, sub) => {
+                  setAppSubMenu(app, sub);
+                  selectApp(app);
+                }}
+                onFetchDashboardSummary={({ dateFrom, dateTo }) => {
+                  const qs = new URLSearchParams({ dateFrom, dateTo });
+                  return apiRequest<DashboardSummaryData>(
+                    `/api/dashboard/summary?${qs.toString()}`,
+                    getToken
+                  );
+                }}
+                onFetchOperationalReport={(reportType, { dateFrom, dateTo }) => {
+                  const qs = new URLSearchParams({ type: reportType, dateFrom, dateTo });
+                  return apiRequest<Record<string, unknown>>(
+                    `/api/reports/operational?${qs.toString()}`,
+                    getToken
+                  );
+                }}
+                onFetchIntercompanyReport={({ dateFrom, dateTo }) => {
+                  const qs = new URLSearchParams({ dateFrom, dateTo });
+                  return apiRequest<Record<string, unknown>>(
+                    `/api/reports/intercompany?${qs.toString()}`,
+                    getToken
+                  );
+                }}
+                onFetchIntegrityCheck={
+                  isAdminUser
+                    ? () => apiRequest<IntegrityCheckReport>('/api/admin/integrity-check', getToken)
+                    : undefined
+                }
+                onRepairIntegrityCheck={
+                  isAdminUser
+                    ? async () => {
+                        const res = await apiRequest<{
+                          repaired: {
+                            residualsRepaired: number;
+                            generatedInvoiceJournals: number;
+                            generatedPaymentJournals: number;
+                            sosResynced: number;
+                          };
+                          report: IntegrityCheckReport;
+                        }>('/api/admin/integrity-check/repair', getToken, {
+                          method: 'POST',
+                        });
+                        await refreshAfterMutation(['invoicing', 'sales']);
+                        return res;
+                      }
+                    : undefined
+                }
+              />
+            </div>
           )}
 
           {activeApp === 'sales' && (
