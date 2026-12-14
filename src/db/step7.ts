@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, runDbTasks } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { ensureCompanyAccountingDefaults } from './coa.ts';
 import { getNextCompanySequence, writeAuditLog } from './companies.ts';
@@ -902,37 +902,43 @@ export async function getCompanyAccountingSnapshot(userId: number, ctx?: Step7Co
   const meta = await resolveCompanyMeta(db, companyId, ctx);
   await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
 
-  const [configRows, journalRows, taxRows, periodRows, bankRows, accountRows] = await Promise.all([
-    db
-      .select()
-      .from(companyAccountingConfigs)
-      .where(eq(companyAccountingConfigs.companyId, companyId))
-      .limit(1),
-    db
-      .select()
-      .from(journals)
-      .where(eq(journals.companyId, companyId))
-      .orderBy(asc(journals.id)),
-    db
-      .select()
-      .from(taxConfigurations)
-      .where(eq(taxConfigurations.companyId, companyId))
-      .orderBy(asc(taxConfigurations.id)),
-    db
-      .select()
-      .from(fiscalPeriods)
-      .where(eq(fiscalPeriods.companyId, companyId))
-      .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month)),
-    db
-      .select()
-      .from(bankAccounts)
-      .where(eq(bankAccounts.companyId, companyId))
-      .orderBy(asc(bankAccounts.id)),
-    db
-      .select()
-      .from(chartOfAccounts)
-      .where(eq(chartOfAccounts.companyId, companyId))
-      .orderBy(asc(chartOfAccounts.code)),
+  const [configRows, journalRows, taxRows, periodRows, bankRows, accountRows] = await runDbTasks([
+    () =>
+      db
+        .select()
+        .from(companyAccountingConfigs)
+        .where(eq(companyAccountingConfigs.companyId, companyId))
+        .limit(1),
+    () =>
+      db
+        .select()
+        .from(journals)
+        .where(eq(journals.companyId, companyId))
+        .orderBy(asc(journals.id)),
+    () =>
+      db
+        .select()
+        .from(taxConfigurations)
+        .where(eq(taxConfigurations.companyId, companyId))
+        .orderBy(asc(taxConfigurations.id)),
+    () =>
+      db
+        .select()
+        .from(fiscalPeriods)
+        .where(eq(fiscalPeriods.companyId, companyId))
+        .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month)),
+    () =>
+      db
+        .select()
+        .from(bankAccounts)
+        .where(eq(bankAccounts.companyId, companyId))
+        .orderBy(asc(bankAccounts.id)),
+    () =>
+      db
+        .select()
+        .from(chartOfAccounts)
+        .where(eq(chartOfAccounts.companyId, companyId))
+        .orderBy(asc(chartOfAccounts.code)),
   ]);
 
   return {
@@ -2331,35 +2337,40 @@ export async function generateAccountingReport(
   const meta = await resolveCompanyMeta(db, companyId, ctx);
   await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
 
-  const [acctRows, jeRows, jiRows, invRows, partnerRows] = await Promise.all([
-    db
-      .select()
-      .from(chartOfAccounts)
-      .where(eq(chartOfAccounts.companyId, companyId))
-      .orderBy(asc(chartOfAccounts.code)),
-    db
-      .select()
-      .from(journalEntries)
-      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.state, 'posted')))
-      .orderBy(asc(journalEntries.entryDate), asc(journalEntries.id)),
-    db
-      .select()
-      .from(journalItems)
-      .where(eq(journalItems.companyId, companyId))
-      .orderBy(asc(journalItems.id)),
-    db
-      .select()
-      .from(invoices)
-      .where(eq(invoices.companyId, companyId)),
-    db
-      .select({ id: partners.id, name: partners.name })
-      .from(partners)
-      .where(
-        and(
-          eq(partners.userId, userId),
-          or(eq(partners.companyId, companyId), eq(partners.isShared, true), isNull(partners.companyId))
-        )
-      ),
+  const [acctRows, jeRows, jiRows, invRows, partnerRows] = await runDbTasks([
+    () =>
+      db
+        .select()
+        .from(chartOfAccounts)
+        .where(eq(chartOfAccounts.companyId, companyId))
+        .orderBy(asc(chartOfAccounts.code)),
+    () =>
+      db
+        .select()
+        .from(journalEntries)
+        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.state, 'posted')))
+        .orderBy(asc(journalEntries.entryDate), asc(journalEntries.id)),
+    () =>
+      db
+        .select()
+        .from(journalItems)
+        .where(eq(journalItems.companyId, companyId))
+        .orderBy(asc(journalItems.id)),
+    () =>
+      db
+        .select()
+        .from(invoices)
+        .where(eq(invoices.companyId, companyId)),
+    () =>
+      db
+        .select({ id: partners.id, name: partners.name })
+        .from(partners)
+        .where(
+          and(
+            eq(partners.userId, userId),
+            or(eq(partners.companyId, companyId), eq(partners.isShared, true), isNull(partners.companyId))
+          )
+        ),
   ]);
 
   return computeAccountingReportFromData(

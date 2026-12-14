@@ -2,7 +2,45 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import { setActiveCompanyHeaderId, setSelectedCompanyHeaderIds } from '../lib/api';
-import { CompanyAccessInfo } from '../types/erp';
+import { CompanyAccessInfo, UserPreferences } from '../types/erp';
+
+export const DEFAULT_CLIENT_PREFERENCES: UserPreferences = {
+  theme: 'light',
+  fontFamily: 'Inter',
+  fontSize: 'normal',
+  defaultLandingPage: 'home',
+  sidebarMode: 'expanded',
+  sidebarCollapsed: false,
+  tableDensity: 'compact',
+};
+
+function normalizeClientPreferences(raw: unknown): UserPreferences {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_CLIENT_PREFERENCES };
+  }
+  const obj = raw as Partial<UserPreferences>;
+  return {
+    userId: typeof obj.userId === 'number' ? obj.userId : undefined,
+    theme: obj.theme === 'dark' || obj.theme === 'system' ? obj.theme : 'light',
+    fontFamily:
+      obj.fontFamily === 'Roboto' ||
+      obj.fontFamily === 'Poppins' ||
+      obj.fontFamily === 'Arial' ||
+      obj.fontFamily === 'System Default'
+        ? obj.fontFamily
+        : 'Inter',
+    fontSize:
+      obj.fontSize === 'small' || obj.fontSize === 'large' ? obj.fontSize : 'normal',
+    defaultLandingPage: obj.defaultLandingPage || 'home',
+    sidebarMode:
+      obj.sidebarMode === 'collapsed' || obj.sidebarMode === 'remember'
+        ? obj.sidebarMode
+        : 'expanded',
+    sidebarCollapsed: Boolean(obj.sidebarCollapsed),
+    tableDensity: obj.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
+    updatedAt: obj.updatedAt ?? null,
+  };
+}
 
 export interface AuthUser {
   id: number;
@@ -24,12 +62,17 @@ interface AuthContextValue {
   activeCompany: CompanyAccessInfo | null;
   companies: CompanyAccessInfo[];
   selectedCompanyIds: number[];
+  preferences: UserPreferences;
   loading: boolean;
   authError: string | null;
   authErrorCode: string | null;
   authNotice: string | null;
   clearAuthMessages: () => void;
   refreshSession: () => Promise<AuthUser | null>;
+  refreshPreferences: () => Promise<UserPreferences>;
+  updateUserPreferences: (patch: Partial<UserPreferences>) => Promise<UserPreferences>;
+  resetUserPreferences: () => Promise<UserPreferences>;
+  saveSidebarCollapsed: (collapsed: boolean) => Promise<UserPreferences>;
   switchCompany: (companyId: number) => Promise<CompanyAccessInfo | null>;
   toggleSelectedCompany: (companyId: number) => Promise<number[]>;
   setSelectedCompanies: (companyIds: number[]) => number[];
@@ -79,6 +122,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [activeCompany, setActiveCompany] = useState<CompanyAccessInfo | null>(null);
   const [companies, setCompanies] = useState<CompanyAccessInfo[]>([]);
   const [selectedCompanyIds, setSelectedCompanyIdsState] = useState<number[]>([]);
+  const [preferences, setPreferences] = useState<UserPreferences>({
+    ...DEFAULT_CLIENT_PREFERENCES,
+  });
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
@@ -165,6 +211,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const authUser = data.user as AuthUser;
           setUser(authUser);
           applyCompanyContext(data.activeCompany, data.companies, authUser.id);
+          if (data.preferences) {
+            setPreferences(normalizeClientPreferences(data.preferences));
+          }
         }
       } catch {
         // Keep unauthenticated state if session check fails or times out
@@ -197,16 +246,102 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const nextUser = data.user as AuthUser;
         setUser(nextUser);
         applyCompanyContext(data.activeCompany, data.companies, nextUser.id);
+        if (data.preferences) {
+          setPreferences(normalizeClientPreferences(data.preferences));
+        }
         return nextUser;
       }
       if (res.ok && data?.authenticated === false) {
         setUser(null);
         applyCompanyContext(null, [], null);
+        setPreferences({ ...DEFAULT_CLIENT_PREFERENCES });
       }
       return null;
     } catch {
       return null;
     }
+  };
+
+  const refreshPreferences = async (): Promise<UserPreferences> => {
+    const token = tokenRef.current;
+    const res = await fetch('/api/preferences', {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal memuat preferensi personal.');
+    }
+    const normalized = normalizeClientPreferences(data);
+    setPreferences(normalized);
+    return normalized;
+  };
+
+  const updateUserPreferences = async (
+    patch: Partial<UserPreferences>
+  ): Promise<UserPreferences> => {
+    const token = tokenRef.current;
+    const res = await fetch('/api/preferences', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal menyimpan preferensi personal.');
+    }
+    const normalized = normalizeClientPreferences(data);
+    setPreferences(normalized);
+    return normalized;
+  };
+
+  const resetUserPreferences = async (): Promise<UserPreferences> => {
+    const token = tokenRef.current;
+    const res = await fetch('/api/preferences/reset', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal mereset preferensi personal.');
+    }
+    const normalized = normalizeClientPreferences(data);
+    setPreferences(normalized);
+    return normalized;
+  };
+
+  const saveSidebarCollapsed = async (collapsed: boolean): Promise<UserPreferences> => {
+    const token = tokenRef.current;
+    const res = await fetch('/api/preferences/sidebar', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ sidebarCollapsed: collapsed }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal menyimpan status sidebar.');
+    }
+    const normalized = normalizeClientPreferences(data);
+    setPreferences(normalized);
+    return normalized;
   };
 
   const switchCompany = async (companyId: number): Promise<CompanyAccessInfo | null> => {
@@ -323,6 +458,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const authUser = data.user as AuthUser;
       setUser(authUser);
       applyCompanyContext(data.activeCompany, data.companies, authUser.id);
+      setPreferences(normalizeClientPreferences(data.preferences));
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -366,6 +502,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const authUser = data.user as AuthUser;
       setUser(authUser);
       applyCompanyContext(data.activeCompany, data.companies, authUser.id);
+      setPreferences(normalizeClientPreferences(data.preferences));
       return true;
     } catch (error: unknown) {
       setAuthError(
@@ -409,6 +546,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const authUser = data.user as AuthUser;
       setUser(authUser);
       applyCompanyContext(data.activeCompany, data.companies, authUser.id);
+      setPreferences(normalizeClientPreferences(data.preferences));
       return true;
     } catch (error: unknown) {
       await signOut(auth).catch(() => {});
@@ -436,6 +574,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokenRef.current = null;
     setUser(null);
     applyCompanyContext(null, [], null);
+    setPreferences({ ...DEFAULT_CLIENT_PREFERENCES });
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -462,12 +601,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         activeCompany,
         companies,
         selectedCompanyIds,
+        preferences,
         loading,
         authError,
         authErrorCode,
         authNotice,
         clearAuthMessages,
         refreshSession,
+        refreshPreferences,
+        updateUserPreferences,
+        resetUserPreferences,
+        saveSidebarCollapsed,
         switchCompany,
         toggleSelectedCompany,
         setSelectedCompanies,

@@ -575,6 +575,40 @@ async function applyStep8ReportingIndexesIfNeeded(): Promise<void> {
   }
 }
 
+const USER_PREFERENCES_DDL = `
+CREATE TABLE IF NOT EXISTS user_preferences (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  theme TEXT NOT NULL DEFAULT 'light',
+  font_family TEXT NOT NULL DEFAULT 'Inter',
+  font_size TEXT NOT NULL DEFAULT 'normal',
+  default_landing_page TEXT NOT NULL DEFAULT 'home',
+  sidebar_mode TEXT NOT NULL DEFAULT 'expanded',
+  sidebar_collapsed BOOLEAN NOT NULL DEFAULT FALSE,
+  table_density TEXT NOT NULL DEFAULT 'compact',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id
+  ON user_preferences (user_id);
+`;
+
+async function applyUserPreferencesTableIfNeeded(): Promise<void> {
+  try {
+    const tblRes = await pool.query<{ exists: boolean }>(
+      `SELECT (to_regclass('public.user_preferences') IS NOT NULL) AS exists`
+    );
+    if (!tblRes.rows[0]?.exists) {
+      const sqlPrefs = await readMigrationSqlFile('012_phase2_user_preferences.sql');
+      await pool.query(sqlPrefs || USER_PREFERENCES_DDL);
+    }
+  } catch (err) {
+    if (!isPrivilegeError(err)) {
+      console.warn('[User Preferences Bootstrap]', err);
+    }
+  }
+}
+
 export function invalidateCompanyBaselineCache(workspaceOwnerId?: number): void {
   if (typeof workspaceOwnerId === 'number') {
     ensuredBaselinePromises.delete(workspaceOwnerId);
@@ -1138,6 +1172,7 @@ const FAST_PROBE_TABLES = Array.from(
     'journal_items',
     'payments',
     'company_accounting_configs',
+    'user_preferences',
   ])
 );
 
@@ -1149,6 +1184,7 @@ async function runFastSchemaProbe(): Promise<{
   allColumnsPresent: boolean;
   perfReady: boolean;
   step8PerfReady: boolean;
+  userPrefsReady: boolean;
 }> {
   const res = await pool.query<{
     table_count: number;
@@ -1156,6 +1192,7 @@ async function runFastSchemaProbe(): Promise<{
     step7_col_count: number;
     perf_ready: boolean;
     step8_perf_ready: boolean;
+    user_prefs_ready: boolean;
   }>(
     `SELECT
        (
@@ -1200,7 +1237,8 @@ async function runFastSchemaProbe(): Promise<{
            )
        ) AS step7_col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready,
-       (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready`,
+       (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready,
+       (to_regclass('public.user_preferences') IS NOT NULL) AS user_prefs_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1211,6 +1249,7 @@ async function runFastSchemaProbe(): Promise<{
       (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
+    userPrefsReady: Boolean(row?.user_prefs_ready),
   };
 }
 
@@ -1301,6 +1340,7 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     await applyPerfIndexesIfNeeded();
     await applyStep8ReportingIndexesIfNeeded();
   }
+  await applyUserPreferencesTableIfNeeded();
 }
 
 export async function ensureDatabaseTables(options?: { full?: boolean }): Promise<void> {
@@ -1323,6 +1363,9 @@ export async function ensureDatabaseTables(options?: { full?: boolean }): Promis
           }
           if (!probe.step8PerfReady) {
             void applyStep8ReportingIndexesIfNeeded().catch(() => {});
+          }
+          if (!probe.userPrefsReady) {
+            await applyUserPreferencesTableIfNeeded();
           }
           return;
         }

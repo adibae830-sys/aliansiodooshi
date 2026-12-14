@@ -1,5 +1,5 @@
 import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
-import { db, rawDb } from './index.ts';
+import { db, rawDb, runDbTasks } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { writeAuditLog } from './companies.ts';
 import {
@@ -306,46 +306,49 @@ export async function getDashboardSummary(
   } = null;
 
   if (canViewFinancials) {
-    const [invFinRows, acctRows, jeRows, jiRows, partnerRows] = await Promise.all([
-      execRows<{
-        ar_total: number;
-        ar_intercompany: number;
-        ap_total: number;
-        ap_intercompany: number;
-        overdue_ar_count: number;
-        overdue_ap_count: number;
-        unjournaled_count: number;
-      }>(sql`
-        SELECT
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'out_invoice' AND state = 'posted'), 0)::bigint AS ar_total,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND invoice_scope = 'shi_maklon_service'), 0)::bigint AS ar_intercompany,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'in_bill' AND state = 'posted'), 0)::bigint AS ap_total,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND invoice_scope = 'intercompany_maklon_bill'), 0)::bigint AS ap_intercompany,
-          COUNT(*) FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ar_count,
-          COUNT(*) FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ap_count,
-          COUNT(*) FILTER (WHERE state IN ('posted', 'paid') AND amount > 0 AND journal_entry_id IS NULL)::int AS unjournaled_count
-        FROM invoices
-        WHERE company_id = ${companyId}
-      `),
-      db.select().from(chartOfAccounts).where(eq(chartOfAccounts.companyId, companyId)),
-      db
-        .select()
-        .from(journalEntries)
-        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.state, 'posted'))),
-      db.select().from(journalItems).where(eq(journalItems.companyId, companyId)),
-      db
-        .select({ id: partners.id, name: partners.name })
-        .from(partners)
-        .where(
-          and(
-            eq(partners.userId, userId),
-            or(eq(partners.companyId, companyId), eq(partners.isShared, true), isNull(partners.companyId))
-          )
-        ),
+    const [invFinRows, acctRows, jeRows, jiRows, partnerRows] = await runDbTasks([
+      () =>
+        execRows<{
+          ar_total: number;
+          ar_intercompany: number;
+          ap_total: number;
+          ap_intercompany: number;
+          overdue_ar_count: number;
+          overdue_ap_count: number;
+          unjournaled_count: number;
+        }>(sql`
+          SELECT
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'out_invoice' AND state = 'posted'), 0)::bigint AS ar_total,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND invoice_scope = 'shi_maklon_service'), 0)::bigint AS ar_intercompany,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'in_bill' AND state = 'posted'), 0)::bigint AS ap_total,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND invoice_scope = 'intercompany_maklon_bill'), 0)::bigint AS ap_intercompany,
+            COUNT(*) FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ar_count,
+            COUNT(*) FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ap_count,
+            COUNT(*) FILTER (WHERE state IN ('posted', 'paid') AND amount > 0 AND journal_entry_id IS NULL)::int AS unjournaled_count
+          FROM invoices
+          WHERE company_id = ${companyId}
+        `),
+      () => db.select().from(chartOfAccounts).where(eq(chartOfAccounts.companyId, companyId)),
+      () =>
+        db
+          .select()
+          .from(journalEntries)
+          .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.state, 'posted'))),
+      () => db.select().from(journalItems).where(eq(journalItems.companyId, companyId)),
+      () =>
+        db
+          .select({ id: partners.id, name: partners.name })
+          .from(partners)
+          .where(
+            and(
+              eq(partners.userId, userId),
+              or(eq(partners.companyId, companyId), eq(partners.isShared, true), isNull(partners.companyId))
+            )
+          ),
     ]);
 
     const invFin = invFinRows[0] || {};

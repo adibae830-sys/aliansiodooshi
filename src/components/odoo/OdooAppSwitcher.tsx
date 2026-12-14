@@ -200,7 +200,10 @@ export function OdooAppSwitcher({
         return false;
       }
       const hasUserPermission =
-        a.key === 'dashboard' || isCompanyAdmin || userAllowedSet.has(a.key);
+        a.key === 'dashboard' ||
+        a.key === 'settings' ||
+        isCompanyAdmin ||
+        userAllowedSet.has(a.key);
       if (!hasUserPermission) return false;
       if (a.key === 'dashboard') return showDashboard;
       return a.key === 'settings' || visibleKeys.includes(a.key);

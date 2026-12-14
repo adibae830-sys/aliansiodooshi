@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
   UserCheck,
@@ -27,10 +28,17 @@ import {
   CompanySequence,
   ErpWorkspace,
   RegisteredCompanyUser,
+  UserPreferences,
 } from '../../types/erp';
 import { IntegrityCheckReport } from './OdooExecutiveDashboard';
+import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
 
-export type SettingsSubMenu = 'general' | 'users' | 'appearance' | 'integrations';
+export type SettingsSubMenu =
+  | 'general'
+  | 'users'
+  | 'appearance'
+  | 'personal'
+  | 'integrations';
 
 export interface UserCompanyAssignmentDraft {
   companyId: number;
@@ -128,6 +136,11 @@ interface OdooSettingsViewProps {
     };
     report: IntegrityCheckReport;
   }>;
+  userPreferences?: UserPreferences;
+  availableLandingPages?: LandingPageOption[];
+  onPreviewPersonalPreferences?: (draft: UserPreferences | null) => void;
+  onSavePersonalPreferences?: (draft: UserPreferences) => Promise<void>;
+  onResetPersonalPreferences?: () => Promise<void>;
 }
 
 const THEME_PRESETS = [
@@ -505,11 +518,20 @@ export function OdooSettingsView({
   onUpdateCompanySequence,
   onFetchIntegrityCheck,
   onRepairIntegrityCheck,
+  userPreferences,
+  availableLandingPages,
+  onPreviewPersonalPreferences,
+  onSavePersonalPreferences,
+  onResetPersonalPreferences,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
   const activeCompany = data.activeCompany ?? null;
   const isActiveTrading = activeCompany?.companyRole === 'trading';
   const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
+  const activeModsSet = new Set(activeCompany?.allowedModules ?? data.user.allowedModules ?? []);
+  const hasCompanySettingsAccess =
+    isAdmin || activeCompany?.role === 'admin' || activeModsSet.has('settings');
+  const effectiveSubMenu: SettingsSubMenu = !hasCompanySettingsAccess ? 'personal' : subMenu;
   const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
   const [loadingIntegrity, setLoadingIntegrity] = useState(false);
   const [repairingIntegrity, setRepairingIntegrity] = useState(false);
@@ -886,12 +908,16 @@ export function OdooSettingsView({
     icon: typeof Building2;
     badgeCount?: number;
   }> = [
-    {
-      key: 'general',
-      label: 'Pengaturan Umum',
-      desc: 'Perusahaan, CPOBAB, Pajak & DP',
-      icon: Building2,
-    },
+    ...(hasCompanySettingsAccess
+      ? [
+          {
+            key: 'general' as SettingsSubMenu,
+            label: 'Pengaturan Umum',
+            desc: 'Perusahaan, CPOBAB, Pajak & DP',
+            icon: Building2,
+          },
+        ]
+      : []),
     ...(isAdmin
       ? [
           {
@@ -903,11 +929,21 @@ export function OdooSettingsView({
           },
         ]
       : []),
+    ...(hasCompanySettingsAccess
+      ? [
+          {
+            key: 'appearance' as SettingsSubMenu,
+            label: 'Tampilan & Modul',
+            desc: 'Warna tema, layout & menu aplikasi',
+            icon: Palette,
+          },
+        ]
+      : []),
     {
-      key: 'appearance',
-      label: 'Tampilan & Modul',
-      desc: 'Warna tema, layout & menu aplikasi',
-      icon: Palette,
+      key: 'personal',
+      label: 'Personal Settings',
+      desc: 'Tema, font, ukuran, landing & tabel',
+      icon: SlidersHorizontal,
     },
     ...(isAdmin
       ? [
@@ -922,30 +958,42 @@ export function OdooSettingsView({
   ];
 
   const isSaving = busyId === 'save-settings';
+  const resolvedPersonalPrefs: UserPreferences = userPreferences ??
+    data.userPreferences ?? {
+      theme: 'light',
+      fontFamily: 'Inter',
+      fontSize: 'normal',
+      defaultLandingPage: 'home',
+      sidebarMode: 'expanded',
+      sidebarCollapsed: false,
+      tableDensity: 'compact',
+    };
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Control Panel */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleSaveAllSettings}
-            disabled={isSaving}
-            className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-            style={{ backgroundColor: accentColor }}
-          >
-            <Save className="w-3.5 h-3.5" />
-            {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
-          </button>
-          <span className="text-sm font-semibold text-slate-900">
-            Pengaturan Aplikasi
+      {/* Control Panel (shown for company/admin settings, hidden on Personal Settings which has dedicated Save/Reset controls) */}
+      {effectiveSubMenu !== 'personal' && hasCompanySettingsAccess && (
+        <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleSaveAllSettings}
+              disabled={isSaving}
+              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              style={{ backgroundColor: accentColor }}
+            >
+              <Save className="w-3.5 h-3.5" />
+              {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+            <span className="text-sm font-semibold text-slate-900">
+              Pengaturan Aplikasi
+            </span>
+          </div>
+
+          <span className="text-xs text-slate-500 hidden sm:inline">
+            Semua perubahan tersimpan ke database perusahaan aktif
           </span>
         </div>
-
-        <span className="text-xs text-slate-500 hidden sm:inline">
-          Semua perubahan tersimpan ke database akun Anda
-        </span>
-      </div>
+      )}
 
       {/* Odoo Split Settings Body */}
       <div className="flex-1 flex flex-col md:flex-row">
@@ -953,7 +1001,7 @@ export function OdooSettingsView({
         <aside className="w-full md:w-64 bg-white/88 backdrop-blur-xs border-b md:border-b-0 md:border-r border-[#2E7D32]/15 p-3 space-y-1 shrink-0">
           {sidebarItems.map((item) => {
             const Icon = item.icon;
-            const active = subMenu === item.key;
+            const active = effectiveSubMenu === item.key;
             return (
               <button
                 key={item.key}
@@ -989,7 +1037,7 @@ export function OdooSettingsView({
         {/* Main Settings Content */}
         <main className="flex-1 p-5 sm:p-7 max-w-5xl space-y-6">
           {/* 1. GENERAL SETTINGS */}
-          {subMenu === 'general' && (
+          {effectiveSubMenu === 'general' && hasCompanySettingsAccess && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6">
                 <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
@@ -2140,7 +2188,7 @@ export function OdooSettingsView({
           )}
 
           {/* 2. USER ACCOUNT, APPROVALS & WORKSPACE MEMBERS */}
-          {subMenu === 'users' && isAdmin && (
+          {effectiveSubMenu === 'users' && isAdmin && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -3075,7 +3123,7 @@ export function OdooSettingsView({
           )}
 
           {/* 3. APPEARANCE & MODULE CUSTOMIZATION */}
-          {subMenu === 'appearance' && (
+          {effectiveSubMenu === 'appearance' && hasCompanySettingsAccess && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
                 <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
@@ -3200,8 +3248,33 @@ export function OdooSettingsView({
             </div>
           )}
 
+          {/* 3B. PERSONAL SETTINGS (PER-USER PREFERENCES) */}
+          {effectiveSubMenu === 'personal' && (
+            <PersonalSettingsPanel
+              savedPreferences={resolvedPersonalPrefs}
+              availableLandingPages={
+                availableLandingPages && availableLandingPages.length > 0
+                  ? availableLandingPages
+                  : [{ key: 'home', label: 'Beranda / App Launcher' }]
+              }
+              accentColor={accentColor}
+              saving={busyId === 'save-personal-prefs' || busyId === 'reset-personal-prefs'}
+              onPreviewChange={(draft) => onPreviewPersonalPreferences?.(draft)}
+              onSavePreferences={async (draft) => {
+                if (onSavePersonalPreferences) {
+                  await onSavePersonalPreferences(draft);
+                }
+              }}
+              onResetPreferences={async () => {
+                if (onResetPersonalPreferences) {
+                  await onResetPersonalPreferences();
+                }
+              }}
+            />
+          )}
+
           {/* 4. EXTERNAL API & WEBHOOK INTEGRATIONS */}
-          {subMenu === 'integrations' && isAdmin && (
+          {effectiveSubMenu === 'integrations' && isAdmin && (
             <div className="space-y-5">
               <div className="bg-white border border-slate-200 rounded overflow-hidden">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">

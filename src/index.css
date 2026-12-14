@@ -1,21 +1,71 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
-  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-display: "Inter", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Inter", "DM Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
+  html {
+    font-size: 14px;
+    color-scheme: light;
+  }
+
+  html[data-font-size="small"] {
+    font-size: 13px;
+  }
+
+  html[data-font-size="normal"] {
+    font-size: 14px;
+  }
+
+  html[data-font-size="large"] {
+    font-size: 16px;
+  }
+
+  html[data-font-family="Inter"] {
+    --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+    --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-font-family="Roboto"] {
+    --font-sans: "Roboto", system-ui, -apple-system, sans-serif;
+    --font-display: "Roboto", system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-font-family="Poppins"] {
+    --font-sans: "Poppins", system-ui, -apple-system, sans-serif;
+    --font-display: "Poppins", system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-font-family="Arial"] {
+    --font-sans: Arial, Helvetica, sans-serif;
+    --font-display: Arial, Helvetica, sans-serif;
+  }
+
+  html[data-font-family="System Default"] {
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-display: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #e6f0e8;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
   }
 }
 
@@ -35,4 +85,270 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   TABLE DISPLAY DENSITY (Compact vs Comfortable)
+   Applied consistently across ERP tables without removing columns or data.
+   ============================================================================ */
+
+html[data-table-density="compact"] table:not(.preview-table-comfortable) thead th {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+  padding-left: 0.7rem;
+  padding-right: 0.7rem;
+}
+
+html[data-table-density="compact"] table:not(.preview-table-comfortable) tbody td {
+  padding-top: 0.42rem;
+  padding-bottom: 0.42rem;
+  padding-left: 0.7rem;
+  padding-right: 0.7rem;
+}
+
+html[data-table-density="comfortable"] table:not(.preview-table-compact) thead th {
+  padding-top: 0.85rem;
+  padding-bottom: 0.85rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+html[data-table-density="comfortable"] table:not(.preview-table-compact) tbody td {
+  padding-top: 0.82rem;
+  padding-bottom: 0.82rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  line-height: 1.45;
+}
+
+.preview-table-compact thead th,
+.preview-table-compact tbody td {
+  padding: 0.4rem 0.65rem;
+}
+
+.preview-table-comfortable thead th,
+.preview-table-comfortable tbody td {
+  padding: 0.85rem 1rem;
+  line-height: 1.45;
+}
+
+/* ============================================================================
+   DARK MODE THEME COVERAGE
+   Themes Navbar, Sidebar, Dashboard, Cards, Modals, Forms, Tables, Dropdowns,
+   Notifications, and Charts uniformly without breaking component layout.
+   ============================================================================ */
+
+html[data-resolved-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-resolved-theme="dark"] body {
+  background-color: #0b1218;
+  color: #e2e8f0;
+}
+
+html[data-resolved-theme="dark"] .shi-canvas-bg {
+  background-color: #0b1218;
+  background-image:
+    repeating-linear-gradient(
+      122deg,
+      transparent 0px,
+      transparent 180px,
+      rgba(255, 255, 255, 0.025) 180px,
+      rgba(255, 255, 255, 0.025) 181.5px
+    ),
+    radial-gradient(circle at 14% 12%, #13221c 0%, #0d161e 50%, #091017 100%);
+}
+
+/* Surfaces: Navbar, Sidebar, Cards, Dropdowns, Modals */
+html[data-resolved-theme="dark"] .bg-white,
+html[data-resolved-theme="dark"] .bg-white\/95,
+html[data-resolved-theme="dark"] .bg-white\/92,
+html[data-resolved-theme="dark"] .bg-white\/90,
+html[data-resolved-theme="dark"] .bg-white\/88,
+html[data-resolved-theme="dark"] .bg-white\/80,
+html[data-resolved-theme="dark"] .bg-white\/75 {
+  background-color: #131d27 !important;
+  color: #e2e8f0;
+}
+
+html[data-resolved-theme="dark"] .bg-slate-50,
+html[data-resolved-theme="dark"] .bg-slate-50\/80,
+html[data-resolved-theme="dark"] .bg-slate-50\/70,
+html[data-resolved-theme="dark"] .bg-\[\#E8F1EA\],
+html[data-resolved-theme="dark"] .bg-\[\#F8FAFC\] {
+  background-color: #172330 !important;
+}
+
+html[data-resolved-theme="dark"] .bg-slate-100,
+html[data-resolved-theme="dark"] .bg-slate-100\/80,
+html[data-resolved-theme="dark"] .bg-slate-200 {
+  background-color: #1d2b3a !important;
+}
+
+html[data-resolved-theme="dark"] .hover\:bg-slate-50:hover,
+html[data-resolved-theme="dark"] .hover\:bg-slate-100:hover,
+html[data-resolved-theme="dark"] .hover\:bg-slate-200\/70:hover {
+  background-color: #213243 !important;
+}
+
+/* Borders & Dividers */
+html[data-resolved-theme="dark"] .border-slate-100,
+html[data-resolved-theme="dark"] .border-slate-200,
+html[data-resolved-theme="dark"] .border-slate-300,
+html[data-resolved-theme="dark"] .border-\[\#2E7D32\]\/12,
+html[data-resolved-theme="dark"] .border-\[\#2E7D32\]\/15,
+html[data-resolved-theme="dark"] .border-\[\#2E7D32\]\/20 {
+  border-color: #263647 !important;
+}
+
+html[data-resolved-theme="dark"] .divide-slate-100 > :not(:last-child),
+html[data-resolved-theme="dark"] .divide-slate-200 > :not(:last-child) {
+  border-color: #223040 !important;
+}
+
+/* Text Hierarchy */
+html[data-resolved-theme="dark"] .text-slate-900,
+html[data-resolved-theme="dark"] .text-slate-950,
+html[data-resolved-theme="dark"] .text-\[\#17331C\],
+html[data-resolved-theme="dark"] .text-\[\#1D3521\] {
+  color: #f1f5f9 !important;
+}
+
+html[data-resolved-theme="dark"] .text-slate-800,
+html[data-resolved-theme="dark"] .text-slate-700 {
+  color: #cbd5e1 !important;
+}
+
+html[data-resolved-theme="dark"] .text-slate-600,
+html[data-resolved-theme="dark"] .text-\[\#436449\] {
+  color: #94a3b8 !important;
+}
+
+html[data-resolved-theme="dark"] .text-slate-500,
+html[data-resolved-theme="dark"] .text-slate-400 {
+  color: #8395aa !important;
+}
+
+/* Semantic Status Badges, Callouts & Toasts */
+html[data-resolved-theme="dark"] .bg-emerald-50,
+html[data-resolved-theme="dark"] .bg-emerald-50\/90,
+html[data-resolved-theme="dark"] .bg-emerald-50\/75,
+html[data-resolved-theme="dark"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-emerald-950,
+html[data-resolved-theme="dark"] .text-emerald-900,
+html[data-resolved-theme="dark"] .text-emerald-800,
+html[data-resolved-theme="dark"] .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html[data-resolved-theme="dark"] .bg-teal-50,
+html[data-resolved-theme="dark"] .bg-teal-50\/90,
+html[data-resolved-theme="dark"] .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.16) !important;
+  border-color: rgba(45, 212, 191, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-teal-950,
+html[data-resolved-theme="dark"] .text-teal-900,
+html[data-resolved-theme="dark"] .text-teal-800,
+html[data-resolved-theme="dark"] .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+html[data-resolved-theme="dark"] .bg-amber-50,
+html[data-resolved-theme="dark"] .bg-amber-50\/95,
+html[data-resolved-theme="dark"] .bg-amber-50\/35,
+html[data-resolved-theme="dark"] .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+  border-color: rgba(251, 191, 36, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-amber-950,
+html[data-resolved-theme="dark"] .text-amber-900,
+html[data-resolved-theme="dark"] .text-amber-800,
+html[data-resolved-theme="dark"] .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+html[data-resolved-theme="dark"] .bg-rose-50,
+html[data-resolved-theme="dark"] .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+  border-color: rgba(251, 113, 133, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-rose-950,
+html[data-resolved-theme="dark"] .text-rose-900,
+html[data-resolved-theme="dark"] .text-rose-800,
+html[data-resolved-theme="dark"] .text-rose-700 {
+  color: #fda4af !important;
+}
+
+html[data-resolved-theme="dark"] .bg-sky-50,
+html[data-resolved-theme="dark"] .bg-sky-100,
+html[data-resolved-theme="dark"] .bg-blue-50,
+html[data-resolved-theme="dark"] .bg-blue-100 {
+  background-color: rgba(14, 165, 233, 0.16) !important;
+  border-color: rgba(56, 189, 248, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-sky-900,
+html[data-resolved-theme="dark"] .text-sky-800,
+html[data-resolved-theme="dark"] .text-blue-900,
+html[data-resolved-theme="dark"] .text-blue-800 {
+  color: #7dd3fc !important;
+}
+
+html[data-resolved-theme="dark"] .bg-purple-50,
+html[data-resolved-theme="dark"] .bg-purple-100,
+html[data-resolved-theme="dark"] .bg-indigo-50,
+html[data-resolved-theme="dark"] .bg-indigo-100 {
+  background-color: rgba(139, 92, 246, 0.16) !important;
+  border-color: rgba(167, 139, 250, 0.3) !important;
+}
+html[data-resolved-theme="dark"] .text-purple-900,
+html[data-resolved-theme="dark"] .text-purple-800,
+html[data-resolved-theme="dark"] .text-indigo-900,
+html[data-resolved-theme="dark"] .text-indigo-800 {
+  color: #c4b5fd !important;
+}
+
+/* Forms & Controls */
+html[data-resolved-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html[data-resolved-theme="dark"] select,
+html[data-resolved-theme="dark"] textarea {
+  background-color: #0e1620 !important;
+  color: #f1f5f9 !important;
+  border-color: #33465a !important;
+}
+
+html[data-resolved-theme="dark"] input::placeholder,
+html[data-resolved-theme="dark"] textarea::placeholder {
+  color: #64748b !important;
+}
+
+html[data-resolved-theme="dark"] input:disabled,
+html[data-resolved-theme="dark"] select:disabled,
+html[data-resolved-theme="dark"] textarea:disabled {
+  background-color: #16212d !important;
+  color: #94a3b8 !important;
+}
+
+/* Tables */
+html[data-resolved-theme="dark"] thead,
+html[data-resolved-theme="dark"] thead tr {
+  background-color: #172330 !important;
+}
+
+html[data-resolved-theme="dark"] tbody tr:hover {
+  background-color: rgba(33, 50, 67, 0.72) !important;
+}
+
+/* SVG Charts (Forecast & Analytics) */
+html[data-resolved-theme="dark"] svg text {
+  fill: #cbd5e1;
+}
+
+html[data-resolved-theme="dark"] svg line[stroke="#e2e8f0"],
+html[data-resolved-theme="dark"] svg line[stroke="#cbd5e1"] {
+  stroke: #2a3b4d;
 }

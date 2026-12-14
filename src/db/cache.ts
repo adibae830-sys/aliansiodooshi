@@ -80,6 +80,7 @@ export const settingsMasterCache = new BoundedTtlCache<{
   appSettings: unknown;
   companySettings: unknown;
 }>(300);
+export const userPreferencesCache = new BoundedTtlCache<unknown>(500);
 
 export function invalidateSessionCacheByTokenHash(tokenHash: string): void {
   sessionUserCache.delete(tokenHash);
@@ -121,6 +122,14 @@ export function invalidateSettingsMasterCache(userId?: number): void {
     settingsMasterCache.deleteByPrefix(`${userId}:`);
   } else {
     settingsMasterCache.clear();
+  }
+}
+
+export function invalidateUserPreferencesCache(userId?: number): void {
+  if (typeof userId === 'number') {
+    userPreferencesCache.delete(String(userId));
+  } else {
+    userPreferencesCache.clear();
   }
 }
 

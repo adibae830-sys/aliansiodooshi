@@ -1,7 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { desc, inArray, isNull, or } from 'drizzle-orm';
-import { db, pool, rawDb } from '../db/index.ts';
+import { db, pool, rawDb, runDbTasks } from '../db/index.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   ensureDatabaseTables,
@@ -174,6 +174,13 @@ import {
   repairDataIntegrity,
   runDataIntegrityCheck,
 } from '../db/step8.ts';
+import {
+  getUserPreferences,
+  PreferenceValidationError,
+  resetUserPreferences,
+  updateSidebarCollapsedPreference,
+  upsertUserPreferences,
+} from '../db/preferences.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -314,11 +321,10 @@ export function createApiApp(): express.Express {
         return res.json({ authenticated: false, user: null, activeCompany: null, companies: [] });
       }
       if (user.approvalStatus === 'approved') {
-        const companyCtx = await resolveActiveCompanyContext(
-          user,
-          null,
-          user.sessionActiveCompanyId ?? null
-        );
+        const [companyCtx, preferences] = await Promise.all([
+          resolveActiveCompanyContext(user, null, user.sessionActiveCompanyId ?? null),
+          getUserPreferences(user.id),
+        ]);
         return res.json({
           authenticated: true,
           user: {
@@ -327,9 +333,17 @@ export function createApiApp(): express.Express {
           },
           activeCompany: companyCtx.activeCompany,
           companies: companyCtx.companies,
+          preferences,
         });
       }
-      return res.json({ authenticated: true, user, activeCompany: null, companies: [] });
+      const preferences = await getUserPreferences(user.id);
+      return res.json({
+        authenticated: true,
+        user,
+        activeCompany: null,
+        companies: [],
+        preferences,
+      });
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Gagal memeriksa sesi.';
       return res.status(500).json({ error: msg });
@@ -350,15 +364,18 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx =
+      const [companyCtx, preferences] = await Promise.all([
         user.approvalStatus === 'approved'
-          ? await resolveActiveCompanyContext(user, null, null)
-          : { activeCompany: null, companies: [] };
+          ? resolveActiveCompanyContext(user, null, null)
+          : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id),
+      ]);
       return res.status(201).json({
         user,
         token: session.token,
         activeCompany: companyCtx.activeCompany,
         companies: companyCtx.companies,
+        preferences,
       });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
@@ -382,10 +399,12 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx =
+      const [companyCtx, preferences] = await Promise.all([
         user.approvalStatus === 'approved'
-          ? await resolveActiveCompanyContext(user, null, null)
-          : { activeCompany: null, companies: [] };
+          ? resolveActiveCompanyContext(user, null, null)
+          : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id),
+      ]);
       await writeAuditLog(rawDb, {
         companyId: companyCtx.activeCompany?.id ?? null,
         userId: user.id,
@@ -403,6 +422,7 @@ export function createApiApp(): express.Express {
         token: session.token,
         activeCompany: companyCtx.activeCompany,
         companies: companyCtx.companies,
+        preferences,
       });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
@@ -436,10 +456,12 @@ export function createApiApp(): express.Express {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx =
+      const [companyCtx, preferences] = await Promise.all([
         user.approvalStatus === 'approved'
-          ? await resolveActiveCompanyContext(user, null, null)
-          : { activeCompany: null, companies: [] };
+          ? resolveActiveCompanyContext(user, null, null)
+          : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id),
+      ]);
       await writeAuditLog(rawDb, {
         companyId: companyCtx.activeCompany?.id ?? null,
         userId: user.id,
@@ -458,6 +480,7 @@ export function createApiApp(): express.Express {
         token: session.token,
         activeCompany: companyCtx.activeCompany,
         companies: companyCtx.companies,
+        preferences,
       });
     } catch (error: unknown) {
       if (error instanceof AuthFlowError) {
@@ -810,18 +833,23 @@ export function createApiApp(): express.Express {
               .map((m) => m.trim())
               .filter(Boolean)
           : undefined;
-        const data = await getErpWorkspace(
-          req.workspaceUserId!,
-          isAdmin,
-          req.activeCompany,
-          req.selectedCompanyIds,
-          requestedModules
-        );
+        const [data, userPreferences] = await runDbTasks([
+          () =>
+            getErpWorkspace(
+              req.workspaceUserId!,
+              isAdmin,
+              req.activeCompany,
+              req.selectedCompanyIds,
+              requestedModules
+            ),
+          () => getUserPreferences(req.dbUser!.id),
+        ]);
         res.json({
           user: req.dbUser,
           activeCompany: req.activeCompany ?? null,
           companies: req.allowedCompanies ?? [],
           selectedCompanyIds: req.selectedCompanyIds ?? [],
+          userPreferences,
           ...data,
         });
       } catch (error: unknown) {
@@ -3954,6 +3982,73 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: msg });
       }
     })
+  );
+
+  // Phase 2: Per-User Personal Preferences Routes (strictly user-scoped)
+  app.get('/api/preferences', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const prefs = await getUserPreferences(req.dbUser!.id);
+      return res.json(prefs);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memuat preferensi personal.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.put('/api/preferences', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const updated = await upsertUserPreferences(req.dbUser!.id, body, {
+        user: req.dbUser!,
+        companies: req.allowedCompanies ?? [],
+        activeCompany: req.activeCompany ?? null,
+      });
+      return res.json(updated);
+    } catch (error: unknown) {
+      if (error instanceof PreferenceValidationError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan preferensi personal.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.patch(
+    '/api/preferences/sidebar',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const collapsed = Boolean(req.body?.sidebarCollapsed);
+        const updated = await updateSidebarCollapsedPreference(req.dbUser!.id, collapsed);
+        return res.json(updated);
+      } catch (error: unknown) {
+        if (error instanceof PreferenceValidationError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui status sidebar.';
+        return res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/preferences/reset',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const reset = await resetUserPreferences(req.dbUser!.id);
+        return res.json(reset);
+      } catch (error: unknown) {
+        if (error instanceof PreferenceValidationError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : 'Gagal mereset preferensi personal.';
+        return res.status(500).json({ error: msg });
+      }
+    }
   );
 
   return app;

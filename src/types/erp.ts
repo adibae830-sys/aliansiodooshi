@@ -13,6 +13,41 @@ export interface ErpUser {
   activeCompanyId?: number | null;
 }
 
+export type PreferenceTheme = 'light' | 'dark' | 'system';
+export type PreferenceFontFamily =
+  | 'Inter'
+  | 'Roboto'
+  | 'Poppins'
+  | 'Arial'
+  | 'System Default';
+export type PreferenceFontSize = 'small' | 'normal' | 'large';
+export type PreferenceSidebarMode = 'expanded' | 'collapsed' | 'remember';
+export type PreferenceTableDensity = 'compact' | 'comfortable';
+export type PreferenceLandingPage =
+  | 'home'
+  | 'dashboard'
+  | 'sales'
+  | 'invoicing'
+  | 'purchase'
+  | 'inventory'
+  | 'manufacturing'
+  | 'quality'
+  | 'shopfloor'
+  | 'contacts'
+  | 'settings';
+
+export interface UserPreferences {
+  userId?: number;
+  theme: PreferenceTheme;
+  fontFamily: PreferenceFontFamily;
+  fontSize: PreferenceFontSize;
+  defaultLandingPage: PreferenceLandingPage;
+  sidebarMode: PreferenceSidebarMode;
+  sidebarCollapsed: boolean;
+  tableDensity: PreferenceTableDensity;
+  updatedAt?: string | null;
+}
+
 export interface CompanyProfile {
   id: number;
   workspaceOwnerId: number | null;
@@ -1206,6 +1241,7 @@ export interface ErpWorkspace {
   journalItems?: JournalItem[];
   payments?: AccountingPayment[];
   appSettings: AppSettings;
+  userPreferences?: UserPreferences;
   workspaceMembers: WorkspaceMember[];
   registeredUsers: RegisteredCompanyUser[];
   externalIntegrations: ExternalIntegration[];

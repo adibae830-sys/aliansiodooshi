@@ -60,6 +60,23 @@ export const userSessions = pgTable('user_sessions', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const userPreferences = pgTable('user_preferences', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  theme: text('theme').notNull().default('light'),
+  fontFamily: text('font_family').notNull().default('Inter'),
+  fontSize: text('font_size').notNull().default('normal'),
+  defaultLandingPage: text('default_landing_page').notNull().default('home'),
+  sidebarMode: text('sidebar_mode').notNull().default('expanded'),
+  sidebarCollapsed: boolean('sidebar_collapsed').notNull().default(false),
+  tableDensity: text('table_density').notNull().default('compact'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const userCompanies = pgTable('user_companies', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
@@ -1674,5 +1691,12 @@ export const moMaterialMovesRelations = relations(moMaterialMoves, ({ one }) => 
   component: one(products, {
     fields: [moMaterialMoves.componentId],
     references: [products.id],
+  }),
+}));
+
+export const userPreferencesRelations = relations(userPreferences, ({ one }) => ({
+  user: one(users, {
+    fields: [userPreferences.userId],
+    references: [users.id],
   }),
 }));

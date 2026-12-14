@@ -1,20 +1,40 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Boxes,
   Building2,
   Check,
   ChevronDown,
   ChevronRight,
+  Factory,
+  Landmark,
+  LayoutDashboard,
   LayoutGrid,
   Loader2,
   LogOut,
+  PanelLeft,
+  PanelLeftClose,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
+  SlidersHorizontal,
+  Users as UsersIcon,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
 import { apiRequest, apiUploadBinary } from './lib/api';
-import { CompanyProfile, CompanySequence, ErpWorkspace } from './types/erp';
+import { applyPreferencesToDocument } from './lib/preferencesTheme';
+import {
+  CompanyProfile,
+  CompanySequence,
+  ErpWorkspace,
+  PreferenceLandingPage,
+  UserPreferences,
+} from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
 import {
   DashboardSummaryData,
@@ -45,6 +65,7 @@ import {
 } from './components/odoo/OdooAccountingView';
 import { ContactsSubMenu, OdooContactsView } from './components/odoo/OdooContactsView';
 import { OdooSettingsView, SettingsSubMenu } from './components/odoo/OdooSettingsView';
+import { LandingPageOption } from './components/odoo/PersonalSettingsPanel';
 import { ProductFormPayload } from './components/odoo/OdooProductFormSheet';
 import { ErpModals, ModalKind } from './components/ErpModals';
 import { ErpActionsProvider } from './context/ErpActionsContext';
@@ -424,7 +445,14 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       items: [
         { key: 'general', label: 'Pengaturan Umum' },
         { key: 'appearance', label: 'Tampilan & Modul' },
+        { key: 'personal', label: 'Personal Settings' },
       ],
+    },
+    {
+      id: 'set_personal',
+      label: 'Personal Settings',
+      directKey: 'personal',
+      items: [],
     },
     {
       id: 'set_usr',
@@ -683,6 +711,7 @@ export default function App() {
     activeCompany: authActiveCompany,
     companies: authCompanies,
     selectedCompanyIds,
+    preferences,
     loading: authLoading,
     logout,
     getToken,
@@ -691,6 +720,9 @@ export default function App() {
     setSelectedCompanies,
     selectAllCompanies,
     refreshSession,
+    updateUserPreferences,
+    resetUserPreferences,
+    saveSidebarCollapsed,
   } = useAuth();
   const [activeApp, setActiveApp] = useState<OdooAppKey>('home');
   const [lastApp, setLastApp] = useState<OdooAppKey>('sales');
@@ -711,7 +743,53 @@ export default function App() {
   const [modal, setModal] = useState<ModalKind>(null);
   const [homeLogoFailed, setHomeLogoFailed] = useState(false);
   const [switcherLogoFailed, setSwitcherLogoFailed] = useState(false);
+  const [previewPreferences, setPreviewPreferences] = useState<UserPreferences | null>(null);
+  const [sidebarCollapsedState, setSidebarCollapsedState] = useState<boolean>(
+    preferences.sidebarMode === 'collapsed'
+      ? true
+      : preferences.sidebarMode === 'expanded'
+        ? false
+        : preferences.sidebarCollapsed
+  );
   const navRef = useRef<HTMLDivElement | null>(null);
+  const appliedLandingUserIdRef = useRef<number | null>(null);
+
+  const activePreferences = previewPreferences ?? preferences;
+
+  useEffect(() => {
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+    const syncDom = () => {
+      applyPreferencesToDocument(activePreferences, mq ? mq.matches : undefined);
+    };
+    syncDom();
+    if (!mq || activePreferences.theme !== 'system') return;
+    const handleMedia = () => syncDom();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleMedia);
+      return () => mq.removeEventListener('change', handleMedia);
+    }
+    mq.addListener(handleMedia);
+    return () => mq.removeListener(handleMedia);
+  }, [activePreferences]);
+
+  useEffect(() => {
+    if (activePreferences.sidebarMode === 'collapsed') {
+      setSidebarCollapsedState(true);
+    } else if (activePreferences.sidebarMode === 'expanded') {
+      setSidebarCollapsedState(false);
+    } else {
+      setSidebarCollapsedState(Boolean(activePreferences.sidebarCollapsed));
+    }
+  }, [activePreferences.sidebarMode, activePreferences.sidebarCollapsed]);
+
+  useEffect(() => {
+    if (activeApp !== 'settings' || subMenuMap.settings !== 'personal') {
+      setPreviewPreferences(null);
+    }
+  }, [activeApp, subMenuMap.settings]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -743,6 +821,11 @@ export default function App() {
         : [];
   const isAdminUser =
     effectiveUser?.role === 'admin' && effectiveUser?.approvalStatus === 'approved';
+  const hasCompanySettingsAccess = Boolean(
+    isAdminUser ||
+      currentCompany?.role === 'admin' ||
+      (currentCompany?.allowedModules ?? effectiveUser?.allowedModules ?? []).includes('settings')
+  );
   const isAccountApproved =
     Boolean(user) &&
     user!.approvalStatus === 'approved' &&
@@ -754,7 +837,7 @@ export default function App() {
     (app: OdooAppKey): boolean => {
       if (app === 'home') return true;
       if (!effectiveUser || effectiveUser.approvalStatus !== 'approved') return false;
-      if (app === 'dashboard') return true;
+      if (app === 'dashboard' || app === 'settings') return true;
       if (
         currentCompany?.companyRole === 'trading' &&
         ['manufacturing', 'quality', 'shopfloor'].includes(app)
@@ -769,6 +852,75 @@ export default function App() {
     [effectiveUser, currentCompany]
   );
 
+  const companyVisibleAppsSet = useMemo(() => {
+    const defaults = [
+      'dashboard',
+      'sales',
+      'invoicing',
+      'purchase',
+      'inventory',
+      'manufacturing',
+      'quality',
+      'shopfloor',
+      'contacts',
+      'settings',
+    ];
+    try {
+      const raw = workspace?.appSettings?.visibleAppsJson;
+      if (!raw) return new Set(defaults);
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return new Set(defaults);
+      const cleaned = parsed.filter((k): k is string => typeof k === 'string');
+      const hasDashOff = cleaned.includes('__dashboard_off');
+      const filtered = cleaned.filter((k) => k !== '__dashboard_off');
+      if (!hasDashOff && !filtered.includes('dashboard')) {
+        filtered.unshift('dashboard');
+      }
+      if (!filtered.includes('settings')) filtered.push('settings');
+      return new Set(filtered);
+    } catch {
+      return new Set(defaults);
+    }
+  }, [workspace?.appSettings?.visibleAppsJson]);
+
+  const availableLandingPages = useMemo<LandingPageOption[]>(() => {
+    let customLabels: Record<string, string> = {};
+    try {
+      customLabels = JSON.parse(workspace?.appSettings?.appLabelsJson || '{}') || {};
+    } catch {
+      customLabels = {};
+    }
+    const candidates: OdooAppKey[] = [
+      'home',
+      'dashboard',
+      'sales',
+      'invoicing',
+      'purchase',
+      'inventory',
+      'manufacturing',
+      'quality',
+      'shopfloor',
+      'contacts',
+      'settings',
+    ];
+    return candidates
+      .filter((key) => {
+        if (key === 'home') return true;
+        if (!canAccessApp(key)) return false;
+        if (key === 'settings') return true;
+        return companyVisibleAppsSet.has(key);
+      })
+      .map((key) => ({
+        key: key as PreferenceLandingPage,
+        label:
+          key === 'home'
+            ? 'Beranda / App Launcher (Home)'
+            : key === 'settings' && !hasCompanySettingsAccess
+              ? 'Personal Settings'
+              : customLabels[key]?.trim() || APP_TITLES[key],
+      }));
+  }, [workspace?.appSettings?.appLabelsJson, canAccessApp, companyVisibleAppsSet, hasCompanySettingsAccess]);
+
   const selectApp = (app: OdooAppKey) => {
     if (!canAccessApp(app)) {
       showToast(
@@ -776,6 +928,9 @@ export default function App() {
         'Akses ke modul ini ditutup. Hubungi Administrator untuk membuka akses sesuai job desk Anda.'
       );
       return;
+    }
+    if (app === 'settings' && !hasCompanySettingsAccess) {
+      setSubMenuMap((prev) => ({ ...prev, settings: 'personal' }));
     }
     if (app !== 'home') {
       setLastApp(app);
@@ -936,6 +1091,8 @@ export default function App() {
       }
     } else {
       fetchSeqRef.current = 0;
+      appliedLandingUserIdRef.current = null;
+      setPreviewPreferences(null);
       workspaceCacheRef.current.clear();
       loadedModulesByScopeRef.current.clear();
       setWorkspace(null);
@@ -944,6 +1101,32 @@ export default function App() {
     // Intentionally triggered only on login/approval/logout transitions
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, isAccountApproved]);
+
+  useEffect(() => {
+    if (!user || !isAccountApproved || !workspace) return;
+    if (appliedLandingUserIdRef.current === user.id) return;
+    appliedLandingUserIdRef.current = user.id;
+
+    const desired = preferences.defaultLandingPage || 'home';
+    const isPermittedAndActive = availableLandingPages.some((opt) => opt.key === desired);
+    if (isPermittedAndActive && desired !== 'home') {
+      const targetApp = desired as OdooAppKey;
+      if (targetApp === 'settings' && !hasCompanySettingsAccess) {
+        setSubMenuMap((prev) => ({ ...prev, settings: 'personal' }));
+      }
+      setLastApp(targetApp);
+      setActiveApp(targetApp);
+    } else if (!isPermittedAndActive) {
+      setActiveApp('home');
+    }
+  }, [
+    user,
+    isAccountApproved,
+    workspace,
+    preferences.defaultLandingPage,
+    availableLandingPages,
+    hasCompanySettingsAccess,
+  ]);
 
   useEffect(() => {
     if (activeApp !== 'home' && !canAccessApp(activeApp)) {
@@ -1270,6 +1453,10 @@ export default function App() {
   const currentMenuGroups = !isHome
     ? MODULE_DROPDOWNS[activeApp].filter((group) => {
         if (activeApp === 'settings') {
+          if (!hasCompanySettingsAccess) {
+            return group.id === 'set_personal';
+          }
+          if (group.id === 'set_personal') return false;
           return isAdminUser || (group.id !== 'set_usr' && group.id !== 'set_api');
         }
         if (activeApp === 'dashboard') {
@@ -1279,7 +1466,11 @@ export default function App() {
         return true;
       })
     : [];
-  const currentSubMenu = !isHome ? subMenuMap[activeApp] : '';
+  const currentSubMenu = !isHome
+    ? activeApp === 'settings' && !hasCompanySettingsAccess
+      ? 'personal'
+      : subMenuMap[activeApp]
+    : '';
 
   let customLabels: Record<string, string> = {};
   try {
@@ -1290,8 +1481,46 @@ export default function App() {
   const activeAppLabel =
     !isHome && customLabels[activeApp]?.trim()
       ? customLabels[activeApp].trim()
-      : APP_TITLES[activeApp];
+      : activeApp === 'settings' && !hasCompanySettingsAccess
+        ? 'Personal Settings'
+        : APP_TITLES[activeApp];
   const accentColor = workspace?.appSettings?.accentColor || '#2E7D32';
+
+  const handleToggleSidebar = () => {
+    const next = !sidebarCollapsedState;
+    setSidebarCollapsedState(next);
+    if (preferences.sidebarMode === 'remember') {
+      void saveSidebarCollapsed(next).catch(() => {});
+    }
+  };
+
+  const allSidebarNavItems: Array<{
+    key: OdooAppKey;
+    label: string;
+    icon: typeof LayoutDashboard;
+  }> = [
+    { key: 'dashboard', label: customLabels.dashboard?.trim() || 'Dashboard', icon: LayoutDashboard },
+    { key: 'sales', label: customLabels.sales?.trim() || 'Sales', icon: ShoppingBag },
+    { key: 'invoicing', label: customLabels.invoicing?.trim() || 'Akuntansi', icon: Landmark },
+    { key: 'purchase', label: customLabels.purchase?.trim() || 'Purchase', icon: ShoppingCart },
+    { key: 'inventory', label: customLabels.inventory?.trim() || 'Inventaris', icon: Boxes },
+    { key: 'manufacturing', label: customLabels.manufacturing?.trim() || 'Manufaktur', icon: Factory },
+    { key: 'quality', label: customLabels.quality?.trim() || 'Kualitas', icon: ShieldCheck },
+    { key: 'shopfloor', label: customLabels.shopfloor?.trim() || 'Shop Floor', icon: Wrench },
+    { key: 'contacts', label: customLabels.contacts?.trim() || 'Kontak', icon: UsersIcon },
+    {
+      key: 'settings',
+      label: !hasCompanySettingsAccess
+        ? 'Personal Settings'
+        : customLabels.settings?.trim() || 'Pengaturan',
+      icon: !hasCompanySettingsAccess ? SlidersHorizontal : SettingsIcon,
+    },
+  ];
+  const sidebarNavItems = allSidebarNavItems.filter(
+    (item) =>
+      canAccessApp(item.key) &&
+      (item.key === 'settings' || companyVisibleAppsSet.has(item.key))
+  );
 
   return (
     <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-hidden">
@@ -1312,7 +1541,7 @@ export default function App() {
       {/* Odoo Enterprise Top Navbar with Dropdowns scoped strictly to the active app */}
       <header
         ref={navRef}
-        className={`h-[48px] px-4 flex items-center justify-between gap-6 sticky top-0 z-30 transition-colors ${
+        className={`min-h-[48px] px-4 py-1 flex items-center justify-between gap-6 sticky top-0 z-30 transition-colors ${
           isHome
             ? 'bg-white/75 backdrop-blur-sm border-b border-[#2E7D32]/12 text-slate-700'
             : 'bg-white/90 backdrop-blur-md border-b border-[#2E7D32]/15 text-slate-800'
@@ -1364,7 +1593,14 @@ export default function App() {
               </button>
 
               <button
-                onClick={() => setAppSubMenu(activeApp, DEFAULT_SUBMENU[activeApp])}
+                onClick={() =>
+                  setAppSubMenu(
+                    activeApp,
+                    activeApp === 'settings' && !hasCompanySettingsAccess
+                      ? 'personal'
+                      : DEFAULT_SUBMENU[activeApp]
+                  )
+                }
                 className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 mr-2"
               >
                 {activeAppLabel}
@@ -1621,15 +1857,25 @@ export default function App() {
               )}
             </div>
           )}
-          <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[140px]">
-            {effectiveDisplayName}
-          </span>
-          <div
-            className="w-7 h-7 rounded text-white font-semibold flex items-center justify-center text-xs shrink-0"
-            style={{ backgroundColor: accentColor }}
+          <button
+            type="button"
+            onClick={() => {
+              setAppSubMenu('settings', 'personal');
+              selectApp('settings');
+            }}
+            title="Buka Personal Settings"
+            className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-200/60 transition-colors shrink-0"
           >
-            {userInitial}
-          </div>
+            <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[140px]">
+              {effectiveDisplayName}
+            </span>
+            <div
+              className="w-7 h-7 rounded text-white font-semibold flex items-center justify-center text-xs shrink-0"
+              style={{ backgroundColor: accentColor }}
+            >
+              {userInitial}
+            </div>
+          </button>
           <button
             onClick={logout}
             title="Keluar"
@@ -1643,7 +1889,9 @@ export default function App() {
       {/* Mobile Submenu Bar when inside a module */}
       {!isHome && (
         <div className="md:hidden bg-white border-b border-slate-200 px-4 py-1.5 flex items-center gap-1 overflow-x-auto text-xs">
-          {currentMenuGroups.flatMap((g) => g.items).map((item) => (
+          {currentMenuGroups
+            .flatMap((g) => (g.directKey ? [{ key: g.directKey, label: g.label }] : g.items))
+            .map((item) => (
             <button
               key={item.key}
               onClick={() => setAppSubMenu(activeApp, item.key)}
@@ -1789,20 +2037,123 @@ export default function App() {
               ),
           }}
         >
-          {activeApp === 'home' && (
-            <OdooAppSwitcher
-              data={workspace}
-              onSelectApp={selectApp}
-              onOpenUserApprovals={
-                isAdminUser
-                  ? () => {
-                      setAppSubMenu('settings', 'users');
+          <div className="flex-1 flex min-h-0 relative z-10">
+            {!isHome && (
+              <aside
+                aria-label="Navigasi Modul"
+                className={`hidden md:flex flex-col shrink-0 erp-app-sidebar bg-white/88 backdrop-blur-xs border-r border-[#2E7D32]/15 transition-all duration-150 ${
+                  sidebarCollapsedState ? 'w-14' : 'w-52'
+                }`}
+              >
+                <div className="px-2.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  {!sidebarCollapsedState && (
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+                      Modul ERP
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleSidebar}
+                    title={sidebarCollapsedState ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
+                    className={`p-1.5 rounded text-slate-600 hover:bg-slate-100 transition-colors ${
+                      sidebarCollapsedState ? 'mx-auto' : ''
+                    }`}
+                  >
+                    {sidebarCollapsedState ? (
+                      <PanelLeft className="w-4 h-4" />
+                    ) : (
+                      <PanelLeftClose className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => selectApp('home')}
+                    title="Beranda / App Launcher"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors ${
+                      sidebarCollapsedState ? 'justify-center' : ''
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsedState && <span className="truncate">Beranda (Apps)</span>}
+                  </button>
+
+                  {sidebarNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeApp === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => selectApp(item.key)}
+                        title={item.label}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs transition-colors ${
+                          sidebarCollapsedState ? 'justify-center' : ''
+                        } ${
+                          isActive
+                            ? 'font-semibold bg-slate-100 text-slate-900'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                        style={
+                          isActive
+                            ? { backgroundColor: `${accentColor}16`, color: accentColor }
+                            : undefined
+                        }
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        {!sidebarCollapsedState && <span className="truncate">{item.label}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppSubMenu('settings', 'personal');
                       selectApp('settings');
+                    }}
+                    title="Personal Settings"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs transition-colors ${
+                      sidebarCollapsedState ? 'justify-center' : ''
+                    } ${
+                      activeApp === 'settings' && currentSubMenu === 'personal'
+                        ? 'font-semibold bg-slate-100 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                    style={
+                      activeApp === 'settings' && currentSubMenu === 'personal'
+                        ? { backgroundColor: `${accentColor}16`, color: accentColor }
+                        : undefined
                     }
-                  : undefined
-              }
-            />
-          )}
+                  >
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsedState && (
+                      <span className="truncate">Personal Settings</span>
+                    )}
+                  </button>
+                </div>
+              </aside>
+            )}
+
+            <div className="flex-1 min-w-0">
+              {activeApp === 'home' && (
+                <OdooAppSwitcher
+                  data={workspace}
+                  onSelectApp={selectApp}
+                  onOpenUserApprovals={
+                    isAdminUser
+                      ? () => {
+                          setAppSubMenu('settings', 'users');
+                          selectApp('settings');
+                        }
+                      : undefined
+                  }
+                />
+              )}
 
           {activeApp === 'dashboard' && (
             <div className="px-4 sm:px-6 py-5 flex justify-center">
@@ -3496,6 +3847,39 @@ export default function App() {
                     }
                   : undefined
               }
+              userPreferences={preferences}
+              availableLandingPages={availableLandingPages}
+              onPreviewPersonalPreferences={(draft) => setPreviewPreferences(draft)}
+              onSavePersonalPreferences={async (draft) => {
+                setBusyId('save-personal-prefs');
+                try {
+                  await updateUserPreferences(draft);
+                  setPreviewPreferences(null);
+                  showToast('ok', 'Preferensi personal Anda berhasil disimpan ke database.');
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal menyimpan preferensi personal.'
+                  );
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onResetPersonalPreferences={async () => {
+                setBusyId('reset-personal-prefs');
+                try {
+                  await resetUserPreferences();
+                  setPreviewPreferences(null);
+                  showToast('ok', 'Preferensi personal dikembalikan ke pengaturan default.');
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal mereset preferensi personal.'
+                  );
+                } finally {
+                  setBusyId(null);
+                }
+              }}
             />
           )}
 
@@ -3572,6 +3956,8 @@ export default function App() {
               }
             />
           )}
+            </div>
+          </div>
         </ErpActionsProvider>
       ) : null}
     </div>
