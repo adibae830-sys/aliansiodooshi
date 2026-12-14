@@ -9,6 +9,7 @@ import {
   isMultiCompanySchemaReady,
 } from '../db/bootstrap.ts';
 import {
+  assertWorkspaceCompanyAccess,
   createWorkspaceCompany,
   deleteWorkspaceCompany,
   listCompanySequences,
@@ -16,11 +17,17 @@ import {
   listWorkspaceCompanies,
   resolveActiveCompanyContext,
   switchUserActiveCompany,
+  updateCompanyLogoUrl,
   updateCompanyProfile,
   updateCompanySequence,
   upsertUserCompanyAccess,
   writeAuditLog,
 } from '../db/companies.ts';
+import {
+  getSupabaseStorageStatus,
+  StorageUploadError,
+  uploadCompanyLogoToSupabase,
+} from '../lib/supabaseStorage.ts';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -567,6 +574,84 @@ export function createApiApp(): express.Express {
         return res.status(error.status).json({ code: error.code, error: error.message });
       }
       const msg = error instanceof Error ? error.message : 'Gagal memperbarui profil perusahaan.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.get('/api/storage/company-logos/status', requireAuth, requireAdmin, (_req, res) => {
+    return res.json(getSupabaseStorageStatus());
+  });
+
+  app.post(
+    '/api/companies/:id/logo',
+    requireAuth,
+    requireAdmin,
+    (req, res, next) => {
+      express.raw({ type: () => true, limit: 2 * 1024 * 1024 })(req, res, (err: unknown) => {
+        if (err) {
+          const e = err as { type?: string; status?: number; message?: string };
+          if (e?.type === 'entity.too.large' || e?.status === 413) {
+            return res.status(413).json({
+              code: 'FILE_TOO_LARGE',
+              error: 'Ukuran file gambar melebihi batas maksimal 2MB.',
+            });
+          }
+          return res.status(400).json({
+            error: e?.message || 'Gagal membaca file gambar yang diunggah.',
+          });
+        }
+        next();
+      });
+    },
+    async (req: AuthRequest, res) => {
+      try {
+        const companyId = Number(req.params.id);
+        if (!Number.isInteger(companyId) || companyId <= 0) {
+          return res.status(400).json({ error: 'ID perusahaan tidak valid.' });
+        }
+
+        await assertWorkspaceCompanyAccess(req.dbUser!, companyId);
+
+        const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const uploaded = await uploadCompanyLogoToSupabase(
+          companyId,
+          rawBuffer,
+          req.header('content-type')
+        );
+        const updated = await updateCompanyLogoUrl(req.dbUser!, companyId, uploaded.publicUrl);
+
+        return res.json({
+          company: updated,
+          logoUrl: updated.logoUrl,
+          objectPath: uploaded.objectPath,
+          bucket: uploaded.bucket,
+        });
+      } catch (error: unknown) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        if (error instanceof StorageUploadError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : 'Gagal mengunggah logo perusahaan.';
+        return res.status(400).json({ error: msg });
+      }
+    }
+  );
+
+  app.delete('/api/companies/:id/logo', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const companyId = Number(req.params.id);
+      if (!Number.isInteger(companyId) || companyId <= 0) {
+        return res.status(400).json({ error: 'ID perusahaan tidak valid.' });
+      }
+      const updated = await updateCompanyLogoUrl(req.dbUser!, companyId, null);
+      return res.json(updated);
+    } catch (error: unknown) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : 'Gagal menghapus logo perusahaan.';
       return res.status(400).json({ error: msg });
     }
   });

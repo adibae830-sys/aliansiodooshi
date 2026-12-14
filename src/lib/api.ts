@@ -56,3 +56,36 @@ export async function apiRequest<T>(
   }
   return data as T;
 }
+
+export async function apiUploadBinary<T>(
+  path: string,
+  getToken: () => Promise<string | null>,
+  file: File
+): Promise<T> {
+  const token = await getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': file.type || 'application/octet-stream',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(activeCompanyHeaderId ? { 'X-Company-Id': String(activeCompanyHeaderId) } : {}),
+    ...(selectedCompanyHeaderIds.length > 0
+      ? { 'X-Company-Ids': selectedCompanyHeaderIds.join(',') }
+      : {}),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: file,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Upload gagal (${res.status})`);
+  }
+  return data as T;
+}

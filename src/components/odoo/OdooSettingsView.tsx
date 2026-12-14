@@ -7,6 +7,7 @@ import {
   Clock,
   Globe,
   Hash,
+  Image as ImageIcon,
   Loader2,
   Lock,
   Palette,
@@ -16,6 +17,7 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
   Users,
   Wrench,
@@ -85,22 +87,27 @@ interface OdooSettingsViewProps {
     statusText: string;
   }>;
   onDeleteIntegration: (id: number) => Promise<void>;
-  onCreateCompany?: (payload: {
-    code: string;
-    legalName: string;
-    shortName: string;
-    companyRole: 'trading' | 'manufacturer_maklon';
-    npwp?: string;
-    phone?: string;
-    email?: string;
-    address?: string;
-    bpomFacilityCode?: string;
-    logoUrl?: string;
-  }) => Promise<void>;
+  onCreateCompany?: (
+    payload: {
+      code: string;
+      legalName: string;
+      shortName: string;
+      companyRole: 'trading' | 'manufacturer_maklon';
+      npwp?: string;
+      phone?: string;
+      email?: string;
+      address?: string;
+      bpomFacilityCode?: string;
+    },
+    logoFile?: File | null
+  ) => Promise<void>;
   onUpdateCompanyProfile?: (
     companyId: number,
     payload: Partial<CompanyProfile>
   ) => Promise<void>;
+  onUploadCompanyLogo?: (companyId: number, file: File) => Promise<void>;
+  onClearCompanyLogo?: (companyId: number) => Promise<void>;
+  onFetchLogoStorageStatus?: () => Promise<{ configured: boolean; bucket: string }>;
   onDeleteCompany?: (companyId: number) => Promise<void>;
   onUpdateUserCompanies?: (
     userId: number,
@@ -454,6 +461,24 @@ function parseAppLabels(raw: string): Record<string, string> {
   }
 }
 
+const MAX_COMPANY_LOGO_BYTES = 2 * 1024 * 1024;
+const ALLOWED_COMPANY_LOGO_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+function validateClientLogoFile(file: File): string | null {
+  const mime = (file.type || '').toLowerCase();
+  if (!ALLOWED_COMPANY_LOGO_MIME_TYPES.has(mime)) {
+    return 'Format logo harus PNG, JPG, atau WEBP.';
+  }
+  if (file.size <= 0 || file.size > MAX_COMPANY_LOGO_BYTES) {
+    return 'Ukuran file logo maksimal 2MB.';
+  }
+  return null;
+}
+
 export function OdooSettingsView({
   data,
   subMenu,
@@ -471,6 +496,9 @@ export function OdooSettingsView({
   onDeleteIntegration,
   onCreateCompany,
   onUpdateCompanyProfile,
+  onUploadCompanyLogo,
+  onClearCompanyLogo,
+  onFetchLogoStorageStatus,
   onDeleteCompany,
   onUpdateUserCompanies,
   onFetchCompanySequences,
@@ -567,7 +595,6 @@ export function OdooSettingsView({
         email: string;
         address: string;
         bpomFacilityCode: string;
-        logoUrl: string;
       }
     >
   >({});
@@ -581,7 +608,14 @@ export function OdooSettingsView({
   const [newCoEmail, setNewCoEmail] = useState('');
   const [newCoAddress, setNewCoAddress] = useState('');
   const [newCoBpom, setNewCoBpom] = useState('CPOBAB-ID-2026');
-  const [newCoLogoUrl, setNewCoLogoUrl] = useState('');
+  const [newCoLogoFile, setNewCoLogoFile] = useState<File | null>(null);
+  const [newCoLogoPreviewUrl, setNewCoLogoPreviewUrl] = useState<string | null>(null);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const [logoPreviewFailedIds, setLogoPreviewFailedIds] = useState<Record<number, boolean>>({});
+  const [storageStatus, setStorageStatus] = useState<{
+    configured: boolean;
+    bucket: string;
+  } | null>(null);
   const [confirmDeleteCompanyId, setConfirmDeleteCompanyId] = useState<number | null>(null);
   const [companyMatrixDrafts, setCompanyMatrixDrafts] = useState<
     Record<number, Record<number, UserCompanyAssignmentDraft>>
@@ -618,11 +652,38 @@ export function OdooSettingsView({
         email: c.email || '',
         address: c.address || '',
         bpomFacilityCode: c.bpomFacilityCode || '',
-        logoUrl: c.logoUrl || '',
       };
     }
     setCompanyDrafts(nextCompanies);
+    setLogoPreviewFailedIds({});
   }, [data.allCompanies]);
+
+  useEffect(() => {
+    if (!newCoLogoFile) {
+      setNewCoLogoPreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(newCoLogoFile);
+    setNewCoLogoPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [newCoLogoFile]);
+
+  useEffect(() => {
+    if (subMenu !== 'general' || !isAdmin || !onFetchLogoStorageStatus) return;
+    let cancelled = false;
+    onFetchLogoStorageStatus()
+      .then((res) => {
+        if (!cancelled) setStorageStatus(res);
+      })
+      .catch(() => {
+        if (!cancelled) setStorageStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subMenu, isAdmin, onFetchLogoStorageStatus]);
 
   const loadCompanySequences = useCallback(async () => {
     if (!isAdmin || !onFetchCompanySequences) return;
@@ -1013,6 +1074,93 @@ export function OdooSettingsView({
                       className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
                     />
                   </div>
+                  {activeCompany && (
+                    <div className="sm:col-span-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        {activeCompany.logoUrl && !logoPreviewFailedIds[activeCompany.id] ? (
+                          <img
+                            src={activeCompany.logoUrl}
+                            alt={activeCompany.shortName || activeCompany.code}
+                            onError={() =>
+                              setLogoPreviewFailedIds((prev) => ({
+                                ...prev,
+                                [activeCompany.id]: true,
+                              }))
+                            }
+                            className="h-11 w-auto max-w-[130px] object-contain border border-slate-200 rounded bg-white p-1"
+                          />
+                        ) : (
+                          <div className="h-11 px-3 rounded border border-slate-200 bg-slate-50 flex items-center gap-1.5 text-slate-600 font-bold uppercase">
+                            <ImageIcon className="w-4 h-4 text-slate-400" />
+                            <span>{activeCompany.code}</span>
+                          </div>
+                        )}
+                        <div>
+                          <div className="font-semibold text-slate-800">
+                            Logo Perusahaan Aktif ({activeCompany.code})
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Format PNG, JPG, atau WEBP (maks. 2MB). Ditampilkan di Navbar &amp; App Switcher.
+                          </div>
+                        </div>
+                      </div>
+                      {isAdmin && onUploadCompanyLogo && (
+                        <div className="flex items-center gap-2">
+                          <label
+                            className={`px-3 py-1.5 rounded text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                              busyId === `upload-logo-${activeCompany.id}`
+                                ? 'opacity-60 pointer-events-none'
+                                : 'hover:opacity-95'
+                            }`}
+                            style={{ backgroundColor: accentColor }}
+                          >
+                            {busyId === `upload-logo-${activeCompany.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {busyId === `upload-logo-${activeCompany.id}`
+                                ? 'Mengunggah...'
+                                : activeCompany.logoUrl
+                                  ? 'Ganti Logo'
+                                  : 'Upload Logo'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="sr-only"
+                              disabled={busyId === `upload-logo-${activeCompany.id}`}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                const invalid = validateClientLogoFile(file);
+                                if (invalid) {
+                                  setLogoUploadError(invalid);
+                                  return;
+                                }
+                                setLogoUploadError(null);
+                                await onUploadCompanyLogo(activeCompany.id, file);
+                              }}
+                            />
+                          </label>
+                          {activeCompany.logoUrl && onClearCompanyLogo && (
+                            <button
+                              type="button"
+                              disabled={busyId === `clear-logo-${activeCompany.id}`}
+                              onClick={() => onClearCompanyLogo(activeCompany.id)}
+                              className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium disabled:opacity-50"
+                            >
+                              {busyId === `clear-logo-${activeCompany.id}`
+                                ? 'Menghapus...'
+                                : 'Hapus Logo'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1122,6 +1270,33 @@ export function OdooSettingsView({
                       )}
                     </div>
                   </div>
+
+                  {storageStatus && !storageStatus.configured && (
+                    <div className="bg-amber-50 border border-amber-200 rounded px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold">
+                          Supabase Storage belum dikonfigurasi pada environment server
+                        </div>
+                        <div className="text-[11px] text-amber-800 mt-0.5">
+                          Siapkan bucket publik <code className="font-mono font-semibold">{storageStatus.bucket}</code> di Supabase Storage serta isi env <code className="font-mono">SUPABASE_URL</code> dan <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> di server sebelum mengunggah logo perusahaan.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {logoUploadError && (
+                    <div className="bg-rose-50 border border-rose-200 rounded px-3.5 py-2 text-xs text-rose-800 flex items-center justify-between gap-2">
+                      <span>{logoUploadError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setLogoUploadError(null)}
+                        className="text-rose-700 underline font-semibold shrink-0"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  )}
 
                   {showNewCompany && onCreateCompany && (
                     <div className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-4 space-y-3 text-xs">
@@ -1256,25 +1431,53 @@ export function OdooSettingsView({
                         </div>
                         <div className="sm:col-span-3">
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Logo URL / Path Gambar Perusahaan (Opsional)
+                            Logo Perusahaan (Opsional · PNG/JPG/WEBP, Maks. 2MB)
                           </label>
-                          <div className="flex items-center gap-3">
-                            <input
-                              type="text"
-                              value={newCoLogoUrl}
-                              onChange={(e) => setNewCoLogoUrl(e.target.value)}
-                              placeholder="https://... atau /assets/..."
-                              className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
-                            />
-                            {newCoLogoUrl.trim() && (
-                              <img
-                                src={newCoLogoUrl.trim()}
-                                alt="Preview Logo"
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>{newCoLogoFile ? 'Ganti File Logo' : 'Pilih File Logo'}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) return;
+                                  const invalid = validateClientLogoFile(file);
+                                  if (invalid) {
+                                    setLogoUploadError(invalid);
+                                    return;
+                                  }
+                                  setLogoUploadError(null);
+                                  setNewCoLogoFile(file);
                                 }}
-                                className="h-8 w-auto max-w-[90px] object-contain border border-slate-200 rounded bg-white p-0.5"
                               />
+                            </label>
+                            {newCoLogoFile && newCoLogoPreviewUrl ? (
+                              <div className="flex items-center gap-2 bg-white border border-slate-200 rounded px-2 py-1">
+                                <img
+                                  src={newCoLogoPreviewUrl}
+                                  alt="Preview Logo Baru"
+                                  className="h-8 w-auto max-w-[90px] object-contain"
+                                />
+                                <span className="text-[11px] text-slate-600 max-w-[180px] truncate">
+                                  {newCoLogoFile.name} ({Math.max(1, Math.round(newCoLogoFile.size / 1024))} KB)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setNewCoLogoFile(null)}
+                                  className="text-[11px] text-rose-700 font-semibold hover:underline"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                Belum ada file dipilih. Logo diunggah ke bucket{' '}
+                                <code className="font-mono">{storageStatus?.bucket || 'company-logos'}</code> setelah entitas dibuat.
+                              </span>
                             )}
                           </div>
                         </div>
@@ -1282,7 +1485,10 @@ export function OdooSettingsView({
                       <div className="flex justify-end gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => setShowNewCompany(false)}
+                          onClick={() => {
+                            setNewCoLogoFile(null);
+                            setShowNewCompany(false);
+                          }}
                           className="px-3 py-1.5 border border-slate-300 bg-white text-slate-700 rounded font-medium"
                         >
                           Batal
@@ -1295,19 +1501,23 @@ export function OdooSettingsView({
                             !newCoLegalName.trim()
                           }
                           onClick={async () => {
-                            await onCreateCompany({
-                              code: newCoCode.trim(),
-                              legalName: newCoLegalName.trim(),
-                              shortName: newCoShortName.trim() || newCoCode.trim(),
-                              companyRole: newCoRole,
-                              npwp: newCoNpwp.trim(),
-                              phone: newCoPhone.trim(),
-                              email: newCoEmail.trim(),
-                              address: newCoAddress.trim(),
-                              bpomFacilityCode:
-                                newCoRole === 'manufacturer_maklon' ? newCoBpom.trim() : undefined,
-                              logoUrl: newCoLogoUrl.trim() || undefined,
-                            });
+                            await onCreateCompany(
+                              {
+                                code: newCoCode.trim(),
+                                legalName: newCoLegalName.trim(),
+                                shortName: newCoShortName.trim() || newCoCode.trim(),
+                                companyRole: newCoRole,
+                                npwp: newCoNpwp.trim(),
+                                phone: newCoPhone.trim(),
+                                email: newCoEmail.trim(),
+                                address: newCoAddress.trim(),
+                                bpomFacilityCode:
+                                  newCoRole === 'manufacturer_maklon'
+                                    ? newCoBpom.trim()
+                                    : undefined,
+                              },
+                              newCoLogoFile
+                            );
                             setNewCoCode('');
                             setNewCoLegalName('');
                             setNewCoShortName('');
@@ -1315,7 +1525,7 @@ export function OdooSettingsView({
                             setNewCoPhone('');
                             setNewCoEmail('');
                             setNewCoAddress('');
-                            setNewCoLogoUrl('');
+                            setNewCoLogoFile(null);
                             setShowNewCompany(false);
                           }}
                           className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
@@ -1339,7 +1549,6 @@ export function OdooSettingsView({
                         email: c.email || '',
                         address: c.address || '',
                         bpomFacilityCode: c.bpomFacilityCode || '',
-                        logoUrl: c.logoUrl || '',
                       };
                       const isTrading = c.companyRole === 'trading';
                       const needsOfficialName =
@@ -1532,33 +1741,21 @@ export function OdooSettingsView({
                             </div>
                             <div className="sm:col-span-2">
                               <label className="block font-semibold text-slate-700 mb-1">
-                                Logo URL / Path Gambar Perusahaan
+                                Logo Perusahaan (PNG / JPG / WEBP, Maks. 2MB)
                               </label>
-                              <div className="flex items-center gap-2.5">
-                                <input
-                                  type="text"
-                                  value={draft.logoUrl}
-                                  onChange={(e) =>
-                                    setCompanyDrafts((prev) => ({
-                                      ...prev,
-                                      [c.id]: { ...draft, logoUrl: e.target.value },
-                                    }))
-                                  }
-                                  placeholder="https://... atau /assets/..."
-                                  className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
-                                />
-                                {draft.logoUrl.trim() ? (
+                              <div className="flex flex-wrap items-center gap-2.5 bg-white border border-slate-200 rounded p-2">
+                                {c.logoUrl && !logoPreviewFailedIds[c.id] ? (
                                   <img
-                                    src={draft.logoUrl.trim()}
+                                    src={c.logoUrl}
                                     alt={draft.shortName || draft.code}
-                                    onError={(e) => {
-                                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                    }}
-                                    className="h-8 w-auto max-w-[90px] object-contain border border-slate-200 rounded bg-white p-0.5 shrink-0"
+                                    onError={() =>
+                                      setLogoPreviewFailedIds((prev) => ({ ...prev, [c.id]: true }))
+                                    }
+                                    className="h-9 w-auto max-w-[100px] object-contain border border-slate-200 rounded bg-white p-0.5 shrink-0"
                                   />
                                 ) : (
                                   <span
-                                    className={`px-2 py-1 rounded text-[10px] font-bold uppercase shrink-0 ${
+                                    className={`px-2.5 py-1.5 rounded text-[10px] font-bold uppercase shrink-0 ${
                                       isTrading
                                         ? 'bg-teal-100 text-teal-800'
                                         : 'bg-emerald-100 text-emerald-800'
@@ -1566,6 +1763,63 @@ export function OdooSettingsView({
                                   >
                                     {draft.code || c.code}
                                   </span>
+                                )}
+                                <div className="flex-1 min-w-[150px] text-[11px] text-slate-500">
+                                  {c.logoUrl
+                                    ? 'Logo tersimpan & aktif di Navbar serta App Switcher.'
+                                    : 'Belum ada logo khusus (memakai badge inisial company).'}
+                                </div>
+                                {onUploadCompanyLogo && (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <label
+                                      className={`px-2.5 py-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                                        busyId === `upload-logo-${c.id}`
+                                          ? 'opacity-60 pointer-events-none'
+                                          : ''
+                                      }`}
+                                    >
+                                      {busyId === `upload-logo-${c.id}` ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Upload className="w-3 h-3" />
+                                      )}
+                                      <span>
+                                        {busyId === `upload-logo-${c.id}`
+                                          ? 'Mengunggah...'
+                                          : c.logoUrl
+                                            ? 'Ganti Logo'
+                                            : 'Upload Logo'}
+                                      </span>
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/jpeg,image/webp"
+                                        className="sr-only"
+                                        disabled={busyId === `upload-logo-${c.id}`}
+                                        onChange={async (e) => {
+                                          const file = e.target.files?.[0];
+                                          e.target.value = '';
+                                          if (!file) return;
+                                          const invalid = validateClientLogoFile(file);
+                                          if (invalid) {
+                                            setLogoUploadError(invalid);
+                                            return;
+                                          }
+                                          setLogoUploadError(null);
+                                          await onUploadCompanyLogo(c.id, file);
+                                        }}
+                                      />
+                                    </label>
+                                    {c.logoUrl && onClearCompanyLogo && (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === `clear-logo-${c.id}`}
+                                        onClick={() => onClearCompanyLogo(c.id)}
+                                        className="px-2 py-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 font-medium disabled:opacity-50"
+                                      >
+                                        {busyId === `clear-logo-${c.id}` ? '...' : 'Hapus'}
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>

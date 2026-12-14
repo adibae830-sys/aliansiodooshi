@@ -820,6 +820,75 @@ export async function updateCompanyProfile(
   return updated;
 }
 
+export async function assertWorkspaceCompanyAccess(
+  adminUser: PublicDbUser,
+  companyId: number
+) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Tabel companies belum tersedia di database.'
+    );
+  }
+
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const [existing] = await db
+    .select()
+    .from(companies)
+    .where(
+      and(
+        eq(companies.id, companyId),
+        or(
+          eq(companies.workspaceOwnerId, workspaceOwnerId),
+          isNull(companies.workspaceOwnerId)
+        )
+      )
+    )
+    .limit(1);
+
+  if (!existing) {
+    throw new AuthFlowError('COMPANY_NOT_FOUND', 404, 'Data perusahaan tidak ditemukan.');
+  }
+
+  return { existing, workspaceOwnerId };
+}
+
+export async function updateCompanyLogoUrl(
+  adminUser: PublicDbUser,
+  companyId: number,
+  logoUrl: string | null
+) {
+  const { existing, workspaceOwnerId } = await assertWorkspaceCompanyAccess(adminUser, companyId);
+  const cleanLogoUrl = sanitizeLogoUrl(logoUrl);
+
+  const [updated] = await db
+    .update(companies)
+    .set({
+      logoUrl: cleanLogoUrl,
+      updatedAt: new Date(),
+    })
+    .where(eq(companies.id, companyId))
+    .returning();
+
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
+
+  await writeAuditLog(db, {
+    companyId: updated.id,
+    userId: adminUser.id,
+    action: cleanLogoUrl ? 'upload_company_logo' : 'clear_company_logo',
+    entityType: 'company',
+    entityId: updated.id,
+    summary: cleanLogoUrl
+      ? `Mengunggah logo perusahaan ${updated.code}`
+      : `Menghapus logo kustom perusahaan ${updated.code}`,
+    beforeJson: JSON.stringify({ logoUrl: existing.logoUrl }),
+    afterJson: JSON.stringify({ logoUrl: updated.logoUrl }),
+  });
+
+  return updated;
+}
+
 export async function createWorkspaceCompany(
   adminUser: PublicDbUser,
   input: {

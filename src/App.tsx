@@ -13,8 +13,8 @@ import {
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
-import { apiRequest } from './lib/api';
-import { CompanySequence, ErpWorkspace } from './types/erp';
+import { apiRequest, apiUploadBinary } from './lib/api';
+import { CompanyProfile, CompanySequence, ErpWorkspace } from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
 import {
   DashboardSummaryData,
@@ -3350,14 +3350,30 @@ export default function App() {
                   'Integrasi API eksternal dihapus.'
                 )
               }
-              onCreateCompany={(payload) =>
+              onCreateCompany={(payload, logoFile) =>
                 runAction(
                   'create-company',
                   async () => {
-                    await apiRequest('/api/companies', getToken, {
+                    const created = await apiRequest<CompanyProfile>('/api/companies', getToken, {
                       method: 'POST',
                       body: JSON.stringify(payload),
                     });
+                    if (logoFile && created?.id) {
+                      try {
+                        await apiUploadBinary<{ ok: boolean; logoUrl: string }>(
+                          `/api/companies/${created.id}/logo`,
+                          getToken,
+                          logoFile
+                        );
+                      } catch (uploadErr) {
+                        await refreshSession();
+                        const detail =
+                          uploadErr instanceof Error ? uploadErr.message : 'Gagal mengunggah logo.';
+                        throw new Error(
+                          `Entitas perusahaan ${created.code} berhasil dibuat, tetapi upload logo gagal: ${detail}`
+                        );
+                      }
+                    }
                     await refreshSession();
                   },
                   'Entitas perusahaan baru berhasil ditambahkan.'
@@ -3375,6 +3391,41 @@ export default function App() {
                   },
                   'Profil badan hukum perusahaan berhasil diperbarui.'
                 )
+              }
+              onUploadCompanyLogo={(companyId, file) =>
+                runAction(
+                  `upload-logo-${companyId}`,
+                  async () => {
+                    await apiUploadBinary<{ ok: boolean; logoUrl: string }>(
+                      `/api/companies/${companyId}/logo`,
+                      getToken,
+                      file
+                    );
+                    await refreshSession();
+                  },
+                  'Logo perusahaan berhasil diunggah.'
+                )
+              }
+              onClearCompanyLogo={(companyId) =>
+                runAction(
+                  `clear-logo-${companyId}`,
+                  async () => {
+                    await apiRequest(`/api/companies/${companyId}/logo`, getToken, {
+                      method: 'DELETE',
+                    });
+                    await refreshSession();
+                  },
+                  'Logo kustom perusahaan dihapus.'
+                )
+              }
+              onFetchLogoStorageStatus={
+                isAdminUser
+                  ? () =>
+                      apiRequest<{ configured: boolean; bucket: string }>(
+                        '/api/storage/company-logos/status',
+                        getToken
+                      )
+                  : undefined
               }
               onDeleteCompany={(companyId) =>
                 runAction(
