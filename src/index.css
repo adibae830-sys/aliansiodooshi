@@ -134,7 +134,7 @@ html[data-table-density="comfortable"] table:not(.preview-table-compact) tbody t
 
 /* ============================================================================
    DARK MODE THEME COVERAGE
-   Themes Navbar, Sidebar, Dashboard, Cards, Modals, Forms, Tables, Dropdowns,
+   Themes Navbar, Dashboard, Cards, Modals, Forms, Tables, Dropdowns,
    Notifications, and Charts uniformly without breaking component layout.
    ============================================================================ */
 
@@ -160,7 +160,7 @@ html[data-resolved-theme="dark"] .shi-canvas-bg {
     radial-gradient(circle at 14% 12%, #13221c 0%, #0d161e 50%, #091017 100%);
 }
 
-/* Surfaces: Navbar, Sidebar, Cards, Dropdowns, Modals */
+/* Surfaces: Navbar, Cards, Dropdowns, Modals */
 html[data-resolved-theme="dark"] .bg-white,
 html[data-resolved-theme="dark"] .bg-white\/95,
 html[data-resolved-theme="dark"] .bg-white\/92,

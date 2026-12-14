@@ -21,7 +21,6 @@ export type PreferenceFontFamily =
   | 'Arial'
   | 'System Default';
 export type PreferenceFontSize = 'small' | 'normal' | 'large';
-export type PreferenceSidebarMode = 'expanded' | 'collapsed' | 'remember';
 export type PreferenceTableDensity = 'compact' | 'comfortable';
 export type PreferenceLandingPage =
   | 'home'
@@ -42,8 +41,6 @@ export interface UserPreferences {
   fontFamily: PreferenceFontFamily;
   fontSize: PreferenceFontSize;
   defaultLandingPage: PreferenceLandingPage;
-  sidebarMode: PreferenceSidebarMode;
-  sidebarCollapsed: boolean;
   tableDensity: PreferenceTableDensity;
   updatedAt?: string | null;
 }

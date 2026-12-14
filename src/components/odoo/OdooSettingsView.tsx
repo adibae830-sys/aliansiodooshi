@@ -964,8 +964,6 @@ export function OdooSettingsView({
       fontFamily: 'Inter',
       fontSize: 'normal',
       defaultLandingPage: 'home',
-      sidebarMode: 'expanded',
-      sidebarCollapsed: false,
       tableDensity: 'compact',
     };
 

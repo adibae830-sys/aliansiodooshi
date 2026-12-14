@@ -1,26 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Boxes,
   Building2,
   Check,
   ChevronDown,
   ChevronRight,
-  Factory,
-  Landmark,
-  LayoutDashboard,
   LayoutGrid,
   Loader2,
   LogOut,
-  PanelLeft,
-  PanelLeftClose,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  ShoppingBag,
-  ShoppingCart,
-  SlidersHorizontal,
-  Users as UsersIcon,
-  Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
@@ -722,7 +709,6 @@ export default function App() {
     refreshSession,
     updateUserPreferences,
     resetUserPreferences,
-    saveSidebarCollapsed,
   } = useAuth();
   const [activeApp, setActiveApp] = useState<OdooAppKey>('home');
   const [lastApp, setLastApp] = useState<OdooAppKey>('sales');
@@ -744,13 +730,6 @@ export default function App() {
   const [homeLogoFailed, setHomeLogoFailed] = useState(false);
   const [switcherLogoFailed, setSwitcherLogoFailed] = useState(false);
   const [previewPreferences, setPreviewPreferences] = useState<UserPreferences | null>(null);
-  const [sidebarCollapsedState, setSidebarCollapsedState] = useState<boolean>(
-    preferences.sidebarMode === 'collapsed'
-      ? true
-      : preferences.sidebarMode === 'expanded'
-        ? false
-        : preferences.sidebarCollapsed
-  );
   const navRef = useRef<HTMLDivElement | null>(null);
   const appliedLandingUserIdRef = useRef<number | null>(null);
 
@@ -774,16 +753,6 @@ export default function App() {
     mq.addListener(handleMedia);
     return () => mq.removeListener(handleMedia);
   }, [activePreferences]);
-
-  useEffect(() => {
-    if (activePreferences.sidebarMode === 'collapsed') {
-      setSidebarCollapsedState(true);
-    } else if (activePreferences.sidebarMode === 'expanded') {
-      setSidebarCollapsedState(false);
-    } else {
-      setSidebarCollapsedState(Boolean(activePreferences.sidebarCollapsed));
-    }
-  }, [activePreferences.sidebarMode, activePreferences.sidebarCollapsed]);
 
   useEffect(() => {
     if (activeApp !== 'settings' || subMenuMap.settings !== 'personal') {
@@ -1486,42 +1455,6 @@ export default function App() {
         : APP_TITLES[activeApp];
   const accentColor = workspace?.appSettings?.accentColor || '#2E7D32';
 
-  const handleToggleSidebar = () => {
-    const next = !sidebarCollapsedState;
-    setSidebarCollapsedState(next);
-    if (preferences.sidebarMode === 'remember') {
-      void saveSidebarCollapsed(next).catch(() => {});
-    }
-  };
-
-  const allSidebarNavItems: Array<{
-    key: OdooAppKey;
-    label: string;
-    icon: typeof LayoutDashboard;
-  }> = [
-    { key: 'dashboard', label: customLabels.dashboard?.trim() || 'Dashboard', icon: LayoutDashboard },
-    { key: 'sales', label: customLabels.sales?.trim() || 'Sales', icon: ShoppingBag },
-    { key: 'invoicing', label: customLabels.invoicing?.trim() || 'Akuntansi', icon: Landmark },
-    { key: 'purchase', label: customLabels.purchase?.trim() || 'Purchase', icon: ShoppingCart },
-    { key: 'inventory', label: customLabels.inventory?.trim() || 'Inventaris', icon: Boxes },
-    { key: 'manufacturing', label: customLabels.manufacturing?.trim() || 'Manufaktur', icon: Factory },
-    { key: 'quality', label: customLabels.quality?.trim() || 'Kualitas', icon: ShieldCheck },
-    { key: 'shopfloor', label: customLabels.shopfloor?.trim() || 'Shop Floor', icon: Wrench },
-    { key: 'contacts', label: customLabels.contacts?.trim() || 'Kontak', icon: UsersIcon },
-    {
-      key: 'settings',
-      label: !hasCompanySettingsAccess
-        ? 'Personal Settings'
-        : customLabels.settings?.trim() || 'Pengaturan',
-      icon: !hasCompanySettingsAccess ? SlidersHorizontal : SettingsIcon,
-    },
-  ];
-  const sidebarNavItems = allSidebarNavItems.filter(
-    (item) =>
-      canAccessApp(item.key) &&
-      (item.key === 'settings' || companyVisibleAppsSet.has(item.key))
-  );
-
   return (
     <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-hidden">
       {/* Subtle fixed botanical accents shared across Home & all opened modules */}
@@ -2037,109 +1970,7 @@ export default function App() {
               ),
           }}
         >
-          <div className="flex-1 flex min-h-0 relative z-10">
-            {!isHome && (
-              <aside
-                aria-label="Navigasi Modul"
-                className={`hidden md:flex flex-col shrink-0 erp-app-sidebar bg-white/88 backdrop-blur-xs border-r border-[#2E7D32]/15 transition-all duration-150 ${
-                  sidebarCollapsedState ? 'w-14' : 'w-52'
-                }`}
-              >
-                <div className="px-2.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                  {!sidebarCollapsedState && (
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
-                      Modul ERP
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleToggleSidebar}
-                    title={sidebarCollapsedState ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
-                    className={`p-1.5 rounded text-slate-600 hover:bg-slate-100 transition-colors ${
-                      sidebarCollapsedState ? 'mx-auto' : ''
-                    }`}
-                  >
-                    {sidebarCollapsedState ? (
-                      <PanelLeft className="w-4 h-4" />
-                    ) : (
-                      <PanelLeftClose className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => selectApp('home')}
-                    title="Beranda / App Launcher"
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors ${
-                      sidebarCollapsedState ? 'justify-center' : ''
-                    }`}
-                  >
-                    <LayoutGrid className="w-4 h-4 shrink-0" />
-                    {!sidebarCollapsedState && <span className="truncate">Beranda (Apps)</span>}
-                  </button>
-
-                  {sidebarNavItems.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeApp === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => selectApp(item.key)}
-                        title={item.label}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs transition-colors ${
-                          sidebarCollapsedState ? 'justify-center' : ''
-                        } ${
-                          isActive
-                            ? 'font-semibold bg-slate-100 text-slate-900'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                        style={
-                          isActive
-                            ? { backgroundColor: `${accentColor}16`, color: accentColor }
-                            : undefined
-                        }
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        {!sidebarCollapsedState && <span className="truncate">{item.label}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="p-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAppSubMenu('settings', 'personal');
-                      selectApp('settings');
-                    }}
-                    title="Personal Settings"
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs transition-colors ${
-                      sidebarCollapsedState ? 'justify-center' : ''
-                    } ${
-                      activeApp === 'settings' && currentSubMenu === 'personal'
-                        ? 'font-semibold bg-slate-100 text-slate-900'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                    style={
-                      activeApp === 'settings' && currentSubMenu === 'personal'
-                        ? { backgroundColor: `${accentColor}16`, color: accentColor }
-                        : undefined
-                    }
-                  >
-                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                    {!sidebarCollapsedState && (
-                      <span className="truncate">Personal Settings</span>
-                    )}
-                  </button>
-                </div>
-              </aside>
-            )}
-
-            <div className="flex-1 min-w-0">
+          <main className="flex-1 w-full min-w-0 relative z-10">
               {activeApp === 'home' && (
                 <OdooAppSwitcher
                   data={workspace}
@@ -3956,8 +3787,7 @@ export default function App() {
               }
             />
           )}
-            </div>
-          </div>
+          </main>
         </ErpActionsProvider>
       ) : null}
     </div>

@@ -90,6 +90,8 @@ __export(schema_exports, {
   stockMoves: () => stockMoves,
   taxConfigurations: () => taxConfigurations,
   userCompanies: () => userCompanies,
+  userPreferences: () => userPreferences,
+  userPreferencesRelations: () => userPreferencesRelations,
   userSessions: () => userSessions,
   users: () => users,
   usersRelations: () => usersRelations,
@@ -99,7 +101,7 @@ __export(schema_exports, {
   warehouses: () => warehouses,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moMaterialMovesRelations;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moMaterialMovesRelations, userPreferencesRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -147,6 +149,17 @@ var init_schema = __esm({
       rememberDevice: (0, import_pg_core.boolean)("remember_device").notNull().default(true),
       expiresAt: (0, import_pg_core.timestamp)("expires_at").notNull(),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+    });
+    userPreferences = (0, import_pg_core.pgTable)("user_preferences", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull().unique(),
+      theme: (0, import_pg_core.text)("theme").notNull().default("light"),
+      fontFamily: (0, import_pg_core.text)("font_family").notNull().default("Inter"),
+      fontSize: (0, import_pg_core.text)("font_size").notNull().default("normal"),
+      defaultLandingPage: (0, import_pg_core.text)("default_landing_page").notNull().default("home"),
+      tableDensity: (0, import_pg_core.text)("table_density").notNull().default("compact"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow(),
+      updatedAt: (0, import_pg_core.timestamp)("updated_at").defaultNow()
     });
     userCompanies = (0, import_pg_core.pgTable)("user_companies", {
       id: (0, import_pg_core.serial)("id").primaryKey(),
@@ -1510,6 +1523,12 @@ var init_schema = __esm({
         references: [products.id]
       })
     }));
+    userPreferencesRelations = (0, import_drizzle_orm.relations)(userPreferences, ({ one }) => ({
+      user: one(users, {
+        fields: [userPreferences.userId],
+        references: [users.id]
+      })
+    }));
   }
 });
 
@@ -1799,6 +1818,21 @@ async function applyStep8ReportingIndexesIfNeeded() {
     }
   }
 }
+async function applyUserPreferencesTableIfNeeded() {
+  try {
+    const tblRes = await pool.query(
+      `SELECT (to_regclass('public.user_preferences') IS NOT NULL) AS exists`
+    );
+    if (!tblRes.rows[0]?.exists) {
+      const sqlPrefs = await readMigrationSqlFile("012_phase2_user_preferences.sql");
+      await pool.query(sqlPrefs || USER_PREFERENCES_DDL);
+    }
+  } catch (err) {
+    if (!isPrivilegeError(err)) {
+      console.warn("[User Preferences Bootstrap]", err);
+    }
+  }
+}
 function invalidateCompanyBaselineCache(workspaceOwnerId) {
   if (typeof workspaceOwnerId === "number") {
     ensuredBaselinePromises.delete(workspaceOwnerId);
@@ -2062,13 +2096,13 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
   await Promise.all([
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#2E7D32', '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
+       VALUES ($1, '#2E7D32', '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [shiId]
     ),
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#017E84', '["sales","invoicing","purchase","inventory","contacts","settings"]')
+       VALUES ($1, '#017E84', '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [trdId]
     )
@@ -2111,7 +2145,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
       )
     );
   }
-  const shiTypes = ["SO", "PR", "PO", "MO", "PICK", "DI", "DO_INT", "INV", "BILL", "PAY", "JRN", "FG_TRF", "QC", "GR", "SORT", "REJ", "RET"];
+  const shiTypes = ["SO", "PR", "PO", "MO", "PICK", "DI", "DO_INT", "INV", "BILL", "PAY", "JRN", "FGT", "QC", "GR", "SORT", "REJ", "RET"];
   const trdTypes = ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"];
   const seqCompanyIds = [];
   const seqDocTypes = [];
@@ -2315,7 +2349,8 @@ async function runFastSchemaProbe() {
            )
        ) AS step7_col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready,
-       (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready`,
+       (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready,
+       (to_regclass('public.user_preferences') IS NOT NULL) AS user_prefs_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -2323,7 +2358,8 @@ async function runFastSchemaProbe() {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
     allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
     perfReady: Boolean(row?.perf_ready),
-    step8PerfReady: Boolean(row?.step8_perf_ready)
+    step8PerfReady: Boolean(row?.step8_perf_ready),
+    userPrefsReady: Boolean(row?.user_prefs_ready)
   };
 }
 async function runFullDatabaseBootstrap() {
@@ -2403,6 +2439,7 @@ async function runFullDatabaseBootstrap() {
     await applyPerfIndexesIfNeeded();
     await applyStep8ReportingIndexesIfNeeded();
   }
+  await applyUserPreferencesTableIfNeeded();
 }
 async function ensureDatabaseTables(options) {
   if (schemaReady && !options?.full) return;
@@ -2427,6 +2464,9 @@ async function ensureDatabaseTables(options) {
             void applyStep8ReportingIndexesIfNeeded().catch(() => {
             });
           }
+          if (!probe.userPrefsReady) {
+            await applyUserPreferencesTableIfNeeded();
+          }
           return;
         }
       } catch {
@@ -2440,7 +2480,7 @@ async function ensureDatabaseTables(options) {
   }
   return schemaPromise;
 }
-var import_promises, import_node_path, schemaReady, schemaPromise, multiCompanyReady, multiCompanySchemaMessage, ensuredBaselinePromises, BASE_SCHEMA_DDL, REQUIRED_BASE_TABLES, REQUIRED_MULTI_COMPANY_TABLES, FAST_PROBE_TABLES, REQUIRED_SENTINEL_COLUMN_COUNT, STEP7_SENTINEL_COLUMN_COUNT;
+var import_promises, import_node_path, schemaReady, schemaPromise, multiCompanyReady, multiCompanySchemaMessage, ensuredBaselinePromises, BASE_SCHEMA_DDL, REQUIRED_BASE_TABLES, REQUIRED_MULTI_COMPANY_TABLES, USER_PREFERENCES_DDL, FAST_PROBE_TABLES, REQUIRED_SENTINEL_COLUMN_COUNT, STEP7_SENTINEL_COLUMN_COUNT;
 var init_bootstrap = __esm({
   "src/db/bootstrap.ts"() {
     import_promises = __toESM(require("node:fs/promises"), 1);
@@ -2670,7 +2710,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   accent_color TEXT NOT NULL DEFAULT '#2E7D32',
   ui_density TEXT NOT NULL DEFAULT 'compact',
   show_sales_summary BOOLEAN NOT NULL DEFAULT true,
-  visible_apps_json TEXT NOT NULL DEFAULT '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
+  visible_apps_json TEXT NOT NULL DEFAULT '["dashboard","sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
   app_labels_json TEXT NOT NULL DEFAULT '{}',
   default_tax_rate INTEGER NOT NULL DEFAULT 11,
   default_dp_percent INTEGER NOT NULL DEFAULT 50,
@@ -2753,6 +2793,23 @@ CREATE TABLE IF NOT EXISTS chart_of_accounts (
       "purchase_requests",
       "stock_moves"
     ];
+    USER_PREFERENCES_DDL = `
+CREATE TABLE IF NOT EXISTS user_preferences (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  theme TEXT NOT NULL DEFAULT 'light',
+  font_family TEXT NOT NULL DEFAULT 'Inter',
+  font_size TEXT NOT NULL DEFAULT 'normal',
+  default_landing_page TEXT NOT NULL DEFAULT 'home',
+  sidebar_mode TEXT NOT NULL DEFAULT 'expanded',
+  sidebar_collapsed BOOLEAN NOT NULL DEFAULT FALSE,
+  table_density TEXT NOT NULL DEFAULT 'compact',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id
+  ON user_preferences (user_id);
+`;
     FAST_PROBE_TABLES = Array.from(
       /* @__PURE__ */ new Set([
         ...REQUIRED_BASE_TABLES,
@@ -2773,7 +2830,8 @@ CREATE TABLE IF NOT EXISTS chart_of_accounts (
         "journal_entries",
         "journal_items",
         "payments",
-        "company_accounting_configs"
+        "company_accounting_configs",
+        "user_preferences"
       ])
     );
     REQUIRED_SENTINEL_COLUMN_COUNT = 21;
@@ -2815,13 +2873,20 @@ function invalidateSettingsMasterCache(userId) {
     settingsMasterCache.clear();
   }
 }
+function invalidateUserPreferencesCache(userId) {
+  if (typeof userId === "number") {
+    userPreferencesCache.delete(String(userId));
+  } else {
+    userPreferencesCache.clear();
+  }
+}
 function invalidateAllCompanyContextCaches(workspaceOwnerId) {
   invalidateUserCompaniesCache();
   invalidateWorkspaceCompaniesCache(workspaceOwnerId);
   invalidateSettingsMasterCache();
   invalidateAllSessionCaches();
 }
-var BoundedTtlCache, sessionUserCache, userCompaniesCache, workspaceCompaniesCache, warehouseMasterCache, settingsMasterCache;
+var BoundedTtlCache, sessionUserCache, userCompaniesCache, workspaceCompaniesCache, warehouseMasterCache, settingsMasterCache, userPreferencesCache;
 var init_cache = __esm({
   "src/db/cache.ts"() {
     BoundedTtlCache = class {
@@ -2876,6 +2941,7 @@ var init_cache = __esm({
     workspaceCompaniesCache = new BoundedTtlCache(200);
     warehouseMasterCache = new BoundedTtlCache(200);
     settingsMasterCache = new BoundedTtlCache(300);
+    userPreferencesCache = new BoundedTtlCache(500);
   }
 });
 
@@ -4728,6 +4794,40 @@ async function listWorkspaceCompanies(workspaceOwnerId) {
 function normalizeCompanyCode(raw) {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12);
 }
+function sanitizeLogoUrl(raw) {
+  if (raw === void 0 || raw === null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.length > 500) {
+      throw new AuthFlowError("INVALID_LOGO_URL", 400, "Path logo lokal tidak valid.");
+    }
+    return trimmed;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    if (trimmed.length > 2e5) {
+      throw new AuthFlowError("INVALID_LOGO_URL", 400, "Ukuran data gambar logo terlalu besar (maks 200KB).");
+    }
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error("bad protocol");
+    }
+    if (trimmed.length > 500) {
+      throw new AuthFlowError("INVALID_LOGO_URL", 400, "URL logo maksimal 500 karakter.");
+    }
+    return trimmed;
+  } catch (err) {
+    if (err instanceof AuthFlowError) throw err;
+    throw new AuthFlowError(
+      "INVALID_LOGO_URL",
+      400,
+      "Format Logo URL tidak valid. Gunakan path lokal (/assets/...), URL https://, atau data URI gambar PNG/JPG."
+    );
+  }
+}
 async function updateCompanyProfile(adminUser, companyId, input) {
   if (!isMultiCompanySchemaReady()) {
     throw new AuthFlowError(
@@ -4808,6 +4908,9 @@ async function updateCompanyProfile(adminUser, companyId, input) {
   if (input.bpomFacilityCode !== void 0) {
     patch.bpomFacilityCode = input.bpomFacilityCode?.trim().slice(0, 60) || null;
   }
+  if (input.logoUrl !== void 0) {
+    patch.logoUrl = sanitizeLogoUrl(input.logoUrl);
+  }
   if (input.isActive !== void 0) {
     patch.isActive = Boolean(input.isActive);
   }
@@ -4822,6 +4925,49 @@ async function updateCompanyProfile(adminUser, companyId, input) {
     summary: `Memperbarui profil perusahaan ${updated.code}: ${updated.legalName}`,
     beforeJson: JSON.stringify(existing),
     afterJson: JSON.stringify(updated)
+  });
+  return updated;
+}
+async function assertWorkspaceCompanyAccess(adminUser, companyId) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      "MULTI_COMPANY_NOT_MIGRATED",
+      400,
+      "Tabel companies belum tersedia di database."
+    );
+  }
+  const workspaceOwnerId = adminUser.workspaceOwnerId ?? adminUser.id;
+  const [existing] = await db.select().from(companies).where(
+    (0, import_drizzle_orm5.and)(
+      (0, import_drizzle_orm5.eq)(companies.id, companyId),
+      (0, import_drizzle_orm5.or)(
+        (0, import_drizzle_orm5.eq)(companies.workspaceOwnerId, workspaceOwnerId),
+        (0, import_drizzle_orm5.isNull)(companies.workspaceOwnerId)
+      )
+    )
+  ).limit(1);
+  if (!existing) {
+    throw new AuthFlowError("COMPANY_NOT_FOUND", 404, "Data perusahaan tidak ditemukan.");
+  }
+  return { existing, workspaceOwnerId };
+}
+async function updateCompanyLogoUrl(adminUser, companyId, logoUrl) {
+  const { existing, workspaceOwnerId } = await assertWorkspaceCompanyAccess(adminUser, companyId);
+  const cleanLogoUrl = sanitizeLogoUrl(logoUrl);
+  const [updated] = await db.update(companies).set({
+    logoUrl: cleanLogoUrl,
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where((0, import_drizzle_orm5.eq)(companies.id, companyId)).returning();
+  invalidateAllCompanyContextCaches(workspaceOwnerId);
+  await writeAuditLog(db, {
+    companyId: updated.id,
+    userId: adminUser.id,
+    action: cleanLogoUrl ? "upload_company_logo" : "clear_company_logo",
+    entityType: "company",
+    entityId: updated.id,
+    summary: cleanLogoUrl ? `Mengunggah logo perusahaan ${updated.code}` : `Menghapus logo kustom perusahaan ${updated.code}`,
+    beforeJson: JSON.stringify({ logoUrl: existing.logoUrl }),
+    afterJson: JSON.stringify({ logoUrl: updated.logoUrl })
   });
   return updated;
 }
@@ -4866,6 +5012,7 @@ async function createWorkspaceCompany(adminUser, input) {
   }
   const year = (/* @__PURE__ */ new Date()).getFullYear();
   const isTrading = companyRole === "trading";
+  const cleanLogoUrl = sanitizeLogoUrl(input.logoUrl);
   const created = await db.transaction(async (tx) => {
     const [co] = await tx.insert(companies).values({
       workspaceOwnerId,
@@ -4878,12 +5025,13 @@ async function createWorkspaceCompany(adminUser, input) {
       email: input.email?.trim().slice(0, 100) || null,
       address: input.address?.trim().slice(0, 250) || null,
       bpomFacilityCode: isTrading ? null : input.bpomFacilityCode?.trim().slice(0, 60) || "CPOBAB-ID-2026",
+      logoUrl: cleanLogoUrl,
       isActive: true
     }).returning();
     await tx.insert(companySettings).values({
       companyId: co.id,
       accentColor: isTrading ? "#017E84" : "#2E7D32",
-      visibleAppsJson: isTrading ? '["sales","invoicing","purchase","inventory","contacts","settings"]' : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
+      visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
     });
     const docTypes = isTrading ? ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"] : [
       "SO",
@@ -4901,7 +5049,7 @@ async function createWorkspaceCompany(adminUser, input) {
       "BILL",
       "PAY",
       "JRN",
-      "FG_TRF",
+      "FGT",
       "QC"
     ];
     await tx.insert(companySequences).values(
@@ -5135,13 +5283,31 @@ async function getNextCompanySequence(txOrDb, companyId, docType, fiscalYear = (
   const [companyRow] = await txOrDb.select({ code: companies.code }).from(companies).where((0, import_drizzle_orm5.eq)(companies.id, companyId)).limit(1);
   const companyCode = companyRow?.code || "SHI";
   const defaultPrefix = docType === "DO_INT" ? `${companyCode}/DO-INT` : docType === "DO_CUST" ? `${companyCode}/DO` : `${companyCode}/${docType}`;
-  const [existing] = await txOrDb.select().from(companySequences).where(
+  let [existing] = await txOrDb.select().from(companySequences).where(
     (0, import_drizzle_orm5.and)(
       (0, import_drizzle_orm5.eq)(companySequences.companyId, companyId),
       (0, import_drizzle_orm5.eq)(companySequences.docType, docType),
       (0, import_drizzle_orm5.eq)(companySequences.fiscalYear, fiscalYear)
     )
   ).limit(1);
+  if (!existing && docType === "FGT") {
+    const [legacyAlias] = await txOrDb.select().from(companySequences).where(
+      (0, import_drizzle_orm5.and)(
+        (0, import_drizzle_orm5.eq)(companySequences.companyId, companyId),
+        (0, import_drizzle_orm5.eq)(companySequences.docType, "FG_TRF"),
+        (0, import_drizzle_orm5.eq)(companySequences.fiscalYear, fiscalYear)
+      )
+    ).limit(1);
+    if (legacyAlias) {
+      const normalizedPrefix = legacyAlias.prefix.endsWith("/FG_TRF") && legacyAlias.nextNumber <= 1 ? `${companyCode}/FGT` : legacyAlias.prefix;
+      const [migrated] = await txOrDb.update(companySequences).set({
+        docType: "FGT",
+        prefix: normalizedPrefix,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where((0, import_drizzle_orm5.eq)(companySequences.id, legacyAlias.id)).returning();
+      existing = migrated ?? legacyAlias;
+    }
+  }
   if (!existing) {
     const [inserted] = await txOrDb.insert(companySequences).values({
       companyId,
@@ -5160,6 +5326,86 @@ async function getNextCompanySequence(txOrDb, companyId, docType, fiscalYear = (
   }).where((0, import_drizzle_orm5.eq)(companySequences.id, existing.id)).returning();
   const usedNum = Math.max(1, (updated.nextNumber ?? 2) - 1);
   return `${updated.prefix}/${fiscalYear}/${String(usedNum).padStart(updated.padding, "0")}`;
+}
+async function listCompanySequences(companyId) {
+  if (!isMultiCompanySchemaReady()) return [];
+  const rows = await db.select().from(companySequences).where((0, import_drizzle_orm5.eq)(companySequences.companyId, companyId)).orderBy((0, import_drizzle_orm5.asc)(companySequences.fiscalYear), (0, import_drizzle_orm5.asc)(companySequences.docType));
+  const hasFgtYears = new Set(rows.filter((r) => r.docType === "FGT").map((r) => r.fiscalYear));
+  return rows.filter(
+    (r) => !(r.docType === "FG_TRF" && r.nextNumber <= 1 && hasFgtYears.has(r.fiscalYear))
+  );
+}
+async function updateCompanySequence(adminUser, companyId, sequenceId, input) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      "MULTI_COMPANY_NOT_MIGRATED",
+      400,
+      "Tabel company_sequences belum tersedia di database."
+    );
+  }
+  const [existing] = await db.select().from(companySequences).where((0, import_drizzle_orm5.and)((0, import_drizzle_orm5.eq)(companySequences.id, sequenceId), (0, import_drizzle_orm5.eq)(companySequences.companyId, companyId))).limit(1);
+  if (!existing) {
+    throw new AuthFlowError(
+      "SEQUENCE_NOT_FOUND",
+      404,
+      "Data penomoran dokumen tidak ditemukan pada perusahaan aktif."
+    );
+  }
+  const patch = {
+    updatedAt: /* @__PURE__ */ new Date()
+  };
+  if (input.prefix !== void 0) {
+    const cleanPrefix = String(input.prefix).trim().replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9/_-]{2,32}$/.test(cleanPrefix)) {
+      throw new AuthFlowError(
+        "INVALID_SEQUENCE_PREFIX",
+        400,
+        "Prefix penomoran hanya boleh berisi huruf, angka, garis miring (/), hubung (-), atau underscore (2-32 karakter)."
+      );
+    }
+    patch.prefix = cleanPrefix;
+  }
+  if (input.padding !== void 0) {
+    const pad = Number(input.padding);
+    if (!Number.isInteger(pad) || pad < 3 || pad > 8) {
+      throw new AuthFlowError(
+        "INVALID_SEQUENCE_PADDING",
+        400,
+        "Padding digit penomoran harus antara 3 hingga 8 digit."
+      );
+    }
+    patch.padding = pad;
+  }
+  if (input.nextNumber !== void 0) {
+    const nextNum = Number(input.nextNumber);
+    if (!Number.isInteger(nextNum) || nextNum < 1) {
+      throw new AuthFlowError(
+        "INVALID_SEQUENCE_NEXT_NUMBER",
+        400,
+        "Nomor urut berikutnya harus berupa bilangan bulat positif."
+      );
+    }
+    if (nextNum < existing.nextNumber) {
+      throw new AuthFlowError(
+        "SEQUENCE_BACKWARD_FORBIDDEN",
+        400,
+        `Nomor urut berikutnya (${nextNum}) tidak boleh mundur di bawah nomor saat ini (${existing.nextNumber}).`
+      );
+    }
+    patch.nextNumber = nextNum;
+  }
+  const [updated] = await db.update(companySequences).set(patch).where((0, import_drizzle_orm5.and)((0, import_drizzle_orm5.eq)(companySequences.id, sequenceId), (0, import_drizzle_orm5.eq)(companySequences.companyId, companyId))).returning();
+  await writeAuditLog(db, {
+    companyId,
+    userId: adminUser.id,
+    action: "update_company_sequence",
+    entityType: "company_sequence",
+    entityId: updated.id,
+    summary: `Mengubah urutan dokumen ${updated.docType} (${updated.fiscalYear}): prefix=${updated.prefix}, next=${updated.nextNumber}, pad=${updated.padding}`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated)
+  });
+  return updated;
 }
 async function writeAuditLog(txOrDb, input) {
   if (!isMultiCompanySchemaReady()) return;
@@ -5198,6 +5444,7 @@ __export(step7_exports, {
   backfillMissingJournalsForCompany: () => backfillMissingJournalsForCompany,
   computeAccountingReportFromData: () => computeAccountingReportFromData,
   createAndPostJournalEntryInTx: () => createAndPostJournalEntryInTx,
+  createBankAccount: () => createBankAccount,
   createManualJournalEntry: () => createManualJournalEntry,
   createPaymentJournalInTx: () => createPaymentJournalInTx,
   generateAccountingReport: () => generateAccountingReport,
@@ -5208,8 +5455,10 @@ __export(step7_exports, {
   postJournalEntry: () => postJournalEntry,
   registerInvoicePayment: () => registerInvoicePayment,
   reverseJournalEntry: () => reverseJournalEntry,
+  updateBankAccount: () => updateBankAccount,
   updateCompanyAccountingConfig: () => updateCompanyAccountingConfig,
-  updateFiscalPeriodStatus: () => updateFiscalPeriodStatus
+  updateFiscalPeriodStatus: () => updateFiscalPeriodStatus,
+  updateTaxConfiguration: () => updateTaxConfiguration
 });
 function todayDate() {
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -5793,13 +6042,13 @@ async function getCompanyAccountingSnapshot(userId, ctx) {
   const companyId = ctx.companyId;
   const meta = await resolveCompanyMeta(db, companyId, ctx);
   await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
-  const [configRows, journalRows, taxRows, periodRows, bankRows, accountRows] = await Promise.all([
-    db.select().from(companyAccountingConfigs).where((0, import_drizzle_orm9.eq)(companyAccountingConfigs.companyId, companyId)).limit(1),
-    db.select().from(journals).where((0, import_drizzle_orm9.eq)(journals.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(journals.id)),
-    db.select().from(taxConfigurations).where((0, import_drizzle_orm9.eq)(taxConfigurations.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(taxConfigurations.id)),
-    db.select().from(fiscalPeriods).where((0, import_drizzle_orm9.eq)(fiscalPeriods.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(fiscalPeriods.year), (0, import_drizzle_orm9.asc)(fiscalPeriods.month)),
-    db.select().from(bankAccounts).where((0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(bankAccounts.id)),
-    db.select().from(chartOfAccounts).where((0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(chartOfAccounts.code))
+  const [configRows, journalRows, taxRows, periodRows, bankRows, accountRows] = await runDbTasks([
+    () => db.select().from(companyAccountingConfigs).where((0, import_drizzle_orm9.eq)(companyAccountingConfigs.companyId, companyId)).limit(1),
+    () => db.select().from(journals).where((0, import_drizzle_orm9.eq)(journals.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(journals.id)),
+    () => db.select().from(taxConfigurations).where((0, import_drizzle_orm9.eq)(taxConfigurations.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(taxConfigurations.id)),
+    () => db.select().from(fiscalPeriods).where((0, import_drizzle_orm9.eq)(fiscalPeriods.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(fiscalPeriods.year), (0, import_drizzle_orm9.asc)(fiscalPeriods.month)),
+    () => db.select().from(bankAccounts).where((0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(bankAccounts.id)),
+    () => db.select().from(chartOfAccounts).where((0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(chartOfAccounts.code))
   ]);
   return {
     config: configRows[0] ?? null,
@@ -5850,6 +6099,181 @@ async function updateCompanyAccountingConfig(userId, input, ctx) {
     entityId: updated?.id ?? null,
     summary: `Memperbarui pemetaan akun default perusahaan ${meta.code}`,
     afterJson: JSON.stringify(input)
+  });
+  return updated;
+}
+async function createBankAccount(userId, input, ctx) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+  const meta = await resolveCompanyMeta(db, companyId, ctx);
+  await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
+  const bankName = String(input.bankName || "").trim().slice(0, 80);
+  const accountNumber = String(input.accountNumber || "").trim().slice(0, 50);
+  const accountName = String(input.accountName || "").trim().slice(0, 100);
+  if (!bankName || !accountNumber || !accountName) {
+    throw new Error("Nama bank, nomor rekening, dan nama pemilik rekening wajib diisi.");
+  }
+  const [dup] = await db.select({ id: bankAccounts.id }).from(bankAccounts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId), (0, import_drizzle_orm9.eq)(bankAccounts.accountNumber, accountNumber))).limit(1);
+  if (dup) {
+    throw new Error(`Nomor rekening "${accountNumber}" sudah terdaftar pada perusahaan ini.`);
+  }
+  let coaAccountId = input.coaAccountId && Number.isInteger(Number(input.coaAccountId)) && Number(input.coaAccountId) > 0 ? Number(input.coaAccountId) : null;
+  if (coaAccountId) {
+    const [coa] = await db.select({ id: chartOfAccounts.id }).from(chartOfAccounts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(chartOfAccounts.id, coaAccountId), (0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId))).limit(1);
+    if (!coa) {
+      throw new Error("Akun COA yang dipilih tidak berada dalam entitas perusahaan aktif.");
+    }
+  } else {
+    const [cfg] = await db.select({ bankDefaultAccountId: companyAccountingConfigs.bankDefaultAccountId }).from(companyAccountingConfigs).where((0, import_drizzle_orm9.eq)(companyAccountingConfigs.companyId, companyId)).limit(1);
+    coaAccountId = cfg?.bankDefaultAccountId ?? null;
+  }
+  const journalId = input.journalId && Number.isInteger(Number(input.journalId)) && Number(input.journalId) > 0 ? Number(input.journalId) : null;
+  if (journalId) {
+    const [j] = await db.select({ id: journals.id }).from(journals).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(journals.id, journalId), (0, import_drizzle_orm9.eq)(journals.companyId, companyId))).limit(1);
+    if (!j) {
+      throw new Error("Jurnal yang dipilih tidak berada dalam entitas perusahaan aktif.");
+    }
+  }
+  const [created] = await db.insert(bankAccounts).values({
+    companyId,
+    bankName,
+    accountNumber,
+    accountName,
+    coaAccountId,
+    journalId,
+    isActive: input.isActive !== false
+  }).returning();
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: "create_bank_account",
+    entityType: "bank_account",
+    entityId: created.id,
+    summary: `Menambah rekening bank ${created.bankName} (${created.accountNumber}) atas nama ${created.accountName}`,
+    afterJson: JSON.stringify(created)
+  });
+  return created;
+}
+async function updateBankAccount(userId, bankAccountId, input, ctx) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+  const [existing] = await db.select().from(bankAccounts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(bankAccounts.id, bankAccountId), (0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId))).limit(1);
+  if (!existing) {
+    throw new Error("Rekening bank tidak ditemukan pada perusahaan aktif.");
+  }
+  const patch = {};
+  if (input.bankName !== void 0) {
+    const clean = String(input.bankName).trim().slice(0, 80);
+    if (!clean) throw new Error("Nama bank wajib diisi.");
+    patch.bankName = clean;
+  }
+  if (input.accountName !== void 0) {
+    const clean = String(input.accountName).trim().slice(0, 100);
+    if (!clean) throw new Error("Nama pemilik rekening wajib diisi.");
+    patch.accountName = clean;
+  }
+  if (input.accountNumber !== void 0) {
+    const clean = String(input.accountNumber).trim().slice(0, 50);
+    if (!clean) throw new Error("Nomor rekening wajib diisi.");
+    if (clean !== existing.accountNumber) {
+      const [dup] = await db.select({ id: bankAccounts.id }).from(bankAccounts).where(
+        (0, import_drizzle_orm9.and)(
+          (0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId),
+          (0, import_drizzle_orm9.eq)(bankAccounts.accountNumber, clean),
+          (0, import_drizzle_orm9.ne)(bankAccounts.id, bankAccountId)
+        )
+      ).limit(1);
+      if (dup) {
+        throw new Error(`Nomor rekening "${clean}" sudah digunakan rekening lain pada perusahaan ini.`);
+      }
+    }
+    patch.accountNumber = clean;
+  }
+  if (input.coaAccountId !== void 0) {
+    if (input.coaAccountId === null || Number(input.coaAccountId) <= 0) {
+      patch.coaAccountId = null;
+    } else {
+      const cid = Number(input.coaAccountId);
+      const [coa] = await db.select({ id: chartOfAccounts.id }).from(chartOfAccounts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(chartOfAccounts.id, cid), (0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId))).limit(1);
+      if (!coa) {
+        throw new Error("Akun COA yang dipilih tidak berada dalam entitas perusahaan aktif.");
+      }
+      patch.coaAccountId = cid;
+    }
+  }
+  if (input.journalId !== void 0) {
+    if (input.journalId === null || Number(input.journalId) <= 0) {
+      patch.journalId = null;
+    } else {
+      const jid = Number(input.journalId);
+      const [j] = await db.select({ id: journals.id }).from(journals).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(journals.id, jid), (0, import_drizzle_orm9.eq)(journals.companyId, companyId))).limit(1);
+      if (!j) {
+        throw new Error("Jurnal yang dipilih tidak berada dalam entitas perusahaan aktif.");
+      }
+      patch.journalId = jid;
+    }
+  }
+  if (input.isActive !== void 0) {
+    patch.isActive = Boolean(input.isActive);
+  }
+  const [updated] = await db.update(bankAccounts).set(patch).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(bankAccounts.id, bankAccountId), (0, import_drizzle_orm9.eq)(bankAccounts.companyId, companyId))).returning();
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: "update_bank_account",
+    entityType: "bank_account",
+    entityId: updated.id,
+    summary: `Memperbarui rekening bank ${updated.bankName} (${updated.accountNumber})`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated)
+  });
+  return updated;
+}
+async function updateTaxConfiguration(userId, taxId, input, ctx) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+  const [existing] = await db.select().from(taxConfigurations).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(taxConfigurations.id, taxId), (0, import_drizzle_orm9.eq)(taxConfigurations.companyId, companyId))).limit(1);
+  if (!existing) {
+    throw new Error("Konfigurasi pajak tidak ditemukan pada perusahaan aktif.");
+  }
+  const patch = {};
+  if (input.name !== void 0) {
+    const clean = String(input.name).trim().slice(0, 80);
+    if (!clean) throw new Error("Nama pajak wajib diisi.");
+    patch.name = clean;
+  }
+  if (input.rate !== void 0) {
+    const numRate = Number(input.rate);
+    if (!Number.isFinite(numRate) || numRate < 0 || numRate > 30) {
+      throw new Error("Tarif pajak harus antara 0% hingga 30%.");
+    }
+    patch.rate = numRate.toFixed(2);
+  }
+  if (input.taxAccountId !== void 0) {
+    if (input.taxAccountId === null || Number(input.taxAccountId) <= 0) {
+      patch.taxAccountId = null;
+    } else {
+      const aid = Number(input.taxAccountId);
+      const [coa] = await db.select({ id: chartOfAccounts.id }).from(chartOfAccounts).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(chartOfAccounts.id, aid), (0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId))).limit(1);
+      if (!coa) {
+        throw new Error("Akun COA pajak yang dipilih tidak berada dalam entitas perusahaan aktif.");
+      }
+      patch.taxAccountId = aid;
+    }
+  }
+  if (input.isActive !== void 0) {
+    patch.isActive = Boolean(input.isActive);
+  }
+  const [updated] = await db.update(taxConfigurations).set(patch).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(taxConfigurations.id, taxId), (0, import_drizzle_orm9.eq)(taxConfigurations.companyId, companyId))).returning();
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: "update_tax_configuration",
+    entityType: "tax_configuration",
+    entityId: updated.id,
+    summary: `Memperbarui pajak ${updated.code} (${updated.name}): tarif ${updated.rate}%, aktif=${updated.isActive}`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated)
   });
   return updated;
 }
@@ -6500,12 +6924,12 @@ async function generateAccountingReport(userId, reportType, filters, ctx) {
   const companyId = ctx.companyId;
   const meta = await resolveCompanyMeta(db, companyId, ctx);
   await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
-  const [acctRows, jeRows, jiRows, invRows, partnerRows] = await Promise.all([
-    db.select().from(chartOfAccounts).where((0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(chartOfAccounts.code)),
-    db.select().from(journalEntries).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(journalEntries.companyId, companyId), (0, import_drizzle_orm9.eq)(journalEntries.state, "posted"))).orderBy((0, import_drizzle_orm9.asc)(journalEntries.entryDate), (0, import_drizzle_orm9.asc)(journalEntries.id)),
-    db.select().from(journalItems).where((0, import_drizzle_orm9.eq)(journalItems.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(journalItems.id)),
-    db.select().from(invoices).where((0, import_drizzle_orm9.eq)(invoices.companyId, companyId)),
-    db.select({ id: partners.id, name: partners.name }).from(partners).where(
+  const [acctRows, jeRows, jiRows, invRows, partnerRows] = await runDbTasks([
+    () => db.select().from(chartOfAccounts).where((0, import_drizzle_orm9.eq)(chartOfAccounts.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(chartOfAccounts.code)),
+    () => db.select().from(journalEntries).where((0, import_drizzle_orm9.and)((0, import_drizzle_orm9.eq)(journalEntries.companyId, companyId), (0, import_drizzle_orm9.eq)(journalEntries.state, "posted"))).orderBy((0, import_drizzle_orm9.asc)(journalEntries.entryDate), (0, import_drizzle_orm9.asc)(journalEntries.id)),
+    () => db.select().from(journalItems).where((0, import_drizzle_orm9.eq)(journalItems.companyId, companyId)).orderBy((0, import_drizzle_orm9.asc)(journalItems.id)),
+    () => db.select().from(invoices).where((0, import_drizzle_orm9.eq)(invoices.companyId, companyId)),
+    () => db.select({ id: partners.id, name: partners.name }).from(partners).where(
       (0, import_drizzle_orm9.and)(
         (0, import_drizzle_orm9.eq)(partners.userId, userId),
         (0, import_drizzle_orm9.or)((0, import_drizzle_orm9.eq)(partners.companyId, companyId), (0, import_drizzle_orm9.eq)(partners.isShared, true), (0, import_drizzle_orm9.isNull)(partners.companyId))
@@ -8497,11 +8921,152 @@ module.exports = __toCommonJS(vercel_entry_exports);
 // src/server/createApp.ts
 var import_express = __toESM(require("express"), 1);
 var import_dotenv = __toESM(require("dotenv"), 1);
-var import_drizzle_orm13 = require("drizzle-orm");
+var import_drizzle_orm14 = require("drizzle-orm");
 init_db();
 init_schema();
 init_bootstrap();
 init_companies();
+
+// src/lib/supabaseStorage.ts
+var MAX_LOGO_BYTES = 2 * 1024 * 1024;
+var StorageUploadError = class extends Error {
+  constructor(code, status, message) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+};
+function cleanEnv(val) {
+  if (!val) return "";
+  const trimmed = val.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+function resolveSupabaseStorageConfig() {
+  const rawUrl = cleanEnv(process.env.SUPABASE_URL) || cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const serviceRoleKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY) || cleanEnv(process.env.SUPABASE_SECRET_KEY);
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || "company-logos";
+  if (!rawUrl || !serviceRoleKey) {
+    return null;
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    return null;
+  }
+  return {
+    supabaseUrl: parsedUrl.origin,
+    serviceRoleKey,
+    bucket
+  };
+}
+function getSupabaseStorageStatus() {
+  const cfg = resolveSupabaseStorageConfig();
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || "company-logos";
+  return {
+    configured: Boolean(cfg),
+    bucket: cfg?.bucket || bucket
+  };
+}
+function detectAllowedLogoImage(buffer, declaredMime) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new StorageUploadError("EMPTY_FILE", 400, "File gambar logo tidak boleh kosong.");
+  }
+  if (buffer.length > MAX_LOGO_BYTES) {
+    throw new StorageUploadError(
+      "FILE_TOO_LARGE",
+      413,
+      "Ukuran file gambar melebihi batas maksimal 2MB."
+    );
+  }
+  if (buffer.length >= 8 && buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71 && buffer[4] === 13 && buffer[5] === 10 && buffer[6] === 26 && buffer[7] === 10) {
+    return { ext: "png", mime: "image/png" };
+  }
+  if (buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255) {
+    return { ext: "jpg", mime: "image/jpeg" };
+  }
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") {
+    return { ext: "webp", mime: "image/webp" };
+  }
+  const hint = declaredMime ? ` (${declaredMime})` : "";
+  throw new StorageUploadError(
+    "UNSUPPORTED_IMAGE_TYPE",
+    400,
+    `Format file${hint} tidak didukung. Gunakan file gambar PNG, JPG/JPEG, atau WEBP (maks 2MB).`
+  );
+}
+async function uploadCompanyLogoToSupabase(companyId, fileBuffer, declaredMime) {
+  const cfg = resolveSupabaseStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      "STORAGE_NOT_CONFIGURED",
+      503,
+      'Supabase Storage belum dikonfigurasi pada server. Set environment variable SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY serta buat bucket "company-logos" di Supabase Storage.'
+    );
+  }
+  const detected = detectAllowedLogoImage(fileBuffer, declaredMime);
+  const objectPath = `company/${companyId}/logo.${detected.ext}`;
+  const encodedPath = objectPath.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
+  const resp = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": detected.mime,
+      "x-upsert": "true",
+      "cache-control": "3600"
+    },
+    body: new Uint8Array(fileBuffer)
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    let parsedMsg = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      parsedMsg = parsed.message || parsed.error || errText;
+    } catch {
+    }
+    const lower = (parsedMsg || "").toLowerCase();
+    if (lower.includes("bucket") && lower.includes("not found")) {
+      throw new StorageUploadError(
+        "BUCKET_NOT_FOUND",
+        503,
+        `Bucket Supabase Storage "${cfg.bucket}" belum dibuat. Buat bucket public bernama "${cfg.bucket}" di Supabase Dashboard \u2192 Storage terlebih dahulu.`
+      );
+    }
+    throw new StorageUploadError(
+      "STORAGE_UPLOAD_FAILED",
+      502,
+      `Gagal mengunggah logo ke Supabase Storage (${resp.status}): ${parsedMsg || resp.statusText}`
+    );
+  }
+  const otherPaths = ["png", "jpg", "webp"].filter((ext) => ext !== detected.ext).map((ext) => `company/${companyId}/logo.${ext}`);
+  if (otherPaths.length > 0) {
+    await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${cfg.serviceRoleKey}`,
+        apikey: cfg.serviceRoleKey,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prefixes: otherPaths })
+    }).catch(() => {
+    });
+  }
+  const publicUrl = `${cfg.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}?v=${Date.now()}`;
+  return {
+    publicUrl,
+    objectPath,
+    bucket: cfg.bucket
+  };
+}
 
 // src/middleware/auth.ts
 init_users();
@@ -9594,6 +10159,7 @@ init_cache();
 init_legacyColumns();
 init_schema();
 var ALLOWED_APPS = [
+  "dashboard",
   "sales",
   "invoicing",
   "purchase",
@@ -9715,7 +10281,7 @@ async function ensureCompanySettingsRow(companyId, companyRole) {
   await db.insert(companySettings).values({
     companyId,
     accentColor: isTrading ? "#017E84" : "#2E7D32",
-    visibleAppsJson: isTrading ? '["sales","invoicing","purchase","inventory","contacts","settings"]' : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
+    visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
   }).onConflictDoNothing();
   const [row] = await db.select().from(companySettings).where((0, import_drizzle_orm7.eq)(companySettings.companyId, companyId)).limit(1);
   return row;
@@ -9885,6 +10451,9 @@ async function updateUserAndSettings(userId, input, companyId) {
         (a) => ALLOWED_APPS.includes(a)
       );
       if (!filtered.includes("settings")) filtered.push("settings");
+      if (!filtered.includes("dashboard") && !filtered.includes("__dashboard_off")) {
+        filtered.push("__dashboard_off");
+      }
       const json = JSON.stringify(Array.from(new Set(filtered)));
       settingsPatch.visibleAppsJson = json;
       compSettingsPatch.visibleAppsJson = json;
@@ -9931,7 +10500,7 @@ async function updateUserAndSettings(userId, input, companyId) {
       }
       const [updatedCompSettings] = await tx.update(companySettings).set(compSettingsPatch).where((0, import_drizzle_orm7.eq)(companySettings.companyId, companyId)).returning();
       const [comp] = await tx.select().from(companies).where((0, import_drizzle_orm7.eq)(companies.id, companyId)).limit(1);
-      if (comp?.code === "SHI") {
+      if (comp?.companyRole === "manufacturer_maklon" || comp?.code === "SHI") {
         await tx.update(appSettings).set(settingsPatch).where((0, import_drizzle_orm7.eq)(appSettings.userId, userId));
       }
       return updatedCompSettings;
@@ -9945,7 +10514,16 @@ async function updateUserAndSettings(userId, input, companyId) {
   return result;
 }
 async function createWorkspaceMember(userId, input, companyId) {
-  const validRoles = ["admin", "sales", "manufacturing", "qc", "warehouse", "accounting"];
+  const validRoles = [
+    "admin",
+    "sales",
+    "purchasing",
+    "manufacturing",
+    "production_leader",
+    "qc",
+    "warehouse",
+    "accounting"
+  ];
   if (!validRoles.includes(input.role)) {
     throw new Error("Role pengguna tidak valid.");
   }
@@ -17485,27 +18063,27 @@ async function getDashboardSummary(userId, filters = {}, ctx) {
   const invAgg = invRows[0] || {};
   let financials = null;
   if (canViewFinancials) {
-    const [invFinRows, acctRows, jeRows, jiRows, partnerRows] = await Promise.all([
-      execRows(import_drizzle_orm12.sql`
-        SELECT
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'out_invoice' AND state = 'posted'), 0)::bigint AS ar_total,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND invoice_scope = 'shi_maklon_service'), 0)::bigint AS ar_intercompany,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'in_bill' AND state = 'posted'), 0)::bigint AS ap_total,
-          COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
-            FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND invoice_scope = 'intercompany_maklon_bill'), 0)::bigint AS ap_intercompany,
-          COUNT(*) FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ar_count,
-          COUNT(*) FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ap_count,
-          COUNT(*) FILTER (WHERE state IN ('posted', 'paid') AND amount > 0 AND journal_entry_id IS NULL)::int AS unjournaled_count
-        FROM invoices
-        WHERE company_id = ${companyId}
-      `),
-      db.select().from(chartOfAccounts).where((0, import_drizzle_orm12.eq)(chartOfAccounts.companyId, companyId)),
-      db.select().from(journalEntries).where((0, import_drizzle_orm12.and)((0, import_drizzle_orm12.eq)(journalEntries.companyId, companyId), (0, import_drizzle_orm12.eq)(journalEntries.state, "posted"))),
-      db.select().from(journalItems).where((0, import_drizzle_orm12.eq)(journalItems.companyId, companyId)),
-      db.select({ id: partners.id, name: partners.name }).from(partners).where(
+    const [invFinRows, acctRows, jeRows, jiRows, partnerRows] = await runDbTasks([
+      () => execRows(import_drizzle_orm12.sql`
+          SELECT
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'out_invoice' AND state = 'posted'), 0)::bigint AS ar_total,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND invoice_scope = 'shi_maklon_service'), 0)::bigint AS ar_intercompany,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'in_bill' AND state = 'posted'), 0)::bigint AS ap_total,
+            COALESCE(SUM(COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))))
+              FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND invoice_scope = 'intercompany_maklon_bill'), 0)::bigint AS ap_intercompany,
+            COUNT(*) FILTER (WHERE move_type = 'out_invoice' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ar_count,
+            COUNT(*) FILTER (WHERE move_type = 'in_bill' AND state = 'posted' AND COALESCE(residual_amount, GREATEST(0, amount - COALESCE(amount_paid, 0))) > 0 AND due_date < ${today})::int AS overdue_ap_count,
+            COUNT(*) FILTER (WHERE state IN ('posted', 'paid') AND amount > 0 AND journal_entry_id IS NULL)::int AS unjournaled_count
+          FROM invoices
+          WHERE company_id = ${companyId}
+        `),
+      () => db.select().from(chartOfAccounts).where((0, import_drizzle_orm12.eq)(chartOfAccounts.companyId, companyId)),
+      () => db.select().from(journalEntries).where((0, import_drizzle_orm12.and)((0, import_drizzle_orm12.eq)(journalEntries.companyId, companyId), (0, import_drizzle_orm12.eq)(journalEntries.state, "posted"))),
+      () => db.select().from(journalItems).where((0, import_drizzle_orm12.eq)(journalItems.companyId, companyId)),
+      () => db.select({ id: partners.id, name: partners.name }).from(partners).where(
         (0, import_drizzle_orm12.and)(
           (0, import_drizzle_orm12.eq)(partners.userId, userId),
           (0, import_drizzle_orm12.or)((0, import_drizzle_orm12.eq)(partners.companyId, companyId), (0, import_drizzle_orm12.eq)(partners.isShared, true), (0, import_drizzle_orm12.isNull)(partners.companyId))
@@ -18489,6 +19067,274 @@ async function repairDataIntegrity(userId, ctx) {
   };
 }
 
+// src/db/preferences.ts
+var import_drizzle_orm13 = require("drizzle-orm");
+init_db();
+init_cache();
+init_schema();
+var VALID_PREF_THEMES = ["light", "dark", "system"];
+var VALID_PREF_FONT_FAMILIES = [
+  "Inter",
+  "Roboto",
+  "Poppins",
+  "Arial",
+  "System Default"
+];
+var VALID_PREF_FONT_SIZES = ["small", "normal", "large"];
+var VALID_PREF_TABLE_DENSITIES = ["compact", "comfortable"];
+var VALID_PREF_LANDING_PAGES = [
+  "home",
+  "dashboard",
+  "sales",
+  "invoicing",
+  "purchase",
+  "inventory",
+  "manufacturing",
+  "quality",
+  "shopfloor",
+  "contacts",
+  "settings"
+];
+var DEFAULT_USER_PREFERENCES = {
+  theme: "light",
+  fontFamily: "Inter",
+  fontSize: "normal",
+  defaultLandingPage: "home",
+  tableDensity: "compact",
+  updatedAt: null
+};
+var TRADING_DISALLOWED_LANDING_PAGES = /* @__PURE__ */ new Set([
+  "manufacturing",
+  "quality",
+  "shopfloor"
+]);
+function normalizePreferenceRow(userId, row) {
+  const theme = VALID_PREF_THEMES.includes(row?.theme) ? row.theme : DEFAULT_USER_PREFERENCES.theme;
+  const fontFamily = VALID_PREF_FONT_FAMILIES.includes(row?.fontFamily) ? row.fontFamily : DEFAULT_USER_PREFERENCES.fontFamily;
+  const fontSize = VALID_PREF_FONT_SIZES.includes(row?.fontSize) ? row.fontSize : DEFAULT_USER_PREFERENCES.fontSize;
+  const defaultLandingPage = VALID_PREF_LANDING_PAGES.includes(
+    row?.defaultLandingPage
+  ) ? row.defaultLandingPage : DEFAULT_USER_PREFERENCES.defaultLandingPage;
+  const tableDensity = VALID_PREF_TABLE_DENSITIES.includes(
+    row?.tableDensity
+  ) ? row.tableDensity : DEFAULT_USER_PREFERENCES.tableDensity;
+  return {
+    userId,
+    theme,
+    fontFamily,
+    fontSize,
+    defaultLandingPage,
+    tableDensity,
+    updatedAt: row?.updatedAt ? new Date(row.updatedAt).toISOString() : null
+  };
+}
+function isLandingPageAllowedForUser(landingPage, user, companies2, activeCompany) {
+  if (!VALID_PREF_LANDING_PAGES.includes(landingPage)) {
+    return false;
+  }
+  if (user.approvalStatus !== "approved") return false;
+  if (landingPage === "home" || landingPage === "settings" || landingPage === "dashboard") {
+    return true;
+  }
+  const candidateCompanies = companies2.length > 0 ? companies2 : activeCompany ? [activeCompany] : [];
+  if (candidateCompanies.length === 0) {
+    if (user.role === "admin") return true;
+    return (user.allowedModules || []).includes(landingPage);
+  }
+  return candidateCompanies.some((c) => {
+    if (c.companyRole === "trading" && TRADING_DISALLOWED_LANDING_PAGES.has(landingPage)) {
+      return false;
+    }
+    if (user.role === "admin" || c.role === "admin") return true;
+    return (c.allowedModules || []).includes(landingPage);
+  });
+}
+var PreferenceValidationError = class extends Error {
+  constructor(code, status, message) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+};
+function handlePreferenceWriteError(err) {
+  const errObj = err;
+  const pgCode = errObj?.code || errObj?.cause?.code;
+  if (pgCode === "42P01") {
+    throw new PreferenceValidationError(
+      "PREFERENCES_TABLE_MISSING",
+      503,
+      "Tabel user_preferences belum tersedia di database. Jalankan migrasi 012_phase2_user_preferences.sql terlebih dahulu."
+    );
+  }
+  throw err;
+}
+async function getUserPreferences(userId) {
+  const cacheKey = String(userId);
+  const cached = userPreferencesCache.get(cacheKey);
+  if (cached) {
+    return { ...cached };
+  }
+  try {
+    const [existing] = await rawDb.select().from(userPreferences).where((0, import_drizzle_orm13.eq)(userPreferences.userId, userId)).limit(1);
+    if (existing) {
+      const normalized2 = normalizePreferenceRow(userId, existing);
+      userPreferencesCache.set(cacheKey, normalized2, 3e4);
+      return { ...normalized2 };
+    }
+    await rawDb.insert(userPreferences).values({
+      userId,
+      theme: DEFAULT_USER_PREFERENCES.theme,
+      fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
+      fontSize: DEFAULT_USER_PREFERENCES.fontSize,
+      defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
+      tableDensity: DEFAULT_USER_PREFERENCES.tableDensity
+    }).onConflictDoNothing();
+    const [created] = await rawDb.select().from(userPreferences).where((0, import_drizzle_orm13.eq)(userPreferences.userId, userId)).limit(1);
+    const normalized = normalizePreferenceRow(userId, created ?? null);
+    userPreferencesCache.set(cacheKey, normalized, 3e4);
+    return { ...normalized };
+  } catch (err) {
+    const errObj = err;
+    const pgCode = errObj?.code || errObj?.cause?.code;
+    if (pgCode === "42P01") {
+      return { userId, ...DEFAULT_USER_PREFERENCES };
+    }
+    throw err;
+  }
+}
+async function upsertUserPreferences(userId, input, accessCtx) {
+  const current = await getUserPreferences(userId);
+  let nextTheme = current.theme;
+  if (input.theme !== void 0) {
+    if (typeof input.theme !== "string" || !VALID_PREF_THEMES.includes(input.theme)) {
+      throw new PreferenceValidationError(
+        "INVALID_THEME",
+        400,
+        "Pilihan tema tidak valid. Pilih Light, Dark, atau System Default."
+      );
+    }
+    nextTheme = input.theme;
+  }
+  let nextFontFamily = current.fontFamily;
+  if (input.fontFamily !== void 0) {
+    if (typeof input.fontFamily !== "string" || !VALID_PREF_FONT_FAMILIES.includes(input.fontFamily)) {
+      throw new PreferenceValidationError(
+        "INVALID_FONT_FAMILY",
+        400,
+        "Pilihan jenis font tidak valid."
+      );
+    }
+    nextFontFamily = input.fontFamily;
+  }
+  let nextFontSize = current.fontSize;
+  if (input.fontSize !== void 0) {
+    if (typeof input.fontSize !== "string" || !VALID_PREF_FONT_SIZES.includes(input.fontSize)) {
+      throw new PreferenceValidationError(
+        "INVALID_FONT_SIZE",
+        400,
+        "Pilihan ukuran font tidak valid (small, normal, atau large)."
+      );
+    }
+    nextFontSize = input.fontSize;
+  }
+  let nextDefaultLandingPage = current.defaultLandingPage;
+  if (input.defaultLandingPage !== void 0) {
+    if (typeof input.defaultLandingPage !== "string" || !VALID_PREF_LANDING_PAGES.includes(input.defaultLandingPage)) {
+      throw new PreferenceValidationError(
+        "INVALID_LANDING_PAGE",
+        400,
+        "Pilihan halaman awal (Default Landing Page) tidak valid."
+      );
+    }
+    if (accessCtx && !isLandingPageAllowedForUser(
+      input.defaultLandingPage,
+      accessCtx.user,
+      accessCtx.companies,
+      accessCtx.activeCompany
+    )) {
+      throw new PreferenceValidationError(
+        "LANDING_PAGE_FORBIDDEN",
+        403,
+        "Halaman awal yang dipilih tidak tersedia atau tidak memiliki hak akses pada perusahaan Anda."
+      );
+    }
+    nextDefaultLandingPage = input.defaultLandingPage;
+  }
+  let nextTableDensity = current.tableDensity;
+  if (input.tableDensity !== void 0) {
+    if (typeof input.tableDensity !== "string" || !VALID_PREF_TABLE_DENSITIES.includes(input.tableDensity)) {
+      throw new PreferenceValidationError(
+        "INVALID_TABLE_DENSITY",
+        400,
+        "Pilihan kepadatan tampilan tabel tidak valid (compact atau comfortable)."
+      );
+    }
+    nextTableDensity = input.tableDensity;
+  }
+  const now = /* @__PURE__ */ new Date();
+  try {
+    await rawDb.insert(userPreferences).values({
+      userId,
+      theme: nextTheme,
+      fontFamily: nextFontFamily,
+      fontSize: nextFontSize,
+      defaultLandingPage: nextDefaultLandingPage,
+      tableDensity: nextTableDensity,
+      createdAt: now,
+      updatedAt: now
+    }).onConflictDoUpdate({
+      target: userPreferences.userId,
+      set: {
+        theme: nextTheme,
+        fontFamily: nextFontFamily,
+        fontSize: nextFontSize,
+        defaultLandingPage: nextDefaultLandingPage,
+        tableDensity: nextTableDensity,
+        updatedAt: now
+      }
+    });
+    invalidateUserPreferencesCache(userId);
+    const [saved] = await rawDb.select().from(userPreferences).where((0, import_drizzle_orm13.eq)(userPreferences.userId, userId)).limit(1);
+    const normalized = normalizePreferenceRow(userId, saved ?? null);
+    userPreferencesCache.set(String(userId), normalized, 3e4);
+    return { ...normalized };
+  } catch (err) {
+    handlePreferenceWriteError(err);
+  }
+}
+async function resetUserPreferences(userId) {
+  const now = /* @__PURE__ */ new Date();
+  try {
+    await rawDb.insert(userPreferences).values({
+      userId,
+      theme: DEFAULT_USER_PREFERENCES.theme,
+      fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
+      fontSize: DEFAULT_USER_PREFERENCES.fontSize,
+      defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
+      tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
+      createdAt: now,
+      updatedAt: now
+    }).onConflictDoUpdate({
+      target: userPreferences.userId,
+      set: {
+        theme: DEFAULT_USER_PREFERENCES.theme,
+        fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
+        fontSize: DEFAULT_USER_PREFERENCES.fontSize,
+        defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
+        tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
+        updatedAt: now
+      }
+    });
+    invalidateUserPreferencesCache(userId);
+    const [saved] = await rawDb.select().from(userPreferences).where((0, import_drizzle_orm13.eq)(userPreferences.userId, userId)).limit(1);
+    const normalized = normalizePreferenceRow(userId, saved ?? null);
+    userPreferencesCache.set(String(userId), normalized, 3e4);
+    return { ...normalized };
+  } catch (err) {
+    handlePreferenceWriteError(err);
+  }
+}
+
 // src/server/createApp.ts
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   import_dotenv.default.config();
@@ -18608,11 +19454,10 @@ function createApiApp() {
         return res.json({ authenticated: false, user: null, activeCompany: null, companies: [] });
       }
       if (user.approvalStatus === "approved") {
-        const companyCtx = await resolveActiveCompanyContext(
-          user,
-          null,
-          user.sessionActiveCompanyId ?? null
-        );
+        const [companyCtx, preferences2] = await Promise.all([
+          resolveActiveCompanyContext(user, null, user.sessionActiveCompanyId ?? null),
+          getUserPreferences(user.id)
+        ]);
         return res.json({
           authenticated: true,
           user: {
@@ -18620,10 +19465,18 @@ function createApiApp() {
             activeCompanyId: companyCtx.activeCompany?.id ?? null
           },
           activeCompany: companyCtx.activeCompany,
-          companies: companyCtx.companies
+          companies: companyCtx.companies,
+          preferences: preferences2
         });
       }
-      return res.json({ authenticated: true, user, activeCompany: null, companies: [] });
+      const preferences = await getUserPreferences(user.id);
+      return res.json({
+        authenticated: true,
+        user,
+        activeCompany: null,
+        companies: [],
+        preferences
+      });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Gagal memeriksa sesi.";
       return res.status(500).json({ error: msg });
@@ -18643,12 +19496,16 @@ function createApiApp() {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx = user.approvalStatus === "approved" ? await resolveActiveCompanyContext(user, null, null) : { activeCompany: null, companies: [] };
+      const [companyCtx, preferences] = await Promise.all([
+        user.approvalStatus === "approved" ? resolveActiveCompanyContext(user, null, null) : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id)
+      ]);
       return res.status(201).json({
         user,
         token: session.token,
         activeCompany: companyCtx.activeCompany,
-        companies: companyCtx.companies
+        companies: companyCtx.companies,
+        preferences
       });
     } catch (error) {
       if (error instanceof AuthFlowError) {
@@ -18671,7 +19528,10 @@ function createApiApp() {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx = user.approvalStatus === "approved" ? await resolveActiveCompanyContext(user, null, null) : { activeCompany: null, companies: [] };
+      const [companyCtx, preferences] = await Promise.all([
+        user.approvalStatus === "approved" ? resolveActiveCompanyContext(user, null, null) : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id)
+      ]);
       await writeAuditLog(rawDb, {
         companyId: companyCtx.activeCompany?.id ?? null,
         userId: user.id,
@@ -18688,7 +19548,8 @@ function createApiApp() {
         user,
         token: session.token,
         activeCompany: companyCtx.activeCompany,
-        companies: companyCtx.companies
+        companies: companyCtx.companies,
+        preferences
       });
     } catch (error) {
       if (error instanceof AuthFlowError) {
@@ -18721,7 +19582,10 @@ function createApiApp() {
       } else {
         clearSessionCookie(res);
       }
-      const companyCtx = user.approvalStatus === "approved" ? await resolveActiveCompanyContext(user, null, null) : { activeCompany: null, companies: [] };
+      const [companyCtx, preferences] = await Promise.all([
+        user.approvalStatus === "approved" ? resolveActiveCompanyContext(user, null, null) : Promise.resolve({ activeCompany: null, companies: [] }),
+        getUserPreferences(user.id)
+      ]);
       await writeAuditLog(rawDb, {
         companyId: companyCtx.activeCompany?.id ?? null,
         userId: user.id,
@@ -18739,7 +19603,8 @@ function createApiApp() {
         user,
         token: session.token,
         activeCompany: companyCtx.activeCompany,
-        companies: companyCtx.companies
+        companies: companyCtx.companies,
+        preferences
       });
     } catch (error) {
       if (error instanceof AuthFlowError) {
@@ -18853,6 +19718,78 @@ function createApiApp() {
       return res.status(400).json({ error: msg });
     }
   });
+  app.get("/api/storage/company-logos/status", requireAuth, requireAdmin, (_req, res) => {
+    return res.json(getSupabaseStorageStatus());
+  });
+  app.post(
+    "/api/companies/:id/logo",
+    requireAuth,
+    requireAdmin,
+    (req, res, next) => {
+      import_express.default.raw({ type: () => true, limit: 2 * 1024 * 1024 })(req, res, (err) => {
+        if (err) {
+          const e = err;
+          if (e?.type === "entity.too.large" || e?.status === 413) {
+            return res.status(413).json({
+              code: "FILE_TOO_LARGE",
+              error: "Ukuran file gambar melebihi batas maksimal 2MB."
+            });
+          }
+          return res.status(400).json({
+            error: e?.message || "Gagal membaca file gambar yang diunggah."
+          });
+        }
+        next();
+      });
+    },
+    async (req, res) => {
+      try {
+        const companyId = Number(req.params.id);
+        if (!Number.isInteger(companyId) || companyId <= 0) {
+          return res.status(400).json({ error: "ID perusahaan tidak valid." });
+        }
+        await assertWorkspaceCompanyAccess(req.dbUser, companyId);
+        const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const uploaded = await uploadCompanyLogoToSupabase(
+          companyId,
+          rawBuffer,
+          req.header("content-type")
+        );
+        const updated = await updateCompanyLogoUrl(req.dbUser, companyId, uploaded.publicUrl);
+        return res.json({
+          company: updated,
+          logoUrl: updated.logoUrl,
+          objectPath: uploaded.objectPath,
+          bucket: uploaded.bucket
+        });
+      } catch (error) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        if (error instanceof StorageUploadError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : "Gagal mengunggah logo perusahaan.";
+        return res.status(400).json({ error: msg });
+      }
+    }
+  );
+  app.delete("/api/companies/:id/logo", requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const companyId = Number(req.params.id);
+      if (!Number.isInteger(companyId) || companyId <= 0) {
+        return res.status(400).json({ error: "ID perusahaan tidak valid." });
+      }
+      const updated = await updateCompanyLogoUrl(req.dbUser, companyId, null);
+      return res.json(updated);
+    } catch (error) {
+      if (error instanceof AuthFlowError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : "Gagal menghapus logo perusahaan.";
+      return res.status(400).json({ error: msg });
+    }
+  });
   app.delete("/api/companies/:id", requireAuth, requireAdmin, async (req, res) => {
     try {
       const companyId = Number(req.params.id);
@@ -18869,6 +19806,48 @@ function createApiApp() {
       return res.status(400).json({ error: msg });
     }
   });
+  app.get(
+    "/api/company-sequences",
+    requireAuth,
+    requireAdmin,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const rows = await listCompanySequences(req.activeCompanyId);
+        return res.json(rows);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memuat daftar penomoran dokumen.";
+        return res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/company-sequences/:id",
+    requireAuth,
+    requireAdmin,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const sequenceId = Number(req.params.id);
+        if (!Number.isInteger(sequenceId) || sequenceId <= 0) {
+          return res.status(400).json({ error: "ID penomoran dokumen tidak valid." });
+        }
+        const updated = await updateCompanySequence(
+          req.dbUser,
+          req.activeCompanyId,
+          sequenceId,
+          req.body || {}
+        );
+        return res.json(updated);
+      } catch (error) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui penomoran dokumen.";
+        return res.status(400).json({ error: msg });
+      }
+    })
+  );
   app.get(
     "/api/admin/user-companies",
     requireAuth,
@@ -18919,8 +19898,8 @@ function createApiApp() {
           return res.json([]);
         }
         const isAdmin = req.dbUser?.role === "admin" || req.activeCompany?.role === "admin";
-        const whereCondition = isAdmin ? (0, import_drizzle_orm13.or)((0, import_drizzle_orm13.inArray)(auditLogs.companyId, scopeIds), (0, import_drizzle_orm13.isNull)(auditLogs.companyId)) : (0, import_drizzle_orm13.inArray)(auditLogs.companyId, scopeIds);
-        const rows = await db.select().from(auditLogs).where(whereCondition).orderBy((0, import_drizzle_orm13.desc)(auditLogs.id)).limit(100);
+        const whereCondition = isAdmin ? (0, import_drizzle_orm14.or)((0, import_drizzle_orm14.inArray)(auditLogs.companyId, scopeIds), (0, import_drizzle_orm14.isNull)(auditLogs.companyId)) : (0, import_drizzle_orm14.inArray)(auditLogs.companyId, scopeIds);
+        const rows = await db.select().from(auditLogs).where(whereCondition).orderBy((0, import_drizzle_orm14.desc)(auditLogs.id)).limit(100);
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat audit log.";
@@ -18937,18 +19916,22 @@ function createApiApp() {
         const isAdmin = req.dbUser.role === "admin";
         const rawModules = typeof req.query.modules === "string" ? req.query.modules : "";
         const requestedModules = rawModules ? rawModules.split(",").map((m) => m.trim()).filter(Boolean) : void 0;
-        const data = await getErpWorkspace(
-          req.workspaceUserId,
-          isAdmin,
-          req.activeCompany,
-          req.selectedCompanyIds,
-          requestedModules
-        );
+        const [data, userPreferences2] = await runDbTasks([
+          () => getErpWorkspace(
+            req.workspaceUserId,
+            isAdmin,
+            req.activeCompany,
+            req.selectedCompanyIds,
+            requestedModules
+          ),
+          () => getUserPreferences(req.dbUser.id)
+        ]);
         res.json({
           user: req.dbUser,
           activeCompany: req.activeCompany ?? null,
           companies: req.allowedCompanies ?? [],
           selectedCompanyIds: req.selectedCompanyIds ?? [],
+          userPreferences: userPreferences2,
           ...data
         });
       } catch (error) {
@@ -19739,13 +20722,13 @@ function createApiApp() {
           return res.json([]);
         }
         const rows = await db.select().from(purchaseRequests).where(
-          (0, import_drizzle_orm13.or)(
-            (0, import_drizzle_orm13.inArray)(purchaseRequests.companyId, scopeIds),
-            (0, import_drizzle_orm13.inArray)(purchaseRequests.tradingOwnerId, scopeIds),
-            (0, import_drizzle_orm13.inArray)(purchaseRequests.buyerCompanyId, scopeIds),
-            (0, import_drizzle_orm13.inArray)(purchaseRequests.physicalCompanyId, scopeIds)
+          (0, import_drizzle_orm14.or)(
+            (0, import_drizzle_orm14.inArray)(purchaseRequests.companyId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(purchaseRequests.tradingOwnerId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(purchaseRequests.buyerCompanyId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(purchaseRequests.physicalCompanyId, scopeIds)
           )
-        ).orderBy((0, import_drizzle_orm13.desc)(purchaseRequests.id));
+        ).orderBy((0, import_drizzle_orm14.desc)(purchaseRequests.id));
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat Purchase Request.";
@@ -19813,12 +20796,12 @@ function createApiApp() {
           return res.json([]);
         }
         const rows = await db.select().from(stockMoves).where(
-          (0, import_drizzle_orm13.or)(
-            (0, import_drizzle_orm13.inArray)(stockMoves.companyId, scopeIds),
-            (0, import_drizzle_orm13.inArray)(stockMoves.physicalCompanyId, scopeIds),
-            (0, import_drizzle_orm13.inArray)(stockMoves.ownerCompanyId, scopeIds)
+          (0, import_drizzle_orm14.or)(
+            (0, import_drizzle_orm14.inArray)(stockMoves.companyId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(stockMoves.physicalCompanyId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(stockMoves.ownerCompanyId, scopeIds)
           )
-        ).orderBy((0, import_drizzle_orm13.desc)(stockMoves.id)).limit(200);
+        ).orderBy((0, import_drizzle_orm14.desc)(stockMoves.id)).limit(200);
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat histori pergerakan stok.";
@@ -20947,6 +21930,79 @@ function createApiApp() {
       }
     })
   );
+  app.post(
+    "/api/accounting/bank-accounts",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("invoicing", "manage_coa", 0, {
+      requireCrossCompanyFinanceIfHomeShi: true
+    }),
+    withCompanyContext(async (req, res) => {
+      try {
+        const created = await createBankAccount(
+          req.workspaceUserId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menambahkan rekening bank.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/accounting/bank-accounts/:id",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("invoicing", "manage_coa", 0, {
+      requireCrossCompanyFinanceIfHomeShi: true
+    }),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bankId = Number(req.params.id);
+        if (!Number.isInteger(bankId) || bankId <= 0) {
+          return res.status(400).json({ error: "ID rekening bank tidak valid." });
+        }
+        const updated = await updateBankAccount(
+          req.workspaceUserId,
+          bankId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui rekening bank.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/accounting/taxes/:id",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("invoicing", "manage_coa", 0, {
+      requireCrossCompanyFinanceIfHomeShi: true
+    }),
+    withCompanyContext(async (req, res) => {
+      try {
+        const taxId = Number(req.params.id);
+        if (!Number.isInteger(taxId) || taxId <= 0) {
+          return res.status(400).json({ error: "ID konfigurasi pajak tidak valid." });
+        }
+        const updated = await updateTaxConfiguration(
+          req.workspaceUserId,
+          taxId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui konfigurasi pajak.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
   app.patch(
     "/api/accounting/fiscal-periods/:id",
     requireAuth,
@@ -21729,6 +22785,63 @@ function createApiApp() {
         res.status(400).json({ error: msg });
       }
     })
+  );
+  app.get("/api/preferences", requireAuth, requireApproved, async (req, res) => {
+    try {
+      const prefs = await getUserPreferences(req.dbUser.id);
+      return res.json(prefs);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Gagal memuat preferensi personal.";
+      return res.status(500).json({ error: msg });
+    }
+  });
+  app.put("/api/preferences", requireAuth, requireApproved, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const updated = await upsertUserPreferences(req.dbUser.id, body, {
+        user: req.dbUser,
+        companies: req.allowedCompanies ?? [],
+        activeCompany: req.activeCompany ?? null
+      });
+      return res.json(updated);
+    } catch (error) {
+      if (error instanceof PreferenceValidationError) {
+        return res.status(error.status).json({ code: error.code, error: error.message });
+      }
+      const msg = error instanceof Error ? error.message : "Gagal menyimpan preferensi personal.";
+      return res.status(400).json({ error: msg });
+    }
+  });
+  app.patch(
+    "/api/preferences/sidebar",
+    requireAuth,
+    requireApproved,
+    async (req, res) => {
+      try {
+        const prefs = await getUserPreferences(req.dbUser.id);
+        return res.json(prefs);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memuat preferensi personal.";
+        return res.status(500).json({ error: msg });
+      }
+    }
+  );
+  app.post(
+    "/api/preferences/reset",
+    requireAuth,
+    requireApproved,
+    async (req, res) => {
+      try {
+        const reset = await resetUserPreferences(req.dbUser.id);
+        return res.json(reset);
+      } catch (error) {
+        if (error instanceof PreferenceValidationError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg = error instanceof Error ? error.message : "Gagal mereset preferensi personal.";
+        return res.status(500).json({ error: msg });
+      }
+    }
   );
   return app;
 }

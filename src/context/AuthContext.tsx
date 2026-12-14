@@ -9,8 +9,6 @@ export const DEFAULT_CLIENT_PREFERENCES: UserPreferences = {
   fontFamily: 'Inter',
   fontSize: 'normal',
   defaultLandingPage: 'home',
-  sidebarMode: 'expanded',
-  sidebarCollapsed: false,
   tableDensity: 'compact',
 };
 
@@ -32,11 +30,6 @@ function normalizeClientPreferences(raw: unknown): UserPreferences {
     fontSize:
       obj.fontSize === 'small' || obj.fontSize === 'large' ? obj.fontSize : 'normal',
     defaultLandingPage: obj.defaultLandingPage || 'home',
-    sidebarMode:
-      obj.sidebarMode === 'collapsed' || obj.sidebarMode === 'remember'
-        ? obj.sidebarMode
-        : 'expanded',
-    sidebarCollapsed: Boolean(obj.sidebarCollapsed),
     tableDensity: obj.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
     updatedAt: obj.updatedAt ?? null,
   };
@@ -72,7 +65,6 @@ interface AuthContextValue {
   refreshPreferences: () => Promise<UserPreferences>;
   updateUserPreferences: (patch: Partial<UserPreferences>) => Promise<UserPreferences>;
   resetUserPreferences: () => Promise<UserPreferences>;
-  saveSidebarCollapsed: (collapsed: boolean) => Promise<UserPreferences>;
   switchCompany: (companyId: number) => Promise<CompanyAccessInfo | null>;
   toggleSelectedCompany: (companyId: number) => Promise<number[]>;
   setSelectedCompanies: (companyIds: number[]) => number[];
@@ -317,27 +309,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data?.error || 'Gagal mereset preferensi personal.');
-    }
-    const normalized = normalizeClientPreferences(data);
-    setPreferences(normalized);
-    return normalized;
-  };
-
-  const saveSidebarCollapsed = async (collapsed: boolean): Promise<UserPreferences> => {
-    const token = tokenRef.current;
-    const res = await fetch('/api/preferences/sidebar', {
-      method: 'PATCH',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ sidebarCollapsed: collapsed }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data?.error || 'Gagal menyimpan status sidebar.');
     }
     const normalized = normalizeClientPreferences(data);
     setPreferences(normalized);
@@ -611,7 +582,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshPreferences,
         updateUserPreferences,
         resetUserPreferences,
-        saveSidebarCollapsed,
         switchCompany,
         toggleSelectedCompany,
         setSelectedCompanies,

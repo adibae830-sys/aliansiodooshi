@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  Columns,
   LayoutDashboard,
   Monitor,
   Moon,
-  PanelLeft,
-  PanelLeftClose,
   RotateCcw,
   Save,
   Sun,
@@ -17,7 +14,6 @@ import {
   PreferenceFontFamily,
   PreferenceFontSize,
   PreferenceLandingPage,
-  PreferenceSidebarMode,
   PreferenceTableDensity,
   PreferenceTheme,
   UserPreferences,
@@ -68,32 +64,6 @@ const FONT_SIZE_OPTIONS: Array<{ key: PreferenceFontSize; label: string; px: str
   { key: 'large', label: 'Large', px: '16px' },
 ];
 
-const SIDEBAR_OPTIONS: Array<{
-  key: PreferenceSidebarMode;
-  label: string;
-  desc: string;
-  icon: typeof PanelLeft;
-}> = [
-  {
-    key: 'expanded',
-    label: 'Expanded',
-    desc: 'Selalu terbuka lebar dengan label modul',
-    icon: PanelLeft,
-  },
-  {
-    key: 'collapsed',
-    label: 'Collapsed',
-    desc: 'Ringkas hanya ikon untuk ruang kerja luas',
-    icon: PanelLeftClose,
-  },
-  {
-    key: 'remember',
-    label: 'Remember Last State',
-    desc: 'Simpan posisi buka/tutup terakhir Anda',
-    icon: Columns,
-  },
-];
-
 const DENSITY_OPTIONS: Array<{
   key: PreferenceTableDensity;
   label: string;
@@ -132,8 +102,6 @@ export function PersonalSettingsPanel({
     savedPreferences.fontFamily,
     savedPreferences.fontSize,
     savedPreferences.defaultLandingPage,
-    savedPreferences.sidebarMode,
-    savedPreferences.sidebarCollapsed,
     savedPreferences.tableDensity,
   ]);
 
@@ -148,11 +116,6 @@ export function PersonalSettingsPanel({
       ...draft,
       ...patch,
     };
-    if (patch.sidebarMode === 'collapsed') {
-      next.sidebarCollapsed = true;
-    } else if (patch.sidebarMode === 'expanded') {
-      next.sidebarCollapsed = false;
-    }
     setDraft(next);
     onPreviewChangeRef.current(next);
   };
@@ -163,7 +126,6 @@ export function PersonalSettingsPanel({
       draft.fontFamily !== savedPreferences.fontFamily ||
       draft.fontSize !== savedPreferences.fontSize ||
       draft.defaultLandingPage !== savedPreferences.defaultLandingPage ||
-      draft.sidebarMode !== savedPreferences.sidebarMode ||
       draft.tableDensity !== savedPreferences.tableDensity
     );
   }, [draft, savedPreferences]);
@@ -340,7 +302,7 @@ export function PersonalSettingsPanel({
         </div>
       </div>
 
-      {/* 4. Default Landing Page & 5. Sidebar & 6. Table Display */}
+      {/* 4. Default Landing Page & 5. Table Display Density */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
         {/* Default Landing Page */}
         <div className="bg-white border border-slate-200 rounded p-6 space-y-4">
@@ -380,78 +342,42 @@ export function PersonalSettingsPanel({
               Daftar hanya menampilkan modul yang aktif pada perusahaan ini dan sesuai hak akses akun Anda.
             </p>
           </div>
-
-          <div className="pt-2 border-t border-slate-100 space-y-2.5">
-            <label className="block font-semibold text-slate-700">
-              Table Display Density
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {DENSITY_OPTIONS.map((dens) => {
-                const active = draft.tableDensity === dens.key;
-                return (
-                  <button
-                    key={dens.key}
-                    type="button"
-                    onClick={() => updateDraft({ tableDensity: dens.key })}
-                    className={`p-3 rounded border text-left transition-colors ${
-                      active
-                        ? 'border-slate-900 bg-slate-50'
-                        : 'border-slate-200 hover:border-slate-400'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
-                        <Table2 className="w-3.5 h-3.5" style={active ? { color: accentColor } : undefined} />
-                        {dens.label}
-                      </span>
-                      {active && <Check className="w-3.5 h-3.5" style={{ color: accentColor }} />}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-1">{dens.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
-        {/* Sidebar Preferences */}
+        {/* Table Display Preferences */}
         <div className="bg-white border border-slate-200 rounded p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3 flex items-center gap-2">
-            <PanelLeft className="w-4 h-4" style={{ color: accentColor }} />
+            <Table2 className="w-4 h-4" style={{ color: accentColor }} />
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Sidebar Preferences</h3>
+              <h3 className="text-sm font-bold text-slate-900">Table Display Preferences</h3>
               <p className="text-[11px] text-slate-500">
-                Perilaku panel navigasi samping saat membuka modul operasional.
+                Atur kepadatan baris tabel transaksi agar nyaman dibaca pada layar kerja Anda.
               </p>
             </div>
           </div>
 
           <div className="space-y-2.5">
-            {SIDEBAR_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const active = draft.sidebarMode === opt.key;
+            {DENSITY_OPTIONS.map((dens) => {
+              const active = draft.tableDensity === dens.key;
               return (
                 <button
-                  key={opt.key}
+                  key={dens.key}
                   type="button"
-                  onClick={() => updateDraft({ sidebarMode: opt.key })}
-                  className={`w-full p-3 rounded border text-left flex items-start gap-3 transition-colors ${
+                  onClick={() => updateDraft({ tableDensity: dens.key })}
+                  className={`w-full p-3.5 rounded border text-left transition-colors ${
                     active
                       ? 'border-slate-900 bg-slate-50'
                       : 'border-slate-200 hover:border-slate-400'
                   }`}
                 >
-                  <Icon
-                    className="w-4 h-4 mt-0.5 shrink-0"
-                    style={active ? { color: accentColor } : undefined}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-900">{opt.label}</span>
-                      {active && <Check className="w-3.5 h-3.5" style={{ color: accentColor }} />}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      <Table2 className="w-3.5 h-3.5" style={active ? { color: accentColor } : undefined} />
+                      {dens.label}
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5" style={{ color: accentColor }} />}
                   </div>
+                  <div className="text-[11px] text-slate-500 mt-1">{dens.desc}</div>
                 </button>
               );
             })}

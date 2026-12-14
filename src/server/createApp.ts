@@ -178,7 +178,6 @@ import {
   getUserPreferences,
   PreferenceValidationError,
   resetUserPreferences,
-  updateSidebarCollapsedPreference,
   upsertUserPreferences,
 } from '../db/preferences.ts';
 
@@ -4013,22 +4012,19 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // Backward-compatible no-op endpoint for legacy clients sending sidebar toggle payloads
   app.patch(
     '/api/preferences/sidebar',
     requireAuth,
     requireApproved,
     async (req: AuthRequest, res) => {
       try {
-        const collapsed = Boolean(req.body?.sidebarCollapsed);
-        const updated = await updateSidebarCollapsedPreference(req.dbUser!.id, collapsed);
-        return res.json(updated);
+        const prefs = await getUserPreferences(req.dbUser!.id);
+        return res.json(prefs);
       } catch (error: unknown) {
-        if (error instanceof PreferenceValidationError) {
-          return res.status(error.status).json({ code: error.code, error: error.message });
-        }
         const msg =
-          error instanceof Error ? error.message : 'Gagal memperbarui status sidebar.';
-        return res.status(400).json({ error: msg });
+          error instanceof Error ? error.message : 'Gagal memuat preferensi personal.';
+        return res.status(500).json({ error: msg });
       }
     }
   );

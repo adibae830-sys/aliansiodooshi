@@ -70,8 +70,6 @@ export const userPreferences = pgTable('user_preferences', {
   fontFamily: text('font_family').notNull().default('Inter'),
   fontSize: text('font_size').notNull().default('normal'),
   defaultLandingPage: text('default_landing_page').notNull().default('home'),
-  sidebarMode: text('sidebar_mode').notNull().default('expanded'),
-  sidebarCollapsed: boolean('sidebar_collapsed').notNull().default(false),
   tableDensity: text('table_density').notNull().default('compact'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),

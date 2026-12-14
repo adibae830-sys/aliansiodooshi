@@ -20,9 +20,6 @@ export type PreferenceFontFamily = (typeof VALID_PREF_FONT_FAMILIES)[number];
 export const VALID_PREF_FONT_SIZES = ['small', 'normal', 'large'] as const;
 export type PreferenceFontSize = (typeof VALID_PREF_FONT_SIZES)[number];
 
-export const VALID_PREF_SIDEBAR_MODES = ['expanded', 'collapsed', 'remember'] as const;
-export type PreferenceSidebarMode = (typeof VALID_PREF_SIDEBAR_MODES)[number];
-
 export const VALID_PREF_TABLE_DENSITIES = ['compact', 'comfortable'] as const;
 export type PreferenceTableDensity = (typeof VALID_PREF_TABLE_DENSITIES)[number];
 
@@ -47,8 +44,6 @@ export interface UserPreferencesRecord {
   fontFamily: PreferenceFontFamily;
   fontSize: PreferenceFontSize;
   defaultLandingPage: PreferenceLandingPage;
-  sidebarMode: PreferenceSidebarMode;
-  sidebarCollapsed: boolean;
   tableDensity: PreferenceTableDensity;
   updatedAt?: string | null;
 }
@@ -58,8 +53,6 @@ export const DEFAULT_USER_PREFERENCES: Omit<UserPreferencesRecord, 'userId'> = {
   fontFamily: 'Inter',
   fontSize: 'normal',
   defaultLandingPage: 'home',
-  sidebarMode: 'expanded',
-  sidebarCollapsed: false,
   tableDensity: 'compact',
   updatedAt: null,
 };
@@ -92,15 +85,6 @@ function normalizePreferenceRow(
     ? (row!.defaultLandingPage as PreferenceLandingPage)
     : DEFAULT_USER_PREFERENCES.defaultLandingPage;
 
-  const sidebarMode = VALID_PREF_SIDEBAR_MODES.includes(row?.sidebarMode as PreferenceSidebarMode)
-    ? (row!.sidebarMode as PreferenceSidebarMode)
-    : DEFAULT_USER_PREFERENCES.sidebarMode;
-
-  const sidebarCollapsed =
-    typeof row?.sidebarCollapsed === 'boolean'
-      ? row.sidebarCollapsed
-      : sidebarMode === 'collapsed';
-
   const tableDensity = VALID_PREF_TABLE_DENSITIES.includes(
     row?.tableDensity as PreferenceTableDensity
   )
@@ -113,8 +97,6 @@ function normalizePreferenceRow(
     fontFamily,
     fontSize,
     defaultLandingPage,
-    sidebarMode,
-    sidebarCollapsed,
     tableDensity,
     updatedAt: row?.updatedAt ? new Date(row.updatedAt).toISOString() : null,
   };
@@ -203,8 +185,6 @@ export async function getUserPreferences(userId: number): Promise<UserPreference
         fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
         fontSize: DEFAULT_USER_PREFERENCES.fontSize,
         defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
-        sidebarMode: DEFAULT_USER_PREFERENCES.sidebarMode,
-        sidebarCollapsed: DEFAULT_USER_PREFERENCES.sidebarCollapsed,
         tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
       })
       .onConflictDoNothing();
@@ -314,39 +294,7 @@ export async function upsertUserPreferences(
     nextDefaultLandingPage = input.defaultLandingPage as PreferenceLandingPage;
   }
 
-  let nextSidebarMode = current.sidebarMode;
-  if (input.sidebarMode !== undefined) {
-    if (
-      typeof input.sidebarMode !== 'string' ||
-      !VALID_PREF_SIDEBAR_MODES.includes(input.sidebarMode as PreferenceSidebarMode)
-    ) {
-      throw new PreferenceValidationError(
-        'INVALID_SIDEBAR_MODE',
-        400,
-        'Pilihan perilaku sidebar tidak valid.'
-      );
-    }
-    nextSidebarMode = input.sidebarMode as PreferenceSidebarMode;
-  }
-
-  let nextSidebarCollapsed = current.sidebarCollapsed;
-  if (input.sidebarCollapsed !== undefined) {
-    if (typeof input.sidebarCollapsed !== 'boolean') {
-      throw new PreferenceValidationError(
-        'INVALID_SIDEBAR_COLLAPSED',
-        400,
-        'Status collapse sidebar harus berupa boolean.'
-      );
-    }
-    nextSidebarCollapsed = input.sidebarCollapsed;
-  } else if (input.sidebarMode !== undefined) {
-    if (nextSidebarMode === 'collapsed') {
-      nextSidebarCollapsed = true;
-    } else if (nextSidebarMode === 'expanded') {
-      nextSidebarCollapsed = false;
-    }
-  }
-
+  // Legacy sidebarMode / sidebar_mode / sidebarCollapsed fields in input are intentionally ignored
   let nextTableDensity = current.tableDensity;
   if (input.tableDensity !== undefined) {
     if (
@@ -372,8 +320,6 @@ export async function upsertUserPreferences(
         fontFamily: nextFontFamily,
         fontSize: nextFontSize,
         defaultLandingPage: nextDefaultLandingPage,
-        sidebarMode: nextSidebarMode,
-        sidebarCollapsed: nextSidebarCollapsed,
         tableDensity: nextTableDensity,
         createdAt: now,
         updatedAt: now,
@@ -385,61 +331,7 @@ export async function upsertUserPreferences(
           fontFamily: nextFontFamily,
           fontSize: nextFontSize,
           defaultLandingPage: nextDefaultLandingPage,
-          sidebarMode: nextSidebarMode,
-          sidebarCollapsed: nextSidebarCollapsed,
           tableDensity: nextTableDensity,
-          updatedAt: now,
-        },
-      });
-
-    invalidateUserPreferencesCache(userId);
-
-    const [saved] = await rawDb
-      .select()
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .limit(1);
-
-    const normalized = normalizePreferenceRow(userId, saved ?? null);
-    userPreferencesCache.set(String(userId), normalized, 30000);
-    return { ...normalized };
-  } catch (err) {
-    handlePreferenceWriteError(err);
-  }
-}
-
-export async function updateSidebarCollapsedPreference(
-  userId: number,
-  collapsed: boolean
-): Promise<UserPreferencesRecord> {
-  if (typeof collapsed !== 'boolean') {
-    throw new PreferenceValidationError(
-      'INVALID_SIDEBAR_COLLAPSED',
-      400,
-      'Status collapse sidebar tidak valid.'
-    );
-  }
-  const current = await getUserPreferences(userId);
-  const now = new Date();
-  try {
-    await rawDb
-      .insert(userPreferences)
-      .values({
-        userId,
-        theme: current.theme,
-        fontFamily: current.fontFamily,
-        fontSize: current.fontSize,
-        defaultLandingPage: current.defaultLandingPage,
-        sidebarMode: current.sidebarMode,
-        sidebarCollapsed: collapsed,
-        tableDensity: current.tableDensity,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: {
-          sidebarCollapsed: collapsed,
           updatedAt: now,
         },
       });
@@ -471,8 +363,6 @@ export async function resetUserPreferences(userId: number): Promise<UserPreferen
         fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
         fontSize: DEFAULT_USER_PREFERENCES.fontSize,
         defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
-        sidebarMode: DEFAULT_USER_PREFERENCES.sidebarMode,
-        sidebarCollapsed: DEFAULT_USER_PREFERENCES.sidebarCollapsed,
         tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
         createdAt: now,
         updatedAt: now,
@@ -484,8 +374,6 @@ export async function resetUserPreferences(userId: number): Promise<UserPreferen
           fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
           fontSize: DEFAULT_USER_PREFERENCES.fontSize,
           defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
-          sidebarMode: DEFAULT_USER_PREFERENCES.sidebarMode,
-          sidebarCollapsed: DEFAULT_USER_PREFERENCES.sidebarCollapsed,
           tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
           updatedAt: now,
         },
