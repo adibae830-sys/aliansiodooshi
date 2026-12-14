@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ErpWorkspace } from '../../types/erp';
+import { useI18n } from '../../lib/i18n';
 
 export type OdooAppKey =
   | 'home'
@@ -138,19 +139,20 @@ export function OdooAppSwitcher({
   onSelectApp,
   onOpenUserApprovals,
 }: OdooAppSwitcherProps) {
+  const { t } = useI18n();
   const [logoFailed, setLogoFailed] = useState(false);
 
   const baseApps: Array<{ key: OdooAppKey; label: string }> = [
-    { key: 'dashboard', label: 'Dashboard' },
-    { key: 'sales', label: 'Sales' },
-    { key: 'invoicing', label: 'Akuntansi' },
-    { key: 'purchase', label: 'Purchase' },
-    { key: 'inventory', label: 'Inventaris' },
-    { key: 'manufacturing', label: 'Manufaktur' },
-    { key: 'quality', label: 'Kualitas' },
-    { key: 'shopfloor', label: 'Shop Floor' },
-    { key: 'contacts', label: 'Kontak' },
-    { key: 'settings', label: 'Pengaturan' },
+    { key: 'dashboard', label: t('app.dashboard', 'Dashboard') },
+    { key: 'sales', label: t('app.sales', 'Sales') },
+    { key: 'invoicing', label: t('app.invoicing', 'Akuntansi') },
+    { key: 'purchase', label: t('app.purchase', 'Purchase') },
+    { key: 'inventory', label: t('app.inventory', 'Inventaris') },
+    { key: 'manufacturing', label: t('app.manufacturing', 'Manufaktur') },
+    { key: 'quality', label: t('app.quality', 'Kualitas') },
+    { key: 'shopfloor', label: t('app.shopfloor', 'Shop Floor') },
+    { key: 'contacts', label: t('app.contacts', 'Kontak') },
+    { key: 'settings', label: t('app.settings', 'Pengaturan') },
   ];
 
   let visibleKeys: string[] = baseApps.map((a) => a.key);
@@ -217,8 +219,8 @@ export function OdooAppSwitcher({
   const companyTitle =
     activeCompany?.legalName || data.user?.companyName || 'ERP Workspace';
   const companySubtitle = isTradingContext
-    ? 'Sistem Enterprise Resource Planning — Trading & Distribusi Produk'
-    : 'Sistem Enterprise Resource Planning — Manufaktur & Maklon Herbal';
+    ? t('switcher.subtitleTrading')
+    : t('switcher.subtitleMaklon');
   const needsTradingLegalName =
     isAdmin &&
     isTradingContext &&
@@ -255,7 +257,7 @@ export function OdooAppSwitcher({
                     : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
                 }`}
               >
-                {activeCompany.code} · {isTradingContext ? 'Trading' : 'Manufaktur & Maklon'}
+                {activeCompany.code} · {isTradingContext ? t('nav.roleTradingBadge') : t('nav.roleMaklonBadge')}
               </span>
             )}
           </div>
@@ -268,14 +270,14 @@ export function OdooAppSwitcher({
         {needsTradingLegalName && (
           <div className="mb-6 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
             <div className="text-xs text-amber-950 leading-snug">
-              Nama badan hukum resmi <span className="font-bold">Trading Company</span> belum dilengkapi. Lengkapi di Pengaturan Umum agar dokumen PO &amp; Faktur akurat.
+              {t('switcher.missingLegalName')}
             </div>
             <button
               type="button"
               onClick={() => onSelectApp('settings')}
               className="px-3 py-1.5 bg-[#0F766E] hover:bg-[#0D5F59] text-white text-[11px] font-semibold rounded-md shrink-0 transition-colors"
             >
-              Lengkapi &rarr;
+              {t('switcher.completeNow')}
             </button>
           </div>
         )}
@@ -283,8 +285,8 @@ export function OdooAppSwitcher({
         {/* Admin notification when new staff registrations await approval */}
         {isAdmin && pendingUsersCount > 0 && (
           <div className="mb-7 w-full max-w-[540px] bg-amber-50/95 border border-amber-300/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
-            <div className="text-xs text-amber-950 leading-snug">
-              <span className="font-bold">{pendingUsersCount} akun karyawan baru</span> menunggu persetujuan &amp; pembukaan akses job desk.
+            <div className="text-xs text-amber-950 leading-snug font-medium">
+              {t('switcher.pendingApprovals', { count: pendingUsersCount })}
             </div>
             {onOpenUserApprovals && (
               <button
@@ -292,7 +294,7 @@ export function OdooAppSwitcher({
                 onClick={onOpenUserApprovals}
                 className="px-3 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white text-[11px] font-semibold rounded-md shrink-0 transition-colors"
               >
-                Atur Akses &rarr;
+                {t('switcher.manageAccess')}
               </button>
             )}
           </div>

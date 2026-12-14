@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 
 export interface DashboardSummaryData {
@@ -240,18 +241,19 @@ export function OdooExecutiveDashboard({
     isCompanyAdmin || allowedMods.has('invoicing') || activeCompany?.canCrossCompanyFinance
   );
 
+  const { t, formatDate, formatPercent } = useI18n();
   const availableOpReports: Array<{ key: OpReportType; label: string }> = [
-    ...(canAccessMod('sales') ? [{ key: 'sales_summary' as const, label: 'Ringkasan Penjualan' }] : []),
-    ...(canAccessMod('purchase') ? [{ key: 'purchase_summary' as const, label: 'Ringkasan Pembelian' }] : []),
+    ...(canAccessMod('sales') ? [{ key: 'sales_summary' as const, label: t('dash.op.salesSummary') }] : []),
+    ...(canAccessMod('purchase') ? [{ key: 'purchase_summary' as const, label: t('dash.op.purchaseSummary') }] : []),
     ...(!isTrading && canAccessMod('manufacturing')
-      ? [{ key: 'manufacturing_summary' as const, label: 'Produksi & Yield MO' }]
+      ? [{ key: 'manufacturing_summary' as const, label: t('dash.op.mfgSummary') }]
       : []),
-    ...(canAccessMod('inventory') ? [{ key: 'inventory_valuation' as const, label: 'Valuasi Stok & Lot' }] : []),
+    ...(canAccessMod('inventory') ? [{ key: 'inventory_valuation' as const, label: t('dash.op.invValuation') }] : []),
     ...(!isTrading && canAccessMod('quality')
-      ? [{ key: 'qc_summary' as const, label: 'QC Incoming & Reject' }]
+      ? [{ key: 'qc_summary' as const, label: t('dash.op.qcSummary') }]
       : []),
     ...(canAccessMod('inventory') || canAccessMod('sales')
-      ? [{ key: 'delivery_summary' as const, label: 'Pengiriman 2-Layer (DO)' }]
+      ? [{ key: 'delivery_summary' as const, label: t('dash.op.deliverySummary') }]
       : []),
   ];
 
@@ -491,13 +493,13 @@ export function OdooExecutiveDashboard({
             <div className="flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-[#2E7D32]" />
               <h2 className="text-sm font-bold text-slate-900">
-                Executive Dashboard &amp; Pusat Laporan — {activeCompany?.shortName || 'ERP'} ({activeCompany?.code || 'CO'})
+                {t('dash.headerTitle')} — {activeCompany?.shortName || 'ERP'} ({activeCompany?.code || 'CO'})
               </h2>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {isTrading
-                ? 'Visibilitas Trading Company: Penjualan Customer, Pembelian, Stok Milik Sendiri di WH-SHI, Surat Jalan & Keuangan.'
-                : 'Visibilitas PT SHI (Manufaktur & Maklon): Antrean SO Maklon, Produksi MO, QC Incoming/Reject, Delivery 2-Layer & Akuntansi.'}
+                ? t('dash.headerDescTrading')
+                : t('dash.headerDescMaklon')}
             </p>
           </div>
 
@@ -514,7 +516,7 @@ export function OdooExecutiveDashboard({
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Bulan Ini
+              {t('dash.preset.month')}
             </button>
             <button
               type="button"
@@ -528,7 +530,7 @@ export function OdooExecutiveDashboard({
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Kuartal Ini
+              {t('dash.preset.quarter')}
             </button>
             <button
               type="button"
@@ -542,7 +544,7 @@ export function OdooExecutiveDashboard({
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Tahun Berjalan
+              {t('dash.preset.year')}
             </button>
             <input
               type="date"
@@ -550,7 +552,7 @@ export function OdooExecutiveDashboard({
               onChange={(e) => setDateFrom(e.target.value)}
               className="px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white"
             />
-            <span className="text-slate-400">s/d</span>
+            <span className="text-slate-400">{t('common.to')}</span>
             <input
               type="date"
               value={dateTo}
@@ -565,7 +567,7 @@ export function OdooExecutiveDashboard({
                 if (activeTab === 'intercompany') loadIntercompany();
               }}
               className="p-1.5 border border-slate-300 rounded bg-white hover:bg-slate-50 text-slate-700"
-              title="Muat Ulang Data Nyata"
+              title={t('dash.reloadTooltip')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingSummary ? 'animate-spin' : ''}`} />
             </button>
@@ -584,7 +586,7 @@ export function OdooExecutiveDashboard({
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            <span>Ringkasan Eksekutif</span>
+            <span>{t('dash.tab.overview')}</span>
           </button>
           {availableOpReports.length > 0 && (
             <button
@@ -597,7 +599,7 @@ export function OdooExecutiveDashboard({
               }`}
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>Pusat Laporan Operasional</span>
+              <span>{t('dash.tab.operational')}</span>
             </button>
           )}
           {canViewIntercompany && (
@@ -611,7 +613,7 @@ export function OdooExecutiveDashboard({
               }`}
             >
               <GitBranch className="w-3.5 h-3.5" />
-              <span>Laporan Intercompany (SHI ↔ Trading)</span>
+              <span>{t('dash.tab.intercompany')}</span>
             </button>
           )}
           {isAdmin && (
@@ -625,7 +627,7 @@ export function OdooExecutiveDashboard({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Audit Integritas Data</span>
+              <span>{t('dash.tab.integrity')}</span>
             </button>
           )}
         </div>
@@ -642,7 +644,7 @@ export function OdooExecutiveDashboard({
             {loadingSummary && !summary ? (
               <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Mengambil ringkasan operasional &amp; ledger {activeCompany?.code}...</span>
+                <span>{t('dash.loadingSummary', { code: activeCompany?.code || 'ERP' })}</span>
               </div>
             ) : summary ? (
               <>
@@ -655,14 +657,14 @@ export function OdooExecutiveDashboard({
                       className="text-left border border-slate-200 hover:border-[#2E7D32] rounded-lg p-3.5 bg-slate-50/70 transition-colors"
                     >
                       <div className="flex items-center justify-between text-[11px] text-slate-600">
-                        <span>Kas &amp; Bank (GL)</span>
+                        <span>{t('dash.kpi.cash')}</span>
                         <Landmark className="w-3.5 h-3.5 text-[#2E7D32]" />
                       </div>
                       <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-1">
                         {formatIDR(summary.financials.cashBalance)}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
-                        {summary.financials.postedEntriesCount} jurnal posted
+                        {t('dash.kpi.postedEntries', { count: summary.financials.postedEntriesCount })}
                       </div>
                     </button>
 
@@ -671,14 +673,14 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('invoicing', 'aged_receivable')}
                       className="text-left border border-slate-200 hover:border-[#2E7D32] rounded-lg p-3.5 bg-slate-50/70 transition-colors"
                     >
-                      <div className="text-[11px] text-slate-600">Piutang Terbuka (AR)</div>
+                      <div className="text-[11px] text-slate-600">{t('dash.kpi.ar')}</div>
                       <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-1">
                         {formatIDR(summary.financials.arTotal)}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
                         {summary.financials.arIntercompany > 0
-                          ? `Intercompany: ${formatIDR(summary.financials.arIntercompany)}`
-                          : `${summary.financials.overdueArCount} lewat jatuh tempo`}
+                          ? t('dash.kpi.icAmount', { val: formatIDR(summary.financials.arIntercompany) })
+                          : t('dash.kpi.overdue', { count: summary.financials.overdueArCount })}
                       </div>
                     </button>
 
@@ -687,14 +689,14 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('invoicing', 'aged_payable')}
                       className="text-left border border-slate-200 hover:border-[#2E7D32] rounded-lg p-3.5 bg-slate-50/70 transition-colors"
                     >
-                      <div className="text-[11px] text-slate-600">Utang Usaha (AP)</div>
+                      <div className="text-[11px] text-slate-600">{t('dash.kpi.ap')}</div>
                       <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-1">
                         {formatIDR(summary.financials.apTotal)}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
                         {summary.financials.apIntercompany > 0
-                          ? `Maklon IC: ${formatIDR(summary.financials.apIntercompany)}`
-                          : `${summary.financials.overdueApCount} lewat jatuh tempo`}
+                          ? t('dash.kpi.maklonIcAmount', { val: formatIDR(summary.financials.apIntercompany) })
+                          : t('dash.kpi.overdue', { count: summary.financials.overdueApCount })}
                       </div>
                     </button>
 
@@ -703,7 +705,7 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('invoicing', 'profit_loss')}
                       className="text-left border border-slate-200 hover:border-[#2E7D32] rounded-lg p-3.5 bg-slate-50/70 transition-colors"
                     >
-                      <div className="text-[11px] text-slate-600">Laba / (Rugi) Periode</div>
+                      <div className="text-[11px] text-slate-600">{t('dash.kpi.netProfit')}</div>
                       <div
                         className={`text-base font-bold font-mono tabular-nums mt-1 ${
                           summary.financials.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -712,7 +714,7 @@ export function OdooExecutiveDashboard({
                         {formatIDR(summary.financials.netProfit)}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
-                        Pendapatan: {formatIDR(summary.financials.revenue)}
+                        {t('dash.kpi.revenue', { val: formatIDR(summary.financials.revenue) })}
                       </div>
                     </button>
                   </div>
@@ -725,7 +727,7 @@ export function OdooExecutiveDashboard({
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
                         <ShoppingCart className="w-3.5 h-3.5 text-[#2E7D32]" />
-                        {isTrading ? 'Penjualan Customer & Surat Jalan' : 'SO Maklon & Pengiriman SHI'}
+                        {isTrading ? t('dash.card.salesTrading') : t('dash.card.salesMaklon')}
                       </span>
                       {canAccessMod('sales') && (
                         <button
@@ -733,32 +735,35 @@ export function OdooExecutiveDashboard({
                           onClick={() => onSelectApp('sales')}
                           className="text-[11px] text-[#017E84] hover:underline inline-flex items-center gap-0.5"
                         >
-                          Buka <ArrowRight className="w-3 h-3" />
+                          {t('common.open')} <ArrowRight className="w-3 h-3" />
                         </button>
                       )}
                     </div>
                     <div className="space-y-1 text-[11px] text-slate-600">
                       <div className="flex justify-between">
-                        <span>SO Aktif / Draft</span>
+                        <span>{t('dash.card.soActiveDraft')}</span>
                         <span className="font-mono font-semibold text-slate-900">
-                          {summary.sales.activeCount} aktif · {summary.sales.draftCount} draft
+                          {t('dash.card.activeDraftVal', {
+                            active: summary.sales.activeCount,
+                            draft: summary.sales.draftCount,
+                          })}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Nilai SO Periode</span>
+                        <span>{t('dash.card.periodSoVal')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {formatIDR(summary.sales.periodOrderValue)}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Status Kirim (Pending / Partial / Full)</span>
+                        <span>{t('dash.card.deliveryStatus')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {summary.sales.pendingDeliveryCount} / {summary.sales.partialDeliveryCount} / {summary.sales.fullDeliveryCount}
                         </span>
                       </div>
                       <div className="flex justify-between">
                         <span>
-                          {isTrading ? 'Surat Jalan Siap Buat Faktur' : 'Internal DO Siap Jasa Maklon'}
+                          {isTrading ? t('dash.card.sjReadyInv') : t('dash.card.internalDoReadySvc')}
                         </span>
                         <span className="font-mono font-bold text-[#714B67]">
                           {summary.delivery.readyToInvoiceDoCount} DO
@@ -773,7 +778,7 @@ export function OdooExecutiveDashboard({
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
                           <Factory className="w-3.5 h-3.5 text-[#0F766E]" />
-                          Produksi, QC &amp; Gudang SHI
+                          {t('dash.card.mfgMaklon')}
                         </span>
                         {canAccessMod('manufacturing') && (
                           <button
@@ -781,31 +786,34 @@ export function OdooExecutiveDashboard({
                             onClick={() => onSelectApp('manufacturing')}
                             className="text-[11px] text-[#017E84] hover:underline inline-flex items-center gap-0.5"
                           >
-                            Buka <ArrowRight className="w-3 h-3" />
+                            {t('common.open')} <ArrowRight className="w-3 h-3" />
                           </button>
                         )}
                       </div>
                       <div className="space-y-1 text-[11px] text-slate-600">
                         <div className="flex justify-between">
-                          <span>MO Berjalan / Tunggu Bahan</span>
+                          <span>{t('dash.card.moRunningWait')}</span>
                           <span className="font-mono font-semibold text-slate-900">
-                            {summary.manufacturing.activeCount} ({summary.manufacturing.waitingMaterialCount} kurang bahan)
+                            {t('dash.card.moShortageVal', {
+                              active: summary.manufacturing.activeCount,
+                              wait: summary.manufacturing.waitingMaterialCount,
+                            })}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>Antrean Picking Komponen / FG Transfer</span>
+                          <span>{t('dash.card.pickingFgQueue')}</span>
                           <span className="font-mono font-semibold text-slate-900">
                             {summary.manufacturing.pickingPendingCount} / {summary.manufacturing.fgTransferPendingCount}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>QC Incoming Menunggu / Karantina GR</span>
+                          <span>{t('dash.card.qcWaitGrQuarantine')}</span>
                           <span className="font-mono font-semibold text-amber-700">
                             {summary.quality.qcPendingCount} QC · {summary.quality.grQuarantineCount} GR
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>Reject Terbuka / Retur Vendor</span>
+                          <span>{t('dash.card.rejectVendorReturn')}</span>
                           <span className="font-mono font-semibold text-rose-700">
                             {summary.quality.rejectOpenCount} / {summary.quality.vendorReturnOpenCount}
                           </span>
@@ -817,7 +825,7 @@ export function OdooExecutiveDashboard({
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
                           <Truck className="w-3.5 h-3.5 text-[#0F766E]" />
-                          Pengadaan &amp; Pelacakan DO 2-Layer
+                          {t('dash.card.procTrading')}
                         </span>
                         {canAccessMod('purchase') && (
                           <button
@@ -825,31 +833,31 @@ export function OdooExecutiveDashboard({
                             onClick={() => onSelectApp('purchase')}
                             className="text-[11px] text-[#017E84] hover:underline inline-flex items-center gap-0.5"
                           >
-                            Buka <ArrowRight className="w-3 h-3" />
+                            {t('common.open')} <ArrowRight className="w-3 h-3" />
                           </button>
                         )}
                       </div>
                       <div className="space-y-1 text-[11px] text-slate-600">
                         <div className="flex justify-between">
-                          <span>PO Aktif / PR Shortage Pending</span>
+                          <span>{t('dash.card.poPrShortage')}</span>
                           <span className="font-mono font-semibold text-slate-900">
                             {summary.procurement.poOpenCount} PO · {summary.procurement.prPendingCount} PR
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>Total Nilai PO Trading</span>
+                          <span>{t('dash.card.totalPoVal')}</span>
                           <span className="font-mono font-semibold text-slate-900">
                             {formatIDR(summary.procurement.poTotalValue)}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>Internal DO Gudang SHI Selesai</span>
+                          <span>{t('dash.card.intDoDone')}</span>
                           <span className="font-mono font-semibold text-slate-900">
                             {summary.delivery.internalDoDoneCount} (pending {summary.delivery.internalDoPendingCount})
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span>Surat Jalan (Siap / Transit / Sampai)</span>
+                          <span>{t('dash.card.sjStages')}</span>
                           <span className="font-mono font-semibold text-emerald-700">
                             {summary.delivery.customerDoPreparingCount} / {summary.delivery.customerDoTransitCount} / {summary.delivery.customerDoDeliveredCount}
                           </span>
@@ -863,7 +871,7 @@ export function OdooExecutiveDashboard({
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
                         <Package className="w-3.5 h-3.5 text-amber-600" />
-                        Stok &amp; Valuasi ({activeCompany?.code})
+                        {t('dash.card.inventory', { code: activeCompany?.code || 'ERP' })}
                       </span>
                       {canAccessMod('inventory') && (
                         <button
@@ -871,31 +879,31 @@ export function OdooExecutiveDashboard({
                           onClick={() => onSelectApp('inventory')}
                           className="text-[11px] text-[#017E84] hover:underline inline-flex items-center gap-0.5"
                         >
-                          Buka <ArrowRight className="w-3 h-3" />
+                          {t('common.open')} <ArrowRight className="w-3 h-3" />
                         </button>
                       )}
                     </div>
                     <div className="space-y-1 text-[11px] text-slate-600">
                       <div className="flex justify-between">
-                        <span>Stok Dimiliki (FG / RM)</span>
+                        <span>{t('dash.card.ownedFgRm')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {formatQty(summary.inventory.ownedFgQty)} / {formatQty(summary.inventory.ownedRmQty)}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Valuasi Aset Milik Sendiri</span>
+                        <span>{t('dash.card.ownedValuation')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {formatIDR(summary.inventory.ownedValuationIdr)}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Karantina QC / Reject</span>
+                        <span>{t('dash.card.quarantineReject')}</span>
                         <span className="font-mono font-semibold text-amber-700">
                           {formatQty(summary.inventory.physicalQuarantineQty)} / {formatQty(summary.inventory.physicalRejectQty)}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Lot Aktif (Dekat Expired &le;60 hr)</span>
+                        <span>{t('dash.card.activeLotsExpiry')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {summary.inventory.activeLotCount} ({summary.inventory.nearExpiryLots} H-60)
                         </span>
@@ -906,14 +914,14 @@ export function OdooExecutiveDashboard({
 
                 {/* Action Queue Bar */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-slate-600 mr-1">Antrean Cepat:</span>
+                  <span className="text-[11px] font-semibold text-slate-600 mr-1">{t('dash.op.quickQueue')}</span>
                   {summary.delivery.readyToInvoiceDoCount > 0 && canAccessMod('invoicing') && (
                     <button
                       type="button"
                       onClick={() => jumpSub('invoicing', 'customer_invoices')}
                       className="px-2.5 py-1 rounded bg-purple-50 hover:bg-purple-100 text-[#714B67] border border-purple-200 font-semibold"
                     >
-                      {summary.delivery.readyToInvoiceDoCount} DO Siap Difakturkan →
+                      {t('dash.op.doReadyInv', { count: summary.delivery.readyToInvoiceDoCount })}
                     </button>
                   )}
                   {!isTrading && summary.quality.qcPendingCount > 0 && canAccessMod('quality') && (
@@ -922,7 +930,7 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('quality', 'incoming_qc')}
                       className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold"
                     >
-                      {summary.quality.qcPendingCount} QC Incoming Menunggu →
+                      {t('dash.op.qcWait', { count: summary.quality.qcPendingCount })}
                     </button>
                   )}
                   {!isTrading && summary.manufacturing.pickingPendingCount > 0 && canAccessMod('inventory') && (
@@ -931,7 +939,7 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('inventory', 'picking_fg')}
                       className="px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold"
                     >
-                      {summary.manufacturing.pickingPendingCount} Picking Bahan MO →
+                      {t('dash.op.pickingWait', { count: summary.manufacturing.pickingPendingCount })}
                     </button>
                   )}
                   {summary.procurement.prPendingCount > 0 && canAccessMod('purchase') && (
@@ -940,7 +948,7 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('purchase', 'pr_shortage')}
                       className="px-2.5 py-1 rounded bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-semibold"
                     >
-                      {summary.procurement.prPendingCount} PR Shortage →
+                      {t('dash.op.prWait', { count: summary.procurement.prPendingCount })}
                     </button>
                   )}
                   {summary.financials && summary.financials.unjournaledPostedCount > 0 && canAccessMod('invoicing') && (
@@ -949,7 +957,7 @@ export function OdooExecutiveDashboard({
                       onClick={() => jumpSub('invoicing', 'dashboard')}
                       className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold"
                     >
-                      {summary.financials.unjournaledPostedCount} Dokumen Perlu Jurnal GL →
+                      {t('dash.op.glWait', { count: summary.financials.unjournaledPostedCount })}
                     </button>
                   )}
                 </div>
@@ -986,7 +994,7 @@ export function OdooExecutiveDashboard({
                   className="px-2.5 py-1 border border-slate-300 rounded bg-white hover:bg-slate-50 font-medium inline-flex items-center gap-1 text-slate-700 disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Ekspor CSV</span>
+                  <span>{t('common.exportCsv')}</span>
                 </button>
                 <button
                   type="button"
@@ -994,7 +1002,7 @@ export function OdooExecutiveDashboard({
                   className="px-2.5 py-1 border border-slate-300 rounded bg-white hover:bg-slate-50 font-medium inline-flex items-center gap-1 text-slate-700"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak / PDF</span>
+                  <span>{t('dash.op.printPdf')}</span>
                 </button>
               </div>
             </div>
@@ -1008,7 +1016,7 @@ export function OdooExecutiveDashboard({
             {loadingOp ? (
               <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Menyusun laporan operasional {activeCompany?.code}...</span>
+                <span>{t('dash.op.compiling', { code: activeCompany?.code || 'ERP' })}</span>
               </div>
             ) : opReportData ? (
               <div className="overflow-x-auto border border-slate-200 rounded">
@@ -1017,13 +1025,13 @@ export function OdooExecutiveDashboard({
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                         <th className="py-2 px-3">No. SO</th>
-                        <th className="py-2 px-3">Tanggal</th>
-                        <th className="py-2 px-3">Pelanggan</th>
-                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3">{t('common.date')}</th>
+                        <th className="py-2 px-3">{t('menu.acc.customers')}</th>
+                        <th className="py-2 px-3">{t('common.status')}</th>
                         <th className="py-2 px-3 text-right">Order</th>
                         <th className="py-2 px-3 text-right">Delivered</th>
                         <th className="py-2 px-3 text-right">Invoiced</th>
-                        <th className="py-2 px-3 text-right">Total Nilai</th>
+                        <th className="py-2 px-3 text-right">{t('common.total')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1032,7 +1040,7 @@ export function OdooExecutiveDashboard({
                           <td className="py-2 px-3 font-mono font-semibold text-[#017E84]">
                             {String(r.orderNumber)}
                           </td>
-                          <td className="py-2 px-3 font-mono text-slate-600">{String(r.orderDate)}</td>
+                          <td className="py-2 px-3 font-mono text-slate-600">{formatDate(String(r.orderDate || ''))}</td>
                           <td className="py-2 px-3 text-slate-900">{String(r.customerName)}</td>
                           <td className="py-2 px-3 text-[11px]">
                             {String(r.state)} · {String(r.deliveryStatus)} / {String(r.invoiceStatus)}
@@ -1078,7 +1086,7 @@ export function OdooExecutiveDashboard({
                           </td>
                           <td className="py-2 px-3 text-[11px] text-slate-600">{String(r.poScope)}</td>
                           <td className="py-2 px-3 text-slate-900">{String(r.supplierName)}</td>
-                          <td className="py-2 px-3 font-mono text-slate-600">{String(r.expectedDate)}</td>
+                          <td className="py-2 px-3 font-mono text-slate-600">{formatDate(String(r.expectedDate || ''))}</td>
                           <td className="py-2 px-3 uppercase font-mono">{String(r.state)}</td>
                           <td className="py-2 px-3 text-right font-mono">{formatQty(Number(r.qty || 0))}</td>
                           <td className="py-2 px-3 text-right font-mono font-semibold">
@@ -1103,8 +1111,8 @@ export function OdooExecutiveDashboard({
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                         <th className="py-2 px-3">No. MO / Batch</th>
-                        <th className="py-2 px-3">Produk</th>
-                        <th className="py-2 px-3">Tahap</th>
+                        <th className="py-2 px-3">{t('menu.sales.products')}</th>
+                        <th className="py-2 px-3">{t('common.status')}</th>
                         <th className="py-2 px-3 text-right">Target</th>
                         <th className="py-2 px-3 text-right">Aktual</th>
                         <th className="py-2 px-3 text-right">Reject / Waste</th>
@@ -1127,7 +1135,7 @@ export function OdooExecutiveDashboard({
                             {formatQty(Number(r.rejectQty || 0))} / {formatQty(Number(r.wasteQty || 0))}
                           </td>
                           <td className="py-2 px-3 text-right font-mono font-semibold">
-                            {Number(r.yieldPercent || 0)}%
+                            {formatPercent(Number(r.yieldPercent || 0), 1)}
                           </td>
                         </tr>
                       ))}
@@ -1304,15 +1312,15 @@ export function OdooExecutiveDashboard({
             {loadingIc ? (
               <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Menelusuri rantai transaksi intercompany SHI ↔ Trading...</span>
+                <span>{t('dash.ic.loading')}</span>
               </div>
             ) : icData ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded px-3.5 py-2.5">
                   <span className="text-[11px] text-slate-700">
                     {icData.crossCompanyAuthorized
-                      ? 'Akses Lintas Perusahaan Aktif: Rantai lengkap SO SHI → Internal DO → Surat Jalan Trading → Service Invoice ↔ Sales Invoice ditampilkan.'
-                      : 'Mode Terisolasi Company Aktif: Dokumen internal pihak lawan disamarkan sesuai izin user.'}
+                      ? t('dash.ic.crossAuth')
+                      : t('dash.ic.isolated')}
                   </span>
                   <button
                     type="button"
@@ -1320,7 +1328,7 @@ export function OdooExecutiveDashboard({
                     className="px-2.5 py-1 border border-slate-300 rounded bg-white hover:bg-slate-50 font-medium inline-flex items-center gap-1 text-slate-700 print:hidden"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak</span>
+                    <span>{t('common.print')}</span>
                   </button>
                 </div>
 
@@ -1328,64 +1336,71 @@ export function OdooExecutiveDashboard({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2 px-3">Internal DO (1x Stok)</th>
-                        <th className="py-2 px-3">SO SHI / Trading</th>
-                        <th className="py-2 px-3">Customer DO Trading</th>
-                        <th className="py-2 px-3">SHI Service Invoice (Maklon)</th>
-                        <th className="py-2 px-3">Trading Sales Invoice (Customer)</th>
+                        <th className="py-2 px-3">{t('dash.col.internalDo1x')}</th>
+                        <th className="py-2 px-3">{t('dash.col.soShiTrd')}</th>
+                        <th className="py-2 px-3">{t('dash.col.custDoTrd')}</th>
+                        <th className="py-2 px-3">{t('dash.col.shiSvcInv')}</th>
+                        <th className="py-2 px-3">{t('dash.col.trdSalesInv')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {((icData.chainTraces as Array<Record<string, unknown>>) || []).map((t) => (
-                        <tr key={String(t.internalDoId)}>
+                      {((icData.chainTraces as Array<Record<string, unknown>>) || []).map((tRow) => (
+                        <tr key={String(tRow.internalDoId)}>
                           <td className="py-2 px-3 font-mono font-semibold text-[#017E84]">
-                            {String(t.doNumber)}
+                            {String(tRow.doNumber)}
                             <div className="text-[10px] text-slate-500">
-                              {String(t.doStatus)} · {t.stockDeducted ? 'Stok Terpotong' : 'Pending'}
+                              {String(tRow.doStatus)} ·{' '}
+                              {tRow.stockDeducted ? t('dash.ic.stockDeducted') : t('dash.ic.pending')}
                             </div>
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px]">
-                            <div>SHI: {String(t.shiSoNumber || '[Tersamar]')}</div>
+                            <div>SHI: {String(tRow.shiSoNumber || '[Tersamar]')}</div>
                             <div className="text-slate-500">
-                              TRD: {String(t.tradingSoNumber || t.tradingPoRef || '-')}
+                              TRD: {String(tRow.tradingSoNumber || tRow.tradingPoRef || '-')}
                             </div>
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px]">
-                            {t.customerDoNumber
-                              ? `${String(t.customerDoNumber)} (${String(t.customerDoStatus)})`
+                            {tRow.customerDoNumber
+                              ? `${String(tRow.customerDoNumber)} (${String(tRow.customerDoStatus)})`
                               : '-'}
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px]">
-                            {t.shiServiceInvNumber ? (
+                            {tRow.shiServiceInvNumber ? (
                               <>
                                 <div className="font-semibold text-emerald-700">
-                                  {String(t.shiServiceInvNumber)} ({String(t.shiServiceInvState)})
+                                  {String(tRow.shiServiceInvNumber)} ({String(tRow.shiServiceInvState)})
                                 </div>
                                 <div>
-                                  {formatIDR(Number(t.shiServiceInvAmount || 0))} · Sisa{' '}
-                                  {formatIDR(Number(t.shiServiceInvResidual || 0))}
+                                  {formatIDR(Number(tRow.shiServiceInvAmount || 0))} ·{' '}
+                                  {t('dash.ic.residual')}{' '}
+                                  {formatIDR(Number(tRow.shiServiceInvResidual || 0))}
                                 </div>
                               </>
                             ) : (
                               <span className="text-slate-400">
-                                {t.counterpartyRedacted && isTrading ? '[Internal SHI]' : 'Belum terbit'}
+                                {tRow.counterpartyRedacted && isTrading
+                                  ? '[Internal SHI]'
+                                  : t('dash.ic.notIssued')}
                               </span>
                             )}
                           </td>
                           <td className="py-2 px-3 font-mono text-[11px]">
-                            {t.tradingSalesInvNumber ? (
+                            {tRow.tradingSalesInvNumber ? (
                               <>
                                 <div className="font-semibold text-[#714B67]">
-                                  {String(t.tradingSalesInvNumber)} ({String(t.tradingSalesInvState)})
+                                  {String(tRow.tradingSalesInvNumber)} ({String(tRow.tradingSalesInvState)})
                                 </div>
                                 <div>
-                                  {formatIDR(Number(t.tradingSalesInvAmount || 0))} · Sisa{' '}
-                                  {formatIDR(Number(t.tradingSalesInvResidual || 0))}
+                                  {formatIDR(Number(tRow.tradingSalesInvAmount || 0))} ·{' '}
+                                  {t('dash.ic.residual')}{' '}
+                                  {formatIDR(Number(tRow.tradingSalesInvResidual || 0))}
                                 </div>
                               </>
                             ) : (
                               <span className="text-slate-400">
-                                {t.counterpartyRedacted && !isTrading ? '[Internal Trading]' : 'Belum terbit'}
+                                {tRow.counterpartyRedacted && !isTrading
+                                  ? '[Internal Trading]'
+                                  : t('dash.ic.notIssued')}
                               </span>
                             )}
                           </td>
@@ -1394,7 +1409,7 @@ export function OdooExecutiveDashboard({
                       {((icData.chainTraces as unknown[]) || []).length === 0 && (
                         <tr>
                           <td colSpan={5} className="py-8 text-center text-slate-500">
-                            Belum ada rantai DO / invoice intercompany pada periode ini.
+                            {t('dash.ic.empty')}
                           </td>
                         </tr>
                       )}
@@ -1412,10 +1427,10 @@ export function OdooExecutiveDashboard({
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded p-3.5">
               <div>
                 <div className="font-bold text-slate-900">
-                  Audit Konsistensi Data Lintas Modul ({activeCompany?.code})
+                  {t('dash.integrity.title', { code: activeCompany?.code || 'ERP' })}
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Memeriksa sinkronisasi Jurnal GL, Residual Invoice, Qty Delivered/Invoiced SO, Stok Lot, dan aturan Delivery 2-Layer tanpa mengubah data historis secara destruktif.
+                  {t('dash.integrity.subtitle')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -1426,7 +1441,7 @@ export function OdooExecutiveDashboard({
                   className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded font-medium inline-flex items-center gap-1.5"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingIntegrity ? 'animate-spin' : ''}`} />
-                  <span>Cek Ulang</span>
+                  <span>{t('dash.integrity.recheck')}</span>
                 </button>
                 {integrityReport && integrityReport.repairableIssues > 0 && onRepairIntegrityCheck && (
                   <button
@@ -1440,7 +1455,9 @@ export function OdooExecutiveDashboard({
                     ) : (
                       <Wrench className="w-3.5 h-3.5" />
                     )}
-                    <span>Perbaiki Non-Destruktif ({integrityReport.repairableIssues})</span>
+                    <span>
+                      {t('dash.integrity.repair', { count: integrityReport.repairableIssues })}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1455,7 +1472,7 @@ export function OdooExecutiveDashboard({
             {loadingIntegrity && !integrityReport ? (
               <div className="py-8 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Menjalankan audit integritas database...</span>
+                <span>{t('dash.integrity.running')}</span>
               </div>
             ) : integrityReport ? (
               <div className="divide-y divide-slate-200 border border-slate-200 rounded">
@@ -1476,7 +1493,7 @@ export function OdooExecutiveDashboard({
                         <div className="text-[11px] text-slate-600 mt-0.5">{chk.detail}</div>
                         {chk.sampleRefs.length > 0 && (
                           <div className="text-[11px] font-mono text-slate-500 mt-1">
-                            Sampel: {chk.sampleRefs.join(', ')}
+                            {t('dash.integrity.sample')} {chk.sampleRefs.join(', ')}
                           </div>
                         )}
                       </div>
@@ -1490,7 +1507,9 @@ export function OdooExecutiveDashboard({
                             : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}
                     >
-                      {chk.issueCount === 0 ? 'OK' : `${chk.issueCount} temuan`}
+                      {chk.issueCount === 0
+                        ? 'OK'
+                        : t('dash.integrity.issuesFound', { count: chk.issueCount })}
                     </span>
                   </div>
                 ))}

@@ -26,7 +26,8 @@ import {
 } from 'lucide-react';
 import { Building2 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
-import { formatIDR, formatQty } from '../../lib/format';
+import { formatDate, formatIDR, formatNumber, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 
 export interface SalesOrderPayload {
@@ -177,13 +178,7 @@ function todayIso(): string {
 
 function formatReadableDate(iso: string): string {
   if (!iso) return '';
-  const d = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
+  return formatDate(iso);
 }
 
 function loadSavedColumns(): ColumnVisibility {
@@ -220,6 +215,7 @@ export function OdooSalesFormSheet({
   onOpenDelivery,
   onJumpToApp,
 }: OdooSalesFormSheetProps) {
+  useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const isTradingRole =
     data.activeCompany?.companyRole === 'trading' ||
@@ -1148,10 +1144,7 @@ export function OdooSalesFormSheet({
   ];
 
   const formatLineQtyDecimal = (val: number) =>
-    new Intl.NumberFormat('id-ID', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(val || 0);
+    formatNumber(val || 0, { minDecimals: 2, maxDecimals: 2 });
 
   return (
     <div className="w-full space-y-3">

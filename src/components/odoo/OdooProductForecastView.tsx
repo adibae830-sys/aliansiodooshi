@@ -9,7 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace, Product } from '../../types/erp';
-import { formatIDR, formatQty } from '../../lib/format';
+import { formatDate, formatIDR, formatNumber, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
 
 interface OdooProductForecastViewProps {
@@ -27,6 +28,7 @@ export function OdooProductForecastView({
   onBackToProduct,
   onBackToList,
 }: OdooProductForecastViewProps) {
+  const { dateFormat, language } = useI18n();
   const actions = useErpActions();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
@@ -106,11 +108,7 @@ export function OdooProductForecastView({
     for (let offset = -18; offset <= 18; offset += 2) {
       const d = new Date(today.getTime() + offset * 4 * 86400_000);
       const iso = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      });
+      const label = formatDate(iso, { dateFormat, language });
       let val = 0;
       if (offset >= 0) {
         val = cumulative ? forecastedQty + (offset > 6 ? incomingQty : 0) : qtyOnHand;
@@ -121,7 +119,7 @@ export function OdooProductForecastView({
       dates.push({ label, iso, val: Math.max(0, val) });
     }
     return sortAsc ? dates : [...dates].reverse();
-  }, [qtyOnHand, forecastedQty, incomingQty, cumulative, sortAsc]);
+  }, [qtyOnHand, forecastedQty, incomingQty, cumulative, sortAsc, dateFormat, language]);
 
   const maxChartVal = Math.max(10, qtyOnHand, forecastedQty, ...chartPoints.map((p) => p.val));
   const yTicks = [0, 0.2, 0.4, 0.6, 0.8, 1].map((r) => maxChartVal * r);
@@ -480,10 +478,7 @@ export function OdooProductForecastView({
                         fontSize="10"
                         fill="#64748B"
                       >
-                        {val.toLocaleString('id-ID', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
+                        {formatNumber(val, { minDecimals: 2, maxDecimals: 2 })}
                       </text>
                     </g>
                   );

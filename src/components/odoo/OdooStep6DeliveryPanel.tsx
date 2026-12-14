@@ -16,7 +16,8 @@ import {
   InternalWarehouseDo,
   StockLot,
 } from '../../types/erp';
-import { formatQty } from '../../lib/format';
+import { formatDate, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 
 export interface CreateDiPayload {
@@ -125,6 +126,7 @@ export function OdooStep6DeliveryPanel({
   onUpdateCustomerDoTracking,
   onJumpToApp,
 }: OdooStep6DeliveryPanelProps) {
+  useI18n();
   const isTrading = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || (isTrading ? '#017E84' : '#2E7D32');
 
@@ -1057,7 +1059,7 @@ export function OdooStep6DeliveryPanel({
                           </div>
                         </td>
                         <td className="py-2.5 px-4 font-mono text-[11px] text-emerald-700">
-                          {intDo.validatedAt ? String(intDo.validatedAt).slice(0, 10) : intDo.scheduledDate}
+                          {formatDate(intDo.validatedAt ? String(intDo.validatedAt).slice(0, 10) : intDo.scheduledDate)}
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           {onCreateCustomerDo && (

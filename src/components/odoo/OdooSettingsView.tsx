@@ -32,6 +32,7 @@ import {
 } from '../../types/erp';
 import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
+import { useI18n } from '../../lib/i18n';
 
 export type SettingsSubMenu =
   | 'general'
@@ -527,6 +528,7 @@ export function OdooSettingsView({
   const s = data.appSettings;
   const activeCompany = data.activeCompany ?? null;
   const isActiveTrading = activeCompany?.companyRole === 'trading';
+  const { t, formatDateTime } = useI18n();
   const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
   const activeModsSet = new Set(activeCompany?.allowedModules ?? data.user.allowedModules ?? []);
   const hasCompanySettingsAccess =
@@ -912,8 +914,8 @@ export function OdooSettingsView({
       ? [
           {
             key: 'general' as SettingsSubMenu,
-            label: 'Pengaturan Umum',
-            desc: 'Perusahaan, CPOBAB, Pajak & DP',
+            label: t('settings.tab.general'),
+            desc: t('settings.tab.generalDesc'),
             icon: Building2,
           },
         ]
@@ -922,8 +924,8 @@ export function OdooSettingsView({
       ? [
           {
             key: 'users' as SettingsSubMenu,
-            label: 'User & Akun Tim',
-            desc: 'Persetujuan akun & hak akses job desk',
+            label: t('settings.tab.users'),
+            desc: t('settings.tab.usersDesc'),
             icon: Users,
             badgeCount: pendingRegistrationsCount,
           },
@@ -933,24 +935,24 @@ export function OdooSettingsView({
       ? [
           {
             key: 'appearance' as SettingsSubMenu,
-            label: 'Tampilan & Modul',
-            desc: 'Warna tema, layout & menu aplikasi',
+            label: t('settings.tab.appearance'),
+            desc: t('settings.tab.appearanceDesc'),
             icon: Palette,
           },
         ]
       : []),
     {
       key: 'personal',
-      label: 'Personal Settings',
-      desc: 'Tema, font, ukuran, landing & tabel',
+      label: t('settings.tab.personal'),
+      desc: t('settings.tab.personalDesc'),
       icon: SlidersHorizontal,
     },
     ...(isAdmin
       ? [
           {
             key: 'integrations' as SettingsSubMenu,
-            label: 'API Eksternal & Webhook',
-            desc: 'WhatsApp, BPOM, Kurir & REST API',
+            label: t('settings.tab.integrations'),
+            desc: t('settings.tab.integrationsDesc'),
             icon: Globe,
           },
         ]
@@ -965,6 +967,9 @@ export function OdooSettingsView({
       fontSize: 'normal',
       defaultLandingPage: 'home',
       tableDensity: 'compact',
+      language: 'id',
+      numberFormat: 'id-ID',
+      dateFormat: 'DD/MM/YYYY',
     };
 
   return (
@@ -980,15 +985,15 @@ export function OdooSettingsView({
               style={{ backgroundColor: accentColor }}
             >
               <Save className="w-3.5 h-3.5" />
-              {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+              {isSaving ? t('common.saving') : t('settings.saveAll')}
             </button>
             <span className="text-sm font-semibold text-slate-900">
-              Pengaturan Aplikasi
+              {t('settings.appSettingsTitle')}
             </span>
           </div>
 
           <span className="text-xs text-slate-500 hidden sm:inline">
-            Semua perubahan tersimpan ke database perusahaan aktif
+            {t('settings.savedToActiveCompany')}
           </span>
         </div>
       )}
@@ -1041,8 +1046,8 @@ export function OdooSettingsView({
                 <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-slate-900">
                     {isActiveTrading
-                      ? 'Profil Perusahaan Trading & Distribusi'
-                      : 'Profil Perusahaan Manufaktur & Maklon'}
+                      ? t('settings.profileTradingTitle')
+                      : t('settings.profileMaklonTitle')}
                   </h2>
                   {activeCompany?.code && (
                     <span
@@ -1059,7 +1064,7 @@ export function OdooSettingsView({
                 <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className={isActiveTrading ? 'sm:col-span-2' : ''}>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      {isActiveTrading ? 'Nama Badan Hukum Perusahaan' : 'Nama Perusahaan / Pabrik'}
+                      {isActiveTrading ? t('settings.field.legalName') : t('settings.field.factoryName')}
                     </label>
                     <input
                       type="text"
@@ -1071,7 +1076,7 @@ export function OdooSettingsView({
                   {!isActiveTrading && (
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Kode Fasilitas CPOBAB / BPOM
+                        {t('settings.field.bpomCode')}
                       </label>
                       <input
                         type="text"
@@ -1084,7 +1089,7 @@ export function OdooSettingsView({
                   )}
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Nomor Telepon / WhatsApp Bisnis
+                      {t('settings.field.phone')}
                     </label>
                     <input
                       type="text"
@@ -1096,7 +1101,7 @@ export function OdooSettingsView({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Email Resmi Perusahaan
+                      {t('settings.field.email')}
                     </label>
                     <input
                       type="email"
@@ -1109,8 +1114,8 @@ export function OdooSettingsView({
                   <div className="sm:col-span-2">
                     <label className="block font-semibold text-slate-700 mb-1">
                       {isActiveTrading
-                        ? 'Alamat Badan Hukum & Kantor Operasional'
-                        : 'Alamat Pabrik & Gudang Konsinyasi'}
+                        ? t('settings.field.tradingAddr')
+                        : t('settings.field.factoryAddr')}
                     </label>
                     <input
                       type="text"
@@ -1143,10 +1148,10 @@ export function OdooSettingsView({
                         )}
                         <div>
                           <div className="font-semibold text-slate-800">
-                            Logo Perusahaan Aktif ({activeCompany.code})
+                            {t('settings.companyLogo.title', { code: activeCompany.code })}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            Format PNG, JPG, atau WEBP (maks. 2MB). Ditampilkan di Navbar &amp; App Switcher.
+                            {t('settings.companyLogo.hint')}
                           </div>
                         </div>
                       </div>
@@ -1167,10 +1172,10 @@ export function OdooSettingsView({
                             )}
                             <span>
                               {busyId === `upload-logo-${activeCompany.id}`
-                                ? 'Mengunggah...'
+                                ? t('settings.companyLogo.uploading')
                                 : activeCompany.logoUrl
-                                  ? 'Ganti Logo'
-                                  : 'Upload Logo'}
+                                  ? t('settings.companyLogo.change')
+                                  : t('settings.companyLogo.upload')}
                             </span>
                             <input
                               type="file"
@@ -3063,31 +3068,31 @@ export function OdooSettingsView({
                 <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
-                      Riwayat Audit Keamanan &amp; Aktivitas Multi-Company
+                      {t('settings.audit.title')}
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Log append-only untuk login, switch company, persetujuan user, QC, validasi DO, dan akuntansi lintas perusahaan.
+                      {t('settings.audit.subtitle')}
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">
-                    {(data.auditLogs || []).length} entri terbaru
+                    {t('settings.audit.recentCount', { count: (data.auditLogs || []).length })}
                   </span>
                 </div>
                 <div className="max-h-72 overflow-y-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                        <th className="py-2 px-4">Waktu</th>
-                        <th className="py-2 px-4">Aksi</th>
-                        <th className="py-2 px-4">Entitas</th>
-                        <th className="py-2 px-4">Ringkasan</th>
+                        <th className="py-2 px-4">{t('settings.audit.colTime')}</th>
+                        <th className="py-2 px-4">{t('settings.audit.colAction')}</th>
+                        <th className="py-2 px-4">{t('settings.audit.colEntity')}</th>
+                        <th className="py-2 px-4">{t('settings.audit.colSummary')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {(data.auditLogs || []).slice(0, 30).map((log) => (
                         <tr key={log.id} className="hover:bg-slate-50/70">
                           <td className="py-2 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                            {log.createdAt ? new Date(log.createdAt).toLocaleString('id-ID') : '-'}
+                            {log.createdAt ? formatDateTime(log.createdAt) : '-'}
                           </td>
                           <td className="py-2 px-4">
                             <span
@@ -3109,7 +3114,7 @@ export function OdooSettingsView({
                       {(data.auditLogs || []).length === 0 && (
                         <tr>
                           <td colSpan={4} className="py-6 text-center text-slate-500">
-                            Belum ada catatan audit pada perusahaan aktif.
+                            {t('settings.audit.empty')}
                           </td>
                         </tr>
                       )}
@@ -3125,7 +3130,7 @@ export function OdooSettingsView({
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
                 <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-                  Tema Warna & Tata Letak Antarmuka
+                  {t('settings.appearance.title')}
                 </h2>
 
                 <div>

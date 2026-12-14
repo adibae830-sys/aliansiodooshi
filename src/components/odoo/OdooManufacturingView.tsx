@@ -17,6 +17,7 @@ import {
 import { Bom, ErpWorkspace, ManufacturingOrder, Product } from '../../types/erp';
 import {
   FG_TRANSFER_STATUS_LABEL,
+  formatDate,
   formatIDR,
   formatQty,
   MATERIAL_RETURN_STATUS_LABEL,
@@ -25,6 +26,7 @@ import {
   PICKING_STATUS_LABEL,
   PR_STATUS_LABEL,
 } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
@@ -137,6 +139,7 @@ export function OdooManufacturingView({
   onValidateMoCompletion,
   onCreateMaterialReturn,
 }: OdooManufacturingViewProps) {
+  useI18n();
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'form'>(
     initialMoId ? 'form' : 'list'
   );
@@ -769,7 +772,7 @@ export function OdooManufacturingView({
                                       {mo.moNumber}
                                     </td>
                                     <td className="py-2.5 px-4 font-mono text-slate-600">
-                                      {mo.scheduledDate}
+                                      {formatDate(mo.scheduledDate)}
                                     </td>
                                     <td className="py-2.5 px-4 font-medium text-slate-900">
                                       {prod?.name}
@@ -1194,7 +1197,7 @@ export function OdooManufacturingView({
                             </div>
                             {selectedMo.planningNotes && (
                               <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700">
-                                Jadwal tersimpan: {selectedMo.scheduledDate}
+                                Jadwal tersimpan: {formatDate(selectedMo.scheduledDate)}
                               </span>
                             )}
                           </div>

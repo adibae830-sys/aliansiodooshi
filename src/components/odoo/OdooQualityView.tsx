@@ -28,10 +28,12 @@ import {
   StockLot,
 } from '../../types/erp';
 import {
+  formatDate,
   formatQty,
   QC_INCOMING_DECISION_LABEL,
   QC_WORKFLOW_STATUS_LABEL,
 } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -162,6 +164,7 @@ export function OdooQualityView({
   onConfirmQcSorting,
   onJumpToApp,
 }: OdooQualityViewProps) {
+  useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const quality = data.quality || {
     controlPoints: [],
@@ -2414,10 +2417,10 @@ export function OdooQualityView({
                       <td className="py-3 px-4 text-slate-600">{owner}</td>
                       <td className="py-3 px-4 text-slate-600">{lot.warehouseLocation}</td>
                       <td className="py-3 px-4 text-right tabular-nums font-medium text-slate-800">
-                        {Number(lot.qtyOnHand).toLocaleString('id-ID')} {prod?.uom || ''}
+                        {formatQty(lot.qtyOnHand)} {prod?.uom || ''}
                       </td>
                       <td className="py-3 px-4 tabular-nums text-slate-600">
-                        {lot.expiryDate || '-'}
+                        {lot.expiryDate ? formatDate(lot.expiryDate) : '-'}
                       </td>
                       <td className="py-3 px-4">
                         <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${qcMeta.cls}`}>

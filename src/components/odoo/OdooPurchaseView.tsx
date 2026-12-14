@@ -27,12 +27,14 @@ import {
 } from '../../types/erp';
 import {
   CMR_STATE_LABEL,
+  formatDate,
   formatIDR,
   formatQty,
   PO_STATE_LABEL,
   PR_STATUS_LABEL,
   VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import {
   OdooPurchaseFormSheet,
@@ -131,6 +133,7 @@ export function OdooPurchaseView({
   onOpenNewPartner,
   onJumpToApp,
 }: OdooPurchaseViewProps) {
+  useI18n();
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'form'>('list');
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -1180,7 +1183,7 @@ export function OdooPurchaseView({
                                             : 'text-slate-600'
                                         }`}
                                       >
-                                        {po.expectedDate}
+                                        {formatDate(po.expectedDate)}
                                       </td>
                                     )}
                                     {showActivityCol && (
@@ -1589,7 +1592,7 @@ export function OdooPurchaseView({
                               </td>
                               <td className="py-2.5 px-4 font-mono text-slate-600">
                                 {cmr.lotNumber
-                                  ? `${cmr.lotNumber} (${cmr.expiryDate || '-'})`
+                                  ? `${cmr.lotNumber} (${cmr.expiryDate ? formatDate(cmr.expiryDate) : '-'})`
                                   : '-'}
                               </td>
                               <td className={`py-2.5 px-4 font-medium ${st.tone}`}>{st.label}</td>

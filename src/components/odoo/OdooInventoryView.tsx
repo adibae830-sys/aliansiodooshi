@@ -19,11 +19,13 @@ import {
 import { ErpWorkspace } from '../../types/erp';
 import {
   FG_TRANSFER_STATUS_LABEL,
+  formatDate,
   formatIDR,
   formatQty,
   MATERIAL_RETURN_STATUS_LABEL,
   PICKING_STATUS_LABEL,
 } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
@@ -201,6 +203,7 @@ export function OdooInventoryView({
   onJumpToMo,
   onJumpToApp,
 }: OdooInventoryViewProps) {
+  useI18n();
   const [locFilter, setLocFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
@@ -1083,7 +1086,7 @@ export function OdooInventoryView({
                               </div>
                               <div className="text-[11px] font-mono text-slate-500">
                                 Lot: {fgt.lotNumber}
-                                {fgt.expiryDate ? ` • ED ${fgt.expiryDate}` : ''}
+                                {fgt.expiryDate ? ` • ED ${formatDate(fgt.expiryDate)}` : ''}
                               </div>
                             </td>
                             <td className="py-2.5 px-4">
@@ -1612,7 +1615,7 @@ export function OdooInventoryView({
                                 {formatQty(lot.qtyReserved)} {prod?.uom}
                               </td>
                               <td className="py-2.5 px-4 font-mono text-slate-600">
-                                {lot.expiryDate || '-'}
+                                {lot.expiryDate ? formatDate(lot.expiryDate) : '-'}
                               </td>
                               <td className="py-2.5 px-4 font-medium text-emerald-700">
                                 {lot.qcStatus === 'passed' ? 'Lolos QC' : lot.qcStatus}

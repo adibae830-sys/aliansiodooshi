@@ -23,7 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace, Product } from '../../types/erp';
-import { formatIDR, formatQty } from '../../lib/format';
+import { formatIDR, formatNumber, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductForecastView } from './OdooProductForecastView';
 import { OdooProductBomSubView } from './OdooProductBomSubView';
@@ -171,6 +172,7 @@ export function OdooProductFormSheet({
   onOpenAddLot,
   onJumpToApp,
 }: OdooProductFormSheetProps) {
+  useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const userInitial = userName.charAt(0).toUpperCase();
@@ -557,10 +559,7 @@ export function OdooProductFormSheet({
   // Tax-included preview formula
   const taxIncludedPrice = salePrice * (1 + salesTaxRate / 100);
   const formatTaxIncluded = (val: number) =>
-    `Rp ${val.toLocaleString('id-ID', {
-      minimumFractionDigits: val % 1 === 0 ? 2 : 2,
-      maximumFractionDigits: 2,
-    })}`;
+    `Rp ${formatNumber(val, { minDecimals: 2, maxDecimals: 2 })}`;
 
   const warehousePreview =
     category === 'finished_good'

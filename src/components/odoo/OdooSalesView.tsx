@@ -34,7 +34,8 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
-import { formatIDR, formatQty, SO_STATE_LABEL } from '../../lib/format';
+import { formatDate, formatIDR, formatQty, getStateLabel, SO_STATE_LABEL } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
@@ -294,13 +295,7 @@ const PAGE_SIZE = 20;
 
 function formatShortDate(iso: string): string {
   if (!iso) return '-';
-  const d = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
+  return formatDate(iso);
 }
 
 function addDaysToIso(iso: string, days: number): string {
@@ -356,6 +351,7 @@ export function OdooSalesView({
   onCreateTradingSalesInvoiceDraft,
   onCreateShiServiceInvoiceDraft,
 }: OdooSalesViewProps) {
+  const { language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const salespersonName =
     data.user.displayName || data.user.email.split('@')[0] || 'Sales Maklon';
@@ -785,9 +781,9 @@ export function OdooSalesView({
     if (so.state === 'cancelled') {
       return { label: 'Dibatalkan', pillClass: 'bg-rose-100 text-rose-700' };
     }
-    const fallback = SO_STATE_LABEL[so.state];
+    const fallback = getStateLabel(SO_STATE_LABEL, so.state, language);
     return {
-      label: fallback?.label || so.state,
+      label: fallback.label,
       pillClass: 'bg-slate-100 text-slate-700',
     };
   };

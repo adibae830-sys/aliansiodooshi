@@ -20,7 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
-import { formatQty } from '../../lib/format';
+import { formatDate, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import {
   CreateCustomerDoPayload,
@@ -217,6 +218,7 @@ export function OdooInventoryReceiptsView({
   onUpdateCustomerDoTracking,
   onJumpToApp,
 }: OdooInventoryReceiptsViewProps) {
+  useI18n();
   const isDelivery = mode === 'deliveries';
   const [showLegacyDeliveries, setShowLegacyDeliveries] = useState(false);
   const storagePrefix = isDelivery ? 'herbamaklon_deliveries' : 'herbamaklon_receipts';
@@ -803,17 +805,17 @@ export function OdooInventoryReceiptsView({
               : 'text-slate-600'
           }`}
         >
-          {row.scheduledDate}
+          {formatDate(row.scheduledDate)}
         </td>
       )}
       {visibleCols.availability && (
         <td className="py-2.5 px-3 text-slate-700">{row.availability}</td>
       )}
       {visibleCols.deadline && (
-        <td className="py-2.5 px-3 font-mono text-slate-600">{row.deadline}</td>
+        <td className="py-2.5 px-3 font-mono text-slate-600">{formatDate(row.deadline)}</td>
       )}
       {visibleCols.effectiveDate && (
-        <td className="py-2.5 px-3 font-mono text-slate-600">{row.effectiveDate}</td>
+        <td className="py-2.5 px-3 font-mono text-slate-600">{formatDate(row.effectiveDate)}</td>
       )}
       {visibleCols.sourceDoc && (
         <td className="py-2.5 px-3 font-mono text-slate-700">{row.sourceDoc}</td>
@@ -1838,7 +1840,7 @@ export function OdooInventoryReceiptsView({
                             {r.reference}
                           </span>
                           <span className="text-[11px] font-mono text-slate-500">
-                            {r.scheduledDate}
+                            {formatDate(r.scheduledDate)}
                           </span>
                         </div>
                         <div className="font-medium text-slate-900">{r.contact}</div>
@@ -1913,7 +1915,7 @@ export function OdooInventoryReceiptsView({
                   >
                     <div>
                       <span className="font-mono font-semibold text-[#017E84] mr-2">
-                        {r.scheduledDate}
+                        {formatDate(r.scheduledDate)}
                       </span>
                       <span className="font-medium text-slate-900">{r.reference}</span>
                       <span className="text-slate-500 ml-2">

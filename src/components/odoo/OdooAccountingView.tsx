@@ -29,7 +29,8 @@ import {
   X,
 } from 'lucide-react';
 import { CompanyAccountingConfig, ErpWorkspace, Invoice } from '../../types/erp';
-import { formatIDR, formatQty, INVOICE_STATE_LABEL } from '../../lib/format';
+import { formatDate, formatDateTime, formatIDR, formatQty, formatTime, getStateLabel, INVOICE_STATE_LABEL } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import {
   computeAgingFromWorkspace,
   computeBalanceSheetFromWorkspace,
@@ -389,6 +390,7 @@ export function OdooAccountingView({
   onOpenNewPartner,
   onJumpToApp,
 }: OdooAccountingViewProps) {
+  const { language } = useI18n();
   const todayIso = new Date().toISOString().slice(0, 10);
   const yearStartIso = `${todayIso.slice(0, 4)}-01-01`;
   const monthPrefix = todayIso.slice(0, 7);
@@ -912,7 +914,7 @@ export function OdooAccountingView({
     list.forEach((inv) => {
       let label = 'Lainnya';
       if (groupBy === 'partner') label = partnerMap.get(inv.partnerId)?.name || 'Mitra';
-      else if (groupBy === 'status') label = INVOICE_STATE_LABEL[inv.state]?.label || inv.state;
+      else if (groupBy === 'status') label = getStateLabel(INVOICE_STATE_LABEL, inv.state, language).label;
       else if (groupBy === 'due_year') label = inv.dueDate.slice(0, 4);
       else if (groupBy === 'due_month') label = inv.dueDate.slice(0, 7);
       else if (groupBy === 'due_day') label = inv.dueDate;
@@ -1201,7 +1203,7 @@ export function OdooAccountingView({
         if (cancelled || !res) return;
         setServerReportState({ key: activeServerRequestKey, payload: res });
         setServerReportNote(
-          `Sinkron langsung dari Buku Besar Server (${new Date().toLocaleTimeString('id-ID')})`
+          `Sinkron langsung dari Buku Besar Server (${formatTime()})`
         );
       })
       .catch((e: unknown) => {
@@ -1242,7 +1244,7 @@ export function OdooAccountingView({
         setServerReportState({ key: activeServerRequestKey, payload: res });
       }
       setServerReportNote(
-        `Terverifikasi langsung dari PostgreSQL GL (${new Date().toLocaleTimeString('id-ID')})`
+        `Terverifikasi langsung dari PostgreSQL GL (${formatTime()})`
       );
     } catch (e: unknown) {
       setServerReportNote(
@@ -2410,10 +2412,7 @@ export function OdooAccountingView({
                           {!isCollapsed &&
                             grp.rows.map((inv) => {
                               const partner = partnerMap.get(inv.partnerId);
-                              const st = INVOICE_STATE_LABEL[inv.state] || {
-                                label: inv.state,
-                                tone: '',
-                              };
+                              const st = getStateLabel(INVOICE_STATE_LABEL, inv.state, language);
                               const residual = getInvoiceResidual(inv);
                               const linkedJe = inv.journalEntryId
                                 ? jeMap.get(inv.journalEntryId)
@@ -2447,7 +2446,7 @@ export function OdooAccountingView({
                                   </td>
                                   <td className="py-2.5 px-4 text-slate-700">{inv.description}</td>
                                   <td className="py-2.5 px-4 font-mono text-slate-600">
-                                    {inv.dueDate}
+                                    {formatDate(inv.dueDate)}
                                   </td>
                                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
                                     {formatIDR(inv.amount)}
@@ -2585,7 +2584,7 @@ export function OdooAccountingView({
                             {pay.paymentNumber}
                           </td>
                           <td className="py-2.5 px-4 font-mono text-slate-600">
-                            {pay.paymentDate}
+                            {formatDate(pay.paymentDate)}
                           </td>
                           <td className="py-2.5 px-4 font-medium text-slate-900">
                             {partner?.name || '-'}
@@ -2681,7 +2680,7 @@ export function OdooAccountingView({
                               <span>{je.entryNumber}</span>
                             </div>
                           </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-600">{je.entryDate}</td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">{formatDate(je.entryDate)}</td>
                           <td className="py-2.5 px-4 text-slate-700">
                             {j ? `${j.code} · ${j.name}` : 'Jurnal Umum'}
                           </td>
@@ -3067,7 +3066,7 @@ export function OdooAccountingView({
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
                           <span className="font-semibold text-slate-700">Waktu Posting</span>
                           <span className="col-span-2 font-mono text-slate-700">
-                            {String(selectedInv.postedAt).slice(0, 16).replace('T', ' ')}
+                            {formatDateTime(selectedInv.postedAt)}
                           </span>
                         </div>
                       )}

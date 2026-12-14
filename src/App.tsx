@@ -15,6 +15,7 @@ import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
 import { apiRequest, apiUploadBinary } from './lib/api';
 import { applyPreferencesToDocument } from './lib/preferencesTheme';
+import { I18nProvider, translate, translateMenuText } from './lib/i18n';
 import {
   CompanyProfile,
   CompanySequence,
@@ -883,18 +884,25 @@ export default function App() {
         key: key as PreferenceLandingPage,
         label:
           key === 'home'
-            ? 'Beranda / App Launcher (Home)'
+            ? translate(activePreferences.language, 'app.homeLandingOption')
             : key === 'settings' && !hasCompanySettingsAccess
-              ? 'Personal Settings'
-              : customLabels[key]?.trim() || APP_TITLES[key],
+              ? translate(activePreferences.language, 'app.personalSettings')
+              : customLabels[key]?.trim() ||
+                translate(activePreferences.language, `app.${key}`, APP_TITLES[key]),
       }));
-  }, [workspace?.appSettings?.appLabelsJson, canAccessApp, companyVisibleAppsSet, hasCompanySettingsAccess]);
+  }, [
+    workspace?.appSettings?.appLabelsJson,
+    canAccessApp,
+    companyVisibleAppsSet,
+    hasCompanySettingsAccess,
+    activePreferences.language,
+  ]);
 
   const selectApp = (app: OdooAppKey) => {
     if (!canAccessApp(app)) {
       showToast(
         'err',
-        'Akses ke modul ini ditutup. Hubungi Administrator untuk membuka akses sesuai job desk Anda.'
+        translate(activePreferences.language, 'toast.accessDeniedApp')
       );
       return;
     }
@@ -1142,7 +1150,12 @@ export default function App() {
       await refreshAfterMutation(refreshModules);
       showToast('ok', successMsg);
     } catch (err: unknown) {
-      showToast('err', err instanceof Error ? err.message : 'Terjadi kesalahan.');
+      showToast(
+        'err',
+        err instanceof Error
+          ? err.message
+          : translate(activePreferences.language, 'common.errorGeneric')
+      );
     } finally {
       setBusyId(null);
     }
@@ -1156,10 +1169,15 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       await refreshAfterMutation();
-      showToast('ok', 'Produk baru berhasil disimpan.');
+      showToast('ok', translate(activePreferences.language, 'toast.saveProductOk'));
       return created?.id;
     } catch (err: unknown) {
-      showToast('err', err instanceof Error ? err.message : 'Gagal menyimpan produk.');
+      showToast(
+        'err',
+        err instanceof Error
+          ? err.message
+          : translate(activePreferences.language, 'toast.saveProductErr')
+      );
       return undefined;
     } finally {
       setBusyId(null);
@@ -1294,12 +1312,16 @@ export default function App() {
       await switchToScope(companyId, nextSelected, nextCo?.companyRole);
       showToast(
         'ok',
-        `Berhasil beralih ke Company Context: ${nextCo?.legalName || nextCo?.shortName || 'Perusahaan Aktif'}.`
+        translate(activePreferences.language, 'toast.switchedCompany', {
+          name: nextCo?.legalName || nextCo?.shortName || 'ERP',
+        })
       );
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal berpindah perusahaan aktif.'
+        err instanceof Error
+          ? err.message
+          : translate(activePreferences.language, 'toast.switchCompanyErr')
       );
     } finally {
       setSwitchingCompanyId(null);
@@ -1312,7 +1334,7 @@ export default function App() {
       activeSelectedCompanyIds.includes(companyId) &&
       activeSelectedCompanyIds.length <= 1
     ) {
-      showToast('err', 'Minimal satu perusahaan harus dicentang.');
+      showToast('err', translate(activePreferences.language, 'toast.atLeastOneCompany'));
       return;
     }
     setBusyId('switch-company');
@@ -1327,7 +1349,9 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal memperbarui filter multi-company.'
+        err instanceof Error
+          ? err.message
+          : translate(activePreferences.language, 'toast.switchCompanyErr')
       );
     } finally {
       setBusyId(null);
@@ -1339,7 +1363,12 @@ export default function App() {
     try {
       const nextSelected = selectAllCompanies();
       await switchToScope(currentCompany?.id, nextSelected, currentCompany?.companyRole);
-      showToast('ok', `Menampilkan data gabungan ${availableCompanies.length} perusahaan.`);
+      showToast(
+        'ok',
+        translate(activePreferences.language, 'toast.selectedAllCompanies', {
+          count: availableCompanies.length,
+        })
+      );
     } catch (err: unknown) {
       showToast(
         'err',
@@ -1378,20 +1407,45 @@ export default function App() {
     );
   };
 
+  const tApp = (key: string, fallbackOrParams?: string | Record<string, string | number>) =>
+    translate(activePreferences.language, key, fallbackOrParams);
+
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#E8F1EA] flex items-center justify-center">
-        <div className="text-xs font-medium text-[#2E7D32]">Memuat sistem ERP...</div>
-      </div>
+      <I18nProvider
+        language={activePreferences.language}
+        numberFormat={activePreferences.numberFormat}
+        dateFormat={activePreferences.dateFormat}
+      >
+        <div className="min-h-screen bg-[#E8F1EA] flex items-center justify-center">
+          <div className="text-xs font-medium text-[#2E7D32]">{tApp('common.loadingSystem')}</div>
+        </div>
+      </I18nProvider>
     );
   }
 
   if (!user) {
-    return <ShiLoginScreen />;
+    return (
+      <I18nProvider
+        language={activePreferences.language}
+        numberFormat={activePreferences.numberFormat}
+        dateFormat={activePreferences.dateFormat}
+      >
+        <ShiLoginScreen />
+      </I18nProvider>
+    );
   }
 
   if (!isAccountApproved) {
-    return <ShiPendingApprovalScreen />;
+    return (
+      <I18nProvider
+        language={activePreferences.language}
+        numberFormat={activePreferences.numberFormat}
+        dateFormat={activePreferences.dateFormat}
+      >
+        <ShiPendingApprovalScreen />
+      </I18nProvider>
+    );
   }
 
   const firstAllowedApp = (
@@ -1451,11 +1505,16 @@ export default function App() {
     !isHome && customLabels[activeApp]?.trim()
       ? customLabels[activeApp].trim()
       : activeApp === 'settings' && !hasCompanySettingsAccess
-        ? 'Personal Settings'
-        : APP_TITLES[activeApp];
+        ? tApp('app.personalSettings')
+        : tApp(`app.${activeApp}`, APP_TITLES[activeApp]);
   const accentColor = workspace?.appSettings?.accentColor || '#2E7D32';
 
   return (
+    <I18nProvider
+      language={activePreferences.language}
+      numberFormat={activePreferences.numberFormat}
+      dateFormat={activePreferences.dateFormat}
+    >
     <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-hidden">
       {/* Subtle fixed botanical accents shared across Home & all opened modules */}
       <div
@@ -1507,7 +1566,9 @@ export default function App() {
               {fallbackReturnApp && (
                 <button
                   onClick={() => selectApp(fallbackReturnApp)}
-                  title={`Kembali ke ${APP_TITLES[fallbackReturnApp]}`}
+                  title={tApp('nav.backToApp', {
+                    app: tApp(`app.${fallbackReturnApp}`, APP_TITLES[fallbackReturnApp]),
+                  })}
                   className="p-1.5 hover:bg-[#2E7D32]/10 rounded transition-colors shrink-0"
                   style={{ color: accentColor }}
                 >
@@ -1519,7 +1580,7 @@ export default function App() {
             <>
               <button
                 onClick={() => selectApp('home')}
-                title="Menu Utama Aplikasi"
+                title={tApp('nav.mainMenu')}
                 className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors shrink-0"
               >
                 <LayoutGrid className="w-4 h-4" />
@@ -1564,7 +1625,7 @@ export default function App() {
                               : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                         }`}
                       >
-                        {group.label}
+                        {translateMenuText(activePreferences.language, group.label)}
                       </button>
 
                       {isOpen && !group.directKey && (
@@ -1579,7 +1640,7 @@ export default function App() {
                               <div key={item.key}>
                                 {showSectionHeader && (
                                   <div className="mt-1.5 pt-1.5 border-t border-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-400">
-                                    {item.section}
+                                    {translateMenuText(activePreferences.language, item.section)}
                                   </div>
                                 )}
                                 <button
@@ -1595,7 +1656,7 @@ export default function App() {
                                       : undefined
                                   }
                                 >
-                                  {item.label}
+                                  {translateMenuText(activePreferences.language, item.label)}
                                 </button>
                               </div>
                             );
@@ -1659,7 +1720,7 @@ export default function App() {
                 {activeSelectedCompanyIds.length > 1 && (
                   <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-bold">
                     {activeSelectedCompanyIds.length === availableCompanies.length
-                      ? `Semua (${activeSelectedCompanyIds.length})`
+                      ? tApp('nav.allCount', { count: activeSelectedCompanyIds.length })
                       : `+${activeSelectedCompanyIds.length - 1}`}
                   </span>
                 )}
@@ -1671,10 +1732,13 @@ export default function App() {
                   <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div>
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                        Multi-Company ({activeSelectedCompanyIds.length}/{availableCompanies.length})
+                        {tApp('nav.multiCompanyTitle', {
+                          selected: activeSelectedCompanyIds.length,
+                          total: availableCompanies.length,
+                        })}
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        Centang kotak untuk tampilkan gabungan data
+                        {tApp('nav.multiCompanyHint')}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -1685,7 +1749,7 @@ export default function App() {
                           disabled={busyId === 'switch-company'}
                           className="px-2 py-1 text-[10px] font-semibold rounded border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition-colors"
                         >
-                          Semua
+                          {tApp('common.all')}
                         </button>
                       )}
                       {activeSelectedCompanyIds.length > 1 && (
@@ -1695,7 +1759,7 @@ export default function App() {
                           disabled={busyId === 'switch-company'}
                           className="px-2 py-1 text-[10px] font-semibold rounded border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition-colors"
                         >
-                          1 Aktif
+                          {tApp('nav.singleActive')}
                         </button>
                       )}
                     </div>
@@ -1769,13 +1833,13 @@ export default function App() {
                               </div>
                               <div className="text-[10px] text-slate-400 mt-0.5">
                                 {isTrading
-                                  ? 'Trading Company (Penjualan & Pengadaan)'
-                                  : 'Pabrik Manufaktur & Jasa Maklon Herbal'}
+                                  ? tApp('nav.tradingRoleDesc')
+                                  : tApp('nav.maklonRoleDesc')}
                               </div>
                             </div>
                             {isCurrent && (
                               <span className="px-1.5 py-0.5 rounded bg-[#2E7D32]/15 text-[#17331C] text-[10px] font-bold shrink-0 mt-0.5">
-                                Aktif
+                                {tApp('common.active')}
                               </span>
                             )}
                           </button>
@@ -1784,7 +1848,7 @@ export default function App() {
                     })}
                   </div>
                   <div className="px-3.5 pt-2 pb-1 border-t border-slate-100 text-[10px] text-slate-500 leading-relaxed">
-                    Klik nama perusahaan untuk menjadikannya perusahaan kerja aktif saat membuat transaksi baru.
+                    {tApp('nav.switchCompanyFooter')}
                   </div>
                 </div>
               )}
@@ -1796,7 +1860,7 @@ export default function App() {
               setAppSubMenu('settings', 'personal');
               selectApp('settings');
             }}
-            title="Buka Personal Settings"
+            title={tApp('nav.openPersonalSettings')}
             className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-200/60 transition-colors shrink-0"
           >
             <span className="hidden sm:inline text-slate-700 font-medium truncate max-w-[140px]">
@@ -1811,7 +1875,7 @@ export default function App() {
           </button>
           <button
             onClick={logout}
-            title="Keluar"
+            title={tApp('common.logout')}
             className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-slate-200/70 rounded transition-colors shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -1839,7 +1903,7 @@ export default function App() {
                   : undefined
               }
             >
-              {item.label}
+              {translateMenuText(activePreferences.language, item.label)}
             </button>
           ))}
         </div>
@@ -1863,7 +1927,7 @@ export default function App() {
             className="fixed top-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none bg-slate-900/90 text-white px-3.5 py-1.5 rounded-full shadow-lg text-xs font-medium inline-flex items-center gap-2 border border-white/10"
           >
             <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-            <span>Memproses permintaan...</span>
+            <span>{tApp('common.processing')}</span>
           </div>
         </>
       )}
@@ -1899,13 +1963,13 @@ export default function App() {
             onClick={() => void loadWorkspace({ modules: [activeApp], merge: true })}
             className="px-3 py-1 bg-rose-700 text-white rounded font-medium"
           >
-            Muat Ulang
+            {tApp('common.refresh')}
           </button>
         </div>
       )}
 
       {loadingData && !workspace ? (
-        <div className="p-8 text-center text-xs text-slate-500">Memuat data...</div>
+        <div className="p-8 text-center text-xs text-slate-500">{tApp('common.loading')}</div>
       ) : workspace ? (
         <ErpActionsProvider
           value={{
@@ -3423,7 +3487,7 @@ export default function App() {
                       method: 'PUT',
                       body: JSON.stringify(payload),
                     }),
-                  'Pengaturan aplikasi & akun berhasil disimpan.'
+                  translate(activePreferences.language, 'toast.saveSettingsOk')
                 )
               }
               onCreateMember={(payload) =>
@@ -3686,11 +3750,13 @@ export default function App() {
                 try {
                   await updateUserPreferences(draft);
                   setPreviewPreferences(null);
-                  showToast('ok', 'Preferensi personal Anda berhasil disimpan ke database.');
+                  showToast('ok', translate(draft.language, 'toast.personalPrefsSaved'));
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal menyimpan preferensi personal.'
+                    err instanceof Error
+                      ? err.message
+                      : translate(draft.language, 'toast.personalPrefsSaveErr')
                   );
                 } finally {
                   setBusyId(null);
@@ -3701,11 +3767,13 @@ export default function App() {
                 try {
                   await resetUserPreferences();
                   setPreviewPreferences(null);
-                  showToast('ok', 'Preferensi personal dikembalikan ke pengaturan default.');
+                  showToast('ok', translate('id', 'toast.personalPrefsReset'));
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal mereset preferensi personal.'
+                    err instanceof Error
+                      ? err.message
+                      : translate(activePreferences.language, 'toast.personalPrefsResetErr')
                   );
                 } finally {
                   setBusyId(null);
@@ -3791,5 +3859,6 @@ export default function App() {
         </ErpActionsProvider>
       ) : null}
     </div>
+    </I18nProvider>
   );
 }
