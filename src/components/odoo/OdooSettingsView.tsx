@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Globe,
+  Hash,
   Loader2,
   Lock,
   Palette,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   CompanyProfile,
+  CompanySequence,
   ErpWorkspace,
   RegisteredCompanyUser,
 } from '../../types/erp';
@@ -93,6 +95,7 @@ interface OdooSettingsViewProps {
     email?: string;
     address?: string;
     bpomFacilityCode?: string;
+    logoUrl?: string;
   }) => Promise<void>;
   onUpdateCompanyProfile?: (
     companyId: number,
@@ -102,6 +105,11 @@ interface OdooSettingsViewProps {
   onUpdateUserCompanies?: (
     userId: number,
     assignments: UserCompanyAssignmentDraft[]
+  ) => Promise<void>;
+  onFetchCompanySequences?: () => Promise<CompanySequence[]>;
+  onUpdateCompanySequence?: (
+    sequenceId: number,
+    payload: { prefix?: string; nextNumber?: number; padding?: number }
   ) => Promise<void>;
   onFetchIntegrityCheck?: () => Promise<IntegrityCheckReport>;
   onRepairIntegrityCheck?: () => Promise<{
@@ -138,6 +146,11 @@ const ALL_MODULES = [
 const ACCESSIBLE_MODULES = [
   ...ALL_MODULES,
   { key: 'settings', defaultLabel: 'Pengaturan' },
+];
+
+const APPEARANCE_MODULES = [
+  { key: 'dashboard', defaultLabel: 'Dashboard' },
+  ...ALL_MODULES,
 ];
 
 const CLIENT_ACTION_CATALOG: Record<
@@ -417,9 +430,18 @@ const JOB_DESK_PRESETS: Record<
 function parseVisibleApps(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : ALL_MODULES.map((m) => m.key).concat('settings');
+    if (!Array.isArray(parsed)) {
+      return APPEARANCE_MODULES.map((m) => m.key).concat('settings');
+    }
+    const cleaned = parsed.filter((k): k is string => typeof k === 'string');
+    const hasDashboardOff = cleaned.includes('__dashboard_off');
+    const filtered = cleaned.filter((k) => k !== '__dashboard_off');
+    if (!hasDashboardOff && !filtered.includes('dashboard')) {
+      return ['dashboard', ...filtered];
+    }
+    return filtered;
   } catch {
-    return ALL_MODULES.map((m) => m.key).concat('settings');
+    return APPEARANCE_MODULES.map((m) => m.key).concat('settings');
   }
 }
 
@@ -451,19 +473,31 @@ export function OdooSettingsView({
   onUpdateCompanyProfile,
   onDeleteCompany,
   onUpdateUserCompanies,
+  onFetchCompanySequences,
+  onUpdateCompanySequence,
   onFetchIntegrityCheck,
   onRepairIntegrityCheck,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
+  const activeCompany = data.activeCompany ?? null;
+  const isActiveTrading = activeCompany?.companyRole === 'trading';
   const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
   const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
   const [loadingIntegrity, setLoadingIntegrity] = useState(false);
   const [repairingIntegrity, setRepairingIntegrity] = useState(false);
   const [integrityNote, setIntegrityNote] = useState<string | null>(null);
+  const [sequences, setSequences] = useState<CompanySequence[]>([]);
+  const [loadingSequences, setLoadingSequences] = useState(false);
+  const [sequenceError, setSequenceError] = useState<string | null>(null);
+  const [sequenceDrafts, setSequenceDrafts] = useState<
+    Record<number, { prefix: string; nextNumber: number; padding: number }>
+  >({});
 
   // Profile & General Settings state
   const [displayName, setDisplayName] = useState(data.user.displayName || '');
-  const [companyName, setCompanyName] = useState(data.user.companyName || '');
+  const [companyName, setCompanyName] = useState(
+    activeCompany?.legalName || data.user.companyName || ''
+  );
   const [companyPhone, setCompanyPhone] = useState(s.companyPhone || '');
   const [companyEmail, setCompanyEmail] = useState(s.companyEmail || '');
   const [companyAddress, setCompanyAddress] = useState(s.companyAddress || '');
@@ -533,6 +567,7 @@ export function OdooSettingsView({
         email: string;
         address: string;
         bpomFacilityCode: string;
+        logoUrl: string;
       }
     >
   >({});
@@ -546,6 +581,7 @@ export function OdooSettingsView({
   const [newCoEmail, setNewCoEmail] = useState('');
   const [newCoAddress, setNewCoAddress] = useState('');
   const [newCoBpom, setNewCoBpom] = useState('CPOBAB-ID-2026');
+  const [newCoLogoUrl, setNewCoLogoUrl] = useState('');
   const [confirmDeleteCompanyId, setConfirmDeleteCompanyId] = useState<number | null>(null);
   const [companyMatrixDrafts, setCompanyMatrixDrafts] = useState<
     Record<number, Record<number, UserCompanyAssignmentDraft>>
@@ -553,7 +589,7 @@ export function OdooSettingsView({
 
   useEffect(() => {
     setDisplayName(data.user.displayName || '');
-    setCompanyName(data.user.companyName || '');
+    setCompanyName(activeCompany?.legalName || data.user.companyName || '');
     setCompanyPhone(s.companyPhone || '');
     setCompanyEmail(s.companyEmail || '');
     setCompanyAddress(s.companyAddress || '');
@@ -568,7 +604,7 @@ export function OdooSettingsView({
     setShowSalesSummary(s.showSalesSummary ?? true);
     setVisibleApps(parseVisibleApps(s.visibleAppsJson));
     setAppLabels(parseAppLabels(s.appLabelsJson));
-  }, [data.user.displayName, data.user.companyName, s]);
+  }, [data.user.displayName, data.user.companyName, activeCompany?.legalName, s]);
 
   useEffect(() => {
     const nextCompanies: typeof companyDrafts = {};
@@ -582,10 +618,40 @@ export function OdooSettingsView({
         email: c.email || '',
         address: c.address || '',
         bpomFacilityCode: c.bpomFacilityCode || '',
+        logoUrl: c.logoUrl || '',
       };
     }
     setCompanyDrafts(nextCompanies);
   }, [data.allCompanies]);
+
+  const loadCompanySequences = useCallback(async () => {
+    if (!isAdmin || !onFetchCompanySequences) return;
+    setLoadingSequences(true);
+    setSequenceError(null);
+    try {
+      const rows = await onFetchCompanySequences();
+      setSequences(rows);
+      const drafts: Record<number, { prefix: string; nextNumber: number; padding: number }> = {};
+      for (const r of rows) {
+        drafts[r.id] = {
+          prefix: r.prefix,
+          nextNumber: r.nextNumber,
+          padding: r.padding,
+        };
+      }
+      setSequenceDrafts(drafts);
+    } catch (err: unknown) {
+      setSequenceError(err instanceof Error ? err.message : 'Gagal memuat penomoran dokumen.');
+    } finally {
+      setLoadingSequences(false);
+    }
+  }, [isAdmin, onFetchCompanySequences]);
+
+  useEffect(() => {
+    if (subMenu === 'general' && isAdmin && onFetchCompanySequences) {
+      void loadCompanySequences();
+    }
+  }, [subMenu, isAdmin, activeCompany?.id, onFetchCompanySequences, loadCompanySequences]);
 
   useEffect(() => {
     const nextDrafts: Record<
@@ -865,13 +931,28 @@ export function OdooSettingsView({
           {subMenu === 'general' && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded p-6">
-                <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-                  Profil Perusahaan Maklon
-                </h2>
+                <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {isActiveTrading
+                      ? 'Profil Perusahaan Trading & Distribusi'
+                      : 'Profil Perusahaan Manufaktur & Maklon'}
+                  </h2>
+                  {activeCompany?.code && (
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        isActiveTrading
+                          ? 'bg-teal-100 text-teal-900 border border-teal-300'
+                          : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                      }`}
+                    >
+                      {activeCompany.code} · {activeCompany.shortName}
+                    </span>
+                  )}
+                </div>
                 <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div>
+                  <div className={isActiveTrading ? 'sm:col-span-2' : ''}>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Nama Perusahaan / Pabrik
+                      {isActiveTrading ? 'Nama Badan Hukum Perusahaan' : 'Nama Perusahaan / Pabrik'}
                     </label>
                     <input
                       type="text"
@@ -880,18 +961,20 @@ export function OdooSettingsView({
                       className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
                     />
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Kode Fasilitas CPOBAB / BPOM
-                    </label>
-                    <input
-                      type="text"
-                      value={bpomFacilityCode}
-                      onChange={(e) => setBpomFacilityCode(e.target.value)}
-                      placeholder="CPOBAB-ID-2026"
-                      className="w-full px-3 py-2 border border-slate-300 rounded font-mono focus:outline-none focus:border-[#714B67]"
-                    />
-                  </div>
+                  {!isActiveTrading && (
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Kode Fasilitas CPOBAB / BPOM
+                      </label>
+                      <input
+                        type="text"
+                        value={bpomFacilityCode}
+                        onChange={(e) => setBpomFacilityCode(e.target.value)}
+                        placeholder="CPOBAB-ID-2026"
+                        className="w-full px-3 py-2 border border-slate-300 rounded font-mono focus:outline-none focus:border-[#714B67]"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Nomor Telepon / WhatsApp Bisnis
@@ -912,19 +995,21 @@ export function OdooSettingsView({
                       type="email"
                       value={companyEmail}
                       onChange={(e) => setCompanyEmail(e.target.value)}
-                      placeholder="sales@herbamaklon.co.id"
+                      placeholder="finance@perusahaan.co.id"
                       className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
                     />
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Alamat Pabrik & Gudang Konsinyasi
+                      {isActiveTrading
+                        ? 'Alamat Badan Hukum & Kantor Operasional'
+                        : 'Alamat Pabrik & Gudang Konsinyasi'}
                     </label>
                     <input
                       type="text"
                       value={companyAddress}
                       onChange={(e) => setCompanyAddress(e.target.value)}
-                      placeholder="Kawasan Industri Jababeka, Cikarang"
+                      placeholder="Alamat lengkap perusahaan..."
                       className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
                     />
                   </div>
@@ -1169,6 +1254,30 @@ export function OdooSettingsView({
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                           />
                         </div>
+                        <div className="sm:col-span-3">
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Logo URL / Path Gambar Perusahaan (Opsional)
+                          </label>
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="text"
+                              value={newCoLogoUrl}
+                              onChange={(e) => setNewCoLogoUrl(e.target.value)}
+                              placeholder="https://... atau /assets/..."
+                              className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                            />
+                            {newCoLogoUrl.trim() && (
+                              <img
+                                src={newCoLogoUrl.trim()}
+                                alt="Preview Logo"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                }}
+                                className="h-8 w-auto max-w-[90px] object-contain border border-slate-200 rounded bg-white p-0.5"
+                              />
+                            )}
+                          </div>
+                        </div>
                       </div>
                       <div className="flex justify-end gap-2 pt-1">
                         <button
@@ -1197,6 +1306,7 @@ export function OdooSettingsView({
                               address: newCoAddress.trim(),
                               bpomFacilityCode:
                                 newCoRole === 'manufacturer_maklon' ? newCoBpom.trim() : undefined,
+                              logoUrl: newCoLogoUrl.trim() || undefined,
                             });
                             setNewCoCode('');
                             setNewCoLegalName('');
@@ -1205,6 +1315,7 @@ export function OdooSettingsView({
                             setNewCoPhone('');
                             setNewCoEmail('');
                             setNewCoAddress('');
+                            setNewCoLogoUrl('');
                             setShowNewCompany(false);
                           }}
                           className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
@@ -1228,6 +1339,7 @@ export function OdooSettingsView({
                         email: c.email || '',
                         address: c.address || '',
                         bpomFacilityCode: c.bpomFacilityCode || '',
+                        logoUrl: c.logoUrl || '',
                       };
                       const isTrading = c.companyRole === 'trading';
                       const needsOfficialName =
@@ -1418,6 +1530,45 @@ export function OdooSettingsView({
                                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                               />
                             </div>
+                            <div className="sm:col-span-2">
+                              <label className="block font-semibold text-slate-700 mb-1">
+                                Logo URL / Path Gambar Perusahaan
+                              </label>
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="text"
+                                  value={draft.logoUrl}
+                                  onChange={(e) =>
+                                    setCompanyDrafts((prev) => ({
+                                      ...prev,
+                                      [c.id]: { ...draft, logoUrl: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="https://... atau /assets/..."
+                                  className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                                />
+                                {draft.logoUrl.trim() ? (
+                                  <img
+                                    src={draft.logoUrl.trim()}
+                                    alt={draft.shortName || draft.code}
+                                    onError={(e) => {
+                                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                    }}
+                                    className="h-8 w-auto max-w-[90px] object-contain border border-slate-200 rounded bg-white p-0.5 shrink-0"
+                                  />
+                                ) : (
+                                  <span
+                                    className={`px-2 py-1 rounded text-[10px] font-bold uppercase shrink-0 ${
+                                      isTrading
+                                        ? 'bg-teal-100 text-teal-800'
+                                        : 'bg-emerald-100 text-emerald-800'
+                                    }`}
+                                  >
+                                    {draft.code || c.code}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 pt-1">
@@ -1476,6 +1627,165 @@ export function OdooSettingsView({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {isAdmin && onFetchCompanySequences && (
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+                  <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2">
+                      <Hash className="w-4 h-4 text-[#2E7D32] mt-0.5 shrink-0" />
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900">
+                          Penomoran Dokumen Perusahaan ({activeCompany?.code || 'ERP'})
+                        </h2>
+                        <p className="text-slate-500 mt-0.5">
+                          Atur prefix, digit padding (3–8), dan nomor urut berikutnya untuk perusahaan aktif. Nomor urut hanya boleh maju.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loadingSequences}
+                      onClick={() => void loadCompanySequences()}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingSequences ? 'animate-spin' : ''}`} />
+                      <span>Muat Ulang</span>
+                    </button>
+                  </div>
+
+                  {sequenceError && (
+                    <div className="px-3 py-2 rounded bg-rose-50 border border-rose-200 text-rose-800">
+                      {sequenceError}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                          <th className="py-2 px-3">Dokumen</th>
+                          <th className="py-2 px-3">Tahun</th>
+                          <th className="py-2 px-3">Prefix</th>
+                          <th className="py-2 px-3">Padding</th>
+                          <th className="py-2 px-3">Next Number</th>
+                          <th className="py-2 px-3">Preview</th>
+                          <th className="py-2 px-3 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sequences.map((seq) => {
+                          const d = sequenceDrafts[seq.id] || {
+                            prefix: seq.prefix,
+                            nextNumber: seq.nextNumber,
+                            padding: seq.padding,
+                          };
+                          const preview = `${d.prefix || seq.prefix}/${seq.fiscalYear}/${String(
+                            Math.max(1, Number(d.nextNumber) || 1)
+                          ).padStart(Math.min(8, Math.max(3, Number(d.padding) || 4)), '0')}`;
+                          const isSeqBusy = busyId === `seq-${seq.id}`;
+                          const changed =
+                            d.prefix !== seq.prefix ||
+                            Number(d.nextNumber) !== seq.nextNumber ||
+                            Number(d.padding) !== seq.padding;
+
+                          return (
+                            <tr key={seq.id} className="hover:bg-slate-50/60">
+                              <td className="py-2 px-3 font-mono font-bold text-slate-800">
+                                {seq.docType}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-600">
+                                {seq.fiscalYear}
+                              </td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="text"
+                                  value={d.prefix}
+                                  onChange={(e) =>
+                                    setSequenceDrafts((prev) => ({
+                                      ...prev,
+                                      [seq.id]: { ...d, prefix: e.target.value },
+                                    }))
+                                  }
+                                  className="w-36 px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white"
+                                />
+                              </td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="number"
+                                  min={3}
+                                  max={8}
+                                  value={d.padding}
+                                  onChange={(e) =>
+                                    setSequenceDrafts((prev) => ({
+                                      ...prev,
+                                      [seq.id]: { ...d, padding: Number(e.target.value) },
+                                    }))
+                                  }
+                                  className="w-16 px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white"
+                                />
+                              </td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="number"
+                                  min={seq.nextNumber}
+                                  value={d.nextNumber}
+                                  onChange={(e) =>
+                                    setSequenceDrafts((prev) => ({
+                                      ...prev,
+                                      [seq.id]: { ...d, nextNumber: Number(e.target.value) },
+                                    }))
+                                  }
+                                  className="w-20 px-2 py-1 border border-slate-300 rounded font-mono text-[11px] bg-white"
+                                />
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11px] text-emerald-800 font-semibold">
+                                {preview}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {onUpdateCompanySequence && (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isSeqBusy ||
+                                      !changed ||
+                                      Number(d.nextNumber) < seq.nextNumber ||
+                                      !d.prefix.trim()
+                                    }
+                                    onClick={async () => {
+                                      await onUpdateCompanySequence(seq.id, {
+                                        prefix: d.prefix.trim(),
+                                        padding: Number(d.padding),
+                                        nextNumber: Number(d.nextNumber),
+                                      });
+                                      await loadCompanySequences();
+                                    }}
+                                    className="px-2.5 py-1 text-white rounded text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1"
+                                    style={{ backgroundColor: accentColor }}
+                                  >
+                                    {isSeqBusy ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Save className="w-3 h-3" />
+                                    )}
+                                    Simpan
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {!loadingSequences && sequences.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-slate-500">
+                              Belum ada urutan nomor dokumen terdaftar untuk perusahaan ini.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -2592,7 +2902,7 @@ export function OdooSettingsView({
                 </p>
 
                 <div className="mt-4 divide-y divide-slate-100">
-                  {ALL_MODULES.map((m) => {
+                  {APPEARANCE_MODULES.map((m) => {
                     const isVisible = visibleApps.includes(m.key);
                     return (
                       <div

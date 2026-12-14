@@ -1034,6 +1034,301 @@ export async function updateCompanyAccountingConfig(
   return updated;
 }
 
+export async function createBankAccount(
+  userId: number,
+  input: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    coaAccountId?: number | null;
+    journalId?: number | null;
+    isActive?: boolean;
+  },
+  ctx?: Step7Context
+) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+  const meta = await resolveCompanyMeta(db, companyId, ctx);
+  await ensureCompanyAccountingDefaults(db, userId, companyId, meta.code, meta.companyRole);
+
+  const bankName = String(input.bankName || '').trim().slice(0, 80);
+  const accountNumber = String(input.accountNumber || '').trim().slice(0, 50);
+  const accountName = String(input.accountName || '').trim().slice(0, 100);
+  if (!bankName || !accountNumber || !accountName) {
+    throw new Error('Nama bank, nomor rekening, dan nama pemilik rekening wajib diisi.');
+  }
+
+  const [dup] = await db
+    .select({ id: bankAccounts.id })
+    .from(bankAccounts)
+    .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.accountNumber, accountNumber)))
+    .limit(1);
+  if (dup) {
+    throw new Error(`Nomor rekening "${accountNumber}" sudah terdaftar pada perusahaan ini.`);
+  }
+
+  let coaAccountId: number | null =
+    input.coaAccountId && Number.isInteger(Number(input.coaAccountId)) && Number(input.coaAccountId) > 0
+      ? Number(input.coaAccountId)
+      : null;
+  if (coaAccountId) {
+    const [coa] = await db
+      .select({ id: chartOfAccounts.id })
+      .from(chartOfAccounts)
+      .where(and(eq(chartOfAccounts.id, coaAccountId), eq(chartOfAccounts.companyId, companyId)))
+      .limit(1);
+    if (!coa) {
+      throw new Error('Akun COA yang dipilih tidak berada dalam entitas perusahaan aktif.');
+    }
+  } else {
+    const [cfg] = await db
+      .select({ bankDefaultAccountId: companyAccountingConfigs.bankDefaultAccountId })
+      .from(companyAccountingConfigs)
+      .where(eq(companyAccountingConfigs.companyId, companyId))
+      .limit(1);
+    coaAccountId = cfg?.bankDefaultAccountId ?? null;
+  }
+
+  const journalId: number | null =
+    input.journalId && Number.isInteger(Number(input.journalId)) && Number(input.journalId) > 0
+      ? Number(input.journalId)
+      : null;
+  if (journalId) {
+    const [j] = await db
+      .select({ id: journals.id })
+      .from(journals)
+      .where(and(eq(journals.id, journalId), eq(journals.companyId, companyId)))
+      .limit(1);
+    if (!j) {
+      throw new Error('Jurnal yang dipilih tidak berada dalam entitas perusahaan aktif.');
+    }
+  }
+
+  const [created] = await db
+    .insert(bankAccounts)
+    .values({
+      companyId,
+      bankName,
+      accountNumber,
+      accountName,
+      coaAccountId,
+      journalId,
+      isActive: input.isActive !== false,
+    })
+    .returning();
+
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: 'create_bank_account',
+    entityType: 'bank_account',
+    entityId: created.id,
+    summary: `Menambah rekening bank ${created.bankName} (${created.accountNumber}) atas nama ${created.accountName}`,
+    afterJson: JSON.stringify(created),
+  });
+
+  return created;
+}
+
+export async function updateBankAccount(
+  userId: number,
+  bankAccountId: number,
+  input: {
+    bankName?: string;
+    accountNumber?: string;
+    accountName?: string;
+    coaAccountId?: number | null;
+    journalId?: number | null;
+    isActive?: boolean;
+  },
+  ctx?: Step7Context
+) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+
+  const [existing] = await db
+    .select()
+    .from(bankAccounts)
+    .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.companyId, companyId)))
+    .limit(1);
+
+  if (!existing) {
+    throw new Error('Rekening bank tidak ditemukan pada perusahaan aktif.');
+  }
+
+  const patch: Partial<typeof bankAccounts.$inferInsert> = {};
+
+  if (input.bankName !== undefined) {
+    const clean = String(input.bankName).trim().slice(0, 80);
+    if (!clean) throw new Error('Nama bank wajib diisi.');
+    patch.bankName = clean;
+  }
+  if (input.accountName !== undefined) {
+    const clean = String(input.accountName).trim().slice(0, 100);
+    if (!clean) throw new Error('Nama pemilik rekening wajib diisi.');
+    patch.accountName = clean;
+  }
+  if (input.accountNumber !== undefined) {
+    const clean = String(input.accountNumber).trim().slice(0, 50);
+    if (!clean) throw new Error('Nomor rekening wajib diisi.');
+    if (clean !== existing.accountNumber) {
+      const [dup] = await db
+        .select({ id: bankAccounts.id })
+        .from(bankAccounts)
+        .where(
+          and(
+            eq(bankAccounts.companyId, companyId),
+            eq(bankAccounts.accountNumber, clean),
+            ne(bankAccounts.id, bankAccountId)
+          )
+        )
+        .limit(1);
+      if (dup) {
+        throw new Error(`Nomor rekening "${clean}" sudah digunakan rekening lain pada perusahaan ini.`);
+      }
+    }
+    patch.accountNumber = clean;
+  }
+
+  if (input.coaAccountId !== undefined) {
+    if (input.coaAccountId === null || Number(input.coaAccountId) <= 0) {
+      patch.coaAccountId = null;
+    } else {
+      const cid = Number(input.coaAccountId);
+      const [coa] = await db
+        .select({ id: chartOfAccounts.id })
+        .from(chartOfAccounts)
+        .where(and(eq(chartOfAccounts.id, cid), eq(chartOfAccounts.companyId, companyId)))
+        .limit(1);
+      if (!coa) {
+        throw new Error('Akun COA yang dipilih tidak berada dalam entitas perusahaan aktif.');
+      }
+      patch.coaAccountId = cid;
+    }
+  }
+
+  if (input.journalId !== undefined) {
+    if (input.journalId === null || Number(input.journalId) <= 0) {
+      patch.journalId = null;
+    } else {
+      const jid = Number(input.journalId);
+      const [j] = await db
+        .select({ id: journals.id })
+        .from(journals)
+        .where(and(eq(journals.id, jid), eq(journals.companyId, companyId)))
+        .limit(1);
+      if (!j) {
+        throw new Error('Jurnal yang dipilih tidak berada dalam entitas perusahaan aktif.');
+      }
+      patch.journalId = jid;
+    }
+  }
+
+  if (input.isActive !== undefined) {
+    patch.isActive = Boolean(input.isActive);
+  }
+
+  const [updated] = await db
+    .update(bankAccounts)
+    .set(patch)
+    .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.companyId, companyId)))
+    .returning();
+
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: 'update_bank_account',
+    entityType: 'bank_account',
+    entityId: updated.id,
+    summary: `Memperbarui rekening bank ${updated.bankName} (${updated.accountNumber})`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated),
+  });
+
+  return updated;
+}
+
+export async function updateTaxConfiguration(
+  userId: number,
+  taxId: number,
+  input: {
+    name?: string;
+    rate?: number | string;
+    taxAccountId?: number | null;
+    isActive?: boolean;
+  },
+  ctx?: Step7Context
+) {
+  assertCompanyContext(ctx);
+  const companyId = ctx.companyId;
+
+  const [existing] = await db
+    .select()
+    .from(taxConfigurations)
+    .where(and(eq(taxConfigurations.id, taxId), eq(taxConfigurations.companyId, companyId)))
+    .limit(1);
+
+  if (!existing) {
+    throw new Error('Konfigurasi pajak tidak ditemukan pada perusahaan aktif.');
+  }
+
+  const patch: Partial<typeof taxConfigurations.$inferInsert> = {};
+
+  if (input.name !== undefined) {
+    const clean = String(input.name).trim().slice(0, 80);
+    if (!clean) throw new Error('Nama pajak wajib diisi.');
+    patch.name = clean;
+  }
+
+  if (input.rate !== undefined) {
+    const numRate = Number(input.rate);
+    if (!Number.isFinite(numRate) || numRate < 0 || numRate > 30) {
+      throw new Error('Tarif pajak harus antara 0% hingga 30%.');
+    }
+    patch.rate = numRate.toFixed(2);
+  }
+
+  if (input.taxAccountId !== undefined) {
+    if (input.taxAccountId === null || Number(input.taxAccountId) <= 0) {
+      patch.taxAccountId = null;
+    } else {
+      const aid = Number(input.taxAccountId);
+      const [coa] = await db
+        .select({ id: chartOfAccounts.id })
+        .from(chartOfAccounts)
+        .where(and(eq(chartOfAccounts.id, aid), eq(chartOfAccounts.companyId, companyId)))
+        .limit(1);
+      if (!coa) {
+        throw new Error('Akun COA pajak yang dipilih tidak berada dalam entitas perusahaan aktif.');
+      }
+      patch.taxAccountId = aid;
+    }
+  }
+
+  if (input.isActive !== undefined) {
+    patch.isActive = Boolean(input.isActive);
+  }
+
+  const [updated] = await db
+    .update(taxConfigurations)
+    .set(patch)
+    .where(and(eq(taxConfigurations.id, taxId), eq(taxConfigurations.companyId, companyId)))
+    .returning();
+
+  await writeAuditLog(db, {
+    companyId,
+    userId: ctx.actorUserId ?? userId,
+    action: 'update_tax_configuration',
+    entityType: 'tax_configuration',
+    entityId: updated.id,
+    summary: `Memperbarui pajak ${updated.code} (${updated.name}): tarif ${updated.rate}%, aktif=${updated.isActive}`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated),
+  });
+
+  return updated;
+}
+
 export async function listJournalEntriesWithItems(
   ctx?: Step7Context,
   filters?: { state?: string; journalId?: number; dateFrom?: string; dateTo?: string; limit?: number }

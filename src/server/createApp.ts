@@ -11,11 +11,13 @@ import {
 import {
   createWorkspaceCompany,
   deleteWorkspaceCompany,
+  listCompanySequences,
   listUserCompanyMatrix,
   listWorkspaceCompanies,
   resolveActiveCompanyContext,
   switchUserActiveCompany,
   updateCompanyProfile,
+  updateCompanySequence,
   upsertUserCompanyAccess,
   writeAuditLog,
 } from '../db/companies.ts';
@@ -145,14 +147,17 @@ import {
 import {
   AccountingReportType,
   backfillMissingJournalsForCompany,
+  createBankAccount,
   createManualJournalEntry,
   generateAccountingReport,
   getCompanyAccountingSnapshot,
   listJournalEntriesWithItems,
   postJournalEntry,
   reverseJournalEntry,
+  updateBankAccount,
   updateCompanyAccountingConfig,
   updateFiscalPeriodStatus,
+  updateTaxConfiguration,
 } from '../db/step7.ts';
 import {
   getDashboardSummary,
@@ -582,6 +587,52 @@ export function createApiApp(): express.Express {
       return res.status(400).json({ error: msg });
     }
   });
+
+  app.get(
+    '/api/company-sequences',
+    requireAuth,
+    requireAdmin,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rows = await listCompanySequences(req.activeCompanyId!);
+        return res.json(rows);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memuat daftar penomoran dokumen.';
+        return res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/company-sequences/:id',
+    requireAuth,
+    requireAdmin,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const sequenceId = Number(req.params.id);
+        if (!Number.isInteger(sequenceId) || sequenceId <= 0) {
+          return res.status(400).json({ error: 'ID penomoran dokumen tidak valid.' });
+        }
+        const updated = await updateCompanySequence(
+          req.dbUser!,
+          req.activeCompanyId!,
+          sequenceId,
+          req.body || {}
+        );
+        return res.json(updated);
+      } catch (error: unknown) {
+        if (error instanceof AuthFlowError) {
+          return res.status(error.status).json({ code: error.code, error: error.message });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui penomoran dokumen.';
+        return res.status(400).json({ error: msg });
+      }
+    })
+  );
 
   app.get(
     '/api/admin/user-companies',
@@ -2897,6 +2948,82 @@ export function createApiApp(): express.Express {
         res.json(updated);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui konfigurasi akuntansi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/accounting/bank-accounts',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const created = await createBankAccount(
+          req.workspaceUserId!,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menambahkan rekening bank.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/accounting/bank-accounts/:id',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bankId = Number(req.params.id);
+        if (!Number.isInteger(bankId) || bankId <= 0) {
+          return res.status(400).json({ error: 'ID rekening bank tidak valid.' });
+        }
+        const updated = await updateBankAccount(
+          req.workspaceUserId!,
+          bankId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui rekening bank.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/accounting/taxes/:id',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('invoicing', 'manage_coa', 0, {
+      requireCrossCompanyFinanceIfHomeShi: true,
+    }),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const taxId = Number(req.params.id);
+        if (!Number.isInteger(taxId) || taxId <= 0) {
+          return res.status(400).json({ error: 'ID konfigurasi pajak tidak valid.' });
+        }
+        const updated = await updateTaxConfiguration(
+          req.workspaceUserId!,
+          taxId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui konfigurasi pajak.';
         res.status(400).json({ error: msg });
       }
     })

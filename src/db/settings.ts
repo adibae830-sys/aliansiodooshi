@@ -27,6 +27,7 @@ import {
 } from './schema.ts';
 
 const ALLOWED_APPS = [
+  'dashboard',
   'sales',
   'invoicing',
   'purchase',
@@ -196,8 +197,8 @@ export async function ensureCompanySettingsRow(companyId: number, companyRole?: 
       companyId,
       accentColor: isTrading ? '#017E84' : '#2E7D32',
       visibleAppsJson: isTrading
-        ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
-        : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+        ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]'
+        : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
     })
     .onConflictDoNothing();
 
@@ -489,6 +490,9 @@ export async function updateUserAndSettings(
         (ALLOWED_APPS as readonly string[]).includes(a)
       );
       if (!filtered.includes('settings')) filtered.push('settings');
+      if (!filtered.includes('dashboard') && !filtered.includes('__dashboard_off')) {
+        filtered.push('__dashboard_off');
+      }
       const json = JSON.stringify(Array.from(new Set(filtered)));
       settingsPatch.visibleAppsJson = json;
       compSettingsPatch.visibleAppsJson = json;
@@ -544,7 +548,7 @@ export async function updateUserAndSettings(
         .returning();
 
       const [comp] = await tx.select().from(companies).where(eq(companies.id, companyId)).limit(1);
-      if (comp?.code === 'SHI') {
+      if (comp?.companyRole === 'manufacturer_maklon' || comp?.code === 'SHI') {
         await tx.update(appSettings).set(settingsPatch).where(eq(appSettings.userId, userId));
       }
       return updatedCompSettings;
@@ -585,7 +589,16 @@ export async function createWorkspaceMember(
   },
   companyId?: number | null
 ) {
-  const validRoles = ['admin', 'sales', 'manufacturing', 'qc', 'warehouse', 'accounting'];
+  const validRoles = [
+    'admin',
+    'sales',
+    'purchasing',
+    'manufacturing',
+    'production_leader',
+    'qc',
+    'warehouse',
+    'accounting',
+  ];
   if (!validRoles.includes(input.role)) {
     throw new Error('Role pengguna tidak valid.');
   }

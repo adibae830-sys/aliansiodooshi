@@ -16,10 +16,12 @@ import {
   List,
   Loader2,
   Lock,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
   RotateCcw,
+  Save,
   Settings,
   Trash2,
   Unlock,
@@ -184,6 +186,34 @@ interface OdooAccountingViewProps {
     payload?: { entryDate?: string; reason?: string }
   ) => Promise<void>;
   onUpdateAccountingConfig?: (payload: Partial<CompanyAccountingConfig>) => Promise<void>;
+  onCreateBankAccount?: (payload: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    coaAccountId?: number | null;
+    journalId?: number | null;
+    isActive?: boolean;
+  }) => Promise<void>;
+  onUpdateBankAccount?: (
+    bankId: number,
+    payload: {
+      bankName?: string;
+      accountNumber?: string;
+      accountName?: string;
+      coaAccountId?: number | null;
+      journalId?: number | null;
+      isActive?: boolean;
+    }
+  ) => Promise<void>;
+  onUpdateTaxConfig?: (
+    taxId: number,
+    payload: {
+      name?: string;
+      rate?: number;
+      taxAccountId?: number | null;
+      isActive?: boolean;
+    }
+  ) => Promise<void>;
   onUpdateFiscalPeriodStatus?: (
     periodId: number,
     status: 'open' | 'locked' | 'closed'
@@ -344,6 +374,9 @@ export function OdooAccountingView({
   onPostJournalEntry,
   onReverseJournalEntry,
   onUpdateAccountingConfig,
+  onCreateBankAccount,
+  onUpdateBankAccount,
+  onUpdateTaxConfig,
   onUpdateFiscalPeriodStatus,
   onBackfillJournals,
   onFetchAccountingReport,
@@ -422,6 +455,33 @@ export function OdooAccountingView({
   // Step 7 Accounting Config local edit state
   const [configDraft, setConfigDraft] = useState<Partial<CompanyAccountingConfig>>({});
 
+  // Bank Accounts & Tax Configurations edit state
+  const [showNewBank, setShowNewBank] = useState(false);
+  const [newBankForm, setNewBankForm] = useState({
+    bankName: '',
+    accountNumber: '',
+    accountName: '',
+    coaAccountId: 0,
+    journalId: 0,
+    isActive: true,
+  });
+  const [editingBankId, setEditingBankId] = useState<number | null>(null);
+  const [editBankForm, setEditBankForm] = useState({
+    bankName: '',
+    accountNumber: '',
+    accountName: '',
+    coaAccountId: 0,
+    journalId: 0,
+    isActive: true,
+  });
+  const [editingTaxId, setEditingTaxId] = useState<number | null>(null);
+  const [editTaxForm, setEditTaxForm] = useState({
+    name: '',
+    rate: '11',
+    taxAccountId: 0,
+    isActive: true,
+  });
+
   useEffect(() => {
     setViewMode('list');
     setSelectedInvId(null);
@@ -434,7 +494,10 @@ export function OdooAccountingView({
     setGroupBy('');
     setCollapsedGroups({});
     setServerReportNote(null);
-  }, [subMenu]);
+    setShowNewBank(false);
+    setEditingBankId(null);
+    setEditingTaxId(null);
+  }, [subMenu, data.activeCompany?.id]);
 
   useEffect(() => {
     if (data.accountingConfig) {
@@ -4761,20 +4824,161 @@ export function OdooAccountingView({
               <div className="divide-y divide-slate-100">
                 {companyTaxConfigs.map((tc) => {
                   const taxAcc = tc.taxAccountId ? accountMap.get(tc.taxAccountId) : undefined;
+                  const isEditing = editingTaxId === tc.id;
+                  const isBusyTax = busyId === `update-tax-${tc.id}`;
+
+                  if (isEditing) {
+                    return (
+                      <div key={tc.id} className="py-3 bg-slate-50/70 px-3 rounded space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-bold text-slate-800">
+                            [{tc.code}] · Scope: {tc.taxScope}
+                          </span>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editTaxForm.isActive}
+                              onChange={(e) =>
+                                setEditTaxForm((prev) => ({ ...prev, isActive: e.target.checked }))
+                              }
+                              className="accent-[#2E7D32]"
+                            />
+                            <span className="font-semibold text-slate-700">Aktif</span>
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Nama Pajak
+                            </label>
+                            <input
+                              type="text"
+                              value={editTaxForm.name}
+                              onChange={(e) =>
+                                setEditTaxForm((prev) => ({ ...prev, name: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Tarif (%)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={30}
+                              step="0.01"
+                              value={editTaxForm.rate}
+                              onChange={(e) =>
+                                setEditTaxForm((prev) => ({ ...prev, rate: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Akun COA Pajak
+                            </label>
+                            <select
+                              value={editTaxForm.taxAccountId}
+                              onChange={(e) =>
+                                setEditTaxForm((prev) => ({
+                                  ...prev,
+                                  taxAccountId: Number(e.target.value),
+                                }))
+                              }
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                            >
+                              <option value={0}>-- Tidak Ditautkan --</option>
+                              {data.accounts.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.code} — {a.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingTaxId(null)}
+                            className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
+                          >
+                            Batal
+                          </button>
+                          {onUpdateTaxConfig && (
+                            <button
+                              type="button"
+                              disabled={isBusyTax || !editTaxForm.name.trim()}
+                              onClick={async () => {
+                                await onUpdateTaxConfig(tc.id, {
+                                  name: editTaxForm.name.trim(),
+                                  rate: Number(editTaxForm.rate),
+                                  taxAccountId: editTaxForm.taxAccountId || null,
+                                  isActive: editTaxForm.isActive,
+                                });
+                                setEditingTaxId(null);
+                              }}
+                              className="px-3 py-1 text-white font-semibold rounded inline-flex items-center gap-1 disabled:opacity-50"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              {isBusyTax ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Save className="w-3 h-3" />
+                              )}
+                              Simpan Pajak
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
-                    <div key={tc.id} className="py-2.5 flex flex-wrap justify-between gap-2">
+                    <div key={tc.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="font-semibold text-slate-900">{tc.name}</span>
                         <span className="ml-2 font-mono text-[11px] text-slate-500">
                           [{tc.code}] · Scope: {tc.taxScope}
                         </span>
+                        <span
+                          className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            tc.isActive
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {tc.isActive ? 'Aktif' : 'Nonaktif'}
+                        </span>
                       </div>
-                      <div className="font-mono text-right">
-                        <span className="text-emerald-700 font-semibold">{tc.rate}%</span>
-                        {taxAcc && (
-                          <span className="ml-2 text-slate-500">
-                            → {taxAcc.code} {taxAcc.name}
-                          </span>
+                      <div className="flex items-center gap-3">
+                        <div className="font-mono text-right">
+                          <span className="text-emerald-700 font-semibold">{tc.rate}%</span>
+                          {taxAcc && (
+                            <span className="ml-2 text-slate-500">
+                              → {taxAcc.code} {taxAcc.name}
+                            </span>
+                          )}
+                        </div>
+                        {onUpdateTaxConfig && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTaxId(tc.id);
+                              setEditTaxForm({
+                                name: tc.name,
+                                rate: String(tc.rate),
+                                taxAccountId: tc.taxAccountId ?? 0,
+                                isActive: tc.isActive,
+                              });
+                            }}
+                            className="px-2 py-1 border border-slate-200 hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Edit
+                          </button>
                         )}
                       </div>
                     </div>
@@ -4789,7 +4993,7 @@ export function OdooAccountingView({
             )}
 
             {subMenu === 'journals' && (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div className="divide-y divide-slate-100">
                   {companyJournals.map((j) => {
                     const defAcc = j.defaultAccountId ? accountMap.get(j.defaultAccountId) : undefined;
@@ -4810,19 +5014,397 @@ export function OdooAccountingView({
                     );
                   })}
                 </div>
-                {companyBankAccounts.length > 0 && (
-                  <div className="pt-3 border-t border-slate-200">
-                    <div className="font-semibold text-slate-800 mb-2">Rekening Bank Perusahaan</div>
-                    {companyBankAccounts.map((ba) => (
-                      <div key={ba.id} className="flex justify-between py-1.5 text-slate-700">
-                        <span>
-                          {ba.accountName} — {ba.bankName}
-                        </span>
-                        <span className="font-mono">{ba.accountNumber}</span>
+
+                <div className="pt-4 border-t border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900 text-xs">
+                        Rekening Bank Perusahaan ({data.activeCompany?.code || 'ERP'})
                       </div>
-                    ))}
+                      <div className="text-[11px] text-slate-500">
+                        Kelola rekening bank perusahaan beserta tautan COA dan jurnal kas/bank.
+                      </div>
+                    </div>
+                    {onCreateBankAccount && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNewBank((v) => !v)}
+                        className="px-3 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {showNewBank ? 'Tutup Form' : 'Tambah Rekening Bank'}
+                      </button>
+                    )}
                   </div>
-                )}
+
+                  {showNewBank && onCreateBankAccount && (
+                    <div className="border border-emerald-200 bg-emerald-50/40 rounded p-3.5 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Nama Bank
+                          </label>
+                          <input
+                            type="text"
+                            value={newBankForm.bankName}
+                            onChange={(e) =>
+                              setNewBankForm((p) => ({ ...p, bankName: e.target.value }))
+                            }
+                            placeholder="Contoh: BCA / Mandiri"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Nomor Rekening
+                          </label>
+                          <input
+                            type="text"
+                            value={newBankForm.accountNumber}
+                            onChange={(e) =>
+                              setNewBankForm((p) => ({ ...p, accountNumber: e.target.value }))
+                            }
+                            placeholder="123-456-7890"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Atas Nama Rekening
+                          </label>
+                          <input
+                            type="text"
+                            value={newBankForm.accountName}
+                            onChange={(e) =>
+                              setNewBankForm((p) => ({ ...p, accountName: e.target.value }))
+                            }
+                            placeholder={data.activeCompany?.legalName || 'Nama Pemilik Rekening'}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Tautan Akun COA
+                          </label>
+                          <select
+                            value={newBankForm.coaAccountId}
+                            onChange={(e) =>
+                              setNewBankForm((p) => ({
+                                ...p,
+                                coaAccountId: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                          >
+                            <option value={0}>-- Default Bank Perusahaan --</option>
+                            {data.accounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.code} — {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Tautan Jurnal
+                          </label>
+                          <select
+                            value={newBankForm.journalId}
+                            onChange={(e) =>
+                              setNewBankForm((p) => ({
+                                ...p,
+                                journalId: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                          >
+                            <option value={0}>-- Pilih Jurnal --</option>
+                            {companyJournals.map((j) => (
+                              <option key={j.id} value={j.id}>
+                                {j.code} — {j.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="flex items-end pb-1.5">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={newBankForm.isActive}
+                              onChange={(e) =>
+                                setNewBankForm((p) => ({ ...p, isActive: e.target.checked }))
+                              }
+                              className="accent-[#2E7D32]"
+                            />
+                            <span className="font-semibold text-slate-700">Rekening Aktif</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowNewBank(false)}
+                          className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            busyId === 'create-bank-account' ||
+                            !newBankForm.bankName.trim() ||
+                            !newBankForm.accountNumber.trim() ||
+                            !newBankForm.accountName.trim()
+                          }
+                          onClick={async () => {
+                            await onCreateBankAccount({
+                              bankName: newBankForm.bankName.trim(),
+                              accountNumber: newBankForm.accountNumber.trim(),
+                              accountName: newBankForm.accountName.trim(),
+                              coaAccountId: newBankForm.coaAccountId || null,
+                              journalId: newBankForm.journalId || null,
+                              isActive: newBankForm.isActive,
+                            });
+                            setNewBankForm({
+                              bankName: '',
+                              accountNumber: '',
+                              accountName: '',
+                              coaAccountId: 0,
+                              journalId: 0,
+                              isActive: true,
+                            });
+                            setShowNewBank(false);
+                          }}
+                          className="px-3 py-1 text-white font-semibold rounded inline-flex items-center gap-1 disabled:opacity-50"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          {busyId === 'create-bank-account' ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Save className="w-3 h-3" />
+                          )}
+                          Simpan Rekening
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded">
+                    {companyBankAccounts.map((ba) => {
+                      const linkedCoa = ba.coaAccountId ? accountMap.get(ba.coaAccountId) : undefined;
+                      const linkedJournal = ba.journalId ? journalMap.get(ba.journalId) : undefined;
+                      const isEditing = editingBankId === ba.id;
+                      const isBusyBank = busyId === `update-bank-${ba.id}`;
+
+                      if (isEditing) {
+                        return (
+                          <div key={ba.id} className="p-3 bg-slate-50 space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Nama Bank
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editBankForm.bankName}
+                                  onChange={(e) =>
+                                    setEditBankForm((p) => ({ ...p, bankName: e.target.value }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Nomor Rekening
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editBankForm.accountNumber}
+                                  onChange={(e) =>
+                                    setEditBankForm((p) => ({
+                                      ...p,
+                                      accountNumber: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Atas Nama
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editBankForm.accountName}
+                                  onChange={(e) =>
+                                    setEditBankForm((p) => ({
+                                      ...p,
+                                      accountName: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Akun COA
+                                </label>
+                                <select
+                                  value={editBankForm.coaAccountId}
+                                  onChange={(e) =>
+                                    setEditBankForm((p) => ({
+                                      ...p,
+                                      coaAccountId: Number(e.target.value),
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                                >
+                                  <option value={0}>-- Tidak Ditautkan --</option>
+                                  {data.accounts.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.code} — {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Jurnal
+                                </label>
+                                <select
+                                  value={editBankForm.journalId}
+                                  onChange={(e) =>
+                                    setEditBankForm((p) => ({
+                                      ...p,
+                                      journalId: Number(e.target.value),
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                                >
+                                  <option value={0}>-- Tidak Ditautkan --</option>
+                                  {companyJournals.map((j) => (
+                                    <option key={j.id} value={j.id}>
+                                      {j.code} — {j.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="flex items-end pb-1.5">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={editBankForm.isActive}
+                                    onChange={(e) =>
+                                      setEditBankForm((p) => ({
+                                        ...p,
+                                        isActive: e.target.checked,
+                                      }))
+                                    }
+                                    className="accent-[#2E7D32]"
+                                  />
+                                  <span className="font-semibold text-slate-700">Aktif</span>
+                                </label>
+                              </div>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingBankId(null)}
+                                className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
+                              >
+                                Batal
+                              </button>
+                              {onUpdateBankAccount && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isBusyBank ||
+                                    !editBankForm.bankName.trim() ||
+                                    !editBankForm.accountNumber.trim() ||
+                                    !editBankForm.accountName.trim()
+                                  }
+                                  onClick={async () => {
+                                    await onUpdateBankAccount(ba.id, {
+                                      bankName: editBankForm.bankName.trim(),
+                                      accountNumber: editBankForm.accountNumber.trim(),
+                                      accountName: editBankForm.accountName.trim(),
+                                      coaAccountId: editBankForm.coaAccountId || null,
+                                      journalId: editBankForm.journalId || null,
+                                      isActive: editBankForm.isActive,
+                                    });
+                                    setEditingBankId(null);
+                                  }}
+                                  className="px-3 py-1 text-white font-semibold rounded inline-flex items-center gap-1 disabled:opacity-50"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {isBusyBank ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Save className="w-3 h-3" />
+                                  )}
+                                  Simpan
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={ba.id}
+                          className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-slate-700"
+                        >
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {ba.bankName} — {ba.accountName}
+                              <span
+                                className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  ba.isActive
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {ba.isActive ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              No. Rek: {ba.accountNumber}
+                              {linkedCoa ? ` · COA: ${linkedCoa.code} ${linkedCoa.name}` : ''}
+                              {linkedJournal ? ` · Jurnal: ${linkedJournal.code}` : ''}
+                            </div>
+                          </div>
+                          {onUpdateBankAccount && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBankId(ba.id);
+                                setEditBankForm({
+                                  bankName: ba.bankName,
+                                  accountNumber: ba.accountNumber,
+                                  accountName: ba.accountName,
+                                  coaAccountId: ba.coaAccountId ?? 0,
+                                  journalId: ba.journalId ?? 0,
+                                  isActive: ba.isActive,
+                                });
+                              }}
+                              className="px-2 py-1 border border-slate-200 hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {companyBankAccounts.length === 0 && (
+                      <div className="py-5 text-center text-slate-500">
+                        Belum ada rekening bank terdaftar untuk perusahaan ini.
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -4843,6 +5425,7 @@ export function OdooAccountingView({
                       ['salesRevenueAccountId', 'Pendapatan Penjualan Trading'],
                       ['maklonRevenueAccountId', 'Pendapatan Jasa Maklon SHI'],
                       ['inventoryClearingAccountId', 'Pembelian / Persediaan Clearing'],
+                      ['cogsAccountId', 'Harga Pokok Penjualan (COGS / HPP)'],
                       ['expenseDefaultAccountId', 'Beban Operasional Default'],
                       ['ppnOutAccountId', 'PPN Keluaran (21210010)'],
                       ['ppnInAccountId', 'PPN Masukan (11210030)'],

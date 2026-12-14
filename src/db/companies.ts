@@ -643,6 +643,44 @@ function normalizeCompanyCode(raw: string): string {
     .slice(0, 12);
 }
 
+function sanitizeLogoUrl(raw?: string | null): string | null {
+  if (raw === undefined || raw === null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.length > 500) {
+      throw new AuthFlowError('INVALID_LOGO_URL', 400, 'Path logo lokal tidak valid.');
+    }
+    return trimmed;
+  }
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    if (trimmed.length > 200_000) {
+      throw new AuthFlowError('INVALID_LOGO_URL', 400, 'Ukuran data gambar logo terlalu besar (maks 200KB).');
+    }
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('bad protocol');
+    }
+    if (trimmed.length > 500) {
+      throw new AuthFlowError('INVALID_LOGO_URL', 400, 'URL logo maksimal 500 karakter.');
+    }
+    return trimmed;
+  } catch (err) {
+    if (err instanceof AuthFlowError) throw err;
+    throw new AuthFlowError(
+      'INVALID_LOGO_URL',
+      400,
+      'Format Logo URL tidak valid. Gunakan path lokal (/assets/...), URL https://, atau data URI gambar PNG/JPG.'
+    );
+  }
+}
+
 export async function updateCompanyProfile(
   adminUser: PublicDbUser,
   companyId: number,
@@ -656,6 +694,7 @@ export async function updateCompanyProfile(
     email?: string | null;
     address?: string | null;
     bpomFacilityCode?: string | null;
+    logoUrl?: string | null;
     isActive?: boolean;
   }
 ) {
@@ -752,6 +791,9 @@ export async function updateCompanyProfile(
   if (input.bpomFacilityCode !== undefined) {
     patch.bpomFacilityCode = input.bpomFacilityCode?.trim().slice(0, 60) || null;
   }
+  if (input.logoUrl !== undefined) {
+    patch.logoUrl = sanitizeLogoUrl(input.logoUrl);
+  }
   if (input.isActive !== undefined) {
     patch.isActive = Boolean(input.isActive);
   }
@@ -790,6 +832,7 @@ export async function createWorkspaceCompany(
     email?: string | null;
     address?: string | null;
     bpomFacilityCode?: string | null;
+    logoUrl?: string | null;
   }
 ) {
   if (!isMultiCompanySchemaReady()) {
@@ -843,6 +886,7 @@ export async function createWorkspaceCompany(
 
   const year = new Date().getFullYear();
   const isTrading = companyRole === 'trading';
+  const cleanLogoUrl = sanitizeLogoUrl(input.logoUrl);
 
   const created = await db.transaction(async (tx) => {
     const [co] = await tx
@@ -860,6 +904,7 @@ export async function createWorkspaceCompany(
         bpomFacilityCode: isTrading
           ? null
           : input.bpomFacilityCode?.trim().slice(0, 60) || 'CPOBAB-ID-2026',
+        logoUrl: cleanLogoUrl,
         isActive: true,
       })
       .returning();
@@ -868,8 +913,8 @@ export async function createWorkspaceCompany(
       companyId: co.id,
       accentColor: isTrading ? '#017E84' : '#2E7D32',
       visibleAppsJson: isTrading
-        ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
-        : '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+        ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]'
+        : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
     });
 
     const docTypes = isTrading
@@ -890,7 +935,7 @@ export async function createWorkspaceCompany(
           'BILL',
           'PAY',
           'JRN',
-          'FG_TRF',
+          'FGT',
           'QC',
         ];
 
@@ -1226,7 +1271,7 @@ export async function getNextCompanySequence(
         ? `${companyCode}/DO`
         : `${companyCode}/${docType}`;
 
-  const [existing] = await txOrDb
+  let [existing] = await txOrDb
     .select()
     .from(companySequences)
     .where(
@@ -1237,6 +1282,36 @@ export async function getNextCompanySequence(
       )
     )
     .limit(1);
+
+  if (!existing && docType === 'FGT') {
+    const [legacyAlias] = await txOrDb
+      .select()
+      .from(companySequences)
+      .where(
+        and(
+          eq(companySequences.companyId, companyId),
+          eq(companySequences.docType, 'FG_TRF'),
+          eq(companySequences.fiscalYear, fiscalYear)
+        )
+      )
+      .limit(1);
+    if (legacyAlias) {
+      const normalizedPrefix =
+        legacyAlias.prefix.endsWith('/FG_TRF') && legacyAlias.nextNumber <= 1
+          ? `${companyCode}/FGT`
+          : legacyAlias.prefix;
+      const [migrated] = await txOrDb
+        .update(companySequences)
+        .set({
+          docType: 'FGT',
+          prefix: normalizedPrefix,
+          updatedAt: new Date(),
+        })
+        .where(eq(companySequences.id, legacyAlias.id))
+        .returning();
+      existing = migrated ?? legacyAlias;
+    }
+  }
 
   if (!existing) {
     const [inserted] = await txOrDb
@@ -1266,6 +1341,118 @@ export async function getNextCompanySequence(
 
   const usedNum = Math.max(1, (updated.nextNumber ?? 2) - 1);
   return `${updated.prefix}/${fiscalYear}/${String(usedNum).padStart(updated.padding, '0')}`;
+}
+
+export async function listCompanySequences(companyId: number) {
+  if (!isMultiCompanySchemaReady()) return [];
+  const rows = await db
+    .select()
+    .from(companySequences)
+    .where(eq(companySequences.companyId, companyId))
+    .orderBy(asc(companySequences.fiscalYear), asc(companySequences.docType));
+
+  const hasFgtYears = new Set(rows.filter((r) => r.docType === 'FGT').map((r) => r.fiscalYear));
+  return rows.filter(
+    (r) => !(r.docType === 'FG_TRF' && r.nextNumber <= 1 && hasFgtYears.has(r.fiscalYear))
+  );
+}
+
+export async function updateCompanySequence(
+  adminUser: PublicDbUser,
+  companyId: number,
+  sequenceId: number,
+  input: {
+    prefix?: string;
+    nextNumber?: number;
+    padding?: number;
+  }
+) {
+  if (!isMultiCompanySchemaReady()) {
+    throw new AuthFlowError(
+      'MULTI_COMPANY_NOT_MIGRATED',
+      400,
+      'Tabel company_sequences belum tersedia di database.'
+    );
+  }
+  const [existing] = await db
+    .select()
+    .from(companySequences)
+    .where(and(eq(companySequences.id, sequenceId), eq(companySequences.companyId, companyId)))
+    .limit(1);
+
+  if (!existing) {
+    throw new AuthFlowError(
+      'SEQUENCE_NOT_FOUND',
+      404,
+      'Data penomoran dokumen tidak ditemukan pada perusahaan aktif.'
+    );
+  }
+
+  const patch: Partial<typeof companySequences.$inferInsert> = {
+    updatedAt: new Date(),
+  };
+
+  if (input.prefix !== undefined) {
+    const cleanPrefix = String(input.prefix).trim().replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9/_-]{2,32}$/.test(cleanPrefix)) {
+      throw new AuthFlowError(
+        'INVALID_SEQUENCE_PREFIX',
+        400,
+        'Prefix penomoran hanya boleh berisi huruf, angka, garis miring (/), hubung (-), atau underscore (2-32 karakter).'
+      );
+    }
+    patch.prefix = cleanPrefix;
+  }
+
+  if (input.padding !== undefined) {
+    const pad = Number(input.padding);
+    if (!Number.isInteger(pad) || pad < 3 || pad > 8) {
+      throw new AuthFlowError(
+        'INVALID_SEQUENCE_PADDING',
+        400,
+        'Padding digit penomoran harus antara 3 hingga 8 digit.'
+      );
+    }
+    patch.padding = pad;
+  }
+
+  if (input.nextNumber !== undefined) {
+    const nextNum = Number(input.nextNumber);
+    if (!Number.isInteger(nextNum) || nextNum < 1) {
+      throw new AuthFlowError(
+        'INVALID_SEQUENCE_NEXT_NUMBER',
+        400,
+        'Nomor urut berikutnya harus berupa bilangan bulat positif.'
+      );
+    }
+    if (nextNum < existing.nextNumber) {
+      throw new AuthFlowError(
+        'SEQUENCE_BACKWARD_FORBIDDEN',
+        400,
+        `Nomor urut berikutnya (${nextNum}) tidak boleh mundur di bawah nomor saat ini (${existing.nextNumber}).`
+      );
+    }
+    patch.nextNumber = nextNum;
+  }
+
+  const [updated] = await db
+    .update(companySequences)
+    .set(patch)
+    .where(and(eq(companySequences.id, sequenceId), eq(companySequences.companyId, companyId)))
+    .returning();
+
+  await writeAuditLog(db, {
+    companyId,
+    userId: adminUser.id,
+    action: 'update_company_sequence',
+    entityType: 'company_sequence',
+    entityId: updated.id,
+    summary: `Mengubah urutan dokumen ${updated.docType} (${updated.fiscalYear}): prefix=${updated.prefix}, next=${updated.nextNumber}, pad=${updated.padding}`,
+    beforeJson: JSON.stringify(existing),
+    afterJson: JSON.stringify(updated),
+  });
+
+  return updated;
 }
 
 export async function writeAuditLog(

@@ -14,7 +14,7 @@ import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
 import { apiRequest } from './lib/api';
-import { ErpWorkspace } from './types/erp';
+import { CompanySequence, ErpWorkspace } from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
 import {
   DashboardSummaryData,
@@ -709,6 +709,8 @@ export default function App() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
+  const [homeLogoFailed, setHomeLogoFailed] = useState(false);
+  const [switcherLogoFailed, setSwitcherLogoFailed] = useState(false);
   const navRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -724,6 +726,11 @@ export default function App() {
 
   const effectiveUser = workspace?.user || user;
   const currentCompany = workspace?.activeCompany ?? authActiveCompany ?? null;
+
+  useEffect(() => {
+    setHomeLogoFailed(false);
+    setSwitcherLogoFailed(false);
+  }, [currentCompany?.id, currentCompany?.logoUrl]);
   const availableCompanies =
     (workspace?.companies && workspace.companies.length > 0
       ? workspace.companies
@@ -1222,7 +1229,7 @@ export default function App() {
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[#E8F1EA] flex items-center justify-center">
-        <div className="text-xs font-medium text-[#2E7D32]">Memuat sistem ERP PT. Sentra Herbal Internasional...</div>
+        <div className="text-xs font-medium text-[#2E7D32]">Memuat sistem ERP...</div>
       </div>
     );
   }
@@ -1245,8 +1252,13 @@ export default function App() {
   const companyBrandName =
     currentCompany?.legalName ||
     workspace?.user?.companyName ||
-    'PT. Sentra Herbal Internasional';
+    'ERP Workspace';
   const companyShortLabel = currentCompany?.shortName || companyBrandName;
+  const navbarLogoSrc =
+    currentCompany?.logoUrl ||
+    (currentCompany?.companyRole !== 'trading'
+      ? '/assets/aistudio/Logo_SHI_png_2ef5be9e.png'
+      : null);
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
   const canViewDashIntercompany = Boolean(
@@ -1309,11 +1321,24 @@ export default function App() {
         <div className="flex items-center gap-2 min-w-0">
           {isHome ? (
             <div className="flex items-center gap-2.5">
-              <img
-                src="/assets/aistudio/Logo_SHI_png_2ef5be9e.png"
-                alt={companyBrandName}
-                className="h-6 w-auto object-contain"
-              />
+              {navbarLogoSrc && !homeLogoFailed ? (
+                <img
+                  src={navbarLogoSrc}
+                  alt={companyBrandName}
+                  onError={() => setHomeLogoFailed(true)}
+                  className="h-6 w-auto max-w-[110px] object-contain"
+                />
+              ) : (
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                    currentCompany?.companyRole === 'trading'
+                      ? 'bg-[#0F766E] text-white'
+                      : 'bg-[#2E7D32] text-white'
+                  }`}
+                >
+                  {currentCompany?.code || 'ERP'}
+                </span>
+              )}
               <span className="text-xs font-semibold text-[#17331C] hidden sm:inline truncate max-w-[240px]">
                 {companyBrandName}
               </span>
@@ -1434,14 +1459,21 @@ export default function App() {
                     : 'bg-emerald-50/90 border-emerald-300/90 text-[#17331C] hover:bg-emerald-100/80'
                 }`}
               >
-                {currentCompany?.companyRole !== 'trading' ? (
+                {navbarLogoSrc && !switcherLogoFailed ? (
                   <img
-                    src={currentCompany?.logoUrl || '/assets/aistudio/Logo_SHI_png_2ef5be9e.png'}
+                    src={navbarLogoSrc}
                     alt={companyBrandName}
-                    className="h-4 w-auto object-contain shrink-0"
+                    onError={() => setSwitcherLogoFailed(true)}
+                    className="h-4 w-auto max-w-[36px] object-contain shrink-0"
                   />
                 ) : (
-                  <Building2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <Building2
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      currentCompany?.companyRole === 'trading'
+                        ? 'text-teal-700'
+                        : 'text-[#2E7D32]'
+                    }`}
+                  />
                 )}
                 <span
                   className={`px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wide uppercase ${
@@ -3066,6 +3098,42 @@ export default function App() {
                   ['invoicing']
                 )
               }
+              onCreateBankAccount={(payload) =>
+                runAction(
+                  'create-bank-account',
+                  () =>
+                    apiRequest('/api/accounting/bank-accounts', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Rekening bank perusahaan berhasil ditambahkan.',
+                  ['invoicing']
+                )
+              }
+              onUpdateBankAccount={(bankId, payload) =>
+                runAction(
+                  `update-bank-${bankId}`,
+                  () =>
+                    apiRequest(`/api/accounting/bank-accounts/${bankId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Rekening bank perusahaan berhasil diperbarui.',
+                  ['invoicing']
+                )
+              }
+              onUpdateTaxConfig={(taxId, payload) =>
+                runAction(
+                  `update-tax-${taxId}`,
+                  () =>
+                    apiRequest(`/api/accounting/taxes/${taxId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Konfigurasi pajak perusahaan berhasil diperbarui.',
+                  ['invoicing']
+                )
+              }
               onUpdateFiscalPeriodStatus={(periodId, status) =>
                 runAction(
                   `fp-${periodId}`,
@@ -3332,6 +3400,26 @@ export default function App() {
                   },
                   'Matriks akses multi-company pengguna berhasil disimpan.'
                 )
+              }
+              onFetchCompanySequences={
+                isAdminUser
+                  ? () => apiRequest<CompanySequence[]>('/api/company-sequences', getToken)
+                  : undefined
+              }
+              onUpdateCompanySequence={
+                isAdminUser
+                  ? (sequenceId, payload) =>
+                      runAction(
+                        `seq-${sequenceId}`,
+                        () =>
+                          apiRequest(`/api/company-sequences/${sequenceId}`, getToken, {
+                            method: 'PATCH',
+                            body: JSON.stringify(payload),
+                          }),
+                        'Penomoran dokumen perusahaan berhasil diperbarui.',
+                        ['settings']
+                      )
+                  : undefined
               }
               onFetchIntegrityCheck={
                 isAdminUser

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErpWorkspace } from '../../types/erp';
 
 export type OdooAppKey =
@@ -174,6 +174,11 @@ export function OdooAppSwitcher({
 
   const activeCompany = data.activeCompany ?? null;
   const isTradingContext = activeCompany?.companyRole === 'trading';
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [activeCompany?.id, activeCompany?.logoUrl]);
+
   const isAdmin =
     data.user?.role === 'admin' && data.user?.approvalStatus === 'approved';
   const effectiveCompanyRole = activeCompany?.role || data.user?.role;
@@ -186,6 +191,8 @@ export function OdooAppSwitcher({
   const pendingUsersCount = isAdmin
     ? (data.registeredUsers || []).filter((u) => u.approvalStatus === 'pending').length
     : 0;
+  const showDashboard =
+    visibleKeys.includes('dashboard') || !visibleKeys.includes('__dashboard_off');
 
   const apps = baseApps
     .filter((a) => {
@@ -195,7 +202,8 @@ export function OdooAppSwitcher({
       const hasUserPermission =
         a.key === 'dashboard' || isCompanyAdmin || userAllowedSet.has(a.key);
       if (!hasUserPermission) return false;
-      return a.key === 'dashboard' || a.key === 'settings' || visibleKeys.includes(a.key);
+      if (a.key === 'dashboard') return showDashboard;
+      return a.key === 'settings' || visibleKeys.includes(a.key);
     })
     .map((a) => ({
       ...a,
@@ -204,7 +212,7 @@ export function OdooAppSwitcher({
 
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const companyTitle =
-    activeCompany?.legalName || data.user?.companyName || 'PT. Sentra Herbal Internasional';
+    activeCompany?.legalName || data.user?.companyName || 'ERP Workspace';
   const companySubtitle = isTradingContext
     ? 'Sistem Enterprise Resource Planning — Trading & Distribusi Produk'
     : 'Sistem Enterprise Resource Planning — Manufaktur & Maklon Herbal';
@@ -212,22 +220,27 @@ export function OdooAppSwitcher({
     isAdmin &&
     isTradingContext &&
     companyTitle.toLowerCase().includes('lengkapi nama badan hukum');
+  const resolvedLogoSrc = activeCompany?.logoUrl || (!isTradingContext ? SHI_LOGO_PATH : null);
 
   return (
     <div className="min-h-[calc(100vh-48px)] relative overflow-hidden flex flex-col items-center justify-center px-6 py-10 bg-transparent">
       <div className="relative z-10 w-full max-w-[680px] flex flex-col items-center">
         {/* Corporate Identity Header */}
         <div className="mb-10 flex flex-col items-center text-center">
-          {!isTradingContext && !logoFailed ? (
+          {resolvedLogoSrc && !logoFailed ? (
             <img
-              src={activeCompany?.logoUrl || SHI_LOGO_PATH}
+              src={resolvedLogoSrc}
               alt={companyTitle}
               onError={() => setLogoFailed(true)}
-              className="h-14 sm:h-16 w-auto object-contain mb-3 drop-shadow-[0_2px_6px_rgba(46,125,50,0.08)]"
+              className="h-14 sm:h-16 w-auto max-w-[180px] object-contain mb-3 drop-shadow-[0_2px_6px_rgba(46,125,50,0.08)]"
             />
           ) : (
-            <div className="h-14 w-14 rounded-2xl bg-[#0F766E] text-white font-bold text-lg flex items-center justify-center mb-3 shadow-sm">
-              {activeCompany?.code || 'TRD'}
+            <div
+              className={`h-14 w-14 rounded-2xl text-white font-bold text-lg flex items-center justify-center mb-3 shadow-sm ${
+                isTradingContext ? 'bg-[#0F766E]' : 'bg-[#2E7D32]'
+              }`}
+            >
+              {activeCompany?.code || 'ERP'}
             </div>
           )}
           <div className="inline-flex items-center gap-2 mb-1">

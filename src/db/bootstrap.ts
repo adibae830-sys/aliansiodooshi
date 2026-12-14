@@ -227,7 +227,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   accent_color TEXT NOT NULL DEFAULT '#2E7D32',
   ui_density TEXT NOT NULL DEFAULT 'compact',
   show_sales_summary BOOLEAN NOT NULL DEFAULT true,
-  visible_apps_json TEXT NOT NULL DEFAULT '["sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
+  visible_apps_json TEXT NOT NULL DEFAULT '["dashboard","sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
   app_labels_json TEXT NOT NULL DEFAULT '{}',
   default_tax_rate INTEGER NOT NULL DEFAULT 11,
   default_dp_percent INTEGER NOT NULL DEFAULT 50,
@@ -889,13 +889,13 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
   await Promise.all([
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#2E7D32', '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
+       VALUES ($1, '#2E7D32', '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [shiId]
     ),
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#017E84', '["sales","invoicing","purchase","inventory","contacts","settings"]')
+       VALUES ($1, '#017E84', '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [trdId]
     ),
@@ -944,7 +944,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
   }
 
   // Ensure company_sequences for SHI & TRD in batched queries
-  const shiTypes = ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FG_TRF', 'QC', 'GR', 'SORT', 'REJ', 'RET'];
+  const shiTypes = ['SO', 'PR', 'PO', 'MO', 'PICK', 'DI', 'DO_INT', 'INV', 'BILL', 'PAY', 'JRN', 'FGT', 'QC', 'GR', 'SORT', 'REJ', 'RET'];
   const trdTypes = ['SO', 'PO', 'DO_CUST', 'INV', 'BILL', 'PAY', 'JRN'];
 
   const seqCompanyIds: number[] = [];

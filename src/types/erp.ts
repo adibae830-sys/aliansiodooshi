@@ -849,6 +849,16 @@ export interface CompanyAccountingConfig {
   cogsAccountId: number | null;
 }
 
+export interface CompanySequence {
+  id: number;
+  companyId: number;
+  docType: string;
+  prefix: string;
+  fiscalYear: number;
+  nextNumber: number;
+  padding: number;
+}
+
 export interface JournalEntry {
   id: number;
   companyId: number;
