@@ -154,6 +154,14 @@ import {
   updateCompanyAccountingConfig,
   updateFiscalPeriodStatus,
 } from '../db/step7.ts';
+import {
+  getDashboardSummary,
+  getIntercompanyReport,
+  getOperationalReport,
+  OperationalReportType,
+  repairDataIntegrity,
+  runDataIntegrityCheck,
+} from '../db/step8.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -3080,6 +3088,7 @@ export function createApiApp(): express.Express {
           'ar_aging',
           'ap_aging',
           'general_ledger',
+          'cash_flow',
         ];
         if (!allowed.includes(reportType)) {
           return res.status(400).json({ error: `Tipe laporan "${reportType}" tidak dikenal.` });
@@ -3100,6 +3109,141 @@ export function createApiApp(): express.Express {
         res.json(report);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menghitung laporan akuntansi.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // =========================================================================
+  // STEP 8: EXECUTIVE DASHBOARD, OPERATIONAL/INTERCOMPANY REPORTS & INTEGRITY
+  // =========================================================================
+
+  const getStep8Ctx = (req: AuthRequest) => {
+    const base = getMutationCtx(req);
+    return {
+      ...base,
+      companyId: req.activeCompanyId!,
+      isAdmin: req.dbUser?.role === 'admin' || req.activeCompany?.role === 'admin',
+      allowedModules: req.activeCompany?.allowedModules || req.dbUser?.allowedModules || [],
+      allowedCompanyIds: req.allowedCompanyIds || [],
+    };
+  };
+
+  app.get(
+    '/api/dashboard/summary',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+        const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+        const summary = await getDashboardSummary(
+          req.workspaceUserId!,
+          { dateFrom, dateTo },
+          getStep8Ctx(req)
+        );
+        res.json(summary);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat ringkasan dashboard.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/reports/operational',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const reportType = String(req.query.type || 'sales_summary') as OperationalReportType;
+        const requiredModulesByType: Record<OperationalReportType, string[]> = {
+          sales_summary: ['sales', 'invoicing'],
+          purchase_summary: ['purchase', 'invoicing'],
+          manufacturing_summary: ['manufacturing', 'shopfloor'],
+          inventory_valuation: ['inventory', 'invoicing'],
+          qc_summary: ['quality', 'inventory'],
+          delivery_summary: ['inventory', 'sales'],
+        };
+        const reqMods = requiredModulesByType[reportType];
+        if (!reqMods) {
+          return res.status(400).json({ error: `Tipe laporan operasional "${reportType}" tidak dikenal.` });
+        }
+        const ctx = getStep8Ctx(req);
+        if (!ctx.isAdmin && !reqMods.some((m) => ctx.allowedModules.includes(m))) {
+          return res.status(403).json({
+            code: 'COMPANY_MODULE_FORBIDDEN',
+            error: `Anda tidak memiliki hak akses untuk laporan ${reportType} di ${req.activeCompany?.shortName}.`,
+          });
+        }
+        const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+        const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+        const report = await getOperationalReport(
+          req.workspaceUserId!,
+          reportType,
+          { dateFrom, dateTo },
+          ctx
+        );
+        res.json(report);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat laporan operasional.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/reports/intercompany',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'invoicing', action: 'view' },
+      { module: 'sales', action: 'view' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+        const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+        const report = await getIntercompanyReport(
+          req.workspaceUserId!,
+          { dateFrom, dateTo },
+          getStep8Ctx(req)
+        );
+        res.json(report);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat laporan intercompany.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/admin/integrity-check',
+    requireAuth,
+    requireCompanyContext(),
+    requireAdmin,
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await runDataIntegrityCheck(req.workspaceUserId!, getStep8Ctx(req));
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memeriksa integritas data.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/admin/integrity-check/repair',
+    requireAuth,
+    requireCompanyContext(),
+    requireAdmin,
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await repairDataIntegrity(req.workspaceUserId!, getStep8Ctx(req));
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menjalankan sinkronisasi integritas data.';
         res.status(400).json({ error: msg });
       }
     })

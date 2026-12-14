@@ -16,6 +16,10 @@ import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen'
 import { apiRequest } from './lib/api';
 import { ErpWorkspace } from './types/erp';
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
+import {
+  DashboardSummaryData,
+  IntegrityCheckReport,
+} from './components/odoo/OdooExecutiveDashboard';
 import { OdooSalesView, SalesSubMenu } from './components/odoo/OdooSalesView';
 import {
   ManufacturingSubMenu,
@@ -1742,6 +1746,55 @@ export default function App() {
                     }
                   : undefined
               }
+              onJumpToSubMenu={(app, sub) => {
+                setAppSubMenu(app, sub);
+                selectApp(app);
+              }}
+              onFetchDashboardSummary={({ dateFrom, dateTo }) => {
+                const qs = new URLSearchParams({ dateFrom, dateTo });
+                return apiRequest<DashboardSummaryData>(
+                  `/api/dashboard/summary?${qs.toString()}`,
+                  getToken
+                );
+              }}
+              onFetchOperationalReport={(reportType, { dateFrom, dateTo }) => {
+                const qs = new URLSearchParams({ type: reportType, dateFrom, dateTo });
+                return apiRequest<Record<string, unknown>>(
+                  `/api/reports/operational?${qs.toString()}`,
+                  getToken
+                );
+              }}
+              onFetchIntercompanyReport={({ dateFrom, dateTo }) => {
+                const qs = new URLSearchParams({ dateFrom, dateTo });
+                return apiRequest<Record<string, unknown>>(
+                  `/api/reports/intercompany?${qs.toString()}`,
+                  getToken
+                );
+              }}
+              onFetchIntegrityCheck={
+                isAdminUser
+                  ? () => apiRequest<IntegrityCheckReport>('/api/admin/integrity-check', getToken)
+                  : undefined
+              }
+              onRepairIntegrityCheck={
+                isAdminUser
+                  ? async () => {
+                      const res = await apiRequest<{
+                        repaired: {
+                          residualsRepaired: number;
+                          generatedInvoiceJournals: number;
+                          generatedPaymentJournals: number;
+                          sosResynced: number;
+                        };
+                        report: IntegrityCheckReport;
+                      }>('/api/admin/integrity-check/repair', getToken, {
+                        method: 'POST',
+                      });
+                      await refreshAfterMutation(['invoicing', 'sales']);
+                      return res;
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -3242,6 +3295,30 @@ export default function App() {
                   },
                   'Matriks akses multi-company pengguna berhasil disimpan.'
                 )
+              }
+              onFetchIntegrityCheck={
+                isAdminUser
+                  ? () => apiRequest<IntegrityCheckReport>('/api/admin/integrity-check', getToken)
+                  : undefined
+              }
+              onRepairIntegrityCheck={
+                isAdminUser
+                  ? async () => {
+                      const res = await apiRequest<{
+                        repaired: {
+                          residualsRepaired: number;
+                          generatedInvoiceJournals: number;
+                          generatedPaymentJournals: number;
+                          sosResynced: number;
+                        };
+                        report: IntegrityCheckReport;
+                      }>('/api/admin/integrity-check/repair', getToken, {
+                        method: 'POST',
+                      });
+                      await refreshAfterMutation(['invoicing', 'sales']);
+                      return res;
+                    }
+                  : undefined
               }
             />
           )}

@@ -673,13 +673,28 @@ export function OdooExportModal({
       case 'user_id/email':
       case 'create_uid/email':
         return data.user.email;
-      case 'team_id':
-        return 'Tim Maklon B2B & OEM';
+      case 'team_id': {
+        const coLabel = data.activeCompany?.shortName || data.activeCompany?.code || 'ERP';
+        return data.activeCompany?.companyRole === 'trading'
+          ? `Tim Penjualan ${coLabel}`
+          : `Tim Maklon & OEM ${coLabel}`;
+      }
       case 'warehouse_id':
-      case 'warehouse_id/name':
-        return 'Gudang Pabrik SHI (WH)';
-      case 'warehouse_id/location':
-        return data.appSettings?.companyAddress || 'Cikarang';
+      case 'warehouse_id/name': {
+        const primaryWh = data.warehouses?.[0];
+        if (primaryWh) return `${primaryWh.name} (${primaryWh.code})`;
+        const coLabel = data.activeCompany?.shortName || data.activeCompany?.code || 'Utama';
+        return `Gudang ${coLabel}`;
+      }
+      case 'warehouse_id/location': {
+        const primaryWh = data.warehouses?.[0];
+        return (
+          primaryWh?.address ||
+          data.activeCompany?.address ||
+          data.appSettings?.companyAddress ||
+          '-'
+        );
+      }
       case 'payment_term_id':
         return `DP ${so.dpPercent}%`;
       case 'payment_term_id/dp':
@@ -691,8 +706,12 @@ export function OdooExportModal({
       case 'origin':
         return bom?.code || '';
       case 'pricelist_id':
-      case 'pricelist_id/name':
-        return 'Daftar Harga Maklon IDR';
+      case 'pricelist_id/name': {
+        const coLabel = data.activeCompany?.shortName || data.activeCompany?.code || 'ERP';
+        return data.activeCompany?.companyRole === 'trading'
+          ? `Daftar Harga Penjualan ${coLabel} (IDR)`
+          : `Daftar Harga Maklon ${coLabel} (IDR)`;
+      }
       case 'pricelist_id/currency':
         return 'IDR';
       case 'locked':

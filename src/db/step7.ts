@@ -1446,7 +1446,8 @@ export type AccountingReportType =
   | 'balance_sheet'
   | 'ar_aging'
   | 'ap_aging'
-  | 'general_ledger';
+  | 'general_ledger'
+  | 'cash_flow';
 
 export interface LedgerReportInputData {
   companyId: number;
@@ -1895,6 +1896,93 @@ export function computeAccountingReportFromData(
       asOfDate: dateTo,
       rows,
       totals,
+    };
+  }
+
+  if (reportType === 'cash_flow') {
+    const liquidityAcctIds = new Set(
+      data.accounts
+        .filter(
+          (a) =>
+            a.code.startsWith('1111') ||
+            a.code.startsWith('1112') ||
+            (a.accountType || '').toLowerCase() === 'kas dan bank'
+        )
+        .map((a) => a.id)
+    );
+
+    let openingCash = 0;
+    const movements: Array<{
+      id: number;
+      entryId: number;
+      entryNumber: string;
+      entryDate: string;
+      ref: string | null;
+      accountCode: string;
+      accountName: string;
+      partnerName: string | null;
+      label: string;
+      inflow: number;
+      outflow: number;
+      netChange: number;
+      category: 'operating' | 'intercompany' | 'other';
+    }> = [];
+
+    for (const it of postedItems) {
+      if (!liquidityAcctIds.has(it.accountId)) continue;
+      const je = entryMap.get(it.journalEntryId);
+      if (!je) continue;
+      const eDate = (it.entryDate || je.entryDate || '').slice(0, 10);
+      const debit = Number(it.debit || 0);
+      const credit = Number(it.credit || 0);
+      const net = debit - credit;
+      if (eDate < dateFrom) {
+        openingCash += net;
+        continue;
+      }
+      if (eDate <= dateTo) {
+        const acc = accountMap.get(it.accountId);
+        const isIc =
+          je.sourceDocType === 'intercompany' ||
+          (it.label || '').toLowerCase().includes('maklon') ||
+          (je.ref || '').toLowerCase().includes('ic');
+        movements.push({
+          id: it.id,
+          entryId: je.id,
+          entryNumber: je.entryNumber,
+          entryDate: eDate,
+          ref: je.ref,
+          accountCode: acc?.code || '',
+          accountName: acc?.name || '',
+          partnerName: it.partnerId ? partnerMap.get(it.partnerId) || null : null,
+          label: it.label,
+          inflow: debit,
+          outflow: credit,
+          netChange: net,
+          category: isIc ? 'intercompany' : je.sourceDocType ? 'operating' : 'other',
+        });
+      }
+    }
+
+    movements.sort(
+      (a, b) => a.entryDate.localeCompare(b.entryDate) || a.id - b.id
+    );
+    const totalInflow = movements.reduce((s, m) => s + m.inflow, 0);
+    const totalOutflow = movements.reduce((s, m) => s + m.outflow, 0);
+    const netCashChange = totalInflow - totalOutflow;
+    const endingCash = openingCash + netCashChange;
+
+    return {
+      reportType: 'cash_flow' as const,
+      companyId,
+      dateFrom,
+      dateTo,
+      openingCash,
+      totalInflow,
+      totalOutflow,
+      netCashChange,
+      endingCash,
+      rows: movements,
     };
   }
 

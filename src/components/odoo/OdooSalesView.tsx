@@ -12,6 +12,7 @@ import {
   CloudUpload,
   Columns3,
   Copy,
+  Download,
   Factory,
   Filter,
   Layers,
@@ -820,7 +821,6 @@ export function OdooSalesView({
 
   const kpiSalesCount = kpiConfirmedOrders.length;
   const kpiSalesRevenue = kpiConfirmedOrders.reduce((s, o) => s + o.totalAmount, 0);
-  const totalSalesRevenue = data.salesOrders.reduce((s, o) => s + o.totalAmount, 0);
 
   const toggleFilter = (fk: SalesFilterKey) => {
     setPage(0);
@@ -3416,84 +3416,452 @@ export function OdooSalesView({
           </div>
         )}
 
-        {isReportMenu && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <p className="text-xs text-slate-500">Total Omzet Order Maklon</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                  {formatIDR(totalSalesRevenue)}
-                </p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <p className="text-xs text-slate-500">Sedang Produksi</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {
-                    data.salesOrders.filter((s) =>
-                      ['locked', 'confirmed', 'in_production'].includes(s.state)
-                    ).length
-                  }
-                </p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <p className="text-xs text-slate-500">Siap Kirim / Terkirim</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                  {
-                    data.salesOrders.filter((s) =>
-                      ['ready', 'delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
-                        s.state
-                      )
-                    ).length
-                  }
-                </p>
-              </div>
-            </div>
+        {isReportMenu && (() => {
+          const activeSales = data.salesOrders.filter((s) => s.state !== 'cancelled');
+          const nonCancelledInvoices = data.invoices.filter(
+            (i) => i.moveType === 'out_invoice' && i.state !== 'cancelled'
+          );
+          const companyLabel =
+            data.activeCompany?.shortName ||
+            data.activeCompany?.code ||
+            data.user?.companyName ||
+            'ERP';
+          const isTradingCo = data.activeCompany?.companyRole === 'trading';
+          const activeTotalRevenue = activeSales.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
 
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                {subMenu === 'report_customer'
-                  ? 'Rekap Penjualan per Pelanggan'
-                  : subMenu === 'report_product'
-                    ? 'Rekap Penjualan per Produk Herbal'
-                    : subMenu === 'report_salesperson'
-                      ? 'Rekap Penjualan per Tim / PIC'
-                      : 'Detail Analisis Order Penjualan'}
+          const customerGroups = Array.from(
+            activeSales
+              .reduce((acc, so) => {
+                const partner = partnerMap.get(so.clientId);
+                const key = so.clientId;
+                const row = acc.get(key) ?? {
+                  partnerId: key,
+                  name: partner?.name || `Partner #${key}`,
+                  city: partner?.city || '-',
+                  orderCount: 0,
+                  qtyOrdered: 0,
+                  qtyDelivered: 0,
+                  totalAmount: 0,
+                  invoicedAmount: 0,
+                };
+                row.orderCount += 1;
+                row.qtyOrdered += Number(so.qtyOrdered || 0);
+                row.qtyDelivered += getSoDeliveredQty(so);
+                row.totalAmount += Number(so.totalAmount || 0);
+                row.invoicedAmount += nonCancelledInvoices
+                  .filter((inv) => inv.salesOrderId === so.id)
+                  .reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+                acc.set(key, row);
+                return acc;
+              }, new Map<number, {
+                partnerId: number;
+                name: string;
+                city: string;
+                orderCount: number;
+                qtyOrdered: number;
+                qtyDelivered: number;
+                totalAmount: number;
+                invoicedAmount: number;
+              }>())
+              .values()
+          ).sort((a, b) => b.totalAmount - a.totalAmount);
+
+          const productGroupsMap = new Map<
+            number,
+            {
+              productId: number;
+              sku: string;
+              name: string;
+              uom: string;
+              orderIds: Set<number>;
+              qtyOrdered: number;
+              qtyDelivered: number;
+              totalAmount: number;
+            }
+          >();
+          for (const so of activeSales) {
+            const lines = (data.salesOrderLines || []).filter(
+              (l) => l.salesOrderId === so.id && l.lineType === 'product' && l.productId
+            );
+            if (lines.length > 0) {
+              for (const line of lines) {
+                const pid = Number(line.productId);
+                const prod = productMap.get(pid);
+                const row = productGroupsMap.get(pid) ?? {
+                  productId: pid,
+                  sku: prod?.sku || '-',
+                  name: prod?.name || line.description || `Produk #${pid}`,
+                  uom: line.uom || prod?.uom || 'Unit',
+                  orderIds: new Set<number>(),
+                  qtyOrdered: 0,
+                  qtyDelivered: 0,
+                  totalAmount: 0,
+                };
+                row.orderIds.add(so.id);
+                row.qtyOrdered += Number(line.qtyOrdered || 0);
+                row.qtyDelivered += Number(line.qtyDelivered || 0);
+                row.totalAmount += Number(line.subtotal || Number(line.qtyOrdered || 0) * Number(line.unitPrice || 0));
+                productGroupsMap.set(pid, row);
+              }
+            } else if (so.productId) {
+              const pid = so.productId;
+              const prod = productMap.get(pid);
+              const row = productGroupsMap.get(pid) ?? {
+                productId: pid,
+                sku: prod?.sku || '-',
+                name: prod?.name || `Produk #${pid}`,
+                uom: prod?.uom || 'Unit',
+                orderIds: new Set<number>(),
+                qtyOrdered: 0,
+                qtyDelivered: 0,
+                totalAmount: 0,
+              };
+              row.orderIds.add(so.id);
+              row.qtyOrdered += Number(so.qtyOrdered || 0);
+              row.qtyDelivered += getSoDeliveredQty(so);
+              row.totalAmount += Number(so.totalAmount || 0);
+              productGroupsMap.set(pid, row);
+            }
+          }
+          const productGroups = Array.from(productGroupsMap.values()).sort(
+            (a, b) => b.totalAmount - a.totalAmount
+          );
+
+          const scopeLabel = (scope?: string | null) => {
+            switch (scope) {
+              case 'trading_customer':
+                return `Penjualan Customer (${companyLabel})`;
+              case 'maklon_jasa_only':
+                return 'Jasa Maklon Murni';
+              case 'maklon_internal':
+                return 'Order Internal / Intercompany';
+              case 'maklon_jasa_and_material':
+              default:
+                return isTradingCo ? `Penjualan ${companyLabel}` : `Maklon B2B & OEM (${companyLabel})`;
+            }
+          };
+          const teamGroups = Array.from(
+            activeSales
+              .reduce((acc, so) => {
+                const key = scopeLabel(so.soScope);
+                const row = acc.get(key) ?? {
+                  channel: key,
+                  pic: data.user.displayName || data.user.email || 'PIC Penjualan',
+                  draftCount: 0,
+                  confirmedCount: 0,
+                  deliveredCount: 0,
+                  totalAmount: 0,
+                };
+                if (so.state === 'draft') row.draftCount += 1;
+                else row.confirmedCount += 1;
+                if (getSoDeliveredQty(so) > 0) row.deliveredCount += 1;
+                row.totalAmount += Number(so.totalAmount || 0);
+                acc.set(key, row);
+                return acc;
+              }, new Map<string, {
+                channel: string;
+                pic: string;
+                draftCount: number;
+                confirmedCount: number;
+                deliveredCount: number;
+                totalAmount: number;
+              }>())
+              .values()
+          ).sort((a, b) => b.totalAmount - a.totalAmount);
+
+          const exportSalesReportCsv = () => {
+            const esc = (v: unknown) => {
+              const s = String(v ?? '');
+              return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+            };
+            let headers: string[] = [];
+            let rows: Array<Array<string | number>> = [];
+            if (subMenu === 'report_customer') {
+              headers = ['Pelanggan', 'Kota', 'Jumlah Order', 'Qty Dipesan', 'Qty Terkirim', 'Nilai Order', 'Sudah Difakturkan'];
+              rows = customerGroups.map((r) => [
+                r.name,
+                r.city,
+                r.orderCount,
+                r.qtyOrdered,
+                r.qtyDelivered,
+                r.totalAmount,
+                r.invoicedAmount,
+              ]);
+            } else if (subMenu === 'report_product') {
+              headers = ['SKU', 'Produk', 'Satuan', 'Jumlah Order', 'Qty Dipesan', 'Qty Terkirim', 'Nilai Penjualan'];
+              rows = productGroups.map((r) => [
+                r.sku,
+                r.name,
+                r.uom,
+                r.orderIds.size,
+                r.qtyOrdered,
+                r.qtyDelivered,
+                r.totalAmount,
+              ]);
+            } else if (subMenu === 'report_salesperson') {
+              headers = ['Kanal / Tim', 'PIC Aktif', 'Penawaran Draft', 'Order Dikonfirmasi', 'Order Terkirim', 'Total Nilai'];
+              rows = teamGroups.map((r) => [
+                r.channel,
+                r.pic,
+                r.draftCount,
+                r.confirmedCount,
+                r.deliveredCount,
+                r.totalAmount,
+              ]);
+            } else {
+              headers = ['Nomor Order', 'Tanggal', 'Pelanggan', 'Produk', 'Qty Dipesan', 'Qty Terkirim', 'Status', 'Nilai Penjualan'];
+              rows = activeSales.map((so) => [
+                so.orderNumber,
+                so.orderDate,
+                partnerMap.get(so.clientId)?.name || '-',
+                so.productId ? productMap.get(so.productId)?.name || '-' : '-',
+                Number(so.qtyOrdered || 0),
+                getSoDeliveredQty(so),
+                SO_STATE_LABEL[so.state]?.label || so.state,
+                Number(so.totalAmount || 0),
+              ]);
+            }
+            const csv = [headers, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+            const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${subMenu}_${data.activeCompany?.code || 'ERP'}_${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            onNotify('ok', 'Laporan penjualan berhasil diekspor ke CSV.');
+          };
+
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-slate-200 rounded p-5">
+                  <p className="text-xs text-slate-500">
+                    Total Nilai Order — {companyLabel}
+                  </p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                    {formatIDR(activeTotalRevenue)}
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded p-5">
+                  <p className="text-xs text-slate-500">
+                    {isTradingCo ? 'Order Aktif / Diproses' : 'Sedang Produksi'}
+                  </p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                    {
+                      activeSales.filter((s) =>
+                        ['locked', 'confirmed', 'in_production'].includes(s.state)
+                      ).length
+                    }
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded p-5">
+                  <p className="text-xs text-slate-500">Siap Kirim / Terkirim</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                    {
+                      activeSales.filter((s) =>
+                        ['ready', 'delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+                          s.state
+                        )
+                      ).length
+                    }
+                  </p>
+                </div>
               </div>
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2 px-4">Order</th>
-                    <th className="py-2 px-4">Pelanggan</th>
-                    <th className="py-2 px-4">Produk</th>
-                    <th className="py-2 px-4 text-right">Qty</th>
-                    <th className="py-2 px-4 text-right">Nilai Penjualan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.salesOrders.map((so) => (
-                    <tr key={so.id}>
-                      <td className="py-2.5 px-4 font-mono text-[#017E84]">
-                        {so.orderNumber}
-                      </td>
-                      <td className="py-2.5 px-4 font-medium text-slate-900">
-                        {partnerMap.get(so.clientId)?.name}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-700">
-                        {so.productId ? (productMap.get(so.productId)?.name || '-') : '-'}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatQty(so.qtyOrdered)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                        {formatIDR(so.totalAmount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    {subMenu === 'report_customer'
+                      ? `Rekap Penjualan per Pelanggan — ${companyLabel}`
+                      : subMenu === 'report_product'
+                        ? `Rekap Penjualan per Produk — ${companyLabel}`
+                        : subMenu === 'report_salesperson'
+                          ? `Rekap Penjualan per Tim / Kanal — ${companyLabel}`
+                          : `Detail Analisis Order Penjualan — ${companyLabel}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={exportSalesReportCsv}
+                    className="px-3 py-1.5 text-[11px] font-medium border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Ekspor CSV
+                  </button>
+                </div>
+
+                {subMenu === 'report_customer' && (
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-4">Pelanggan</th>
+                        <th className="py-2 px-4">Kota</th>
+                        <th className="py-2 px-4 text-right">Order</th>
+                        <th className="py-2 px-4 text-right">Qty Dipesan</th>
+                        <th className="py-2 px-4 text-right">Qty Terkirim</th>
+                        <th className="py-2 px-4 text-right">Nilai Order</th>
+                        <th className="py-2 px-4 text-right">Difakturkan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {customerGroups.map((r) => (
+                        <tr key={r.partnerId} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-medium text-slate-900">{r.name}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{r.city}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{r.orderCount}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{formatQty(r.qtyOrdered)}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{formatQty(r.qtyDelivered)}</td>
+                          <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900">
+                            {formatIDR(r.totalAmount)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono text-emerald-700">
+                            {formatIDR(r.invoicedAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {customerGroups.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-slate-400">
+                            Belum ada transaksi penjualan pada {companyLabel}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {subMenu === 'report_product' && (
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-4">SKU</th>
+                        <th className="py-2 px-4">Produk</th>
+                        <th className="py-2 px-4 text-right">Order</th>
+                        <th className="py-2 px-4 text-right">Qty Dipesan</th>
+                        <th className="py-2 px-4 text-right">Qty Terkirim</th>
+                        <th className="py-2 px-4 text-right">Nilai Penjualan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {productGroups.map((r) => (
+                        <tr key={r.productId} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-mono text-[#017E84]">{r.sku}</td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">{r.name}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{r.orderIds.size}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">
+                            {formatQty(r.qtyOrdered)} {r.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono">
+                            {formatQty(r.qtyDelivered)} {r.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900">
+                            {formatIDR(r.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {productGroups.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            Belum ada produk terjual pada {companyLabel}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {subMenu === 'report_salesperson' && (
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-4">Tim / Kanal Penjualan</th>
+                        <th className="py-2 px-4">PIC Aktif</th>
+                        <th className="py-2 px-4 text-right">Draft</th>
+                        <th className="py-2 px-4 text-right">Dikonfirmasi</th>
+                        <th className="py-2 px-4 text-right">Terkirim</th>
+                        <th className="py-2 px-4 text-right">Total Nilai</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {teamGroups.map((r) => (
+                        <tr key={r.channel} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-medium text-slate-900">{r.channel}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{r.pic}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{r.draftCount}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{r.confirmedCount}</td>
+                          <td className="py-2.5 px-4 text-right font-mono">{r.deliveredCount}</td>
+                          <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900">
+                            {formatIDR(r.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {teamGroups.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            Belum ada aktivitas tim penjualan pada {companyLabel}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {subMenu === 'report_sales' && (
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-4">Order</th>
+                        <th className="py-2 px-4">Tanggal</th>
+                        <th className="py-2 px-4">Pelanggan</th>
+                        <th className="py-2 px-4">Produk</th>
+                        <th className="py-2 px-4 text-right">Qty</th>
+                        <th className="py-2 px-4 text-right">Terkirim</th>
+                        <th className="py-2 px-4">Status</th>
+                        <th className="py-2 px-4 text-right">Nilai Penjualan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeSales.map((so) => (
+                        <tr key={so.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-mono text-[#017E84]">
+                            {so.orderNumber}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-500">{so.orderDate}</td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">
+                            {partnerMap.get(so.clientId)?.name || '-'}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            {so.productId ? productMap.get(so.productId)?.name || '-' : '-'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {formatQty(so.qtyOrdered)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {formatQty(getSoDeliveredQty(so))}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">
+                            {SO_STATE_LABEL[so.state]?.label || so.state}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(so.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {activeSales.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-slate-400">
+                            Belum ada order penjualan aktif pada {companyLabel}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {(isSubViewMenu || isConfigMenu) && (
           <OdooSalesSubViews

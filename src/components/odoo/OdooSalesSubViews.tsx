@@ -69,35 +69,59 @@ const DEFAULT_META: SalesConfigMeta = {
     { id: 'u6', name: 'Liter', category: 'Volume', ratio: '1.00' },
   ],
   pricelists: [
-    { id: 'pl1', name: 'Daftar Harga Maklon Standar (IDR)', currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 500 },
-    { id: 'pl2', name: 'Harga Mitra OEM Kontrak Tahunan', currency: 'IDR', discountPolicy: 'Tampilkan harga publik & diskon', minQty: 2000 },
-    { id: 'pl3', name: 'Tarif R&D Formula & Sampel Lab', currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 1 },
+    { id: 'pl1', name: 'Daftar Harga Standar (IDR)', currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 500 },
+    { id: 'pl2', name: 'Harga Kontrak Mitra Tahunan (IDR)', currency: 'IDR', discountPolicy: 'Tampilkan harga publik & diskon', minQty: 2000 },
   ],
   loyaltyPrograms: [
-    { id: 'lp1', name: 'Diskon Volume Batch >= 5.000 Botol (5%)', type: 'Promotions', reward: 'Potongan 5% Jasa Maklon', active: true },
-    { id: 'lp2', name: 'Gratis Biaya Uji Stabilitas Repeat Order', type: 'Loyalty Cards', reward: 'Gratis Uji Lab 1 Batch', active: true },
+    { id: 'lp1', name: 'Diskon Volume Batch >= 5.000 Unit (5%)', type: 'Promotions', reward: 'Potongan 5% Kontrak', active: true },
+    { id: 'lp2', name: 'Program Prioritas Repeat Order', type: 'Loyalty Cards', reward: 'Prioritas Jadwal Kirim', active: true },
   ],
   activityTypes: [
-    { id: 'at1', name: 'Follow-up Penawaran & MOQ', delayDays: 2, defaultUser: 'Sales Maklon' },
+    { id: 'at1', name: 'Follow-up Penawaran & MOQ', delayDays: 2, defaultUser: 'Tim Penjualan' },
     { id: 'at2', name: 'Konfirmasi Desain Kemasan & BPOM', delayDays: 5, defaultUser: 'Tim Regulasi' },
     { id: 'at3', name: 'Pengingat Pembayaran DP', delayDays: 3, defaultUser: 'Akuntansi' },
     { id: 'at4', name: 'Konfirmasi Jadwal Pengiriman', delayDays: 1, defaultUser: 'Logistik' },
   ],
   shippingMethods: [
-    { id: 'sm1', name: 'Armada Pabrik SHI (Jabodetabek)', provider: 'Fixed Price', marginRate: 'Rp 0 (Gratis >= 1.000 unit)', active: true },
-    { id: 'sm2', name: 'Cargo Darat / Ekspedisi Lintas Jawa', provider: 'Based on Rules', marginRate: 'Sesuai Berat (Kg)', active: true },
-    { id: 'sm3', name: 'Ambil Sendiri di Gudang Cikarang', provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
+    { id: 'sm1', name: 'Armada Pengiriman Internal', provider: 'Fixed Price', marginRate: 'Sesuai Rute', active: true },
+    { id: 'sm2', name: 'Cargo Darat / Ekspedisi Lintas Daerah', provider: 'Based on Rules', marginRate: 'Sesuai Berat (Kg)', active: true },
+    { id: 'sm3', name: 'Ambil Sendiri di Gudang', provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
   ],
 };
 
-function loadMeta(): SalesConfigMeta {
+function getDefaultMeta(data: ErpWorkspace): SalesConfigMeta {
+  const isTrading = data.activeCompany?.companyRole === 'trading';
+  const companyLabel = data.activeCompany?.shortName || data.user?.companyName || 'ERP';
+  const primaryWh = data.warehouses?.[0];
+  const whName = primaryWh ? `${primaryWh.name} (${primaryWh.code})` : `Gudang ${companyLabel}`;
+  const whLocation =
+    primaryWh?.address || data.activeCompany?.address || data.appSettings?.companyAddress || 'Lokasi Perusahaan';
+
+  return {
+    ...DEFAULT_META,
+    pricelists: isTrading
+      ? [
+          { id: 'pl1', name: `Daftar Harga Jual Standar ${companyLabel} (IDR)`, currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 1 },
+          { id: 'pl2', name: `Harga Distributor & Grosir ${companyLabel}`, currency: 'IDR', discountPolicy: 'Tampilkan harga publik & diskon', minQty: 500 },
+        ]
+      : DEFAULT_META.pricelists,
+    shippingMethods: [
+      { id: 'sm1', name: `Armada Pengiriman ${companyLabel}`, provider: 'Fixed Price', marginRate: 'Sesuai Rute', active: true },
+      { id: 'sm2', name: 'Cargo Darat / Ekspedisi Lintas Daerah', provider: 'Based on Rules', marginRate: 'Sesuai Berat (Kg)', active: true },
+      { id: 'sm3', name: `Ambil Sendiri di ${whName} (${whLocation})`, provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
+    ],
+  };
+}
+
+function loadMeta(data: ErpWorkspace): SalesConfigMeta {
+  const fallback = getDefaultMeta(data);
   try {
     const raw = localStorage.getItem(STORAGE_SALES_META_KEY);
-    if (raw) return { ...DEFAULT_META, ...(JSON.parse(raw) as Partial<SalesConfigMeta>) };
+    if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<SalesConfigMeta>) };
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_META;
+  return fallback;
 }
 
 export function OdooSalesSubViews({
@@ -116,7 +140,7 @@ export function OdooSalesSubViews({
   onOpenQuotationList,
   onNotify,
 }: SalesSubViewsProps) {
-  const [meta, setMeta] = useState<SalesConfigMeta>(loadMeta);
+  const [meta, setMeta] = useState<SalesConfigMeta>(() => loadMeta(data));
   const [newItemText, setNewItemText] = useState('');
   const [newItemExtra, setNewItemExtra] = useState('');
 
@@ -131,33 +155,89 @@ export function OdooSalesSubViews({
 
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
+  const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const activeCompanyLabel =
+    data.activeCompany?.shortName || data.activeCompany?.code || data.user?.companyName || 'ERP';
 
   if (subMenu === 'sales_teams') {
-    const draftOrders = data.salesOrders.filter((s) => s.state === 'draft');
-    const activeOrders = data.salesOrders.filter(
-      (s) => s.state !== 'draft' && s.state !== 'cancelled'
-    );
-    const totalRevenue = activeOrders.reduce((s, o) => s + o.totalAmount, 0);
-    const toInvoiceCount = activeOrders.filter((so) => !so.dpPaid).length;
+    const scopeLabel = (scope?: string | null) => {
+      switch (scope) {
+        case 'trading_customer':
+          return `Penjualan Customer (${activeCompanyLabel})`;
+        case 'maklon_jasa_only':
+          return 'Tim Jasa Maklon Murni (Toll Manufacturing)';
+        case 'maklon_internal':
+          return 'Tim Order Internal & Intercompany';
+        case 'maklon_jasa_and_material':
+        default:
+          return isTradingCompany
+            ? `Tim Penjualan & Distribusi ${activeCompanyLabel}`
+            : `Tim Maklon B2B & OEM (${activeCompanyLabel})`;
+      }
+    };
 
-    const teams = [
+    const invoiceSoIdsReady = new Set(
+      data.invoices
+        .filter((inv) => inv.moveType === 'out_invoice' && inv.state === 'draft' && inv.salesOrderId)
+        .map((inv) => inv.salesOrderId as number)
+    );
+
+    const teamGroups = new Map<
+      string,
       {
-        name: 'Tim Maklon Herbal B2B & OEM',
-        leader: data.user.displayName || 'Administrator',
-        openQuotations: draftOrders.length,
-        ordersToInvoice: toInvoiceCount,
-        monthlyRevenue: totalRevenue,
-        target: Math.max(100_000_000, totalRevenue * 1.25),
-      },
-      {
-        name: 'Tim Registrasi BPOM & Sampel R&D',
-        leader: 'Divisi Formulasi & CPOBAB',
-        openQuotations: data.boms.length,
+        name: string;
+        leader: string;
+        openQuotations: number;
+        ordersToInvoice: number;
+        monthlyRevenue: number;
+        orderCount: number;
+      }
+    >();
+
+    for (const so of data.salesOrders) {
+      const bucketName = scopeLabel(so.soScope);
+      const existing = teamGroups.get(bucketName) ?? {
+        name: bucketName,
+        leader: data.user.displayName || data.user.email || 'PIC Penjualan',
+        openQuotations: 0,
         ordersToInvoice: 0,
-        monthlyRevenue: Math.round(totalRevenue * 0.15),
-        target: 50_000_000,
-      },
-    ];
+        monthlyRevenue: 0,
+        orderCount: 0,
+      };
+      if (so.state === 'draft') {
+        existing.openQuotations += 1;
+      } else if (so.state !== 'cancelled') {
+        existing.monthlyRevenue += Number(so.totalAmount || 0);
+        existing.orderCount += 1;
+        if (
+          so.invoiceStatus === 'to_invoice' ||
+          invoiceSoIdsReady.has(so.id) ||
+          (!so.dpPaid && Number(so.dpPercent || 0) > 0)
+        ) {
+          existing.ordersToInvoice += 1;
+        }
+      }
+      teamGroups.set(bucketName, existing);
+    }
+
+    if (teamGroups.size === 0) {
+      const defaultTeamName = isTradingCompany
+        ? `Tim Penjualan & Distribusi ${activeCompanyLabel}`
+        : `Tim Maklon B2B & OEM (${activeCompanyLabel})`;
+      teamGroups.set(defaultTeamName, {
+        name: defaultTeamName,
+        leader: data.user.displayName || data.user.email || 'PIC Penjualan',
+        openQuotations: 0,
+        ordersToInvoice: 0,
+        monthlyRevenue: 0,
+        orderCount: 0,
+      });
+    }
+
+    const teams = Array.from(teamGroups.values()).map((t) => ({
+      ...t,
+      target: t.monthlyRevenue > 0 ? Math.round(t.monthlyRevenue * 1.2) : 0,
+    }));
 
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -464,17 +544,23 @@ export function OdooSalesSubViews({
 
       {subMenu === 'config_team' && (
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Tim Penjualan</h2>
+          <h2 className="text-base font-semibold text-slate-900">Tim Penjualan — {activeCompanyLabel}</h2>
           <div className="divide-y divide-slate-100 border border-slate-200 rounded">
             <div className="p-3.5 flex justify-between items-center">
               <div>
-                <div className="font-semibold text-slate-900">Tim Maklon B2B &amp; OEM</div>
+                <div className="font-semibold text-slate-900">
+                  {isTradingCompany
+                    ? `Tim Penjualan & Distribusi (${activeCompanyLabel})`
+                    : `Tim Maklon B2B & OEM (${activeCompanyLabel})`}
+                </div>
                 <div className="text-slate-500">
-                  Penanganan penawaran MOQ, formulasi R&amp;D, dan kontrak BPOM.
+                  {isTradingCompany
+                    ? 'Penanganan order penjualan customer, surat jalan, dan penagihan faktur.'
+                    : 'Penanganan penawaran maklon, kontrak OEM/toll manufacturing, dan jadwal produksi.'}
                 </div>
               </div>
               <span className="font-mono text-[#017E84] font-semibold">
-                {data.salesOrders.length} Order
+                {data.salesOrders.filter((s) => s.state !== 'cancelled').length} Order Aktif
               </span>
             </div>
           </div>

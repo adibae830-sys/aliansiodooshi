@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import { ErpWorkspace } from '../../types/erp';
+import {
+  DashboardSummaryData,
+  IntegrityCheckReport,
+  OdooExecutiveDashboard,
+} from './OdooExecutiveDashboard';
 
 export type OdooAppKey =
   | 'home'
@@ -17,6 +22,29 @@ interface OdooAppSwitcherProps {
   data: ErpWorkspace;
   onSelectApp: (app: OdooAppKey) => void;
   onOpenUserApprovals?: () => void;
+  onJumpToSubMenu?: (app: Exclude<OdooAppKey, 'home'>, subMenu: string) => void;
+  onFetchDashboardSummary?: (params: {
+    dateFrom: string;
+    dateTo: string;
+  }) => Promise<DashboardSummaryData>;
+  onFetchOperationalReport?: (
+    reportType: string,
+    params: { dateFrom: string; dateTo: string }
+  ) => Promise<Record<string, unknown>>;
+  onFetchIntercompanyReport?: (params: {
+    dateFrom: string;
+    dateTo: string;
+  }) => Promise<Record<string, unknown>>;
+  onFetchIntegrityCheck?: () => Promise<IntegrityCheckReport>;
+  onRepairIntegrityCheck?: () => Promise<{
+    repaired: {
+      residualsRepaired: number;
+      generatedInvoiceJournals: number;
+      generatedPaymentJournals: number;
+      sosResynced: number;
+    };
+    report: IntegrityCheckReport;
+  }>;
 }
 
 const SHI_LOGO_PATH = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
@@ -127,6 +155,12 @@ export function OdooAppSwitcher({
   data,
   onSelectApp,
   onOpenUserApprovals,
+  onJumpToSubMenu,
+  onFetchDashboardSummary,
+  onFetchOperationalReport,
+  onFetchIntercompanyReport,
+  onFetchIntegrityCheck,
+  onRepairIntegrityCheck,
 }: OdooAppSwitcherProps) {
   const [logoFailed, setLogoFailed] = useState(false);
 
@@ -271,7 +305,7 @@ export function OdooAppSwitcher({
         )}
 
         {/* App Launcher Grid */}
-        <div className="w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-x-6 gap-y-8 justify-items-center">
+        <div className="w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-x-6 gap-y-8 justify-items-center print:hidden">
           {apps.map((app) => (
             <button
               key={app.key}
@@ -291,6 +325,22 @@ export function OdooAppSwitcher({
           ))}
         </div>
       </div>
+
+      {/* Role-Aware Executive & Operational Dashboard + Reports Hub */}
+      {onFetchDashboardSummary && (
+        <div className="relative z-10 w-full flex justify-center">
+          <OdooExecutiveDashboard
+            data={data}
+            onSelectApp={onSelectApp}
+            onJumpToSubMenu={onJumpToSubMenu}
+            onFetchDashboardSummary={onFetchDashboardSummary}
+            onFetchOperationalReport={onFetchOperationalReport}
+            onFetchIntercompanyReport={onFetchIntercompanyReport}
+            onFetchIntegrityCheck={onFetchIntegrityCheck}
+            onRepairIntegrityCheck={onRepairIntegrityCheck}
+          />
+        </div>
+      )}
     </div>
   );
 }

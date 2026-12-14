@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Columns3,
   CreditCard,
+  Download,
   FileSpreadsheet,
   FileText,
   Landmark,
@@ -16,6 +17,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -29,6 +31,7 @@ import { formatIDR, formatQty, INVOICE_STATE_LABEL } from '../../lib/format';
 import {
   computeAgingFromWorkspace,
   computeBalanceSheetFromWorkspace,
+  computeCashFlowFromWorkspace,
   computeLedgerCashAndLiquidity,
   computeProfitAndLossFromWorkspace,
   computeTaxSummaryFromLedger,
@@ -411,6 +414,10 @@ export function OdooAccountingView({
   const [glAccountFilter, setGlAccountFilter] = useState<number>(0);
   const [serverReportNote, setServerReportNote] = useState<string | null>(null);
   const [loadingServerReport, setLoadingServerReport] = useState(false);
+  const [serverReportState, setServerReportState] = useState<{
+    key: string;
+    payload: Record<string, unknown>;
+  } | null>(null);
 
   // Step 7 Accounting Config local edit state
   const [configDraft, setConfigDraft] = useState<Partial<CompanyAccountingConfig>>({});
@@ -724,6 +731,10 @@ export function OdooAccountingView({
   const apAging = useMemo(
     () => computeAgingFromWorkspace(data, 'ap_aging', reportDateTo),
     [data, reportDateTo]
+  );
+  const cashFlow = useMemo(
+    () => computeCashFlowFromWorkspace(data, reportDateFrom, reportDateTo),
+    [data, reportDateFrom, reportDateTo]
   );
 
   const openCreateForm = (
@@ -1097,24 +1108,76 @@ export function OdooAccountingView({
 
   const serverReportKeyForSubMenu = (): string | null => {
     if (subMenu === 'trial_balance') return 'trial_balance';
-    if (subMenu === 'profit_loss') return 'profit_loss';
+    if (subMenu === 'profit_loss' || subMenu === 'analytic_report' || subMenu === 'executive_summary')
+      return 'profit_loss';
     if (subMenu === 'balance_sheet') return 'balance_sheet';
     if (subMenu === 'aged_receivable' || subMenu === 'aged_receivable_summary') return 'ar_aging';
     if (subMenu === 'aged_payable') return 'ap_aging';
     if (subMenu === 'general_ledger') return 'general_ledger';
+    if (subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') return 'cash_flow';
     return null;
   };
 
+  const activeServerReportType = serverReportKeyForSubMenu();
+  const activeServerRequestKey = activeServerReportType
+    ? `${activeCompanyId ?? 0}:${activeServerReportType}:${reportDateFrom}:${reportDateTo}:${
+        activeServerReportType === 'general_ledger' ? glAccountFilter : 0
+      }`
+    : null;
+
+  useEffect(() => {
+    if (!activeServerReportType || !activeServerRequestKey || !onFetchAccountingReport) return;
+    let cancelled = false;
+    setLoadingServerReport(true);
+    onFetchAccountingReport(activeServerReportType, {
+      dateFrom: reportDateFrom,
+      dateTo: reportDateTo,
+      accountId: activeServerReportType === 'general_ledger' ? glAccountFilter || null : null,
+    })
+      .then((res) => {
+        if (cancelled || !res) return;
+        setServerReportState({ key: activeServerRequestKey, payload: res });
+        setServerReportNote(
+          `Sinkron langsung dari Buku Besar Server (${new Date().toLocaleTimeString('id-ID')})`
+        );
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setServerReportNote(
+          e instanceof Error ? `Gagal sinkronisasi server: ${e.message}` : 'Gagal sinkronisasi server'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingServerReport(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeServerReportType,
+    activeServerRequestKey,
+    onFetchAccountingReport,
+    reportDateFrom,
+    reportDateTo,
+    glAccountFilter,
+    companyJournalEntries.length,
+    companyPayments.length,
+    data.invoices.length,
+  ]);
+
   const triggerServerReportRefresh = async () => {
     const rType = serverReportKeyForSubMenu();
-    if (!rType || !onFetchAccountingReport) return;
+    if (!rType || !activeServerRequestKey || !onFetchAccountingReport) return;
     setLoadingServerReport(true);
     try {
-      await onFetchAccountingReport(rType, {
+      const res = await onFetchAccountingReport(rType, {
         dateFrom: reportDateFrom,
         dateTo: reportDateTo,
-        accountId: glAccountFilter || null,
+        accountId: rType === 'general_ledger' ? glAccountFilter || null : null,
       });
+      if (res) {
+        setServerReportState({ key: activeServerRequestKey, payload: res });
+      }
       setServerReportNote(
         `Terverifikasi langsung dari PostgreSQL GL (${new Date().toLocaleTimeString('id-ID')})`
       );
@@ -1125,6 +1188,289 @@ export function OdooAccountingView({
     } finally {
       setLoadingServerReport(false);
     }
+  };
+
+  const matchedServerPayload =
+    serverReportState && activeServerRequestKey && serverReportState.key === activeServerRequestKey
+      ? serverReportState.payload
+      : null;
+
+  const effectiveTrialBalance =
+    subMenu === 'trial_balance' &&
+    matchedServerPayload &&
+    Array.isArray(matchedServerPayload.rows) &&
+    matchedServerPayload.totals
+      ? {
+          postedEntryCount: Number(
+            matchedServerPayload.postedEntryCount ?? trialBalance.postedEntryCount
+          ),
+          rows: matchedServerPayload.rows as typeof trialBalance.rows,
+          totals: matchedServerPayload.totals as typeof trialBalance.totals,
+          isBalanced: Boolean(matchedServerPayload.isBalanced),
+        }
+      : trialBalance;
+
+  const effectiveProfitAndLoss =
+    (subMenu === 'profit_loss' || subMenu === 'analytic_report' || subMenu === 'executive_summary') &&
+    matchedServerPayload &&
+    Array.isArray(matchedServerPayload.revenueRows)
+      ? (matchedServerPayload as unknown as typeof profitAndLoss)
+      : profitAndLoss;
+
+  const effectiveBalanceSheet =
+    subMenu === 'balance_sheet' &&
+    matchedServerPayload &&
+    Array.isArray(matchedServerPayload.assetRows)
+      ? (matchedServerPayload as unknown as typeof balanceSheet)
+      : balanceSheet;
+
+  const normalizeAgingPayload = (
+    raw: Record<string, unknown>,
+    fallback: typeof arAging
+  ): typeof arAging => {
+    if (!Array.isArray(raw.rows) || !raw.totals) return fallback;
+    const rows = (raw.rows as Array<Record<string, unknown>>).map((r) => {
+      const docs = Array.isArray(r.documents)
+        ? (r.documents as Array<Record<string, unknown>>)
+        : [];
+      return {
+        ...(r as unknown as (typeof arAging.rows)[number]),
+        hasIntercompany: Boolean(
+          r.hasIntercompany || docs.some((d) => Boolean(d.isIntercompany))
+        ),
+      };
+    });
+    return {
+      rows,
+      totals: raw.totals as typeof arAging.totals,
+    };
+  };
+
+  const effectiveArAging =
+    (subMenu === 'aged_receivable' || subMenu === 'aged_receivable_summary') &&
+    matchedServerPayload
+      ? normalizeAgingPayload(matchedServerPayload, arAging)
+      : arAging;
+
+  const effectiveApAging =
+    subMenu === 'aged_payable' && matchedServerPayload
+      ? normalizeAgingPayload(matchedServerPayload, apAging)
+      : apAging;
+
+  const effectiveCashFlow =
+    (subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') &&
+    matchedServerPayload &&
+    Array.isArray(matchedServerPayload.rows)
+      ? (matchedServerPayload as unknown as typeof cashFlow)
+      : cashFlow;
+
+  const effectiveGlRows = useMemo(() => {
+    if (
+      subMenu === 'general_ledger' &&
+      matchedServerPayload &&
+      Array.isArray(matchedServerPayload.rows)
+    ) {
+      const rawRows = matchedServerPayload.rows as Array<{
+        id: number;
+        accountId: number;
+        accountCode: string;
+        accountName: string;
+        entryId: number;
+        entryNumber: string;
+        entryDate: string;
+        ref: string | null;
+        partnerName: string | null;
+        label: string;
+        debit: number;
+        credit: number;
+        reconciled: boolean;
+      }>;
+      return rawRows
+        .map((r) => ({
+          id: r.id,
+          journalEntryId: r.entryId,
+          date: r.entryDate || '',
+          move: r.entryNumber || `JRN #${r.entryId}`,
+          ref: r.ref || '',
+          state: 'posted',
+          accountId: r.accountId,
+          account: `${r.accountCode} ${r.accountName}`.trim(),
+          partner: r.partnerName || '-',
+          label: r.label,
+          debit: Number(r.debit || 0),
+          credit: Number(r.credit || 0),
+          reconciled: Boolean(r.reconciled),
+          reconcileRef: null as string | null,
+        }))
+        .filter((row) => {
+          if (glAccountFilter > 0 && row.accountId !== glAccountFilter) return false;
+          for (const fk of activeFilters) {
+            if (fk === 'draft') return false;
+            if (fk === 'paid' && !row.reconciled) return false;
+          }
+          for (const cf of customFilters) {
+            const needle = cf.value.trim().toLowerCase();
+            if (!needle) continue;
+            const target =
+              cf.field === 'partner'
+                ? row.partner
+                : cf.field === 'description'
+                  ? row.label
+                  : row.move;
+            if (!target.toLowerCase().includes(needle)) return false;
+          }
+          if (!search.trim()) return true;
+          const q = search.toLowerCase();
+          return (
+            row.move.toLowerCase().includes(q) ||
+            row.account.toLowerCase().includes(q) ||
+            row.partner.toLowerCase().includes(q) ||
+            row.label.toLowerCase().includes(q) ||
+            row.ref.toLowerCase().includes(q)
+          );
+        });
+    }
+    return realJournalItemRows;
+  }, [
+    subMenu,
+    matchedServerPayload,
+    realJournalItemRows,
+    glAccountFilter,
+    activeFilters,
+    customFilters,
+    search,
+  ]);
+
+  const downloadCsvFile = (
+    filename: string,
+    headers: string[],
+    rows: Array<Array<string | number>>
+  ) => {
+    const esc = (v: string | number) => {
+      const s = String(v ?? '');
+      return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csvContent =
+      '\uFEFF' + [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCurrentAccountingCsv = () => {
+    const compCode = (data.activeCompany?.code || 'ERP').toLowerCase();
+    const stamp = `${reportDateFrom}_${reportDateTo}`;
+    if (subMenu === 'general_ledger' || subMenu === 'journal_items' || subMenu === 'partner_ledger') {
+      downloadCsvFile(
+        `${compCode}_buku_besar_${stamp}.csv`,
+        ['Tanggal', 'Nomor Jurnal', 'Akun', 'Mitra', 'Label', 'Debit', 'Kredit', 'Status'],
+        effectiveGlRows.map((r) => [
+          r.date,
+          r.move,
+          r.account,
+          r.partner,
+          r.label,
+          r.debit,
+          r.credit,
+          r.reconciled ? 'Matched' : r.state,
+        ])
+      );
+      return;
+    }
+    if (subMenu === 'trial_balance') {
+      downloadCsvFile(
+        `${compCode}_neraca_saldo_${stamp}.csv`,
+        [
+          'Kode Akun',
+          'Nama Akun',
+          'Saldo Awal Dr',
+          'Saldo Awal Cr',
+          'Mutasi Dr',
+          'Mutasi Cr',
+          'Saldo Akhir Dr',
+          'Saldo Akhir Cr',
+        ],
+        effectiveTrialBalance.rows.map((r) => [
+          r.code,
+          r.name,
+          r.openingDebit,
+          r.openingCredit,
+          r.periodDebit,
+          r.periodCredit,
+          r.endingDebit,
+          r.endingCredit,
+        ])
+      );
+      return;
+    }
+    if (subMenu === 'balance_sheet') {
+      const bsRows: Array<Array<string | number>> = [
+        ...effectiveBalanceSheet.assetRows.map((r) => ['ASET', r.code, r.name, r.balance]),
+        ...effectiveBalanceSheet.liabilityRows.map((r) => ['KEWAJIBAN', r.code, r.name, r.balance]),
+        ...effectiveBalanceSheet.equityRows.map((r) => ['EKUITAS', r.code, r.name, r.balance]),
+      ];
+      downloadCsvFile(`${compCode}_neraca_${reportDateTo}.csv`, ['Kategori', 'Kode', 'Akun', 'Saldo'], bsRows);
+      return;
+    }
+    if (
+      subMenu === 'aged_receivable' ||
+      subMenu === 'aged_receivable_summary' ||
+      subMenu === 'aged_payable'
+    ) {
+      const aging = subMenu === 'aged_payable' ? effectiveApAging : effectiveArAging;
+      downloadCsvFile(
+        `${compCode}_${subMenu === 'aged_payable' ? 'ap_aging' : 'ar_aging'}_${reportDateTo}.csv`,
+        ['Mitra', 'Intercompany', 'Belum Jatuh Tempo', '1-30 Hari', '31-60 Hari', '61-90 Hari', '>90 Hari', 'Total Sisa'],
+        aging.rows.map((r) => [
+          r.partnerName,
+          r.hasIntercompany ? 'Ya' : 'Tidak',
+          r.current,
+          r.days1_30,
+          r.days31_60,
+          r.days61_90,
+          r.over90,
+          r.total,
+        ])
+      );
+      return;
+    }
+    if (subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') {
+      downloadCsvFile(
+        `${compCode}_arus_kas_${stamp}.csv`,
+        ['Tanggal', 'Jurnal', 'Akun Kas/Bank', 'Mitra', 'Keterangan', 'Kategori', 'Kas Masuk', 'Kas Keluar', 'Perubahan Bersih'],
+        effectiveCashFlow.rows.map((r) => [
+          r.entryDate,
+          r.entryNumber,
+          `${r.accountCode} ${r.accountName}`.trim(),
+          r.partnerName || '-',
+          r.label,
+          r.category,
+          r.inflow,
+          r.outflow,
+          r.netChange,
+        ])
+      );
+      return;
+    }
+    const pnlRows: Array<Array<string | number>> = [
+      ...effectiveProfitAndLoss.revenueRows.map((r) => ['Pendapatan', r.code, r.name, r.amount]),
+      ...effectiveProfitAndLoss.cogsRows.map((r) => ['HPP', r.code, r.name, -r.amount]),
+      ...effectiveProfitAndLoss.expenseRows.map((r) => ['Beban Operasional', r.code, r.name, -r.amount]),
+      ...effectiveProfitAndLoss.otherIncomeRows.map((r) => ['Pendapatan Lain', r.code, r.name, r.amount]),
+      ...effectiveProfitAndLoss.otherExpenseRows.map((r) => ['Beban Lain', r.code, r.name, -r.amount]),
+      ['Ringkasan', '', 'Laba / (Rugi) Bersih', effectiveProfitAndLoss.netProfit],
+    ];
+    downloadCsvFile(
+      `${compCode}_laba_rugi_${stamp}.csv`,
+      ['Kelompok', 'Kode', 'Akun', 'Nominal'],
+      pnlRows
+    );
   };
 
   const openPostableInvoicesForPayment = data.invoices.filter((inv) => {
@@ -3298,7 +3644,7 @@ export function OdooAccountingView({
           subMenu === 'partner_ledger') && (
           <div className="space-y-3">
             {(subMenu === 'general_ledger' || subMenu === 'partner_ledger') && (
-              <div className="bg-white border border-slate-200 rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="bg-white border border-slate-200 rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-1.5">
                     <span className="text-slate-600 font-medium">Dari:</span>
@@ -3333,17 +3679,41 @@ export function OdooAccountingView({
                     </select>
                   )}
                 </div>
-                {onFetchAccountingReport && serverReportKeyForSubMenu() && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={loadingServerReport}
-                    onClick={triggerServerReportRefresh}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-medium inline-flex items-center gap-1.5"
+                    onClick={handleExportCurrentAccountingCsv}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingServerReport ? 'animate-spin' : ''}`} />
-                    <span>Verifikasi Server GL</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Ekspor CSV</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Cetak / PDF</span>
+                  </button>
+                  {onFetchAccountingReport && serverReportKeyForSubMenu() && (
+                    <button
+                      type="button"
+                      disabled={loadingServerReport}
+                      onClick={triggerServerReportRefresh}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-medium inline-flex items-center gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingServerReport ? 'animate-spin' : ''}`} />
+                      <span>Verifikasi Server GL</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {subMenu === 'general_ledger' && serverReportNote && (
+              <div className="text-[11px] text-emerald-700 font-medium px-1">
+                {serverReportNote}
               </div>
             )}
 
@@ -3363,7 +3733,7 @@ export function OdooAccountingView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {realJournalItemRows.map((row) => (
+                    {effectiveGlRows.map((row) => (
                       <tr key={row.id}>
                         <td className="py-2 px-4 font-mono text-slate-600">{row.date}</td>
                         <td className="py-2 px-4 font-mono font-semibold text-[#017E84]">
@@ -3389,7 +3759,7 @@ export function OdooAccountingView({
                         </td>
                       </tr>
                     ))}
-                    {realJournalItemRows.length === 0 && (
+                    {effectiveGlRows.length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-10 text-center text-slate-500">
                           Belum ada item jurnal pada filter ini.
@@ -3397,17 +3767,17 @@ export function OdooAccountingView({
                       </tr>
                     )}
                   </tbody>
-                  {realJournalItemRows.length > 0 && (
+                  {effectiveGlRows.length > 0 && (
                     <tfoot>
                       <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
                         <td colSpan={5} className="py-2.5 px-4 text-right">
-                          Total ({realJournalItemRows.length} baris):
+                          Total ({effectiveGlRows.length} baris):
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {formatIDR(realJournalItemRows.reduce((s, r) => s + r.debit, 0))}
+                          {formatIDR(effectiveGlRows.reduce((s, r) => s + r.debit, 0))}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                          {formatIDR(realJournalItemRows.reduce((s, r) => s + r.credit, 0))}
+                          {formatIDR(effectiveGlRows.reduce((s, r) => s + r.credit, 0))}
                         </td>
                         <td className="py-2.5 px-4" />
                       </tr>
@@ -3593,18 +3963,22 @@ export function OdooAccountingView({
 
         {/* 10. REAL LEDGER FINANCIAL STATEMENTS */}
         {isFinancialReportMenu && (
-          <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded p-6 sm:p-8 space-y-5 text-xs">
+          <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded p-6 sm:p-8 space-y-5 text-xs print:border-0 print:p-0">
             <div className="border-b border-slate-200 pb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">{SUB_TITLES[subMenu]}</h2>
                 <p className="text-slate-500">
                   {data.activeCompany?.legalName || data.user.companyName} ({data.activeCompany?.code || 'ERP'})
+                  {data.activeCompany?.npwp ? ` · NPWP: ${data.activeCompany.npwp}` : ''}
+                </p>
+                <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                  Periode: {reportDateFrom} s/d {reportDateTo}
                 </p>
                 {serverReportNote && (
-                  <p className="text-[11px] text-emerald-700 font-medium mt-1">{serverReportNote}</p>
+                  <p className="text-[11px] text-emerald-700 font-medium mt-1 print:hidden">{serverReportNote}</p>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 print:hidden">
                 <input
                   type="date"
                   value={reportDateFrom}
@@ -3618,6 +3992,22 @@ export function OdooAccountingView({
                   onChange={(e) => setReportDateTo(e.target.value)}
                   className="px-2 py-1 border border-slate-300 rounded font-mono text-[11px]"
                 />
+                <button
+                  type="button"
+                  onClick={handleExportCurrentAccountingCsv}
+                  className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Ekspor CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
+                >
+                  <Printer className="w-3 h-3" />
+                  <span>Cetak / PDF</span>
+                </button>
                 {onFetchAccountingReport && serverReportKeyForSubMenu() && (
                   <button
                     type="button"
@@ -3639,16 +4029,16 @@ export function OdooAccountingView({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-600">
-                    Berdasarkan {trialBalance.postedEntryCount} Entri Jurnal Posted s/d {reportDateTo}
+                    Berdasarkan {effectiveTrialBalance.postedEntryCount} Entri Jurnal Posted s/d {reportDateTo}
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded font-semibold ${
-                      trialBalance.isBalanced
+                      effectiveTrialBalance.isBalanced
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         : 'bg-rose-50 text-rose-700 border border-rose-200'
                     }`}
                   >
-                    {trialBalance.isBalanced ? 'Balanced (Debit = Kredit)' : 'Tidak Seimbang'}
+                    {effectiveTrialBalance.isBalanced ? 'Balanced (Debit = Kredit)' : 'Tidak Seimbang'}
                   </span>
                 </div>
                 <div className="overflow-x-auto">
@@ -3666,7 +4056,7 @@ export function OdooAccountingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {trialBalance.rows.map((r) => (
+                      {effectiveTrialBalance.rows.map((r) => (
                         <tr key={r.accountId}>
                           <td className="py-2 px-3 font-mono text-slate-700">{r.code}</td>
                           <td className="py-2 px-3 font-medium text-slate-900">{r.name}</td>
@@ -3690,7 +4080,7 @@ export function OdooAccountingView({
                           </td>
                         </tr>
                       ))}
-                      {trialBalance.rows.length === 0 && (
+                      {effectiveTrialBalance.rows.length === 0 && (
                         <tr>
                           <td colSpan={8} className="py-8 text-center text-slate-500">
                             Belum ada mutasi jurnal terposting pada periode ini.
@@ -3704,22 +4094,22 @@ export function OdooAccountingView({
                           TOTAL NERACA SALDO
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.openingDebit)}
+                          {formatIDR(effectiveTrialBalance.totals.openingDebit)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.openingCredit)}
+                          {formatIDR(effectiveTrialBalance.totals.openingCredit)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.periodDebit)}
+                          {formatIDR(effectiveTrialBalance.totals.periodDebit)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.periodCredit)}
+                          {formatIDR(effectiveTrialBalance.totals.periodCredit)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.endingDebit)}
+                          {formatIDR(effectiveTrialBalance.totals.endingDebit)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatIDR(trialBalance.totals.endingCredit)}
+                          {formatIDR(effectiveTrialBalance.totals.endingCredit)}
                         </td>
                       </tr>
                     </tfoot>
@@ -3734,12 +4124,12 @@ export function OdooAccountingView({
                 <div className="flex justify-end">
                   <span
                     className={`px-2.5 py-0.5 rounded font-semibold ${
-                      balanceSheet.isBalanced
+                      effectiveBalanceSheet.isBalanced
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         : 'bg-rose-50 text-rose-700 border border-rose-200'
                     }`}
                   >
-                    {balanceSheet.isBalanced
+                    {effectiveBalanceSheet.isBalanced
                       ? 'Neraca Seimbang (Aset = Kewajiban + Ekuitas)'
                       : 'Neraca Tidak Seimbang'}
                   </span>
@@ -3750,7 +4140,7 @@ export function OdooAccountingView({
                     ASET
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
-                    {balanceSheet.assetRows.map((r) => (
+                    {effectiveBalanceSheet.assetRows.map((r) => (
                       <div key={r.accountId} className="py-2 flex justify-between">
                         <span>
                           <span className="font-mono text-slate-500 mr-2">{r.code}</span>
@@ -3759,13 +4149,13 @@ export function OdooAccountingView({
                         <span className="font-mono tabular-nums">{formatIDR(r.balance)}</span>
                       </div>
                     ))}
-                    {balanceSheet.assetRows.length === 0 && (
+                    {effectiveBalanceSheet.assetRows.length === 0 && (
                       <div className="py-3 text-slate-400">Belum ada saldo aset di Buku Besar.</div>
                     )}
                     <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
                       <span>Total Aset</span>
                       <span className="font-mono tabular-nums">
-                        {formatIDR(balanceSheet.totalAssets)}
+                        {formatIDR(effectiveBalanceSheet.totalAssets)}
                       </span>
                     </div>
                   </div>
@@ -3776,7 +4166,7 @@ export function OdooAccountingView({
                     KEWAJIBAN
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
-                    {balanceSheet.liabilityRows.map((r) => (
+                    {effectiveBalanceSheet.liabilityRows.map((r) => (
                       <div key={r.accountId} className="py-2 flex justify-between">
                         <span>
                           <span className="font-mono text-slate-500 mr-2">{r.code}</span>
@@ -3788,7 +4178,7 @@ export function OdooAccountingView({
                     <div className="flex justify-between font-semibold py-2 border-t border-slate-200">
                       <span>Total Kewajiban</span>
                       <span className="font-mono tabular-nums">
-                        {formatIDR(balanceSheet.totalLiabilities)}
+                        {formatIDR(effectiveBalanceSheet.totalLiabilities)}
                       </span>
                     </div>
                   </div>
@@ -3799,7 +4189,7 @@ export function OdooAccountingView({
                     EKUITAS
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
-                    {balanceSheet.equityRows.map((r) => (
+                    {effectiveBalanceSheet.equityRows.map((r) => (
                       <div key={r.accountId} className="py-2 flex justify-between">
                         <span>
                           <span className="font-mono text-slate-500 mr-2">{r.code}</span>
@@ -3811,7 +4201,7 @@ export function OdooAccountingView({
                     <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
                       <span>Total Kewajiban &amp; Ekuitas</span>
                       <span className="font-mono tabular-nums">
-                        {formatIDR(balanceSheet.totalLiabilitiesAndEquity)}
+                        {formatIDR(effectiveBalanceSheet.totalLiabilitiesAndEquity)}
                       </span>
                     </div>
                   </div>
@@ -3825,7 +4215,7 @@ export function OdooAccountingView({
               subMenu === 'aged_payable') && (
               <div className="space-y-3">
                 {(() => {
-                  const aging = subMenu === 'aged_payable' ? apAging : arAging;
+                  const aging = subMenu === 'aged_payable' ? effectiveApAging : effectiveArAging;
                   return (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse">
@@ -3926,119 +4316,399 @@ export function OdooAccountingView({
               </div>
             )}
 
-            {/* 10D. PROFIT & LOSS & MANAGEMENT SUMMARIES */}
-            {subMenu !== 'trial_balance' &&
-              subMenu !== 'balance_sheet' &&
-              subMenu !== 'aged_receivable' &&
-              subMenu !== 'aged_receivable_summary' &&
-              subMenu !== 'aged_payable' && (
-                <div className="space-y-4">
-                  <div>
-                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                      PENDAPATAN (4*)
-                    </div>
-                    <div className="pl-2 divide-y divide-slate-100">
-                      {profitAndLoss.revenueRows.map((r) => (
-                        <div key={r.accountId} className="py-2 flex justify-between">
-                          <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
-                          </span>
-                          <span className="font-mono tabular-nums font-semibold text-emerald-700">
-                            {formatIDR(r.amount)}
-                          </span>
-                        </div>
-                      ))}
-                      {profitAndLoss.revenueRows.length === 0 && (
-                        <div className="py-2 text-slate-400">Belum ada pendapatan terposting pada periode ini.</div>
-                      )}
-                      <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
-                        <span>Total Pendapatan</span>
-                        <span className="font-mono tabular-nums text-emerald-700">
-                          {formatIDR(profitAndLoss.totalRevenue)}
-                        </span>
-                      </div>
+            {/* 10D. CASH FLOW STATEMENT */}
+            {(subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="border border-slate-200 rounded p-3 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">Saldo Kas Awal</div>
+                    <div className="font-mono font-bold text-sm text-slate-900 mt-0.5 tabular-nums">
+                      {formatIDR(effectiveCashFlow.openingCash)}
                     </div>
                   </div>
-
-                  <div>
-                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                      HARGA POKOK PENJUALAN (5*)
-                    </div>
-                    <div className="pl-2 divide-y divide-slate-100">
-                      {profitAndLoss.cogsRows.map((r) => (
-                        <div key={r.accountId} className="py-2 flex justify-between">
-                          <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
-                          </span>
-                          <span className="font-mono tabular-nums text-rose-700">
-                            ({formatIDR(r.amount)})
-                          </span>
-                        </div>
-                      ))}
-                      <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
-                        <span>Laba Kotor</span>
-                        <span className="font-mono tabular-nums">
-                          {formatIDR(profitAndLoss.grossProfit)}
-                        </span>
-                      </div>
+                  <div className="border border-emerald-200 rounded p-3 bg-emerald-50/50">
+                    <div className="text-[11px] text-emerald-700">Kas Masuk (Inflow)</div>
+                    <div className="font-mono font-bold text-sm text-emerald-700 mt-0.5 tabular-nums">
+                      +{formatIDR(effectiveCashFlow.totalInflow)}
                     </div>
                   </div>
-
-                  <div>
-                    <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                      BEBAN OPERASIONAL &amp; LAINNYA (6*, 8*)
-                    </div>
-                    <div className="pl-2 divide-y divide-slate-100">
-                      {profitAndLoss.expenseRows.map((r) => (
-                        <div key={r.accountId} className="py-2 flex justify-between">
-                          <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
-                          </span>
-                          <span className="font-mono tabular-nums text-rose-700">
-                            ({formatIDR(r.amount)})
-                          </span>
-                        </div>
-                      ))}
-                      {profitAndLoss.otherIncomeRows.map((r) => (
-                        <div key={r.accountId} className="py-2 flex justify-between">
-                          <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
-                          </span>
-                          <span className="font-mono tabular-nums text-emerald-700">
-                            {formatIDR(r.amount)}
-                          </span>
-                        </div>
-                      ))}
-                      {profitAndLoss.otherExpenseRows.map((r) => (
-                        <div key={r.accountId} className="py-2 flex justify-between">
-                          <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
-                          </span>
-                          <span className="font-mono tabular-nums text-rose-700">
-                            ({formatIDR(r.amount)})
-                          </span>
-                        </div>
-                      ))}
+                  <div className="border border-rose-200 rounded p-3 bg-rose-50/50">
+                    <div className="text-[11px] text-rose-700">Kas Keluar (Outflow)</div>
+                    <div className="font-mono font-bold text-sm text-rose-700 mt-0.5 tabular-nums">
+                      -{formatIDR(effectiveCashFlow.totalOutflow)}
                     </div>
                   </div>
-
-                  <div className="flex justify-between pt-3 border-t-2 border-slate-300 text-sm font-bold text-slate-900">
-                    <span>Laba / (Rugi) Bersih</span>
-                    <span
-                      className={`font-mono tabular-nums ${
-                        profitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  <div className="border border-slate-200 rounded p-3 bg-white">
+                    <div className="text-[11px] text-slate-500">Perubahan Bersih</div>
+                    <div
+                      className={`font-mono font-bold text-sm mt-0.5 tabular-nums ${
+                        effectiveCashFlow.netCashChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >
-                      {formatIDR(profitAndLoss.netProfit)}
-                    </span>
+                      {formatIDR(effectiveCashFlow.netCashChange)}
+                    </div>
+                  </div>
+                  <div className="border border-slate-300 rounded p-3 bg-slate-900 text-white">
+                    <div className="text-[11px] text-slate-300">Saldo Kas Akhir</div>
+                    <div className="font-mono font-bold text-sm mt-0.5 tabular-nums">
+                      {formatIDR(effectiveCashFlow.endingCash)}
+                    </div>
                   </div>
                 </div>
-              )}
+
+                <div className="overflow-x-auto border border-slate-200 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-3">Tanggal</th>
+                        <th className="py-2 px-3">Jurnal</th>
+                        <th className="py-2 px-3">Akun Kas/Bank</th>
+                        <th className="py-2 px-3">Mitra &amp; Keterangan</th>
+                        <th className="py-2 px-3">Kategori</th>
+                        <th className="py-2 px-3 text-right">Kas Masuk</th>
+                        <th className="py-2 px-3 text-right">Kas Keluar</th>
+                        <th className="py-2 px-3 text-right">Net</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {effectiveCashFlow.rows.map((r) => (
+                        <tr key={r.id}>
+                          <td className="py-2 px-3 font-mono text-slate-600">{r.entryDate}</td>
+                          <td className="py-2 px-3 font-mono font-semibold text-[#017E84]">
+                            {r.entryNumber}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-700">
+                            {r.accountCode} {r.accountName}
+                          </td>
+                          <td className="py-2 px-3 text-slate-800">
+                            <div className="font-medium">{r.partnerName || '-'}</div>
+                            <div className="text-[11px] text-slate-500">{r.label}</div>
+                          </td>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                                r.category === 'intercompany'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {r.category}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">
+                            {r.inflow > 0 ? formatIDR(r.inflow) : '-'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700">
+                            {r.outflow > 0 ? formatIDR(r.outflow) : '-'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">
+                            {formatIDR(r.netChange)}
+                          </td>
+                        </tr>
+                      ))}
+                      {effectiveCashFlow.rows.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-slate-500">
+                            Belum ada mutasi kas/bank pada periode ini.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 10E. EXECUTIVE SUMMARY */}
+            {subMenu === 'executive_summary' && (
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">Kas &amp; Bank (GL)</div>
+                    <div className="font-mono font-bold text-base text-slate-900 mt-1 tabular-nums">
+                      {formatIDR(netCash)}
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">Pendapatan Periode</div>
+                    <div className="font-mono font-bold text-base text-emerald-700 mt-1 tabular-nums">
+                      {formatIDR(effectiveProfitAndLoss.totalRevenue)}
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">Laba / (Rugi) Bersih</div>
+                    <div
+                      className={`font-mono font-bold text-base mt-1 tabular-nums ${
+                        effectiveProfitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatIDR(effectiveProfitAndLoss.netProfit)}
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">Valuasi Persediaan Pemilik</div>
+                    <div className="font-mono font-bold text-base text-slate-900 mt-1 tabular-nums">
+                      {formatIDR(inventoryValue)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="border border-slate-200 rounded p-4 space-y-2">
+                    <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                      Posisi Piutang &amp; Utang Terbuka
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Piutang Dagang Eksternal</span>
+                      <span className="font-mono tabular-nums font-semibold">{formatIDR(tradeReceivableTotal)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Piutang Intercompany (Jasa Maklon)</span>
+                      <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                        {formatIDR(intercompanyReceivableTotal)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-100 pt-1.5">
+                      <span className="font-semibold text-slate-800">Total Sisa Piutang (AR)</span>
+                      <span className="font-mono tabular-nums font-bold">{formatIDR(receivableTotal)}</span>
+                    </div>
+                    <div className="flex justify-between pt-1">
+                      <span className="font-semibold text-slate-800">Total Sisa Utang Vendor (AP)</span>
+                      <span className="font-mono tabular-nums font-bold text-rose-700">{formatIDR(payableTotal)}</span>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 rounded p-4 space-y-2">
+                    <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                      Neraca &amp; Kewajiban PPN
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Total Aset</span>
+                      <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalAssets)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Total Kewajiban</span>
+                      <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalLiabilities)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Total Ekuitas (incl. Laba Berjalan)</span>
+                      <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalEquity)}</span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-100 pt-1.5">
+                      <span className="text-slate-600">PPN Keluaran - PPN Masukan</span>
+                      <span className="font-mono tabular-nums font-bold">{formatIDR(ppnKurangBayar)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 10F. INVOICE ANALYSIS */}
+            {subMenu === 'invoice_analysis' && (
+              <div className="space-y-4">
+                {(() => {
+                  const invActive = data.invoices.filter((i) => i.state !== 'cancelled');
+                  const groups = new Map<
+                    string,
+                    { label: string; count: number; dpp: number; tax: number; total: number; paid: number; residual: number }
+                  >();
+                  for (const inv of invActive) {
+                    const key = `${inv.moveType}:${inv.invoiceScope || 'standard'}`;
+                    const label =
+                      inv.invoiceScope === 'shi_maklon_service'
+                        ? 'SHI Service Invoice (Jasa Maklon ke Trading)'
+                        : inv.invoiceScope === 'trading_customer_sales'
+                          ? 'Trading Sales Invoice (Customer)'
+                          : inv.moveType === 'in_bill'
+                            ? 'Vendor Bill (Pembelian Bahan)'
+                            : inv.moveType === 'out_invoice'
+                              ? 'Faktur Penjualan Standar'
+                              : inv.moveType;
+                    const row = groups.get(key) || {
+                      label,
+                      count: 0,
+                      dpp: 0,
+                      tax: 0,
+                      total: 0,
+                      paid: 0,
+                      residual: 0,
+                    };
+                    const amt = Number(inv.amount || 0);
+                    const tax = Number(inv.taxAmount || 0);
+                    const paid = Number(inv.amountPaid || 0);
+                    const res =
+                      inv.residualAmount !== null && inv.residualAmount !== undefined
+                        ? Number(inv.residualAmount)
+                        : Math.max(0, amt - paid);
+                    row.count += 1;
+                    row.dpp += Math.max(0, amt - tax);
+                    row.tax += tax;
+                    row.total += amt;
+                    row.paid += paid;
+                    row.residual += inv.state === 'posted' ? res : 0;
+                    groups.set(key, row);
+                  }
+                  const summaryRows = Array.from(groups.values());
+                  return (
+                    <div className="overflow-x-auto border border-slate-200 rounded">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                            <th className="py-2 px-3">Kategori &amp; Lingkup Dokumen</th>
+                            <th className="py-2 px-3 text-right">Jml Dokumen</th>
+                            <th className="py-2 px-3 text-right">DPP</th>
+                            <th className="py-2 px-3 text-right">PPN</th>
+                            <th className="py-2 px-3 text-right">Total Nilai</th>
+                            <th className="py-2 px-3 text-right">Terbayar</th>
+                            <th className="py-2 px-3 text-right">Sisa Terbuka</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {summaryRows.map((g) => (
+                            <tr key={g.label}>
+                              <td className="py-2 px-3 font-medium text-slate-900">{g.label}</td>
+                              <td className="py-2 px-3 text-right font-mono">{g.count}</td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums">{formatIDR(g.dpp)}</td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums">{formatIDR(g.tax)}</td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">
+                                {formatIDR(g.total)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">
+                                {formatIDR(g.paid)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-[#714B67]">
+                                {formatIDR(g.residual)}
+                              </td>
+                            </tr>
+                          ))}
+                          {summaryRows.length === 0 && (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-slate-500">
+                                Belum ada dokumen faktur atau tagihan aktif.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* 10G. PROFIT & LOSS & ANALYTIC REPORT */}
+            {(subMenu === 'profit_loss' ||
+              subMenu === 'analytic_report' ||
+              subMenu === 'tax_report' ||
+              subMenu === 'fiscal_report' ||
+              subMenu === 'depreciation') && (
+              <div className="space-y-4">
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    PENDAPATAN (4*)
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {effectiveProfitAndLoss.revenueRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                          {formatIDR(r.amount)}
+                        </span>
+                      </div>
+                    ))}
+                    {effectiveProfitAndLoss.revenueRows.length === 0 && (
+                      <div className="py-2 text-slate-400">Belum ada pendapatan terposting pada periode ini.</div>
+                    )}
+                    <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
+                      <span>Total Pendapatan</span>
+                      <span className="font-mono tabular-nums text-emerald-700">
+                        {formatIDR(effectiveProfitAndLoss.totalRevenue)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    HARGA POKOK PENJUALAN (5*)
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {effectiveProfitAndLoss.cogsRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums text-rose-700">
+                          ({formatIDR(r.amount)})
+                        </span>
+                      </div>
+                    ))}
+                    <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
+                      <span>Laba Kotor</span>
+                      <span className="font-mono tabular-nums">
+                        {formatIDR(effectiveProfitAndLoss.grossProfit)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
+                    BEBAN OPERASIONAL &amp; LAINNYA (6*, 8*)
+                  </div>
+                  <div className="pl-2 divide-y divide-slate-100">
+                    {effectiveProfitAndLoss.expenseRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums text-rose-700">
+                          ({formatIDR(r.amount)})
+                        </span>
+                      </div>
+                    ))}
+                    {effectiveProfitAndLoss.otherIncomeRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums text-emerald-700">
+                          {formatIDR(r.amount)}
+                        </span>
+                      </div>
+                    ))}
+                    {effectiveProfitAndLoss.otherExpenseRows.map((r) => (
+                      <div key={r.accountId} className="py-2 flex justify-between">
+                        <span>
+                          <span className="font-mono text-slate-500 mr-2">{r.code}</span>
+                          {r.name}
+                        </span>
+                        <span className="font-mono tabular-nums text-rose-700">
+                          ({formatIDR(r.amount)})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-between pt-3 border-t-2 border-slate-300 text-sm font-bold text-slate-900">
+                  <span>Laba / (Rugi) Bersih</span>
+                  <span
+                    className={`font-mono tabular-nums ${
+                      effectiveProfitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {formatIDR(effectiveProfitAndLoss.netProfit)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

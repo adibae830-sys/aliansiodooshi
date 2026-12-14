@@ -1,25 +1,30 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Check,
   CheckCircle2,
   Clock,
   Globe,
+  Loader2,
   Lock,
   Palette,
   Play,
   Plus,
+  RefreshCw,
   Save,
   ShieldCheck,
   Trash2,
   UserCheck,
   Users,
+  Wrench,
 } from 'lucide-react';
 import {
   CompanyProfile,
   ErpWorkspace,
   RegisteredCompanyUser,
 } from '../../types/erp';
+import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 
 export type SettingsSubMenu = 'general' | 'users' | 'appearance' | 'integrations';
 
@@ -98,6 +103,16 @@ interface OdooSettingsViewProps {
     userId: number,
     assignments: UserCompanyAssignmentDraft[]
   ) => Promise<void>;
+  onFetchIntegrityCheck?: () => Promise<IntegrityCheckReport>;
+  onRepairIntegrityCheck?: () => Promise<{
+    repaired: {
+      residualsRepaired: number;
+      generatedInvoiceJournals: number;
+      generatedPaymentJournals: number;
+      sosResynced: number;
+    };
+    report: IntegrityCheckReport;
+  }>;
 }
 
 const THEME_PRESETS = [
@@ -436,9 +451,15 @@ export function OdooSettingsView({
   onUpdateCompanyProfile,
   onDeleteCompany,
   onUpdateUserCompanies,
+  onFetchIntegrityCheck,
+  onRepairIntegrityCheck,
 }: OdooSettingsViewProps) {
   const s = data.appSettings;
   const isAdmin = data.user.role === 'admin' && data.user.approvalStatus === 'approved';
+  const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
+  const [loadingIntegrity, setLoadingIntegrity] = useState(false);
+  const [repairingIntegrity, setRepairingIntegrity] = useState(false);
+  const [integrityNote, setIntegrityNote] = useState<string | null>(null);
 
   // Profile & General Settings state
   const [displayName, setDisplayName] = useState(data.user.displayName || '');
@@ -1456,6 +1477,99 @@ export function OdooSettingsView({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {isAdmin && onFetchIntegrityCheck && (
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+                  <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Audit Integritas Data ERP ({data.activeCompany?.code || 'ERP'})
+                      </h2>
+                      <p className="text-slate-500 mt-0.5">
+                        Validasi silang otomatis antar SO, DO 2-Layer, Faktur/Residual, Jurnal GL, dan Stok Lot tanpa mengubah histori transaksi.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={loadingIntegrity}
+                        onClick={async () => {
+                          setLoadingIntegrity(true);
+                          setIntegrityNote(null);
+                          try {
+                            const rep = await onFetchIntegrityCheck();
+                            setIntegrityReport(rep);
+                          } catch (e: unknown) {
+                            setIntegrityNote(e instanceof Error ? e.message : 'Gagal menjalankan audit');
+                          } finally {
+                            setLoadingIntegrity(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${loadingIntegrity ? 'animate-spin' : ''}`} />
+                        <span>Jalankan Cek Integritas</span>
+                      </button>
+                      {integrityReport && integrityReport.repairableIssues > 0 && onRepairIntegrityCheck && (
+                        <button
+                          type="button"
+                          disabled={repairingIntegrity}
+                          onClick={async () => {
+                            setRepairingIntegrity(true);
+                            try {
+                              const res = await onRepairIntegrityCheck();
+                              setIntegrityReport(res.report);
+                              setIntegrityNote(
+                                `Berhasil memperbaiki: ${res.repaired.residualsRepaired} residual, ${res.repaired.generatedInvoiceJournals} jurnal faktur, ${res.repaired.generatedPaymentJournals} jurnal pembayaran, ${res.repaired.sosResynced} SO.`
+                              );
+                            } catch (e: unknown) {
+                              setIntegrityNote(e instanceof Error ? e.message : 'Gagal memperbaiki integritas');
+                            } finally {
+                              setRepairingIntegrity(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white rounded font-semibold inline-flex items-center gap-1.5"
+                        >
+                          {repairingIntegrity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+                          <span>Perbaiki Non-Destruktif</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {integrityNote && (
+                    <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded">
+                      {integrityNote}
+                    </div>
+                  )}
+                  {integrityReport && (
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded">
+                      {integrityReport.checks.map((chk) => (
+                        <div key={chk.key} className="p-3 flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-2">
+                            {chk.severity === 'ok' ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                            )}
+                            <div>
+                              <div className="font-semibold text-slate-900">{chk.label}</div>
+                              <div className="text-slate-600">{chk.detail}</div>
+                              {chk.sampleRefs.length > 0 && (
+                                <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                                  {chk.sampleRefs.join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <span className="font-mono text-[11px] font-semibold">
+                            {chk.issueCount === 0 ? 'OK' : `${chk.issueCount} temuan`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

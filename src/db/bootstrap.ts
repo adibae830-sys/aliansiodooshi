@@ -554,6 +554,27 @@ async function applyPerfIndexesIfNeeded(): Promise<void> {
   }
 }
 
+async function applyStep8ReportingIndexesIfNeeded(): Promise<void> {
+  try {
+    const idxRes = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_indexes
+         WHERE schemaname = 'public' AND indexname = 'idx_step8_journal_entries_co_state_date'
+       ) AS exists`
+    );
+    if (!idxRes.rows[0]?.exists) {
+      const sqlStep8 = await readMigrationSqlFile('011_step8_reporting_perf.sql');
+      if (sqlStep8) {
+        await pool.query(sqlStep8);
+      }
+    }
+  } catch (err) {
+    if (!isPrivilegeError(err)) {
+      console.warn('[Step 8 Reporting Indexes Bootstrap]', err);
+    }
+  }
+}
+
 export function invalidateCompanyBaselineCache(workspaceOwnerId?: number): void {
   if (typeof workspaceOwnerId === 'number') {
     ensuredBaselinePromises.delete(workspaceOwnerId);
@@ -1127,12 +1148,14 @@ async function runFastSchemaProbe(): Promise<{
   allTablesPresent: boolean;
   allColumnsPresent: boolean;
   perfReady: boolean;
+  step8PerfReady: boolean;
 }> {
   const res = await pool.query<{
     table_count: number;
     col_count: number;
     step7_col_count: number;
     perf_ready: boolean;
+    step8_perf_ready: boolean;
   }>(
     `SELECT
        (
@@ -1176,7 +1199,8 @@ async function runFastSchemaProbe(): Promise<{
              (c.relname = 'payments' AND a.attname = 'payment_method')
            )
        ) AS step7_col_count,
-       (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready`,
+       (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready,
+       (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1186,6 +1210,7 @@ async function runFastSchemaProbe(): Promise<{
       (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT &&
       (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
     perfReady: Boolean(row?.perf_ready),
+    step8PerfReady: Boolean(row?.step8_perf_ready),
   };
 }
 
@@ -1274,6 +1299,7 @@ async function runFullDatabaseBootstrap(): Promise<void> {
   }
   if (multiCompanyReady) {
     await applyPerfIndexesIfNeeded();
+    await applyStep8ReportingIndexesIfNeeded();
   }
 }
 
@@ -1294,6 +1320,9 @@ export async function ensureDatabaseTables(options?: { full?: boolean }): Promis
           schemaReady = true;
           if (!probe.perfReady) {
             void applyPerfIndexesIfNeeded().catch(() => {});
+          }
+          if (!probe.step8PerfReady) {
+            void applyStep8ReportingIndexesIfNeeded().catch(() => {});
           }
           return;
         }
