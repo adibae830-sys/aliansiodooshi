@@ -10,6 +10,9 @@ export const DEFAULT_CLIENT_PREFERENCES: UserPreferences = {
   fontSize: 'normal',
   defaultLandingPage: 'home',
   tableDensity: 'compact',
+  language: 'id',
+  numberFormat: 'id-ID',
+  dateFormat: 'DD/MM/YYYY',
 };
 
 function normalizeClientPreferences(raw: unknown): UserPreferences {
@@ -31,6 +34,13 @@ function normalizeClientPreferences(raw: unknown): UserPreferences {
       obj.fontSize === 'small' || obj.fontSize === 'large' ? obj.fontSize : 'normal',
     defaultLandingPage: obj.defaultLandingPage || 'home',
     tableDensity: obj.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
+    language: obj.language === 'en' ? 'en' : 'id',
+    numberFormat:
+      obj.numberFormat === 'en-US' || obj.numberFormat === 'space' ? obj.numberFormat : 'id-ID',
+    dateFormat:
+      obj.dateFormat === 'YYYY-MM-DD' || obj.dateFormat === 'DD MMM YYYY'
+        ? obj.dateFormat
+        : 'DD/MM/YYYY',
     updatedAt: obj.updatedAt ?? null,
   };
 }

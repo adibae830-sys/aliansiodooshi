@@ -22,6 +22,9 @@ export type PreferenceFontFamily =
   | 'System Default';
 export type PreferenceFontSize = 'small' | 'normal' | 'large';
 export type PreferenceTableDensity = 'compact' | 'comfortable';
+export type PreferenceLanguage = 'id' | 'en';
+export type PreferenceNumberFormat = 'id-ID' | 'en-US' | 'space';
+export type PreferenceDateFormat = 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'DD MMM YYYY';
 export type PreferenceLandingPage =
   | 'home'
   | 'dashboard'
@@ -42,6 +45,9 @@ export interface UserPreferences {
   fontSize: PreferenceFontSize;
   defaultLandingPage: PreferenceLandingPage;
   tableDensity: PreferenceTableDensity;
+  language: PreferenceLanguage;
+  numberFormat: PreferenceNumberFormat;
+  dateFormat: PreferenceDateFormat;
   updatedAt?: string | null;
 }
 

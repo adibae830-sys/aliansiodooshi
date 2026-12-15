@@ -4,6 +4,7 @@ import type {
   PreferenceTheme,
   UserPreferences,
 } from '../types/erp';
+import { setActiveFormattingConfig } from './format';
 
 export function resolveEffectiveTheme(
   theme: PreferenceTheme,
@@ -53,13 +54,31 @@ export function applyPreferencesToDocument(
   prefersDarkMedia?: boolean
 ): 'light' | 'dark' {
   const resolvedTheme = resolveEffectiveTheme(prefs.theme, prefersDarkMedia);
+  const language = prefs.language === 'en' ? 'en' : 'id';
+  const numberFormat =
+    prefs.numberFormat === 'en-US' || prefs.numberFormat === 'space' ? prefs.numberFormat : 'id-ID';
+  const dateFormat =
+    prefs.dateFormat === 'YYYY-MM-DD' || prefs.dateFormat === 'DD MMM YYYY'
+      ? prefs.dateFormat
+      : 'DD/MM/YYYY';
+
+  setActiveFormattingConfig({
+    language,
+    numberFormat,
+    dateFormat,
+  });
+
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
+    root.lang = language;
     root.setAttribute('data-theme', prefs.theme);
     root.setAttribute('data-resolved-theme', resolvedTheme);
     root.setAttribute('data-font-family', prefs.fontFamily);
     root.setAttribute('data-font-size', prefs.fontSize);
     root.setAttribute('data-table-density', prefs.tableDensity);
+    root.setAttribute('data-language', language);
+    root.setAttribute('data-number-format', numberFormat);
+    root.setAttribute('data-date-format', dateFormat);
     root.style.setProperty('--font-sans', getFontFamilyStack(prefs.fontFamily));
     root.style.setProperty('--font-display', getFontFamilyStack(prefs.fontFamily));
     root.style.fontSize = getFontSizePx(prefs.fontSize);

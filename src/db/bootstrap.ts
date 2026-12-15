@@ -586,11 +586,21 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   sidebar_mode TEXT NOT NULL DEFAULT 'expanded',
   sidebar_collapsed BOOLEAN NOT NULL DEFAULT FALSE,
   table_density TEXT NOT NULL DEFAULT 'compact',
+  language TEXT NOT NULL DEFAULT 'id',
+  number_format TEXT NOT NULL DEFAULT 'id-ID',
+  date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id
   ON user_preferences (user_id);
+`;
+
+const USER_PREFERENCES_PHASE3_DDL = `
+ALTER TABLE user_preferences
+  ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'id',
+  ADD COLUMN IF NOT EXISTS number_format TEXT NOT NULL DEFAULT 'id-ID',
+  ADD COLUMN IF NOT EXISTS date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY';
 `;
 
 async function applyUserPreferencesTableIfNeeded(): Promise<void> {
@@ -601,6 +611,21 @@ async function applyUserPreferencesTableIfNeeded(): Promise<void> {
     if (!tblRes.rows[0]?.exists) {
       const sqlPrefs = await readMigrationSqlFile('012_phase2_user_preferences.sql');
       await pool.query(sqlPrefs || USER_PREFERENCES_DDL);
+    }
+    const phase3ColRes = await pool.query<{ col_count: number }>(
+      `SELECT COUNT(*)::int AS col_count
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public'
+         AND c.relname = 'user_preferences'
+         AND a.attnum > 0
+         AND NOT a.attisdropped
+         AND a.attname IN ('language', 'number_format', 'date_format')`
+    );
+    if ((phase3ColRes.rows[0]?.col_count ?? 0) < 3) {
+      const sqlPhase3 = await readMigrationSqlFile('013_phase3_localization_preferences.sql');
+      await pool.query(sqlPhase3 || USER_PREFERENCES_PHASE3_DDL);
     }
   } catch (err) {
     if (!isPrivilegeError(err)) {
@@ -1238,7 +1263,30 @@ async function runFastSchemaProbe(): Promise<{
        ) AS step7_col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready,
        (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready,
-       (to_regclass('public.user_preferences') IS NOT NULL) AS user_prefs_ready`,
+       (
+         to_regclass('public.user_preferences') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'language' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'number_format' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'date_format' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS user_prefs_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];

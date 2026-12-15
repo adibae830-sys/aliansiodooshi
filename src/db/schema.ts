@@ -71,6 +71,9 @@ export const userPreferences = pgTable('user_preferences', {
   fontSize: text('font_size').notNull().default('normal'),
   defaultLandingPage: text('default_landing_page').notNull().default('home'),
   tableDensity: text('table_density').notNull().default('compact'),
+  language: text('language').notNull().default('id'),
+  numberFormat: text('number_format').notNull().default('id-ID'),
+  dateFormat: text('date_format').notNull().default('DD/MM/YYYY'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
