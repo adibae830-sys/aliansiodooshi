@@ -1,4 +1,4 @@
-import PDFDocument from 'pdfkit';
+import type PDFDocumentType from 'pdfkit';
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -1569,7 +1569,60 @@ async function buildDeliveryInstructionPayload(
   };
 }
 
-function renderA4PdfDocument(payload: PdfRenderPayload, logoBuf: Buffer | null): Promise<Buffer> {
+let pdfKitCtorPromise: Promise<typeof PDFDocumentType> | null = null;
+
+async function loadPdfKit(): Promise<typeof PDFDocumentType> {
+  if (!pdfKitCtorPromise) {
+    pdfKitCtorPromise = (async () => {
+      const [
+        pdfkitMod,
+        helvetica,
+        helveticaBold,
+        helveticaOblique,
+        courier,
+        courierBold,
+      ] = await Promise.all([
+        import('pdfkit'),
+        import('pdfkit/standard-fonts/Helvetica'),
+        import('pdfkit/standard-fonts/HelveticaBold'),
+        import('pdfkit/standard-fonts/HelveticaOblique'),
+        import('pdfkit/standard-fonts/Courier'),
+        import('pdfkit/standard-fonts/CourierBold'),
+      ]);
+
+      const modAny = pdfkitMod as unknown as {
+        default?: typeof PDFDocumentType & { registerStdFonts?: (...fonts: unknown[]) => void };
+        PDFDocument?: typeof PDFDocumentType;
+        registerStdFonts?: (...fonts: unknown[]) => void;
+      };
+
+      const Ctor = (modAny.default ?? modAny.PDFDocument ?? pdfkitMod) as typeof PDFDocumentType;
+      const registerStdFonts =
+        modAny.registerStdFonts ?? modAny.default?.registerStdFonts;
+
+      if (typeof registerStdFonts === 'function') {
+        const unwrap = (m: unknown) =>
+          (m && typeof m === 'object' && 'default' in m ? (m as { default: unknown }).default : m);
+        registerStdFonts(
+          unwrap(helvetica),
+          unwrap(helveticaBold),
+          unwrap(helveticaOblique),
+          unwrap(courier),
+          unwrap(courierBold)
+        );
+      }
+
+      return Ctor;
+    })();
+  }
+  return pdfKitCtorPromise;
+}
+
+async function renderA4PdfDocument(
+  payload: PdfRenderPayload,
+  logoBuf: Buffer | null
+): Promise<Buffer> {
+  const PDFDocument = await loadPdfKit();
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',

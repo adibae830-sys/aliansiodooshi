@@ -158,6 +158,9 @@ var init_schema = __esm({
       fontSize: (0, import_pg_core.text)("font_size").notNull().default("normal"),
       defaultLandingPage: (0, import_pg_core.text)("default_landing_page").notNull().default("home"),
       tableDensity: (0, import_pg_core.text)("table_density").notNull().default("compact"),
+      language: (0, import_pg_core.text)("language").notNull().default("id"),
+      numberFormat: (0, import_pg_core.text)("number_format").notNull().default("id-ID"),
+      dateFormat: (0, import_pg_core.text)("date_format").notNull().default("DD/MM/YYYY"),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow(),
       updatedAt: (0, import_pg_core.timestamp)("updated_at").defaultNow()
     });
@@ -1827,6 +1830,21 @@ async function applyUserPreferencesTableIfNeeded() {
       const sqlPrefs = await readMigrationSqlFile("012_phase2_user_preferences.sql");
       await pool.query(sqlPrefs || USER_PREFERENCES_DDL);
     }
+    const phase3ColRes = await pool.query(
+      `SELECT COUNT(*)::int AS col_count
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public'
+         AND c.relname = 'user_preferences'
+         AND a.attnum > 0
+         AND NOT a.attisdropped
+         AND a.attname IN ('language', 'number_format', 'date_format')`
+    );
+    if ((phase3ColRes.rows[0]?.col_count ?? 0) < 3) {
+      const sqlPhase3 = await readMigrationSqlFile("013_phase3_localization_preferences.sql");
+      await pool.query(sqlPhase3 || USER_PREFERENCES_PHASE3_DDL);
+    }
   } catch (err) {
     if (!isPrivilegeError(err)) {
       console.warn("[User Preferences Bootstrap]", err);
@@ -2350,7 +2368,30 @@ async function runFastSchemaProbe() {
        ) AS step7_col_count,
        (to_regclass('public.idx_perf_stock_lots_company_scope') IS NOT NULL) AS perf_ready,
        (to_regclass('public.idx_step8_journal_entries_co_state_date') IS NOT NULL) AS step8_perf_ready,
-       (to_regclass('public.user_preferences') IS NOT NULL) AS user_prefs_ready`,
+       (
+         to_regclass('public.user_preferences') IS NOT NULL AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'language' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'number_format' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
+             AND a.attname = 'date_format' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS user_prefs_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -2480,7 +2521,7 @@ async function ensureDatabaseTables(options) {
   }
   return schemaPromise;
 }
-var import_promises, import_node_path, schemaReady, schemaPromise, multiCompanyReady, multiCompanySchemaMessage, ensuredBaselinePromises, BASE_SCHEMA_DDL, REQUIRED_BASE_TABLES, REQUIRED_MULTI_COMPANY_TABLES, USER_PREFERENCES_DDL, FAST_PROBE_TABLES, REQUIRED_SENTINEL_COLUMN_COUNT, STEP7_SENTINEL_COLUMN_COUNT;
+var import_promises, import_node_path, schemaReady, schemaPromise, multiCompanyReady, multiCompanySchemaMessage, ensuredBaselinePromises, BASE_SCHEMA_DDL, REQUIRED_BASE_TABLES, REQUIRED_MULTI_COMPANY_TABLES, USER_PREFERENCES_DDL, USER_PREFERENCES_PHASE3_DDL, FAST_PROBE_TABLES, REQUIRED_SENTINEL_COLUMN_COUNT, STEP7_SENTINEL_COLUMN_COUNT;
 var init_bootstrap = __esm({
   "src/db/bootstrap.ts"() {
     import_promises = __toESM(require("node:fs/promises"), 1);
@@ -2804,11 +2845,20 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   sidebar_mode TEXT NOT NULL DEFAULT 'expanded',
   sidebar_collapsed BOOLEAN NOT NULL DEFAULT FALSE,
   table_density TEXT NOT NULL DEFAULT 'compact',
+  language TEXT NOT NULL DEFAULT 'id',
+  number_format TEXT NOT NULL DEFAULT 'id-ID',
+  date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id
   ON user_preferences (user_id);
+`;
+    USER_PREFERENCES_PHASE3_DDL = `
+ALTER TABLE user_preferences
+  ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'id',
+  ADD COLUMN IF NOT EXISTS number_format TEXT NOT NULL DEFAULT 'id-ID',
+  ADD COLUMN IF NOT EXISTS date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY';
 `;
     FAST_PROBE_TABLES = Array.from(
       /* @__PURE__ */ new Set([
@@ -8921,7 +8971,7 @@ module.exports = __toCommonJS(vercel_entry_exports);
 // src/server/createApp.ts
 var import_express = __toESM(require("express"), 1);
 var import_dotenv = __toESM(require("dotenv"), 1);
-var import_drizzle_orm14 = require("drizzle-orm");
+var import_drizzle_orm15 = require("drizzle-orm");
 init_db();
 init_schema();
 init_bootstrap();
@@ -19082,6 +19132,9 @@ var VALID_PREF_FONT_FAMILIES = [
 ];
 var VALID_PREF_FONT_SIZES = ["small", "normal", "large"];
 var VALID_PREF_TABLE_DENSITIES = ["compact", "comfortable"];
+var VALID_PREF_LANGUAGES = ["id", "en"];
+var VALID_PREF_NUMBER_FORMATS = ["id-ID", "en-US", "space"];
+var VALID_PREF_DATE_FORMATS = ["DD/MM/YYYY", "YYYY-MM-DD", "DD MMM YYYY"];
 var VALID_PREF_LANDING_PAGES = [
   "home",
   "dashboard",
@@ -19101,6 +19154,9 @@ var DEFAULT_USER_PREFERENCES = {
   fontSize: "normal",
   defaultLandingPage: "home",
   tableDensity: "compact",
+  language: "id",
+  numberFormat: "id-ID",
+  dateFormat: "DD/MM/YYYY",
   updatedAt: null
 };
 var TRADING_DISALLOWED_LANDING_PAGES = /* @__PURE__ */ new Set([
@@ -19118,6 +19174,11 @@ function normalizePreferenceRow(userId, row) {
   const tableDensity = VALID_PREF_TABLE_DENSITIES.includes(
     row?.tableDensity
   ) ? row.tableDensity : DEFAULT_USER_PREFERENCES.tableDensity;
+  const language = VALID_PREF_LANGUAGES.includes(row?.language) ? row.language : DEFAULT_USER_PREFERENCES.language;
+  const numberFormat = VALID_PREF_NUMBER_FORMATS.includes(
+    row?.numberFormat
+  ) ? row.numberFormat : DEFAULT_USER_PREFERENCES.numberFormat;
+  const dateFormat = VALID_PREF_DATE_FORMATS.includes(row?.dateFormat) ? row.dateFormat : DEFAULT_USER_PREFERENCES.dateFormat;
   return {
     userId,
     theme,
@@ -19125,6 +19186,9 @@ function normalizePreferenceRow(userId, row) {
     fontSize,
     defaultLandingPage,
     tableDensity,
+    language,
+    numberFormat,
+    dateFormat,
     updatedAt: row?.updatedAt ? new Date(row.updatedAt).toISOString() : null
   };
 }
@@ -19166,6 +19230,13 @@ function handlePreferenceWriteError(err) {
       "Tabel user_preferences belum tersedia di database. Jalankan migrasi 012_phase2_user_preferences.sql terlebih dahulu."
     );
   }
+  if (pgCode === "42703") {
+    throw new PreferenceValidationError(
+      "PREFERENCES_PHASE3_COLUMNS_MISSING",
+      503,
+      "Kolom Phase 3 (language, number_format, date_format) pada user_preferences belum tersedia. Jalankan migrasi 013_phase3_localization_preferences.sql."
+    );
+  }
   throw err;
 }
 async function getUserPreferences(userId) {
@@ -19187,7 +19258,10 @@ async function getUserPreferences(userId) {
       fontFamily: DEFAULT_USER_PREFERENCES.fontFamily,
       fontSize: DEFAULT_USER_PREFERENCES.fontSize,
       defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
-      tableDensity: DEFAULT_USER_PREFERENCES.tableDensity
+      tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
+      language: DEFAULT_USER_PREFERENCES.language,
+      numberFormat: DEFAULT_USER_PREFERENCES.numberFormat,
+      dateFormat: DEFAULT_USER_PREFERENCES.dateFormat
     }).onConflictDoNothing();
     const [created] = await rawDb.select().from(userPreferences).where((0, import_drizzle_orm13.eq)(userPreferences.userId, userId)).limit(1);
     const normalized = normalizePreferenceRow(userId, created ?? null);
@@ -19196,7 +19270,7 @@ async function getUserPreferences(userId) {
   } catch (err) {
     const errObj = err;
     const pgCode = errObj?.code || errObj?.cause?.code;
-    if (pgCode === "42P01") {
+    if (pgCode === "42P01" || pgCode === "42703") {
       return { userId, ...DEFAULT_USER_PREFERENCES };
     }
     throw err;
@@ -19271,6 +19345,41 @@ async function upsertUserPreferences(userId, input, accessCtx) {
     }
     nextTableDensity = input.tableDensity;
   }
+  let nextLanguage = current.language;
+  if (input.language !== void 0) {
+    if (typeof input.language !== "string" || !VALID_PREF_LANGUAGES.includes(input.language)) {
+      throw new PreferenceValidationError(
+        "INVALID_LANGUAGE",
+        400,
+        "Pilihan bahasa tidak valid. Pilih Bahasa Indonesia (id) atau English (en)."
+      );
+    }
+    nextLanguage = input.language;
+  }
+  let nextNumberFormat = current.numberFormat;
+  const rawNumberFormat = input.numberFormat !== void 0 ? input.numberFormat : input.number_format;
+  if (rawNumberFormat !== void 0) {
+    if (typeof rawNumberFormat !== "string" || !VALID_PREF_NUMBER_FORMATS.includes(rawNumberFormat)) {
+      throw new PreferenceValidationError(
+        "INVALID_NUMBER_FORMAT",
+        400,
+        "Pilihan format angka tidak valid (id-ID, en-US, atau space)."
+      );
+    }
+    nextNumberFormat = rawNumberFormat;
+  }
+  let nextDateFormat = current.dateFormat;
+  const rawDateFormat = input.dateFormat !== void 0 ? input.dateFormat : input.date_format;
+  if (rawDateFormat !== void 0) {
+    if (typeof rawDateFormat !== "string" || !VALID_PREF_DATE_FORMATS.includes(rawDateFormat)) {
+      throw new PreferenceValidationError(
+        "INVALID_DATE_FORMAT",
+        400,
+        "Pilihan format tanggal tidak valid (DD/MM/YYYY, YYYY-MM-DD, atau DD MMM YYYY)."
+      );
+    }
+    nextDateFormat = rawDateFormat;
+  }
   const now = /* @__PURE__ */ new Date();
   try {
     await rawDb.insert(userPreferences).values({
@@ -19280,6 +19389,9 @@ async function upsertUserPreferences(userId, input, accessCtx) {
       fontSize: nextFontSize,
       defaultLandingPage: nextDefaultLandingPage,
       tableDensity: nextTableDensity,
+      language: nextLanguage,
+      numberFormat: nextNumberFormat,
+      dateFormat: nextDateFormat,
       createdAt: now,
       updatedAt: now
     }).onConflictDoUpdate({
@@ -19290,6 +19402,9 @@ async function upsertUserPreferences(userId, input, accessCtx) {
         fontSize: nextFontSize,
         defaultLandingPage: nextDefaultLandingPage,
         tableDensity: nextTableDensity,
+        language: nextLanguage,
+        numberFormat: nextNumberFormat,
+        dateFormat: nextDateFormat,
         updatedAt: now
       }
     });
@@ -19312,6 +19427,9 @@ async function resetUserPreferences(userId) {
       fontSize: DEFAULT_USER_PREFERENCES.fontSize,
       defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
       tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
+      language: DEFAULT_USER_PREFERENCES.language,
+      numberFormat: DEFAULT_USER_PREFERENCES.numberFormat,
+      dateFormat: DEFAULT_USER_PREFERENCES.dateFormat,
       createdAt: now,
       updatedAt: now
     }).onConflictDoUpdate({
@@ -19322,6 +19440,9 @@ async function resetUserPreferences(userId) {
         fontSize: DEFAULT_USER_PREFERENCES.fontSize,
         defaultLandingPage: DEFAULT_USER_PREFERENCES.defaultLandingPage,
         tableDensity: DEFAULT_USER_PREFERENCES.tableDensity,
+        language: DEFAULT_USER_PREFERENCES.language,
+        numberFormat: DEFAULT_USER_PREFERENCES.numberFormat,
+        dateFormat: DEFAULT_USER_PREFERENCES.dateFormat,
         updatedAt: now
       }
     });
@@ -19333,6 +19454,1723 @@ async function resetUserPreferences(userId) {
   } catch (err) {
     handlePreferenceWriteError(err);
   }
+}
+
+// src/lib/pdfDocuments.ts
+var import_drizzle_orm14 = require("drizzle-orm");
+init_db();
+init_schema();
+
+// src/lib/format.ts
+var activeFormattingConfig = {
+  language: "id",
+  numberFormat: "id-ID",
+  dateFormat: "DD/MM/YYYY"
+};
+function resolveCfg(override) {
+  if (!override) return activeFormattingConfig;
+  return {
+    language: override.language === "en" || override.language === "id" ? override.language : activeFormattingConfig.language,
+    numberFormat: override.numberFormat === "id-ID" || override.numberFormat === "en-US" || override.numberFormat === "space" ? override.numberFormat : activeFormattingConfig.numberFormat,
+    dateFormat: override.dateFormat === "DD/MM/YYYY" || override.dateFormat === "YYYY-MM-DD" || override.dateFormat === "DD MMM YYYY" ? override.dateFormat : activeFormattingConfig.dateFormat
+  };
+}
+function toFiniteNumber(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return 0;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+function formatWithSeparators(value, thousandsSep, decimalSep, minDecimals, maxDecimals, useGrouping) {
+  const safeMin = Math.max(0, Math.min(10, Math.floor(minDecimals)));
+  const safeMax = Math.max(safeMin, Math.min(10, Math.floor(maxDecimals)));
+  const negative = value < 0;
+  const abs = Math.abs(value);
+  const fixed = abs.toFixed(safeMax);
+  const [rawInt, rawDec = ""] = fixed.split(".");
+  let decPart = rawDec;
+  if (safeMax > safeMin) {
+    let end = decPart.length;
+    while (end > safeMin && decPart[end - 1] === "0") {
+      end--;
+    }
+    decPart = decPart.slice(0, end);
+  }
+  const intPart = useGrouping ? rawInt.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep) : rawInt;
+  const sign = negative && (intPart !== "0" || decPart.replace(/0/g, "") !== "") ? "-" : "";
+  return decPart.length > 0 ? `${sign}${intPart}${decimalSep}${decPart}` : `${sign}${intPart}`;
+}
+function formatNumber(value, options, configOverride) {
+  const num2 = toFiniteNumber(value);
+  const cfg = resolveCfg(configOverride);
+  const minDecimals = options?.minDecimals ?? options?.minimumFractionDigits ?? 0;
+  const maxDecimals = options?.maxDecimals ?? options?.maximumFractionDigits ?? Math.max(2, minDecimals);
+  const useGrouping = options?.useGrouping ?? true;
+  if (cfg.numberFormat === "en-US") {
+    return formatWithSeparators(num2, ",", ".", minDecimals, maxDecimals, useGrouping);
+  }
+  if (cfg.numberFormat === "space") {
+    return formatWithSeparators(num2, " ", ".", minDecimals, maxDecimals, useGrouping);
+  }
+  return formatWithSeparators(num2, ".", ",", minDecimals, maxDecimals, useGrouping);
+}
+function formatIDR(amount, configOverride) {
+  const num2 = toFiniteNumber(amount);
+  const rounded = Math.round(num2);
+  const negative = rounded < 0;
+  const formatted = formatNumber(
+    Math.abs(rounded),
+    { minDecimals: 0, maxDecimals: 0 },
+    configOverride
+  );
+  return negative ? `-Rp ${formatted}` : `Rp ${formatted}`;
+}
+function formatQty(val, configOverride) {
+  if (typeof val === "number" && Number.isNaN(val)) return "0";
+  if (typeof val === "string" && val.trim() === "") return "0";
+  const parsed = typeof val === "string" ? parseFloat(val) : Number(val ?? 0);
+  if (Number.isNaN(parsed) || !Number.isFinite(parsed)) return "0";
+  return formatNumber(parsed, { minDecimals: 0, maxDecimals: 2 }, configOverride);
+}
+var SHORT_MONTHS_ID = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des"
+];
+var SHORT_MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+function pad2(n) {
+  return String(Math.max(0, Math.floor(n))).padStart(2, "0");
+}
+function parseDateParts(val) {
+  if (val == null || val === "") return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    return {
+      year: val.getFullYear(),
+      month: val.getMonth() + 1,
+      day: val.getDate(),
+      hours: val.getHours(),
+      minutes: val.getMinutes(),
+      seconds: val.getSeconds()
+    };
+  }
+  if (typeof val === "number") {
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return null;
+    return {
+      year: d.getFullYear(),
+      month: d.getMonth() + 1,
+      day: d.getDate(),
+      hours: d.getHours(),
+      minutes: d.getMinutes(),
+      seconds: d.getSeconds()
+    };
+  }
+  const raw = String(val).trim();
+  if (!raw) return null;
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (dateOnlyMatch) {
+    return {
+      year: Number(dateOnlyMatch[1]),
+      month: Number(dateOnlyMatch[2]),
+      day: Number(dateOnlyMatch[3])
+    };
+  }
+  const localDtMatch = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(raw);
+  if (localDtMatch) {
+    return {
+      year: Number(localDtMatch[1]),
+      month: Number(localDtMatch[2]),
+      day: Number(localDtMatch[3]),
+      hours: Number(localDtMatch[4]),
+      minutes: Number(localDtMatch[5]),
+      seconds: localDtMatch[6] ? Number(localDtMatch[6]) : 0
+    };
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return {
+    year: parsed.getFullYear(),
+    month: parsed.getMonth() + 1,
+    day: parsed.getDate(),
+    hours: parsed.getHours(),
+    minutes: parsed.getMinutes(),
+    seconds: parsed.getSeconds()
+  };
+}
+function getShortMonthLabel(month1To12, language) {
+  const idx = Math.max(0, Math.min(11, month1To12 - 1));
+  return language === "en" ? SHORT_MONTHS_EN[idx] : SHORT_MONTHS_ID[idx];
+}
+function formatDate(val, configOverride) {
+  const parts = parseDateParts(val);
+  if (!parts) return "-";
+  const cfg = resolveCfg(configOverride);
+  const dd = pad2(parts.day);
+  const mm = pad2(parts.month);
+  const yyyy = String(parts.year);
+  if (cfg.dateFormat === "YYYY-MM-DD") {
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  if (cfg.dateFormat === "DD MMM YYYY") {
+    return `${dd} ${getShortMonthLabel(parts.month, cfg.language)} ${yyyy}`;
+  }
+  return `${dd}/${mm}/${yyyy}`;
+}
+function formatDateTime(val, configOverride) {
+  const parts = parseDateParts(val);
+  if (!parts) return "-";
+  const dateStr = formatDate(val, configOverride);
+  const hh = pad2(parts.hours ?? 0);
+  const min = pad2(parts.minutes ?? 0);
+  return `${dateStr} ${hh}:${min}`;
+}
+function getStateLabel(dict, state, language) {
+  const key = state || "";
+  const entry = dict[key];
+  if (!entry) {
+    return { label: key || "-", tone: "text-slate-600" };
+  }
+  const lang = language ?? activeFormattingConfig.language;
+  return {
+    label: lang === "en" && entry.labelEn ? entry.labelEn : entry.label,
+    tone: entry.tone
+  };
+}
+var SO_STATE_LABEL = {
+  draft: { label: "Quotation", labelEn: "Quotation", tone: "text-slate-600" },
+  confirmed: { label: "Sales Order", labelEn: "Sales Order", tone: "text-sky-700" },
+  locked: { label: "Locked", labelEn: "Locked", tone: "text-emerald-700" },
+  in_production: {
+    label: "Sedang Produksi",
+    labelEn: "In Production",
+    tone: "text-amber-700"
+  },
+  ready: { label: "Siap Kirim", labelEn: "Ready to Deliver", tone: "text-emerald-700" },
+  delivered: { label: "DO Tervalidasi", labelEn: "DO Validated", tone: "text-emerald-800" },
+  delivered_unlocked: {
+    label: "DO Tervalidasi",
+    labelEn: "DO Validated",
+    tone: "text-emerald-800"
+  },
+  invoiced: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800" },
+  invoiced_unlocked: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800" },
+  cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-400" }
+};
+var INVOICE_STATE_LABEL = {
+  draft: { label: "Draft", labelEn: "Draft", tone: "text-slate-600" },
+  posted: {
+    label: "Menunggu Pembayaran",
+    labelEn: "Awaiting Payment",
+    tone: "text-amber-700"
+  },
+  paid: { label: "Lunas", labelEn: "Paid", tone: "text-emerald-700" }
+};
+
+// src/lib/pdfDocuments.ts
+var VALID_PRINTABLE_DOCUMENT_TYPES = [
+  "sales_order",
+  "delivery_instruction",
+  "internal_do",
+  "customer_do",
+  "invoice"
+];
+var DocumentPdfError = class extends Error {
+  constructor(code, status, message) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+};
+function sanitizePdfText(val) {
+  if (val === null || val === void 0) return "";
+  return String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, "-").replace(/\u2022/g, "*").replace(/\u2192/g, "->").replace(/[^\x09\x0A\x20-\xFF]/g, " ");
+}
+function sanitizeFilename(raw) {
+  return raw.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "document";
+}
+function hasPerm(ctx, moduleKey, actionKey, requireCrossCompanyFinanceIfHomeShi = false) {
+  if (ctx.activeCompany.role === "admin" || ctx.userRole === "admin") {
+    return true;
+  }
+  if (!ctx.activeCompany.allowedModules.includes(moduleKey)) {
+    return false;
+  }
+  const actions = ctx.activeCompany.allowedActions?.[moduleKey] || [];
+  if (!actions.includes(actionKey)) {
+    return false;
+  }
+  if (requireCrossCompanyFinanceIfHomeShi) {
+    const homeCompany = ctx.allowedCompanies.find((c) => c.isDefault) ?? ctx.allowedCompanies[0];
+    const isShiFinanceWorkingInTrading = homeCompany && homeCompany.id !== ctx.activeCompany.id && homeCompany.companyRole === "manufacturer_maklon" && ctx.activeCompany.companyRole === "trading";
+    if (isShiFinanceWorkingInTrading && !ctx.activeCompany.canCrossCompanyFinance) {
+      return false;
+    }
+  }
+  return true;
+}
+function isSupportedPdfKitImageBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return false;
+  if (buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71 && buf[4] === 13 && buf[5] === 10 && buf[6] === 26 && buf[7] === 10) {
+    return true;
+  }
+  if (buf[0] === 255 && buf[1] === 216 && buf[2] === 255) {
+    return true;
+  }
+  return false;
+}
+async function fetchCompanyLogoBuffer(logoUrl) {
+  if (!logoUrl || typeof logoUrl !== "string") return null;
+  const trimmed = logoUrl.trim();
+  if (!trimmed) return null;
+  try {
+    if (trimmed.startsWith("data:image/")) {
+      const commaIdx = trimmed.indexOf(",");
+      if (commaIdx === -1) return null;
+      const header = trimmed.slice(0, commaIdx).toLowerCase();
+      if (!header.includes("base64")) return null;
+      const b64 = trimmed.slice(commaIdx + 1);
+      const buf = Buffer.from(b64, "base64");
+      return isSupportedPdfKitImageBuffer(buf) ? buf : null;
+    }
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return null;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2500);
+    try {
+      const resp = await fetch(trimmed, {
+        signal: controller.signal,
+        headers: { Accept: "image/png,image/jpeg,image/*" }
+      });
+      if (!resp.ok) return null;
+      const arrayBuf = await resp.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 25e5) {
+        return null;
+      }
+      const buf = Buffer.from(arrayBuf);
+      return isSupportedPdfKitImageBuffer(buf) ? buf : null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return null;
+  }
+}
+var DI_STATUS_LABELS = {
+  draft: { id: "Draft DI", en: "Draft DI" },
+  sent_to_warehouse: { id: "Dikirim ke Gudang", en: "Sent to Warehouse" },
+  in_progress: { id: "Proses Picking", en: "Picking In Progress" },
+  completed: { id: "Selesai Dikirim", en: "Completed" },
+  cancelled: { id: "Dibatalkan", en: "Cancelled" }
+};
+var INT_DO_STATUS_LABELS = {
+  draft: { id: "Draft DO Internal", en: "Draft Internal DO" },
+  picking: { id: "Sedang Picking", en: "Picking" },
+  ready: { id: "Siap Validasi Gudang", en: "Ready for Validation" },
+  done: { id: "Tervalidasi (Stok Dipotong 1x)", en: "Validated (Stock Deducted 1x)" },
+  cancelled: { id: "Dibatalkan", en: "Cancelled" }
+};
+var CUST_DO_TRACKING_LABELS = {
+  preparing: { id: "Disiapkan", en: "Preparing" },
+  dispatched: { id: "Berangkat", en: "Dispatched" },
+  in_transit: { id: "Dalam Perjalanan", en: "In Transit" },
+  delivered_to_customer: { id: "Diterima Customer", en: "Delivered to Customer" },
+  cancelled: { id: "Dibatalkan", en: "Cancelled" }
+};
+function labelText(lang, idText, enText) {
+  return lang === "en" ? enText : idText;
+}
+async function loadCompanyContextBundle(companyId) {
+  const [companyRows, settingRows, acctCfgRows, bankRows] = await Promise.all([
+    db.select().from(companies).where((0, import_drizzle_orm14.eq)(companies.id, companyId)).limit(1),
+    db.select().from(companySettings).where((0, import_drizzle_orm14.eq)(companySettings.companyId, companyId)).limit(1),
+    db.select().from(companyAccountingConfigs).where((0, import_drizzle_orm14.eq)(companyAccountingConfigs.companyId, companyId)).limit(1),
+    db.select().from(bankAccounts).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(bankAccounts.companyId, companyId), (0, import_drizzle_orm14.eq)(bankAccounts.isActive, true))).orderBy((0, import_drizzle_orm14.asc)(bankAccounts.id))
+  ]);
+  const company = companyRows[0];
+  if (!company) {
+    throw new DocumentPdfError(
+      "COMPANY_NOT_FOUND",
+      404,
+      "Data entitas perusahaan pemilik dokumen tidak ditemukan."
+    );
+  }
+  return {
+    company,
+    settings: settingRows[0] ?? null,
+    accountingConfig: acctCfgRows[0] ?? null,
+    activeBanks: bankRows
+  };
+}
+function getAccentHex(companyRole, settingsAccent) {
+  if (settingsAccent && /^#[0-9a-fA-F]{6}$/.test(settingsAccent)) {
+    return settingsAccent;
+  }
+  return companyRole === "trading" ? "#017E84" : "#2E7D32";
+}
+async function buildInvoicePayload(invoiceId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const [inv] = await db.select().from(invoices).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(invoices.id, invoiceId), (0, import_drizzle_orm14.eq)(invoices.userId, ctx.workspaceUserId))).limit(1);
+  if (!inv) {
+    throw new DocumentPdfError("DOCUMENT_NOT_FOUND", 404, "Dokumen faktur/tagihan tidak ditemukan.");
+  }
+  const isBill = inv.moveType === "in_bill" || inv.moveType === "in_refund";
+  const allowed = isBill ? hasPerm(ctx, "invoicing", "view", true) || hasPerm(ctx, "purchase", "view") : hasPerm(ctx, "invoicing", "view", true) || hasPerm(ctx, "sales", "view");
+  if (!allowed) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      `Anda tidak memiliki hak akses untuk melihat/mencetak ${isBill ? "Vendor Bill" : "Faktur"} ini.`
+    );
+  }
+  if (!inv.companyId || inv.companyId !== ctx.activeCompany.id) {
+    throw new DocumentPdfError(
+      "COMPANY_ISOLATION_DENIED",
+      403,
+      "Akses ditolak: Dokumen ini milik entitas perusahaan lain. Pindah ke perusahaan pemilik dokumen untuk mencetak."
+    );
+  }
+  const [bundle, partnerRows, invLineRows, soRows, poRows, intDoRows, custDoRows] = await Promise.all([
+    loadCompanyContextBundle(inv.companyId),
+    db.select().from(partners).where((0, import_drizzle_orm14.eq)(partners.id, inv.partnerId)).limit(1),
+    db.select().from(invoiceLines).where((0, import_drizzle_orm14.eq)(invoiceLines.invoiceId, inv.id)).orderBy((0, import_drizzle_orm14.asc)(invoiceLines.lineOrder), (0, import_drizzle_orm14.asc)(invoiceLines.id)),
+    inv.salesOrderId ? db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, inv.salesOrderId)).limit(1) : Promise.resolve([]),
+    inv.purchaseOrderId ? db.select().from(purchaseOrders).where((0, import_drizzle_orm14.eq)(purchaseOrders.id, inv.purchaseOrderId)).limit(1) : Promise.resolve([]),
+    inv.internalWarehouseDoId ? db.select().from(internalWarehouseDos).where((0, import_drizzle_orm14.eq)(internalWarehouseDos.id, inv.internalWarehouseDoId)).limit(1) : Promise.resolve([]),
+    inv.customerDoId ? db.select().from(customerDeliveryOrders).where((0, import_drizzle_orm14.eq)(customerDeliveryOrders.id, inv.customerDoId)).limit(1) : Promise.resolve([])
+  ]);
+  const partner = partnerRows[0] ?? null;
+  const so = soRows[0] ?? null;
+  const po = poRows[0] ?? null;
+  const intDo = intDoRows[0] ?? null;
+  const custDo = custDoRows[0] ?? null;
+  let tableRows = [];
+  if (invLineRows.length > 0) {
+    tableRows = invLineRows.map((line, idx) => ({
+      kind: "item",
+      cells: {
+        no: String(idx + 1),
+        description: sanitizePdfText(line.description),
+        qty: `${formatQty(line.qty, fmtCfg)} ${sanitizePdfText(line.uom || "Unit")}`,
+        unitPrice: formatIDR(line.unitPrice, fmtCfg),
+        tax: Number(line.taxRate || 0) > 0 || Number(line.taxAmount || 0) > 0 ? `${formatIDR(line.taxAmount, fmtCfg)} (${Number(line.taxRate || 0)}%)` : "-",
+        subtotal: formatIDR(line.subtotal, fmtCfg)
+      }
+    }));
+  } else if (isBill && inv.purchaseOrderId) {
+    const poLines = await db.select().from(purchaseOrderLines).where((0, import_drizzle_orm14.eq)(purchaseOrderLines.purchaseOrderId, inv.purchaseOrderId)).orderBy((0, import_drizzle_orm14.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm14.asc)(purchaseOrderLines.id));
+    if (poLines.length > 0) {
+      tableRows = poLines.map((pl, idx) => ({
+        kind: "item",
+        cells: {
+          no: String(idx + 1),
+          description: sanitizePdfText(pl.description),
+          qty: `${formatQty(pl.qtyOrdered, fmtCfg)} ${sanitizePdfText(pl.uom || "Unit")}`,
+          unitPrice: formatIDR(pl.unitCost, fmtCfg),
+          tax: Number(pl.taxRate || 0) > 0 ? `${Number(pl.taxRate)}%` : "-",
+          subtotal: formatIDR(pl.subtotal, fmtCfg)
+        }
+      }));
+    } else if (po) {
+      const poProd = po.productId ? await db.select().from(products).where((0, import_drizzle_orm14.eq)(products.id, po.productId)).limit(1).then((r) => r[0]) : null;
+      tableRows = [
+        {
+          kind: "item",
+          cells: {
+            no: "1",
+            description: sanitizePdfText(poProd ? `[${poProd.sku}] ${poProd.name}` : inv.description),
+            qty: `${formatQty(po.qty, fmtCfg)} ${sanitizePdfText(poProd?.uom || "Unit")}`,
+            unitPrice: formatIDR(po.unitCost, fmtCfg),
+            tax: Number(inv.taxAmount || 0) > 0 ? formatIDR(inv.taxAmount, fmtCfg) : "-",
+            subtotal: formatIDR(Math.max(0, inv.amount - (inv.taxAmount || 0)), fmtCfg)
+          }
+        }
+      ];
+    }
+  }
+  if (tableRows.length === 0) {
+    const dpp = Math.max(0, Number(inv.amount || 0) - Number(inv.taxAmount || 0));
+    tableRows = [
+      {
+        kind: "item",
+        cells: {
+          no: "1",
+          description: sanitizePdfText(inv.description),
+          qty: "1",
+          unitPrice: formatIDR(dpp, fmtCfg),
+          tax: Number(inv.taxAmount || 0) > 0 ? formatIDR(inv.taxAmount, fmtCfg) : "-",
+          subtotal: formatIDR(dpp, fmtCfg)
+        }
+      }
+    ];
+  }
+  const totalAmount = Number(inv.amount || 0);
+  const taxAmount = Number(inv.taxAmount || 0);
+  const untaxedAmount = invLineRows.length > 0 ? invLineRows.reduce((s, l) => s + Number(l.subtotal || 0), 0) : Math.max(0, totalAmount - taxAmount);
+  const amountPaid = Number(inv.amountPaid || 0);
+  const residualAmount = inv.residualAmount !== null && inv.residualAmount !== void 0 ? Number(inv.residualAmount) : Math.max(0, totalAmount - amountPaid);
+  const stateEntry = getStateLabel(INVOICE_STATE_LABEL, inv.state, lang);
+  const docDateRaw = inv.postedAt || inv.createdAt || inv.dueDate;
+  let title;
+  let categoryLabel;
+  if (inv.moveType === "in_bill") {
+    categoryLabel = labelText(lang, "AKUNTANSI PEMBELIAN", "ACCOUNTS PAYABLE");
+    title = labelText(lang, "VENDOR BILL / TAGIHAN PEMASOK", "VENDOR BILL");
+  } else if (inv.moveType === "out_refund") {
+    categoryLabel = labelText(lang, "NOTA KREDIT", "CREDIT NOTE");
+    title = labelText(lang, "NOTA KREDIT PELANGGAN", "CUSTOMER CREDIT NOTE");
+  } else if (inv.invoiceScope === "shi_maklon_service") {
+    categoryLabel = labelText(lang, "TAGIHAN JASA MAKLON", "MAKLON SERVICE BILLING");
+    title = labelText(lang, "INVOICE JASA MAKLON", "MAKLON SERVICE INVOICE");
+  } else {
+    categoryLabel = labelText(lang, "FAKTUR PENJUALAN", "ACCOUNTS RECEIVABLE");
+    title = labelText(lang, "FAKTUR PENJUALAN", "SALES INVOICE");
+  }
+  const leftCardLines = [
+    {
+      label: labelText(lang, "Nama Mitra", "Name"),
+      value: partner?.name || "-",
+      bold: true
+    },
+    ...partner?.address ? [{ label: labelText(lang, "Alamat", "Address"), value: partner.address }] : [],
+    ...partner?.npwp ? [{ label: "NPWP", value: partner.npwp, mono: true }] : [],
+    ...partner?.phone || partner?.email ? [
+      {
+        label: labelText(lang, "Kontak", "Contact"),
+        value: [partner.phone, partner.email].filter(Boolean).join(" \xB7 ")
+      }
+    ] : [],
+    ...isBill && inv.shippingAddress ? [
+      {
+        label: labelText(lang, "Tujuan Ship-To", "Ship-To"),
+        value: inv.shippingAddress
+      }
+    ] : []
+  ];
+  const rightCardLines = [
+    {
+      label: labelText(lang, "No. Dokumen", "Document No."),
+      value: inv.invoiceNumber,
+      mono: true,
+      bold: true
+    },
+    {
+      label: labelText(lang, "Tanggal", "Date"),
+      value: formatDate(docDateRaw, fmtCfg),
+      mono: true
+    },
+    {
+      label: labelText(lang, "Jatuh Tempo", "Due Date"),
+      value: formatDate(inv.dueDate, fmtCfg),
+      mono: true
+    },
+    ...inv.paymentTerm ? [{ label: labelText(lang, "Termin", "Payment Term"), value: inv.paymentTerm }] : [],
+    ...so ? [
+      {
+        label: labelText(lang, "Ref. Sales Order", "Sales Order Ref."),
+        value: so.orderNumber,
+        mono: true
+      }
+    ] : [],
+    ...custDo ? [
+      {
+        label: labelText(lang, "Ref. Surat Jalan", "Delivery Order Ref."),
+        value: custDo.suratJalanNumber,
+        mono: true
+      }
+    ] : [],
+    ...intDo ? [
+      {
+        label: labelText(lang, "Ref. Internal DO", "Internal DO Ref."),
+        value: intDo.doNumber,
+        mono: true
+      }
+    ] : [],
+    ...inv.tradingPoRef || po ? [
+      {
+        label: labelText(lang, "Ref. PO", "PO Ref."),
+        value: inv.tradingPoRef || po?.poNumber || "-",
+        mono: true
+      }
+    ] : []
+  ];
+  let bankBox = null;
+  if (!isBill && bundle.activeBanks.length > 0) {
+    const defaultCoaId = bundle.accountingConfig?.bankDefaultAccountId ?? null;
+    const preferredBank = (defaultCoaId ? bundle.activeBanks.find((b) => b.coaAccountId === defaultCoaId) : void 0) ?? bundle.activeBanks[0];
+    if (preferredBank) {
+      bankBox = {
+        title: labelText(lang, "INFORMASI PEMBAYARAN BANK", "BANK PAYMENT DETAILS"),
+        bankName: preferredBank.bankName,
+        accountNumber: preferredBank.accountNumber,
+        accountName: preferredBank.accountName
+      };
+    }
+  }
+  return {
+    filename: `${sanitizeFilename(inv.invoiceNumber)}.pdf`,
+    docNumber: inv.invoiceNumber,
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel,
+    title,
+    statusText: stateEntry.label,
+    leftCardTitle: isBill ? labelText(lang, "PEMASOK / VENDOR", "VENDOR / SUPPLIER") : labelText(lang, "DITAGIHKAN KEPADA", "BILL TO"),
+    leftCardLines,
+    rightCardTitle: labelText(lang, "INFORMASI DOKUMEN", "DOCUMENT DETAILS"),
+    rightCardLines,
+    columns: [
+      { key: "no", label: "No", width: 26, align: "center", mono: true },
+      {
+        key: "description",
+        label: labelText(lang, "Deskripsi Item / Jasa", "Item / Service Description"),
+        width: 205,
+        align: "left"
+      },
+      { key: "qty", label: labelText(lang, "Qty", "Qty"), width: 64, align: "right", mono: true },
+      {
+        key: "unitPrice",
+        label: labelText(lang, "Harga Satuan", "Unit Price"),
+        width: 72,
+        align: "right",
+        mono: true
+      },
+      {
+        key: "tax",
+        label: labelText(lang, "Pajak", "Tax"),
+        width: 68,
+        align: "right",
+        mono: true
+      },
+      {
+        key: "subtotal",
+        label: labelText(lang, "Subtotal", "Subtotal"),
+        width: 80,
+        align: "right",
+        mono: true
+      }
+    ],
+    rows: tableRows,
+    summaryLines: [
+      {
+        label: labelText(lang, "Subtotal (DPP)", "Untaxed Amount"),
+        value: formatIDR(untaxedAmount, fmtCfg)
+      },
+      {
+        label: labelText(lang, "Pajak (PPN)", "Tax"),
+        value: formatIDR(taxAmount, fmtCfg)
+      },
+      {
+        label: labelText(lang, "Total Tagihan", "Grand Total"),
+        value: formatIDR(totalAmount, fmtCfg),
+        bold: true,
+        highlight: true
+      },
+      ...amountPaid > 0 ? [
+        {
+          label: labelText(lang, "Sudah Dibayar", "Amount Paid"),
+          value: formatIDR(amountPaid, fmtCfg)
+        },
+        {
+          label: labelText(lang, "Sisa Tagihan", "Balance Due"),
+          value: formatIDR(residualAmount, fmtCfg),
+          bold: true
+        }
+      ] : []
+    ],
+    bankBox,
+    notesTitle: labelText(lang, "Keterangan", "Notes"),
+    notesText: inv.description,
+    footerNote: bundle.settings?.invoiceFooterNote || null,
+    signatures: isBill ? [
+      labelText(lang, "Dibuat Oleh (Purchasing / Admin)", "Prepared By"),
+      labelText(lang, "Disetujui (Finance)", "Approved By (Finance)")
+    ] : [
+      labelText(lang, "Hormat Kami (Finance)", "Authorized Signature"),
+      labelText(lang, "Penerima / Pelanggan", "Customer Acknowledgment")
+    ],
+    lang
+  };
+}
+async function buildCustomerDoPayload(customerDoId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const allowed = hasPerm(ctx, "sales", "view") || hasPerm(ctx, "inventory", "view") || hasPerm(ctx, "invoicing", "view");
+  if (!allowed) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      "Anda tidak memiliki hak akses untuk melihat/mencetak Surat Jalan Customer."
+    );
+  }
+  const [cdo] = await db.select().from(customerDeliveryOrders).where((0, import_drizzle_orm14.eq)(customerDeliveryOrders.id, customerDoId)).limit(1);
+  if (!cdo) {
+    throw new DocumentPdfError("DOCUMENT_NOT_FOUND", 404, "Surat Jalan Customer tidak ditemukan.");
+  }
+  if (cdo.companyId !== ctx.activeCompany.id) {
+    throw new DocumentPdfError(
+      "COMPANY_ISOLATION_DENIED",
+      403,
+      "Akses ditolak: Surat Jalan ini milik entitas perusahaan lain."
+    );
+  }
+  const [bundle, partnerRows, lineRows, trdSoRows, intDoRows] = await Promise.all([
+    loadCompanyContextBundle(cdo.companyId),
+    cdo.customerId ? db.select().from(partners).where((0, import_drizzle_orm14.eq)(partners.id, cdo.customerId)).limit(1) : Promise.resolve([]),
+    db.select().from(customerDeliveryOrderLines).where((0, import_drizzle_orm14.eq)(customerDeliveryOrderLines.customerDoId, cdo.id)).orderBy((0, import_drizzle_orm14.asc)(customerDeliveryOrderLines.id)),
+    cdo.tradingSalesOrderId ? db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, cdo.tradingSalesOrderId)).limit(1) : Promise.resolve([]),
+    db.select().from(internalWarehouseDos).where((0, import_drizzle_orm14.eq)(internalWarehouseDos.id, cdo.internalWarehouseDoId)).limit(1)
+  ]);
+  const productList = await db.select().from(products);
+  const productMap = new Map(productList.map((p) => [p.id, p]));
+  const customer = partnerRows[0] ?? null;
+  const trdSo = trdSoRows[0] ?? null;
+  const intDo = intDoRows[0] ?? null;
+  const statusEntry = CUST_DO_TRACKING_LABELS[cdo.trackingStatus] || {
+    id: cdo.trackingStatus,
+    en: cdo.trackingStatus
+  };
+  const rows = lineRows.map((line, idx) => {
+    const prod = productMap.get(line.productId);
+    return {
+      kind: "item",
+      cells: {
+        no: String(idx + 1),
+        sku: sanitizePdfText(prod?.sku || "-"),
+        product: sanitizePdfText(prod?.name || `Produk #${line.productId}`),
+        batch: sanitizePdfText(line.batchNumber || "-"),
+        qty: formatQty(line.qtyDelivered, fmtCfg),
+        uom: sanitizePdfText(prod?.uom || "Unit")
+      }
+    };
+  });
+  const totalQty = lineRows.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
+  return {
+    filename: `${sanitizeFilename(cdo.suratJalanNumber)}.pdf`,
+    docNumber: cdo.suratJalanNumber,
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel: labelText(lang, "DOKUMEN PENGIRIMAN RESMI", "OFFICIAL DELIVERY NOTE"),
+    title: labelText(lang, "SURAT JALAN", "CUSTOMER DELIVERY ORDER"),
+    statusText: lang === "en" ? statusEntry.en : statusEntry.id,
+    leftCardTitle: labelText(lang, "KEPADA / TUJUAN PENGIRIMAN", "DELIVER TO"),
+    leftCardLines: [
+      {
+        label: labelText(lang, "Pelanggan", "Customer"),
+        value: customer?.name || "-",
+        bold: true
+      },
+      {
+        label: labelText(lang, "Alamat Kirim", "Shipping Address"),
+        value: cdo.shippingAddress || customer?.address || "-"
+      },
+      ...customer?.phone ? [{ label: labelText(lang, "Telepon", "Phone"), value: customer.phone }] : [],
+      ...cdo.carrierName || cdo.driverName || cdo.vehiclePlate ? [
+        {
+          label: labelText(lang, "Ekspedisi / Armada", "Carrier / Vehicle"),
+          value: [cdo.carrierName, cdo.driverName, cdo.vehiclePlate].filter(Boolean).join(" \xB7 ")
+        }
+      ] : []
+    ],
+    rightCardTitle: labelText(lang, "DETAIL SURAT JALAN", "DELIVERY DETAILS"),
+    rightCardLines: [
+      {
+        label: labelText(lang, "No. Surat Jalan", "DO Number"),
+        value: cdo.suratJalanNumber,
+        mono: true,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Tanggal Terbit", "Issue Date"),
+        value: formatDate(cdo.issuedAt, fmtCfg),
+        mono: true
+      },
+      ...trdSo ? [
+        {
+          label: labelText(lang, "No. Sales Order", "Sales Order No."),
+          value: trdSo.orderNumber,
+          mono: true
+        }
+      ] : [],
+      ...trdSo?.customerOrderRef ? [
+        {
+          label: labelText(lang, "Ref. PO Customer", "Customer PO Ref."),
+          value: trdSo.customerOrderRef,
+          mono: true
+        }
+      ] : [],
+      ...intDo ? [
+        {
+          label: labelText(lang, "Ref. Internal DO", "Internal DO Ref."),
+          value: intDo.doNumber,
+          mono: true
+        }
+      ] : [],
+      ...cdo.trackingNumber ? [
+        {
+          label: labelText(lang, "No. Resi / AWB", "Tracking No."),
+          value: cdo.trackingNumber,
+          mono: true
+        }
+      ] : []
+    ],
+    columns: [
+      { key: "no", label: "No", width: 28, align: "center", mono: true },
+      { key: "sku", label: "SKU", width: 82, align: "left", mono: true },
+      {
+        key: "product",
+        label: labelText(lang, "Nama Barang / Produk", "Product Description"),
+        width: 205,
+        align: "left"
+      },
+      { key: "batch", label: labelText(lang, "No. Batch / Lot", "Batch / Lot"), width: 90, align: "left", mono: true },
+      { key: "qty", label: labelText(lang, "Qty Kirim", "Qty Delivered"), width: 62, align: "right", mono: true },
+      { key: "uom", label: labelText(lang, "Satuan", "UoM"), width: 48, align: "center" }
+    ],
+    rows,
+    summaryLines: [
+      {
+        label: labelText(lang, "Total Baris Item", "Total Line Items"),
+        value: String(rows.length)
+      },
+      {
+        label: labelText(lang, "Total Kuantitas", "Total Quantity"),
+        value: formatQty(totalQty, fmtCfg),
+        bold: true,
+        highlight: true
+      }
+    ],
+    notesTitle: labelText(lang, "Catatan Pengiriman", "Delivery Notes"),
+    notesText: cdo.notes || labelText(
+      lang,
+      "Harap periksa kesesuaian jumlah dan nomor batch saat barang diterima.",
+      "Please inspect item quantities and batch numbers upon receipt."
+    ),
+    signatures: [
+      labelText(lang, "Pengirim (Trading)", "Shipped By"),
+      labelText(lang, "Pengemudi / Ekspedisi", "Driver / Carrier"),
+      labelText(lang, "Penerima (Customer)", "Received By")
+    ],
+    lang
+  };
+}
+async function buildSalesOrderPayload(salesOrderId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const allowed = hasPerm(ctx, "sales", "view") || hasPerm(ctx, "invoicing", "view");
+  if (!allowed) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      "Anda tidak memiliki hak akses untuk melihat/mencetak Sales Order."
+    );
+  }
+  const [so] = await db.select().from(salesOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(salesOrders.id, salesOrderId), (0, import_drizzle_orm14.eq)(salesOrders.userId, ctx.workspaceUserId))).limit(1);
+  if (!so) {
+    throw new DocumentPdfError("DOCUMENT_NOT_FOUND", 404, "Sales Order tidak ditemukan.");
+  }
+  if (!so.companyId || so.companyId !== ctx.activeCompany.id) {
+    throw new DocumentPdfError(
+      "COMPANY_ISOLATION_DENIED",
+      403,
+      "Akses ditolak: Sales Order ini milik entitas perusahaan lain."
+    );
+  }
+  const [bundle, partnerRows, soLines] = await Promise.all([
+    loadCompanyContextBundle(so.companyId),
+    db.select().from(partners).where((0, import_drizzle_orm14.eq)(partners.id, so.clientId)).limit(1),
+    db.select().from(salesOrderLines).where((0, import_drizzle_orm14.eq)(salesOrderLines.salesOrderId, so.id)).orderBy((0, import_drizzle_orm14.asc)(salesOrderLines.lineOrder), (0, import_drizzle_orm14.asc)(salesOrderLines.id))
+  ]);
+  const partner = partnerRows[0] ?? null;
+  let tableRows = [];
+  let untaxedTotal = 0;
+  let taxTotal = 0;
+  if (soLines.length > 0) {
+    let itemIdx = 0;
+    for (const line of soLines) {
+      if (line.lineType === "section") {
+        tableRows.push({
+          kind: "section",
+          cells: {
+            description: sanitizePdfText(line.description)
+          }
+        });
+      } else if (line.lineType === "note") {
+        tableRows.push({
+          kind: "note",
+          cells: {
+            description: sanitizePdfText(line.description)
+          }
+        });
+      } else {
+        itemIdx += 1;
+        const sub = Number(line.subtotal || 0);
+        const rate = Number(line.taxRate || 0);
+        const lineTax = Math.round(sub * rate / 100);
+        untaxedTotal += sub;
+        taxTotal += lineTax;
+        tableRows.push({
+          kind: "item",
+          cells: {
+            no: String(itemIdx),
+            description: sanitizePdfText(line.description),
+            qty: `${formatQty(line.qtyOrdered, fmtCfg)} ${sanitizePdfText(line.uom || "Unit")}`,
+            unitPrice: formatIDR(line.unitPrice, fmtCfg),
+            tax: rate > 0 ? `${rate}%` : "-",
+            subtotal: formatIDR(sub, fmtCfg)
+          }
+        });
+      }
+    }
+  } else {
+    const prod = so.productId ? await db.select().from(products).where((0, import_drizzle_orm14.eq)(products.id, so.productId)).limit(1).then((r) => r[0]) : null;
+    const bom = so.bomId ? await db.select().from(boms).where((0, import_drizzle_orm14.eq)(boms.id, so.bomId)).limit(1).then((r) => r[0]) : null;
+    const sub = Math.round(Number(so.qtyOrdered || 0) * Number(so.unitPrice || 0));
+    untaxedTotal = sub > 0 ? sub : Number(so.totalAmount || 0);
+    taxTotal = Math.max(0, Number(so.totalAmount || 0) - untaxedTotal);
+    tableRows = [
+      {
+        kind: "item",
+        cells: {
+          no: "1",
+          description: sanitizePdfText(
+            prod ? `${prod.name}${bom ? ` (${bom.code})` : ""}` : `Item Sales Order ${so.orderNumber}`
+          ),
+          qty: `${formatQty(so.qtyOrdered, fmtCfg)} ${sanitizePdfText(prod?.uom || "Unit")}`,
+          unitPrice: formatIDR(so.unitPrice, fmtCfg),
+          tax: "-",
+          subtotal: formatIDR(untaxedTotal, fmtCfg)
+        }
+      }
+    ];
+  }
+  const grandTotal = Number(so.totalAmount || untaxedTotal + taxTotal);
+  const effectiveTax = taxTotal > 0 ? taxTotal : Math.max(0, grandTotal - untaxedTotal);
+  const stateEntry = getStateLabel(SO_STATE_LABEL, so.state, lang);
+  const isDraft = so.state === "draft";
+  const isMaklon = so.soScope === "shi_maklon_service";
+  return {
+    filename: `${sanitizeFilename(so.orderNumber)}.pdf`,
+    docNumber: so.orderNumber,
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel: isMaklon ? labelText(lang, "ORDER JASA MAKLON", "MAKLON SERVICE ORDER") : labelText(lang, "PENJUALAN PELANGGAN", "CUSTOMER SALES"),
+    title: isDraft ? labelText(lang, "PENAWARAN HARGA / QUOTATION", "SALES QUOTATION") : labelText(lang, "SALES ORDER", "SALES ORDER"),
+    statusText: stateEntry.label,
+    leftCardTitle: isMaklon ? labelText(lang, "PEMESAN / TRADING PARTNER", "CLIENT / TRADING ENTITY") : labelText(lang, "PELANGGAN", "CUSTOMER"),
+    leftCardLines: [
+      { label: labelText(lang, "Nama", "Name"), value: partner?.name || "-", bold: true },
+      ...partner?.address ? [{ label: labelText(lang, "Alamat", "Address"), value: partner.address }] : [],
+      ...partner?.npwp ? [{ label: "NPWP", value: partner.npwp, mono: true }] : [],
+      ...partner?.phone || partner?.email ? [
+        {
+          label: labelText(lang, "Kontak", "Contact"),
+          value: [partner.phone, partner.email].filter(Boolean).join(" \xB7 ")
+        }
+      ] : []
+    ],
+    rightCardTitle: labelText(lang, "DETAIL ORDER", "ORDER DETAILS"),
+    rightCardLines: [
+      {
+        label: labelText(lang, "No. Order", "Order No."),
+        value: so.orderNumber,
+        mono: true,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Tgl Order", "Order Date"),
+        value: formatDate(so.orderDate, fmtCfg),
+        mono: true
+      },
+      {
+        label: labelText(lang, "Target Kirim", "Commitment Date"),
+        value: formatDate(so.commitmentDate, fmtCfg),
+        mono: true
+      },
+      ...so.expiryDate ? [
+        {
+          label: labelText(lang, "Berlaku s/d", "Valid Until"),
+          value: formatDate(so.expiryDate, fmtCfg),
+          mono: true
+        }
+      ] : [],
+      ...so.paymentTerm ? [{ label: labelText(lang, "Termin", "Payment Term"), value: so.paymentTerm }] : [],
+      ...so.dpPercent > 0 ? [
+        {
+          label: labelText(lang, "Uang Muka (DP)", "Down Payment"),
+          value: `${so.dpPercent}% (${so.dpPaid ? labelText(lang, "Lunas", "Paid") : labelText(lang, "Belum", "Unpaid")})`
+        }
+      ] : [],
+      ...so.customerOrderRef ? [{ label: labelText(lang, "Ref. PO Pelanggan", "Customer Ref."), value: so.customerOrderRef, mono: true }] : [],
+      ...so.tradingPoRef ? [{ label: labelText(lang, "Ref. PO Maklon", "Maklon PO Ref."), value: so.tradingPoRef, mono: true }] : []
+    ],
+    columns: [
+      { key: "no", label: "No", width: 26, align: "center", mono: true },
+      {
+        key: "description",
+        label: labelText(lang, "Produk / Deskripsi", "Product / Description"),
+        width: 215,
+        align: "left"
+      },
+      { key: "qty", label: labelText(lang, "Qty", "Qty"), width: 66, align: "right", mono: true },
+      {
+        key: "unitPrice",
+        label: labelText(lang, "Harga Satuan", "Unit Price"),
+        width: 76,
+        align: "right",
+        mono: true
+      },
+      { key: "tax", label: labelText(lang, "Pajak", "Tax"), width: 50, align: "right", mono: true },
+      {
+        key: "subtotal",
+        label: labelText(lang, "Subtotal", "Subtotal"),
+        width: 82,
+        align: "right",
+        mono: true
+      }
+    ],
+    rows: tableRows,
+    summaryLines: [
+      {
+        label: labelText(lang, "Subtotal (DPP)", "Untaxed Amount"),
+        value: formatIDR(untaxedTotal, fmtCfg)
+      },
+      {
+        label: labelText(lang, "Pajak (PPN)", "Taxes"),
+        value: formatIDR(effectiveTax, fmtCfg)
+      },
+      {
+        label: labelText(lang, "Total Order", "Grand Total"),
+        value: formatIDR(grandTotal, fmtCfg),
+        bold: true,
+        highlight: true
+      }
+    ],
+    notesTitle: labelText(lang, "Syarat & Catatan", "Terms & Notes"),
+    notesText: so.notes || null,
+    footerNote: bundle.settings?.invoiceFooterNote || null,
+    signatures: [
+      labelText(lang, "Disetujui Oleh (Sales / Manajemen)", "Authorized By"),
+      labelText(lang, "Persetujuan Pelanggan", "Customer Confirmation")
+    ],
+    lang
+  };
+}
+async function buildInternalDoPayload(internalDoId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const allowed = hasPerm(ctx, "inventory", "view") || hasPerm(ctx, "sales", "view");
+  if (!allowed) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      "Anda tidak memiliki hak akses untuk melihat/mencetak Internal Warehouse DO."
+    );
+  }
+  const [intDo] = await db.select().from(internalWarehouseDos).where((0, import_drizzle_orm14.eq)(internalWarehouseDos.id, internalDoId)).limit(1);
+  if (!intDo) {
+    throw new DocumentPdfError(
+      "DOCUMENT_NOT_FOUND",
+      404,
+      "Internal Warehouse DO tidak ditemukan."
+    );
+  }
+  const canAccess = intDo.companyId === ctx.activeCompany.id || intDo.ownerCompanyId === ctx.activeCompany.id;
+  if (!canAccess) {
+    throw new DocumentPdfError(
+      "COMPANY_ISOLATION_DENIED",
+      403,
+      "Akses ditolak: Internal Warehouse DO ini bukan milik atau terkait dengan perusahaan aktif Anda."
+    );
+  }
+  const [bundle, lineRows, customerRows, diRows, shiSoRows, trdSoRows, ownerCoRows] = await Promise.all([
+    loadCompanyContextBundle(intDo.companyId),
+    db.select().from(internalWarehouseDoLines).where((0, import_drizzle_orm14.eq)(internalWarehouseDoLines.internalDoId, intDo.id)).orderBy((0, import_drizzle_orm14.asc)(internalWarehouseDoLines.id)),
+    intDo.customerId ? db.select().from(partners).where((0, import_drizzle_orm14.eq)(partners.id, intDo.customerId)).limit(1) : Promise.resolve([]),
+    intDo.deliveryInstructionId ? db.select().from(deliveryInstructions).where((0, import_drizzle_orm14.eq)(deliveryInstructions.id, intDo.deliveryInstructionId)).limit(1) : Promise.resolve([]),
+    db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, intDo.salesOrderId)).limit(1),
+    intDo.tradingSalesOrderId ? db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, intDo.tradingSalesOrderId)).limit(1) : Promise.resolve([]),
+    intDo.ownerCompanyId ? db.select().from(companies).where((0, import_drizzle_orm14.eq)(companies.id, intDo.ownerCompanyId)).limit(1) : Promise.resolve([])
+  ]);
+  const productList = await db.select().from(products);
+  const productMap = new Map(productList.map((p) => [p.id, p]));
+  const customer = customerRows[0] ?? null;
+  const di = diRows[0] ?? null;
+  const shiSo = shiSoRows[0] ?? null;
+  const trdSo = trdSoRows[0] ?? null;
+  const stockOwner = ownerCoRows[0] ?? null;
+  const statusEntry = INT_DO_STATUS_LABELS[intDo.status] || {
+    id: intDo.status,
+    en: intDo.status
+  };
+  const rows = lineRows.map((line, idx) => {
+    const prod = productMap.get(line.productId);
+    const issued = Number(line.qtyIssuedActual || 0);
+    return {
+      kind: "item",
+      cells: {
+        no: String(idx + 1),
+        product: sanitizePdfText(
+          prod ? `[${prod.sku}] ${prod.name}` : `Produk #${line.productId}`
+        ),
+        batch: sanitizePdfText(line.batchNumber || "-"),
+        expiry: line.expiryDate ? formatDate(line.expiryDate, fmtCfg) : "-",
+        location: sanitizePdfText(line.warehouseLocation || "WH-SHI/FG"),
+        planned: `${formatQty(line.qtyPlanned, fmtCfg)} ${sanitizePdfText(prod?.uom || "")}`.trim(),
+        actual: issued > 0 ? `${formatQty(issued, fmtCfg)} ${sanitizePdfText(prod?.uom || "")}`.trim() : "-"
+      }
+    };
+  });
+  const totalPlanned = lineRows.reduce((s, l) => s + Number(l.qtyPlanned || 0), 0);
+  const totalActual = lineRows.reduce((s, l) => s + Number(l.qtyIssuedActual || 0), 0);
+  return {
+    filename: `${sanitizeFilename(intDo.doNumber)}.pdf`,
+    docNumber: intDo.doNumber,
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel: labelText(lang, "LOGISTIK GUDANG FISIK", "PHYSICAL WAREHOUSE LOGISTICS"),
+    title: labelText(lang, "INTERNAL WAREHOUSE DO", "INTERNAL WAREHOUSE DO"),
+    statusText: lang === "en" ? statusEntry.en : statusEntry.id,
+    leftCardTitle: labelText(lang, "PEMILIK STOK & TUJUAN", "STOCK OWNER & DESTINATION"),
+    leftCardLines: [
+      {
+        label: labelText(lang, "Pemilik Stok", "Stock Owner"),
+        value: stockOwner?.legalName || stockOwner?.shortName || "-",
+        bold: true
+      },
+      {
+        label: labelText(lang, "Pelanggan Akhir", "End Customer"),
+        value: customer?.name || "-"
+      },
+      {
+        label: labelText(lang, "Alamat Kirim", "Ship-To Address"),
+        value: intDo.shippingAddress || customer?.address || "-"
+      },
+      {
+        label: labelText(lang, "Potong Stok Gudang", "Stock Deducted"),
+        value: intDo.stockDeducted ? labelText(lang, "Ya (WH-SHI/FG)", "Yes (WH-SHI/FG)") : labelText(lang, "Belum", "Pending")
+      }
+    ],
+    rightCardTitle: labelText(lang, "REFERENSI DOKUMEN", "DOCUMENT REFERENCES"),
+    rightCardLines: [
+      {
+        label: labelText(lang, "No. Internal DO", "Internal DO No."),
+        value: intDo.doNumber,
+        mono: true,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Tgl Rencana", "Scheduled Date"),
+        value: formatDate(intDo.scheduledDate, fmtCfg),
+        mono: true
+      },
+      ...intDo.validatedAt ? [
+        {
+          label: labelText(lang, "Waktu Validasi", "Validated At"),
+          value: formatDateTime(intDo.validatedAt, fmtCfg),
+          mono: true
+        }
+      ] : [],
+      ...di ? [{ label: labelText(lang, "Ref. DI", "DI Ref."), value: di.diNumber, mono: true }] : [],
+      ...shiSo ? [{ label: "SO SHI", value: shiSo.orderNumber, mono: true }] : [],
+      ...trdSo ? [{ label: "SO Trading", value: trdSo.orderNumber, mono: true }] : []
+    ],
+    columns: [
+      { key: "no", label: "No", width: 24, align: "center", mono: true },
+      {
+        key: "product",
+        label: labelText(lang, "Produk (SKU & Nama)", "Product (SKU & Name)"),
+        width: 165,
+        align: "left"
+      },
+      { key: "batch", label: "Batch", width: 78, align: "left", mono: true },
+      { key: "expiry", label: "Exp. Date", width: 66, align: "center", mono: true },
+      { key: "location", label: labelText(lang, "Lokasi", "Location"), width: 66, align: "left", mono: true },
+      { key: "planned", label: labelText(lang, "Rencana", "Planned"), width: 58, align: "right", mono: true },
+      { key: "actual", label: labelText(lang, "Aktual", "Issued"), width: 58, align: "right", mono: true }
+    ],
+    rows,
+    summaryLines: [
+      {
+        label: labelText(lang, "Total Rencana", "Total Planned"),
+        value: formatQty(totalPlanned, fmtCfg)
+      },
+      {
+        label: labelText(lang, "Total Aktual Keluar", "Total Issued"),
+        value: formatQty(totalActual, fmtCfg),
+        bold: true,
+        highlight: true
+      }
+    ],
+    notesTitle: labelText(lang, "Catatan Gudang", "Warehouse Notes"),
+    notesText: intDo.notes || null,
+    signatures: [
+      labelText(lang, "Picker / Admin Gudang FG", "Warehouse Picker"),
+      labelText(lang, "Kepala Gudang SHI", "Warehouse Head"),
+      labelText(lang, "Serah Terima / Ekspedisi", "Handover / Courier")
+    ],
+    lang
+  };
+}
+async function buildDeliveryInstructionPayload(diId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const allowed = hasPerm(ctx, "sales", "view") || hasPerm(ctx, "inventory", "view");
+  if (!allowed) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      "Anda tidak memiliki hak akses untuk melihat/mencetak Delivery Instruction."
+    );
+  }
+  const [di] = await db.select().from(deliveryInstructions).where((0, import_drizzle_orm14.eq)(deliveryInstructions.id, diId)).limit(1);
+  if (!di) {
+    throw new DocumentPdfError(
+      "DOCUMENT_NOT_FOUND",
+      404,
+      "Delivery Instruction tidak ditemukan."
+    );
+  }
+  const canAccess = di.companyId === ctx.activeCompany.id || di.tradingCompanyId === ctx.activeCompany.id;
+  if (!canAccess) {
+    throw new DocumentPdfError(
+      "COMPANY_ISOLATION_DENIED",
+      403,
+      "Akses ditolak: Delivery Instruction ini bukan milik atau terkait dengan perusahaan aktif Anda."
+    );
+  }
+  const [bundle, lineRows, customerRows, shiSoRows, trdSoRows, trdCoRows] = await Promise.all([
+    loadCompanyContextBundle(di.companyId),
+    db.select().from(deliveryInstructionLines).where((0, import_drizzle_orm14.eq)(deliveryInstructionLines.deliveryInstructionId, di.id)).orderBy((0, import_drizzle_orm14.asc)(deliveryInstructionLines.id)),
+    di.customerId ? db.select().from(partners).where((0, import_drizzle_orm14.eq)(partners.id, di.customerId)).limit(1) : Promise.resolve([]),
+    db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, di.salesOrderId)).limit(1),
+    di.tradingSalesOrderId ? db.select().from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, di.tradingSalesOrderId)).limit(1) : Promise.resolve([]),
+    di.tradingCompanyId ? db.select().from(companies).where((0, import_drizzle_orm14.eq)(companies.id, di.tradingCompanyId)).limit(1) : Promise.resolve([])
+  ]);
+  const productList = await db.select().from(products);
+  const productMap = new Map(productList.map((p) => [p.id, p]));
+  const customer = customerRows[0] ?? null;
+  const shiSo = shiSoRows[0] ?? null;
+  const trdSo = trdSoRows[0] ?? null;
+  const trdCo = trdCoRows[0] ?? null;
+  const statusEntry = DI_STATUS_LABELS[di.status] || { id: di.status, en: di.status };
+  const rows = lineRows.map((line, idx) => {
+    const prod = productMap.get(line.productId);
+    return {
+      kind: "item",
+      cells: {
+        no: String(idx + 1),
+        sku: sanitizePdfText(prod?.sku || "-"),
+        product: sanitizePdfText(prod?.name || `Produk #${line.productId}`),
+        prefBatch: sanitizePdfText(line.preferredBatchNumber || "-"),
+        qtyInstructed: `${formatQty(line.qtyInstructed, fmtCfg)} ${sanitizePdfText(prod?.uom || "")}`.trim(),
+        qtyFulfilled: `${formatQty(line.qtyFulfilled, fmtCfg)} ${sanitizePdfText(prod?.uom || "")}`.trim()
+      }
+    };
+  });
+  const totalInstructed = lineRows.reduce((s, l) => s + Number(l.qtyInstructed || 0), 0);
+  const totalFulfilled = lineRows.reduce((s, l) => s + Number(l.qtyFulfilled || 0), 0);
+  return {
+    filename: `${sanitizeFilename(di.diNumber)}.pdf`,
+    docNumber: di.diNumber,
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel: labelText(lang, "INSTRUKSI RILIS BARANG JADI", "FINISHED GOODS DISPATCH ORDER"),
+    title: labelText(lang, "DELIVERY INSTRUCTION", "DELIVERY INSTRUCTION"),
+    statusText: lang === "en" ? statusEntry.en : statusEntry.id,
+    leftCardTitle: labelText(lang, "TUJUAN & PENERIMA", "DESTINATION & RECIPIENT"),
+    leftCardLines: [
+      ...trdCo ? [
+        {
+          label: labelText(lang, "Entitas Pemilik", "Owner Entity"),
+          value: trdCo.legalName || trdCo.shortName
+        }
+      ] : [],
+      {
+        label: labelText(lang, "Customer", "Customer"),
+        value: customer?.name || di.recipientName || "-",
+        bold: true
+      },
+      ...di.recipientName && customer?.name && di.recipientName !== customer.name ? [{ label: labelText(lang, "PIC Penerima", "Recipient"), value: di.recipientName }] : [],
+      ...di.recipientPhone ? [{ label: labelText(lang, "Telepon", "Phone"), value: di.recipientPhone }] : [],
+      {
+        label: labelText(lang, "Alamat Kirim", "Shipping Address"),
+        value: di.shippingAddress || "-"
+      }
+    ],
+    rightCardTitle: labelText(lang, "DETAIL INSTRUKSI", "INSTRUCTION DETAILS"),
+    rightCardLines: [
+      {
+        label: labelText(lang, "No. DI", "DI Number"),
+        value: di.diNumber,
+        mono: true,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Tgl Diminta Kirim", "Requested Ship Date"),
+        value: formatDate(di.requestedShipDate, fmtCfg),
+        mono: true
+      },
+      ...shiSo ? [{ label: "SO SHI", value: shiSo.orderNumber, mono: true }] : [],
+      ...trdSo ? [{ label: "SO Trading", value: trdSo.orderNumber, mono: true }] : [],
+      ...di.sentAt ? [
+        {
+          label: labelText(lang, "Dikirim ke Gudang", "Sent At"),
+          value: formatDateTime(di.sentAt, fmtCfg),
+          mono: true
+        }
+      ] : []
+    ],
+    columns: [
+      { key: "no", label: "No", width: 26, align: "center", mono: true },
+      { key: "sku", label: "SKU", width: 82, align: "left", mono: true },
+      {
+        key: "product",
+        label: labelText(lang, "Nama Produk", "Product Name"),
+        width: 185,
+        align: "left"
+      },
+      { key: "prefBatch", label: labelText(lang, "Pref. Batch", "Pref. Batch"), width: 82, align: "left", mono: true },
+      {
+        key: "qtyInstructed",
+        label: labelText(lang, "Instruksi", "Instructed"),
+        width: 70,
+        align: "right",
+        mono: true
+      },
+      {
+        key: "qtyFulfilled",
+        label: labelText(lang, "Terpenuhi", "Fulfilled"),
+        width: 70,
+        align: "right",
+        mono: true
+      }
+    ],
+    rows,
+    summaryLines: [
+      {
+        label: labelText(lang, "Total Diinstruksikan", "Total Instructed"),
+        value: formatQty(totalInstructed, fmtCfg),
+        bold: true,
+        highlight: true
+      },
+      {
+        label: labelText(lang, "Total Terpenuhi", "Total Fulfilled"),
+        value: formatQty(totalFulfilled, fmtCfg)
+      }
+    ],
+    notesTitle: labelText(lang, "Catatan Instruksi", "Instruction Notes"),
+    notesText: di.instructionNotes || null,
+    signatures: [
+      labelText(lang, "Diterbitkan Oleh (Sales / PPIC)", "Issued By (Sales / PPIC)"),
+      labelText(lang, "Diterima Oleh (Gudang FG SHI)", "Received By (Warehouse)")
+    ],
+    lang
+  };
+}
+var pdfKitCtorPromise = null;
+async function loadPdfKit() {
+  if (!pdfKitCtorPromise) {
+    pdfKitCtorPromise = (async () => {
+      const [
+        pdfkitMod,
+        helvetica,
+        helveticaBold,
+        helveticaOblique,
+        courier,
+        courierBold
+      ] = await Promise.all([
+        import("pdfkit"),
+        import("pdfkit/standard-fonts/Helvetica"),
+        import("pdfkit/standard-fonts/HelveticaBold"),
+        import("pdfkit/standard-fonts/HelveticaOblique"),
+        import("pdfkit/standard-fonts/Courier"),
+        import("pdfkit/standard-fonts/CourierBold")
+      ]);
+      const modAny = pdfkitMod;
+      const Ctor = modAny.default ?? modAny.PDFDocument ?? pdfkitMod;
+      const registerStdFonts = modAny.registerStdFonts ?? modAny.default?.registerStdFonts;
+      if (typeof registerStdFonts === "function") {
+        const unwrap = (m) => m && typeof m === "object" && "default" in m ? m.default : m;
+        registerStdFonts(
+          unwrap(helvetica),
+          unwrap(helveticaBold),
+          unwrap(helveticaOblique),
+          unwrap(courier),
+          unwrap(courierBold)
+        );
+      }
+      return Ctor;
+    })();
+  }
+  return pdfKitCtorPromise;
+}
+async function renderA4PdfDocument(payload, logoBuf) {
+  const PDFDocument = await loadPdfKit();
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: "A4",
+      layout: "portrait",
+      margins: { top: 38, bottom: 48, left: 40, right: 40 },
+      bufferPages: true,
+      info: {
+        Title: sanitizePdfText(`${payload.title} - ${payload.docNumber}`),
+        Author: sanitizePdfText(payload.ownerCompany.legalName),
+        Subject: sanitizePdfText(payload.docNumber)
+      }
+    });
+    const chunks = [];
+    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", (err) => reject(err));
+    const leftX = 40;
+    const rightX = 555.28;
+    const contentWidth = rightX - leftX;
+    const pageBottomY = 785;
+    const headerStartY = 38;
+    const logoSize = 48;
+    let infoX = leftX;
+    if (logoBuf) {
+      try {
+        doc.image(logoBuf, leftX, headerStartY, {
+          fit: [logoSize, logoSize],
+          align: "center",
+          valign: "center"
+        });
+        infoX = leftX + logoSize + 12;
+      } catch {
+        infoX = leftX;
+      }
+    } else {
+      doc.save().roundedRect(leftX, headerStartY, 42, 42, 4).fillColor(payload.accentHex).fill().fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(12).text(sanitizePdfText(payload.ownerCompany.code || "ERP").slice(0, 4), leftX, headerStartY + 14, {
+        width: 42,
+        align: "center"
+      }).restore();
+      infoX = leftX + 52;
+    }
+    const titleBoxW = 205;
+    const companyInfoW = rightX - titleBoxW - 12 - infoX;
+    let coY = headerStartY;
+    const coLegal = sanitizePdfText(
+      payload.ownerCompany.legalName || payload.ownerCompany.shortName
+    );
+    doc.fillColor("#0F172A").font("Helvetica-Bold").fontSize(12).text(coLegal, infoX, coY, { width: companyInfoW });
+    coY = doc.y + 2;
+    doc.font("Helvetica").fontSize(8).fillColor("#475569");
+    if (payload.ownerCompany.address) {
+      doc.text(sanitizePdfText(payload.ownerCompany.address), infoX, coY, {
+        width: companyInfoW
+      });
+      coY = doc.y + 1.5;
+    }
+    const contactLine = [
+      payload.ownerCompany.phone ? `Tel: ${payload.ownerCompany.phone}` : null,
+      payload.ownerCompany.email ? payload.ownerCompany.email : null
+    ].filter(Boolean).join(" | ");
+    if (contactLine) {
+      doc.text(sanitizePdfText(contactLine), infoX, coY, { width: companyInfoW });
+      coY = doc.y + 1.5;
+    }
+    const regLine = [
+      payload.ownerCompany.npwp ? `NPWP: ${payload.ownerCompany.npwp}` : null,
+      payload.ownerCompany.bpomFacilityCode ? `BPOM: ${payload.ownerCompany.bpomFacilityCode}` : null
+    ].filter(Boolean).join(" | ");
+    if (regLine) {
+      doc.text(sanitizePdfText(regLine), infoX, coY, { width: companyInfoW });
+      coY = doc.y;
+    }
+    const titleX = rightX - titleBoxW;
+    let titleY = headerStartY;
+    doc.font("Helvetica-Bold").fontSize(7.5).fillColor(payload.accentHex).text(sanitizePdfText(payload.categoryLabel).toUpperCase(), titleX, titleY, {
+      width: titleBoxW,
+      align: "right"
+    });
+    titleY = doc.y + 2;
+    doc.font("Helvetica-Bold").fontSize(13).fillColor("#0F172A").text(sanitizePdfText(payload.title), titleX, titleY, {
+      width: titleBoxW,
+      align: "right"
+    });
+    titleY = doc.y + 3;
+    doc.font("Courier-Bold").fontSize(10).fillColor("#1E293B").text(sanitizePdfText(payload.docNumber), titleX, titleY, {
+      width: titleBoxW,
+      align: "right"
+    });
+    titleY = doc.y + 4;
+    if (payload.statusText) {
+      const statusStr = sanitizePdfText(payload.statusText).toUpperCase();
+      doc.font("Helvetica-Bold").fontSize(7.5);
+      const pillW = Math.min(titleBoxW, Math.max(64, doc.widthOfString(statusStr) + 14));
+      const pillX = rightX - pillW;
+      doc.save().roundedRect(pillX, titleY, pillW, 16, 3).fillAndStroke("#F8FAFC", "#CBD5E1").fillColor("#334155").text(statusStr, pillX, titleY + 4.5, { width: pillW, align: "center" }).restore();
+      titleY += 20;
+    }
+    let y = Math.max(coY, titleY, headerStartY + logoSize) + 10;
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.5).strokeColor(payload.accentHex).stroke();
+    y += 12;
+    const gap = 14;
+    const colW = (contentWidth - gap) / 2;
+    const leftCardX = leftX;
+    const rightCardX = leftX + colW + gap;
+    const measureCardHeight = (lines, width) => {
+      let h = 24;
+      for (const ln of lines) {
+        doc.font(ln.mono ? "Courier" : ln.bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.5);
+        const valH = doc.heightOfString(sanitizePdfText(ln.value || "-"), {
+          width: width - 92
+        });
+        doc.font("Helvetica").fontSize(8);
+        const lblH = doc.heightOfString(sanitizePdfText(ln.label), { width: 74 });
+        h += Math.max(valH, lblH) + 3.5;
+      }
+      return Math.max(h + 6, 56);
+    };
+    const cardH = Math.max(
+      measureCardHeight(payload.leftCardLines, colW),
+      measureCardHeight(payload.rightCardLines, colW)
+    );
+    const drawCard = (x, topY, width, height, cardTitle, lines) => {
+      doc.save().roundedRect(x, topY, width, height, 4).fillAndStroke("#F8FAFC", "#E2E8F0").restore();
+      doc.font("Helvetica-Bold").fontSize(7.5).fillColor(payload.accentHex).text(sanitizePdfText(cardTitle), x + 9, topY + 7, { width: width - 18 });
+      let cy = topY + 20;
+      for (const ln of lines) {
+        doc.font("Helvetica").fontSize(8).fillColor("#64748B").text(sanitizePdfText(ln.label), x + 9, cy, { width: 74 });
+        doc.font(ln.mono ? "Courier-Bold" : ln.bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.5).fillColor("#0F172A").text(sanitizePdfText(ln.value || "-"), x + 85, cy, { width: width - 94 });
+        const usedH = Math.max(
+          doc.heightOfString(sanitizePdfText(ln.value || "-"), { width: width - 94 }),
+          10
+        );
+        cy += usedH + 3.5;
+      }
+    };
+    drawCard(leftCardX, y, colW, cardH, payload.leftCardTitle, payload.leftCardLines);
+    drawCard(rightCardX, y, colW, cardH, payload.rightCardTitle, payload.rightCardLines);
+    y += cardH + 14;
+    const drawTableHeader = (startY) => {
+      const hdrH = 22;
+      doc.save().rect(leftX, startY, contentWidth, hdrH).fillAndStroke("#F1F5F9", "#CBD5E1").restore();
+      let cx = leftX;
+      doc.font("Helvetica-Bold").fontSize(8).fillColor("#334155");
+      for (const col of payload.columns) {
+        doc.text(sanitizePdfText(col.label), cx + 5, startY + 6.5, {
+          width: col.width - 10,
+          align: col.align || "left",
+          lineBreak: false
+        });
+        cx += col.width;
+      }
+      return startY + hdrH;
+    };
+    y = drawTableHeader(y);
+    payload.rows.forEach((row, idx) => {
+      if (row.kind === "section" || row.kind === "note") {
+        const text2 = sanitizePdfText(row.cells.description || "");
+        doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(8);
+        const textH = doc.heightOfString(text2, { width: contentWidth - 14 });
+        const rowH2 = Math.max(18, textH + 8);
+        if (y + rowH2 > pageBottomY) {
+          doc.addPage();
+          y = drawTableHeader(38);
+        }
+        doc.save().rect(leftX, y, contentWidth, rowH2).fillAndStroke(row.kind === "section" ? "#F8FAFC" : "#FFFFFF", "#E2E8F0").restore();
+        doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(8).fillColor(row.kind === "section" ? "#0F172A" : "#475569").text(text2, leftX + 7, y + 4.5, { width: contentWidth - 14 });
+        y += rowH2;
+        return;
+      }
+      let maxCellH = 12;
+      for (const col of payload.columns) {
+        const val = sanitizePdfText(row.cells[col.key] ?? "");
+        doc.font(col.mono ? "Courier" : "Helvetica").fontSize(8);
+        const h = doc.heightOfString(val, { width: col.width - 10 });
+        if (h > maxCellH) maxCellH = h;
+      }
+      const rowH = maxCellH + 10;
+      if (y + rowH > pageBottomY) {
+        doc.addPage();
+        y = drawTableHeader(38);
+      }
+      const bg = idx % 2 === 1 ? "#FAFAFA" : "#FFFFFF";
+      doc.save().rect(leftX, y, contentWidth, rowH).fillAndStroke(bg, "#E2E8F0").restore();
+      let cx = leftX;
+      for (const col of payload.columns) {
+        const val = sanitizePdfText(row.cells[col.key] ?? "");
+        doc.font(col.mono ? "Courier" : "Helvetica").fontSize(8).fillColor("#0F172A").text(val, cx + 5, y + 5, {
+          width: col.width - 10,
+          align: col.align || "left"
+        });
+        cx += col.width;
+      }
+      y += rowH;
+    });
+    y += 12;
+    const summaryW = 215;
+    const leftInfoW = contentWidth - summaryW - 18;
+    const summaryLines = payload.summaryLines || [];
+    const summaryBoxH = summaryLines.length > 0 ? summaryLines.length * 17 + 14 : 0;
+    let leftBlockH = 0;
+    if (payload.bankBox) leftBlockH += 60;
+    if (payload.notesText) {
+      doc.font("Helvetica").fontSize(8);
+      leftBlockH += 16 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW - 12 }) + 8;
+    }
+    if (payload.footerNote) {
+      doc.font("Helvetica-Oblique").fontSize(7.5);
+      leftBlockH += doc.heightOfString(sanitizePdfText(payload.footerNote), { width: leftInfoW }) + 6;
+    }
+    const sigBlockH = payload.signatures.length > 0 ? 78 : 0;
+    const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 20;
+    if (y + neededBottomH > pageBottomY) {
+      doc.addPage();
+      y = 42;
+    }
+    const bottomStartY = y;
+    let ly = bottomStartY;
+    if (payload.bankBox) {
+      doc.save().roundedRect(leftX, ly, leftInfoW, 54, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
+      doc.font("Helvetica-Bold").fontSize(7.5).fillColor(payload.accentHex).text(sanitizePdfText(payload.bankBox.title), leftX + 8, ly + 6, { width: leftInfoW - 16 });
+      doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#0F172A").text(sanitizePdfText(payload.bankBox.bankName), leftX + 8, ly + 18, { width: leftInfoW - 16 });
+      doc.font("Courier-Bold").fontSize(9).fillColor("#0F172A").text(
+        sanitizePdfText(`${payload.bankBox.accountNumber} (${payload.bankBox.accountName})`),
+        leftX + 8,
+        ly + 30,
+        { width: leftInfoW - 16 }
+      );
+      ly += 62;
+    }
+    if (payload.notesText) {
+      doc.font("Helvetica-Bold").fontSize(8).fillColor("#334155").text(sanitizePdfText(payload.notesTitle || "Catatan"), leftX, ly, { width: leftInfoW });
+      ly = doc.y + 2;
+      doc.font("Helvetica").fontSize(8).fillColor("#475569").text(sanitizePdfText(payload.notesText), leftX, ly, { width: leftInfoW });
+      ly = doc.y + 6;
+    }
+    if (payload.footerNote) {
+      doc.font("Helvetica-Oblique").fontSize(7.5).fillColor("#64748B").text(sanitizePdfText(payload.footerNote), leftX, ly, { width: leftInfoW });
+      ly = doc.y + 4;
+    }
+    let ry = bottomStartY;
+    if (summaryLines.length > 0) {
+      const sumX = rightX - summaryW;
+      doc.save().roundedRect(sumX, ry, summaryW, summaryBoxH, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
+      let sy = ry + 8;
+      for (const s of summaryLines) {
+        if (s.highlight) {
+          doc.moveTo(sumX + 8, sy - 2).lineTo(sumX + summaryW - 8, sy - 2).lineWidth(0.75).strokeColor("#CBD5E1").stroke();
+        }
+        doc.font(s.bold ? "Helvetica-Bold" : "Helvetica").fontSize(s.bold ? 9 : 8).fillColor(s.highlight ? "#0F172A" : "#334155").text(sanitizePdfText(s.label), sumX + 10, sy + 1, {
+          width: 100,
+          align: "left"
+        });
+        doc.font(s.bold ? "Courier-Bold" : "Courier").fontSize(s.bold ? 9 : 8.5).fillColor(s.highlight ? payload.accentHex : "#0F172A").text(sanitizePdfText(s.value), sumX + 112, sy + 1, {
+          width: summaryW - 122,
+          align: "right"
+        });
+        sy += 17;
+      }
+      ry += summaryBoxH;
+    }
+    if (payload.signatures.length > 0) {
+      const sigY = Math.max(ly, ry) + 22;
+      const sigCount = payload.signatures.length;
+      const sigColW = contentWidth / sigCount;
+      payload.signatures.forEach((sigLabel, i) => {
+        const sx = leftX + i * sigColW;
+        doc.font("Helvetica-Bold").fontSize(8).fillColor("#334155").text(sanitizePdfText(sigLabel), sx + 6, sigY, {
+          width: sigColW - 12,
+          align: "center"
+        });
+        doc.moveTo(sx + 20, sigY + 46).lineTo(sx + sigColW - 20, sigY + 46).lineWidth(0.75).strokeColor("#94A3B8").stroke();
+        doc.font("Helvetica").fontSize(7).fillColor("#64748B").text(
+          labelText(payload.lang, "( Nama & Tanggal )", "( Name & Date )"),
+          sx + 6,
+          sigY + 50,
+          { width: sigColW - 12, align: "center" }
+        );
+      });
+    }
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const footerY = 804;
+      doc.moveTo(leftX, footerY - 6).lineTo(rightX, footerY - 6).lineWidth(0.5).strokeColor("#CBD5E1").stroke();
+      doc.font("Helvetica").fontSize(7.5).fillColor("#64748B").text(
+        sanitizePdfText(`${payload.ownerCompany.legalName} \xB7 ${payload.docNumber}`),
+        leftX,
+        footerY,
+        { width: contentWidth - 110, align: "left", lineBreak: false }
+      );
+      const pageLabel = payload.lang === "en" ? `Page ${i + 1} of ${range.count}` : `Halaman ${i + 1} dari ${range.count}`;
+      doc.text(pageLabel, rightX - 110, footerY, {
+        width: 110,
+        align: "right",
+        lineBreak: false
+      });
+    }
+    doc.end();
+  });
+}
+async function generateDocumentPdf(type, id, ctx) {
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new DocumentPdfError("INVALID_DOCUMENT_ID", 400, "ID dokumen tidak valid.");
+  }
+  const fmtCfg = {
+    language: ctx.preferences.language === "en" ? "en" : "id",
+    numberFormat: ctx.preferences.numberFormat === "en-US" || ctx.preferences.numberFormat === "space" ? ctx.preferences.numberFormat : "id-ID",
+    dateFormat: ctx.preferences.dateFormat === "YYYY-MM-DD" || ctx.preferences.dateFormat === "DD MMM YYYY" ? ctx.preferences.dateFormat : "DD/MM/YYYY"
+  };
+  let payload;
+  switch (type) {
+    case "invoice":
+      payload = await buildInvoicePayload(id, ctx, fmtCfg);
+      break;
+    case "customer_do":
+      payload = await buildCustomerDoPayload(id, ctx, fmtCfg);
+      break;
+    case "sales_order":
+      payload = await buildSalesOrderPayload(id, ctx, fmtCfg);
+      break;
+    case "internal_do":
+      payload = await buildInternalDoPayload(id, ctx, fmtCfg);
+      break;
+    case "delivery_instruction":
+      payload = await buildDeliveryInstructionPayload(id, ctx, fmtCfg);
+      break;
+    default:
+      throw new DocumentPdfError(
+        "UNSUPPORTED_DOCUMENT_TYPE",
+        400,
+        `Jenis dokumen "${String(type)}" tidak didukung untuk cetak PDF.`
+      );
+  }
+  const logoBuf = await fetchCompanyLogoBuffer(payload.ownerCompany.logoUrl);
+  const buffer = await renderA4PdfDocument(payload, logoBuf);
+  return {
+    buffer,
+    filename: payload.filename,
+    docNumber: payload.docNumber,
+    ownerCompanyCode: payload.ownerCompany.code
+  };
 }
 
 // src/server/createApp.ts
@@ -19898,8 +21736,8 @@ function createApiApp() {
           return res.json([]);
         }
         const isAdmin = req.dbUser?.role === "admin" || req.activeCompany?.role === "admin";
-        const whereCondition = isAdmin ? (0, import_drizzle_orm14.or)((0, import_drizzle_orm14.inArray)(auditLogs.companyId, scopeIds), (0, import_drizzle_orm14.isNull)(auditLogs.companyId)) : (0, import_drizzle_orm14.inArray)(auditLogs.companyId, scopeIds);
-        const rows = await db.select().from(auditLogs).where(whereCondition).orderBy((0, import_drizzle_orm14.desc)(auditLogs.id)).limit(100);
+        const whereCondition = isAdmin ? (0, import_drizzle_orm15.or)((0, import_drizzle_orm15.inArray)(auditLogs.companyId, scopeIds), (0, import_drizzle_orm15.isNull)(auditLogs.companyId)) : (0, import_drizzle_orm15.inArray)(auditLogs.companyId, scopeIds);
+        const rows = await db.select().from(auditLogs).where(whereCondition).orderBy((0, import_drizzle_orm15.desc)(auditLogs.id)).limit(100);
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat audit log.";
@@ -20722,13 +22560,13 @@ function createApiApp() {
           return res.json([]);
         }
         const rows = await db.select().from(purchaseRequests).where(
-          (0, import_drizzle_orm14.or)(
-            (0, import_drizzle_orm14.inArray)(purchaseRequests.companyId, scopeIds),
-            (0, import_drizzle_orm14.inArray)(purchaseRequests.tradingOwnerId, scopeIds),
-            (0, import_drizzle_orm14.inArray)(purchaseRequests.buyerCompanyId, scopeIds),
-            (0, import_drizzle_orm14.inArray)(purchaseRequests.physicalCompanyId, scopeIds)
+          (0, import_drizzle_orm15.or)(
+            (0, import_drizzle_orm15.inArray)(purchaseRequests.companyId, scopeIds),
+            (0, import_drizzle_orm15.inArray)(purchaseRequests.tradingOwnerId, scopeIds),
+            (0, import_drizzle_orm15.inArray)(purchaseRequests.buyerCompanyId, scopeIds),
+            (0, import_drizzle_orm15.inArray)(purchaseRequests.physicalCompanyId, scopeIds)
           )
-        ).orderBy((0, import_drizzle_orm14.desc)(purchaseRequests.id));
+        ).orderBy((0, import_drizzle_orm15.desc)(purchaseRequests.id));
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat Purchase Request.";
@@ -20796,12 +22634,12 @@ function createApiApp() {
           return res.json([]);
         }
         const rows = await db.select().from(stockMoves).where(
-          (0, import_drizzle_orm14.or)(
-            (0, import_drizzle_orm14.inArray)(stockMoves.companyId, scopeIds),
-            (0, import_drizzle_orm14.inArray)(stockMoves.physicalCompanyId, scopeIds),
-            (0, import_drizzle_orm14.inArray)(stockMoves.ownerCompanyId, scopeIds)
+          (0, import_drizzle_orm15.or)(
+            (0, import_drizzle_orm15.inArray)(stockMoves.companyId, scopeIds),
+            (0, import_drizzle_orm15.inArray)(stockMoves.physicalCompanyId, scopeIds),
+            (0, import_drizzle_orm15.inArray)(stockMoves.ownerCompanyId, scopeIds)
           )
-        ).orderBy((0, import_drizzle_orm14.desc)(stockMoves.id)).limit(200);
+        ).orderBy((0, import_drizzle_orm15.desc)(stockMoves.id)).limit(200);
         return res.json(rows);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memuat histori pergerakan stok.";
@@ -22842,6 +24680,65 @@ function createApiApp() {
         return res.status(500).json({ error: msg });
       }
     }
+  );
+  app.get(
+    "/api/documents/:type/:id/pdf",
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const rawType = String(req.params.type || "").trim();
+        if (!VALID_PRINTABLE_DOCUMENT_TYPES.includes(rawType)) {
+          return res.status(400).json({
+            code: "UNSUPPORTED_DOCUMENT_TYPE",
+            error: `Jenis dokumen "${rawType}" tidak didukung untuk cetak PDF.`
+          });
+        }
+        const docId = Number(req.params.id);
+        if (!Number.isInteger(docId) || docId <= 0) {
+          return res.status(400).json({
+            code: "INVALID_DOCUMENT_ID",
+            error: "ID dokumen tidak valid."
+          });
+        }
+        const prefs = await getUserPreferences(req.dbUser.id);
+        const result = await generateDocumentPdf(
+          rawType,
+          docId,
+          {
+            workspaceUserId: req.workspaceUserId,
+            actorUserId: req.dbUser.id,
+            activeCompany: req.activeCompany,
+            allowedCompanies: req.allowedCompanies ?? [req.activeCompany],
+            allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany.id],
+            userRole: req.dbUser.role,
+            preferences: {
+              language: prefs.language,
+              numberFormat: prefs.numberFormat,
+              dateFormat: prefs.dateFormat
+            }
+          }
+        );
+        const isDownload = req.query.download === "1" || req.query.download === "true";
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+          "Content-Disposition",
+          `${isDownload ? "attachment" : "inline"}; filename="${result.filename}"`
+        );
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Document-Owner-Company", result.ownerCompanyCode);
+        return res.status(200).send(result.buffer);
+      } catch (error) {
+        if (error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message
+          });
+        }
+        const msg = error instanceof Error ? error.message : "Gagal membuat PDF dokumen.";
+        return res.status(500).json({ error: msg });
+      }
+    })
   );
   return app;
 }
