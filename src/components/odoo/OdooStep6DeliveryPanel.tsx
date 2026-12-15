@@ -19,6 +19,7 @@ import {
 import { formatDate, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 
 export interface CreateDiPayload {
   salesOrderId: number;
@@ -789,49 +790,58 @@ export function OdooStep6DeliveryPanel({
                         {DI_STATUS_TEXT[di.status] || di.status}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
-                        {di.status === 'draft' && onSendDi && (
-                          <button
-                            type="button"
-                            disabled={busyId === `send-di-${di.id}`}
-                            onClick={() => onSendDi(di.id, true)}
-                            className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
-                            style={{ backgroundColor: accentColor }}
-                          >
-                            {busyId === `send-di-${di.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Send className="w-3 h-3" />
-                            )}
-                            <span>Kirim ke Gudang</span>
-                          </button>
-                        )}
-                        {di.status === 'sent_to_warehouse' && !hasActiveDo && onCreateInternalDo && (
-                          <button
-                            type="button"
-                            disabled={busyId === `create-int-do-di-${di.id}`}
-                            onClick={() =>
-                              onCreateInternalDo({
-                                deliveryInstructionId: di.id,
-                                salesOrderId: di.salesOrderId,
-                              })
-                            }
-                            className="px-2.5 py-1 text-[11px] font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
-                          >
-                            {busyId === `create-int-do-di-${di.id}` && (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            )}
-                            <span>Buat Internal DO</span>
-                          </button>
-                        )}
-                        {hasActiveDo && (
-                          <button
-                            type="button"
-                            onClick={() => setShiTab('internal_do')}
-                            className="text-[11px] font-medium text-[#017E84] hover:underline"
-                          >
-                            Lihat Internal DO →
-                          </button>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <DocumentPdfActionGroup
+                            docType="delivery_instruction"
+                            docId={di.id}
+                            docNumber={di.diNumber}
+                            variant="compact"
+                            accentColor={accentColor}
+                          />
+                          {di.status === 'draft' && onSendDi && (
+                            <button
+                              type="button"
+                              disabled={busyId === `send-di-${di.id}`}
+                              onClick={() => onSendDi(di.id, true)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              {busyId === `send-di-${di.id}` ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Send className="w-3 h-3" />
+                              )}
+                              <span>Kirim ke Gudang</span>
+                            </button>
+                          )}
+                          {di.status === 'sent_to_warehouse' && !hasActiveDo && onCreateInternalDo && (
+                            <button
+                              type="button"
+                              disabled={busyId === `create-int-do-di-${di.id}`}
+                              onClick={() =>
+                                onCreateInternalDo({
+                                  deliveryInstructionId: di.id,
+                                  salesOrderId: di.salesOrderId,
+                                })
+                              }
+                              className="px-2.5 py-1 text-[11px] font-semibold bg-[#017E84] text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                            >
+                              {busyId === `create-int-do-di-${di.id}` && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              <span>Buat Internal DO</span>
+                            </button>
+                          )}
+                          {hasActiveDo && (
+                            <button
+                              type="button"
+                              onClick={() => setShiTab('internal_do')}
+                              className="text-[11px] font-medium text-[#017E84] hover:underline"
+                            >
+                              Lihat Internal DO →
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -932,42 +942,51 @@ export function OdooStep6DeliveryPanel({
                         {INT_DO_STATUS_TEXT[intDo.status] || intDo.status}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
-                        {!intDo.stockDeducted && intDo.status !== 'done' && intDo.status !== 'cancelled' && (
-                          <>
-                            {onPickInternalDo && (
-                              <button
-                                type="button"
-                                disabled={busyId === `pick-int-do-${intDo.id}`}
-                                onClick={() => openPickModal(intDo)}
-                                className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded inline-flex items-center gap-1"
-                              >
-                                <PackageCheck className="w-3 h-3" />
-                                <span>{allPicked ? 'Ubah Picking' : 'Picking FG (FEFO)'}</span>
-                              </button>
-                            )}
-                            {onValidateInternalDo && (intDo.status === 'ready' || allPicked) && (
-                              <button
-                                type="button"
-                                disabled={busyId === `val-int-do-${intDo.id}`}
-                                onClick={() => onValidateInternalDo(intDo.id)}
-                                className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
-                                style={{ backgroundColor: accentColor }}
-                              >
-                                {busyId === `val-int-do-${intDo.id}` ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <CheckCircle2 className="w-3 h-3" />
-                                )}
-                                <span>Validasi Keluar (Potong Stok)</span>
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {intDo.stockDeducted && (
-                          <span className="text-[11px] text-emerald-700 font-medium">
-                            Siap Terbit Surat Jalan Trading &amp; Tagihan Maklon
-                          </span>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <DocumentPdfActionGroup
+                            docType="internal_do"
+                            docId={intDo.id}
+                            docNumber={intDo.doNumber}
+                            variant="compact"
+                            accentColor={accentColor}
+                          />
+                          {!intDo.stockDeducted && intDo.status !== 'done' && intDo.status !== 'cancelled' && (
+                            <>
+                              {onPickInternalDo && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `pick-int-do-${intDo.id}`}
+                                  onClick={() => openPickModal(intDo)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded inline-flex items-center gap-1"
+                                >
+                                  <PackageCheck className="w-3 h-3" />
+                                  <span>{allPicked ? 'Ubah Picking' : 'Picking FG (FEFO)'}</span>
+                                </button>
+                              )}
+                              {onValidateInternalDo && (intDo.status === 'ready' || allPicked) && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `val-int-do-${intDo.id}`}
+                                  onClick={() => onValidateInternalDo(intDo.id)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {busyId === `val-int-do-${intDo.id}` ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3 h-3" />
+                                  )}
+                                  <span>Validasi Keluar (Potong Stok)</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {intDo.stockDeducted && (
+                            <span className="text-[11px] text-emerald-700 font-medium">
+                              Siap Terbit Surat Jalan Trading &amp; Tagihan Maklon
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1062,17 +1081,26 @@ export function OdooStep6DeliveryPanel({
                           {formatDate(intDo.validatedAt ? String(intDo.validatedAt).slice(0, 10) : intDo.scheduledDate)}
                         </td>
                         <td className="py-2.5 px-4 text-right">
-                          {onCreateCustomerDo && (
-                            <button
-                              type="button"
-                              onClick={() => openCustDoModal(intDo)}
-                              className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
-                              style={{ backgroundColor: accentColor }}
-                            >
-                              <Truck className="w-3.5 h-3.5" />
-                              <span>Terbitkan Surat Jalan</span>
-                            </button>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                            <DocumentPdfActionGroup
+                              docType="internal_do"
+                              docId={intDo.id}
+                              docNumber={intDo.doNumber}
+                              variant="compact"
+                              accentColor={accentColor}
+                            />
+                            {onCreateCustomerDo && (
+                              <button
+                                type="button"
+                                onClick={() => openCustDoModal(intDo)}
+                                className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                <Truck className="w-3.5 h-3.5" />
+                                <span>Terbitkan Surat Jalan</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1171,25 +1199,34 @@ export function OdooStep6DeliveryPanel({
                         {TRACKING_STATUS_TEXT[cdo.trackingStatus] || cdo.trackingStatus}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        {nextStep && onUpdateCustomerDoTracking ? (
-                          <button
-                            type="button"
-                            disabled={busyId === `track-cdo-${cdo.id}`}
-                            onClick={() =>
-                              onUpdateCustomerDoTracking(cdo.id, { trackingStatus: nextStep.key })
-                            }
-                            className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded inline-flex items-center gap-1"
-                          >
-                            {busyId === `track-cdo-${cdo.id}` && (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            )}
-                            <span>{nextStep.label}</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-emerald-700 font-medium">
-                            Diterima Customer
-                          </span>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <DocumentPdfActionGroup
+                            docType="customer_do"
+                            docId={cdo.id}
+                            docNumber={cdo.suratJalanNumber}
+                            variant="compact"
+                            accentColor={accentColor}
+                          />
+                          {nextStep && onUpdateCustomerDoTracking ? (
+                            <button
+                              type="button"
+                              disabled={busyId === `track-cdo-${cdo.id}`}
+                              onClick={() =>
+                                onUpdateCustomerDoTracking(cdo.id, { trackingStatus: nextStep.key })
+                              }
+                              className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded inline-flex items-center gap-1"
+                            >
+                              {busyId === `track-cdo-${cdo.id}` && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              <span>{nextStep.label}</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-emerald-700 font-medium">
+                              Diterima Customer
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

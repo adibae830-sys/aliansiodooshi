@@ -1,0 +1,149 @@
+import { getActiveCompanyHeaderId, getSelectedCompanyHeaderIds } from './api';
+import type { CompanyAccessInfo, ErpUser } from '../types/erp';
+
+export type PrintableDocumentType =
+  | 'sales_order'
+  | 'delivery_instruction'
+  | 'internal_do'
+  | 'customer_do'
+  | 'invoice';
+
+function hasClientCompanyPermission(
+  activeCompany: CompanyAccessInfo | null,
+  companies: CompanyAccessInfo[],
+  userRole: string | undefined,
+  moduleKey: string,
+  actionKey: string,
+  requireCrossCompanyFinanceIfHomeShi = false
+): boolean {
+  if (!activeCompany) return false;
+  if (userRole === 'admin' || activeCompany.role === 'admin') {
+    return true;
+  }
+  if (!activeCompany.allowedModules.includes(moduleKey)) {
+    return false;
+  }
+  const actions = activeCompany.allowedActions?.[moduleKey] || [];
+  if (!actions.includes(actionKey)) {
+    return false;
+  }
+  if (requireCrossCompanyFinanceIfHomeShi) {
+    const homeCompany = companies.find((c) => c.isDefault) ?? companies[0];
+    const isShiFinanceWorkingInTrading =
+      homeCompany &&
+      homeCompany.id !== activeCompany.id &&
+      homeCompany.companyRole === 'manufacturer_maklon' &&
+      activeCompany.companyRole === 'trading';
+    if (isShiFinanceWorkingInTrading && !activeCompany.canCrossCompanyFinance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function canViewPrintableDocument(params: {
+  activeCompany: CompanyAccessInfo | null;
+  companies: CompanyAccessInfo[];
+  user: Pick<ErpUser, 'role'> | null;
+  type: PrintableDocumentType;
+  isBill?: boolean;
+}): boolean {
+  const { activeCompany, companies, user, type, isBill } = params;
+  const role = user?.role;
+  switch (type) {
+    case 'sales_order':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view')
+      );
+    case 'delivery_instruction':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'inventory', 'view')
+      );
+    case 'internal_do':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'inventory', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view')
+      );
+    case 'customer_do':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'inventory', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view')
+      );
+    case 'invoice':
+      if (isBill) {
+        return (
+          hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view', true) ||
+          hasClientCompanyPermission(activeCompany, companies, role, 'purchase', 'view')
+        );
+      }
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view', true) ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view')
+      );
+    default:
+      return false;
+  }
+}
+
+function parseFilenameFromContentDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const match = /filename="?([^";]+)"?/i.exec(header);
+  return match?.[1]?.trim() || null;
+}
+
+export async function fetchDocumentPdfBlob(
+  type: PrintableDocumentType,
+  id: number,
+  getToken: () => Promise<string | null>,
+  options?: { download?: boolean; fallbackDocNumber?: string }
+): Promise<{ blob: Blob; filename: string }> {
+  const token = await getToken();
+  const activeId = getActiveCompanyHeaderId();
+  const selectedIds = getSelectedCompanyHeaderIds();
+
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(activeId ? { 'X-Company-Id': String(activeId) } : {}),
+    ...(selectedIds.length > 0 ? { 'X-Company-Ids': selectedIds.join(',') } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const dl = options?.download ? '1' : '0';
+  const res = await fetch(`/api/documents/${encodeURIComponent(type)}/${id}/pdf?download=${dl}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+
+  if (!res.ok) {
+    const errPayload = await res.json().catch(() => ({}));
+    throw new Error(
+      errPayload?.error || `Gagal memuat PDF dokumen (${res.status}).`
+    );
+  }
+
+  const blob = await res.blob();
+  const fallbackBase = (options?.fallbackDocNumber || `${type}-${id}`)
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-+/g, '-');
+  const filename =
+    parseFilenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
+    `${fallbackBase}.pdf`;
+
+  return { blob, filename };
+}
+
+export function triggerPdfBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}

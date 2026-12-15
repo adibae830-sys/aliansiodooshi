@@ -17,6 +17,7 @@ import {
 import { ErpWorkspace, PurchaseOrder } from '../../types/erp';
 import { formatIDR, formatQty, PO_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 
 export interface PurchaseOrderLinePayload {
   productId: number | null;
@@ -710,15 +711,25 @@ export function OdooPurchaseFormSheet({
                     !isIntercompanyMaklon &&
                     (selectedPo.state === 'ordered' || selectedPo.state === 'received') &&
                     (existingVendorBill ? (
-                      <button
-                        onClick={() =>
-                          onOpenVendorBills ? onOpenVendorBills() : onJumpToApp('invoicing')
-                        }
-                        className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 rounded inline-flex items-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Lihat Vendor Bill ({existingVendorBill.invoiceNumber})</span>
-                      </button>
+                      <>
+                        <button
+                          onClick={() =>
+                            onOpenVendorBills ? onOpenVendorBills() : onJumpToApp('invoicing')
+                          }
+                          className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 rounded inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Lihat Vendor Bill ({existingVendorBill.invoiceNumber})</span>
+                        </button>
+                        <DocumentPdfActionGroup
+                          docType="invoice"
+                          docId={existingVendorBill.id}
+                          docNumber={existingVendorBill.invoiceNumber}
+                          isBill
+                          variant="toolbar"
+                          accentColor="#714B67"
+                        />
+                      </>
                     ) : (
                       onCreateVendorBillFromPo && (
                         <button

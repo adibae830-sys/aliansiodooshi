@@ -180,6 +180,12 @@ import {
   resetUserPreferences,
   upsertUserPreferences,
 } from '../db/preferences.ts';
+import {
+  DocumentPdfError,
+  generateDocumentPdf,
+  PrintableDocumentType,
+  VALID_PRINTABLE_DOCUMENT_TYPES,
+} from '../lib/pdfDocuments.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -4045,6 +4051,70 @@ export function createApiApp(): express.Express {
         return res.status(500).json({ error: msg });
       }
     }
+  );
+
+  app.get(
+    '/api/documents/:type/:id/pdf',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rawType = String(req.params.type || '').trim();
+        if (
+          !VALID_PRINTABLE_DOCUMENT_TYPES.includes(rawType as PrintableDocumentType)
+        ) {
+          return res.status(400).json({
+            code: 'UNSUPPORTED_DOCUMENT_TYPE',
+            error: `Jenis dokumen "${rawType}" tidak didukung untuk cetak PDF.`,
+          });
+        }
+        const docId = Number(req.params.id);
+        if (!Number.isInteger(docId) || docId <= 0) {
+          return res.status(400).json({
+            code: 'INVALID_DOCUMENT_ID',
+            error: 'ID dokumen tidak valid.',
+          });
+        }
+
+        const prefs = await getUserPreferences(req.dbUser!.id);
+        const result = await generateDocumentPdf(
+          rawType as PrintableDocumentType,
+          docId,
+          {
+            workspaceUserId: req.workspaceUserId!,
+            actorUserId: req.dbUser!.id,
+            activeCompany: req.activeCompany!,
+            allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
+            allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
+            userRole: req.dbUser!.role,
+            preferences: {
+              language: prefs.language,
+              numberFormat: prefs.numberFormat,
+              dateFormat: prefs.dateFormat,
+            },
+          }
+        );
+
+        const isDownload = req.query.download === '1' || req.query.download === 'true';
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `${isDownload ? 'attachment' : 'inline'}; filename="${result.filename}"`
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        return res.status(200).send(result.buffer);
+      } catch (error: unknown) {
+        if (error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg = error instanceof Error ? error.message : 'Gagal membuat PDF dokumen.';
+        return res.status(500).json({ error: msg });
+      }
+    })
   );
 
   return app;

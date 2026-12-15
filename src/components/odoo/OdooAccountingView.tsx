@@ -43,6 +43,7 @@ import {
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooChartOfAccountsView } from './OdooChartOfAccountsView';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 export type AccountingSubMenu =
@@ -2907,6 +2908,19 @@ export function OdooAccountingView({
                       >
                         Buat Nota Kredit
                       </button>
+                    )}
+                    {selectedInv.moveType !== 'entry' && (
+                      <DocumentPdfActionGroup
+                        docType="invoice"
+                        docId={selectedInv.id}
+                        docNumber={selectedInv.invoiceNumber}
+                        isBill={
+                          selectedInv.moveType === 'in_bill' ||
+                          selectedInv.moveType === 'in_refund'
+                        }
+                        variant="toolbar"
+                        accentColor={accentColor}
+                      />
                     )}
                   </>
                 ) : null}

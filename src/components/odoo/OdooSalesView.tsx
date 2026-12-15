@@ -4187,7 +4187,10 @@ export function OdooSalesView({
                   Cetak Ringkasan Penawaran &amp; Order Maklon
                 </h3>
                 <p className="text-slate-500 text-[11px]">
-                  {data.user.companyName || 'PT. Sentra Herbal Internasional'}
+                  {data.activeCompany?.legalName ||
+                    data.activeCompany?.shortName ||
+                    data.user.companyName ||
+                    'Perusahaan Aktif'}
                 </p>
               </div>
               <button

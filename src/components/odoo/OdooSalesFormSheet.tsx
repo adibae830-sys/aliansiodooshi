@@ -29,6 +29,7 @@ import { ErpWorkspace, SalesOrder } from '../../types/erp';
 import { formatDate, formatIDR, formatNumber, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 
 export interface SalesOrderPayload {
   clientId: number;
@@ -768,28 +769,6 @@ export function OdooSalesFormSheet({
     }
   }, [saveSignal]);
 
-  const handleDownloadSummary = () => {
-    const docNum = isNew ? 'PENAWARAN-BARU' : selectedSo?.orderNumber || 'SO';
-    const text = [
-      `PENAWARAN MAKLON HERBAL - ${docNum}`,
-      `Pelanggan: ${activeClient?.name || '-'}`,
-      `Produk: ${activeProduct?.name || '-'} (${activeBom?.code || '-'})`,
-      `Kuantitas: ${formatQty(primaryLine?.qty || 0)} ${activeProduct?.uom || 'unit'}`,
-      `Harga Satuan: ${formatIDR(primaryLine?.unitPrice || 0)}`,
-      `Subtotal Sebelum Pajak: ${formatIDR(untaxedAmount)}`,
-      `Total: ${formatIDR(grandTotal)}`,
-      `Tanggal Pengiriman: ${commitmentDate || '-'}`,
-      `Catatan: ${notes || '-'}`,
-    ].join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${docNum}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const submitChatter = () => {
     if (!chatterInput.trim() || chatterMode === 'closed') return;
     const author =
@@ -1179,13 +1158,15 @@ export function OdooSalesFormSheet({
                 Kirim
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadSummary}
-                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
-              >
-                Unduh
-              </button>
+              {!isNew && selectedSo && (
+                <DocumentPdfActionGroup
+                  docType="sales_order"
+                  docId={selectedSo.id}
+                  docNumber={selectedSo.orderNumber}
+                  variant="toolbar"
+                  accentColor={accentColor}
+                />
+              )}
 
               <button
                 type="button"
@@ -1405,13 +1386,15 @@ export function OdooSalesFormSheet({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleDownloadSummary}
-                className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
-              >
-                Unduh
-              </button>
+              {!isNew && selectedSo && (
+                <DocumentPdfActionGroup
+                  docType="sales_order"
+                  docId={selectedSo.id}
+                  docNumber={selectedSo.orderNumber}
+                  variant="toolbar"
+                  accentColor={accentColor}
+                />
+              )}
 
               <button
                 type="button"
