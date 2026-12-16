@@ -1,6 +1,11 @@
 import type PDFDocumentType from 'pdfkit';
 import { and, asc, eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, runDbTasks } from '../db/index.ts';
+import { getDocumentPrintTemplateForPdf } from '../db/documentPrintTemplates.ts';
+import {
+  DocumentPrintTemplateConfig,
+  TemplateDocumentType,
+} from './documentPrintTemplates.ts';
 import {
   bankAccounts,
   boms,
@@ -30,7 +35,6 @@ import type {
 } from '../types/erp.ts';
 import {
   ActiveFormattingConfig,
-  CMR_STATE_LABEL,
   formatDate,
   formatDateTime,
   formatIDR,
@@ -103,6 +107,7 @@ interface PdfSummaryLine {
 }
 
 interface PdfRenderPayload {
+  templateDocType: TemplateDocumentType;
   filename: string;
   docNumber: string;
   ownerCompany: {
@@ -292,19 +297,21 @@ function labelText(
 }
 
 async function loadCompanyContextBundle(companyId: number) {
-  const [companyRows, settingRows, acctCfgRows, bankRows] = await Promise.all([
-    db.select().from(companies).where(eq(companies.id, companyId)).limit(1),
-    db.select().from(companySettings).where(eq(companySettings.companyId, companyId)).limit(1),
-    db
-      .select()
-      .from(companyAccountingConfigs)
-      .where(eq(companyAccountingConfigs.companyId, companyId))
-      .limit(1),
-    db
-      .select()
-      .from(bankAccounts)
-      .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.isActive, true)))
-      .orderBy(asc(bankAccounts.id)),
+  const [companyRows, settingRows, acctCfgRows, bankRows] = await runDbTasks([
+    () => db.select().from(companies).where(eq(companies.id, companyId)).limit(1),
+    () => db.select().from(companySettings).where(eq(companySettings.companyId, companyId)).limit(1),
+    () =>
+      db
+        .select()
+        .from(companyAccountingConfigs)
+        .where(eq(companyAccountingConfigs.companyId, companyId))
+        .limit(1),
+    () =>
+      db
+        .select()
+        .from(bankAccounts)
+        .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.isActive, true)))
+        .orderBy(asc(bankAccounts.id)),
   ]);
 
   const company = companyRows[0];
@@ -367,35 +374,40 @@ async function buildInvoicePayload(
     );
   }
 
-  const [bundle, partnerRows, invLineRows, soRows, poRows, intDoRows, custDoRows] =
-    await Promise.all([
-      loadCompanyContextBundle(inv.companyId),
-      db.select().from(partners).where(eq(partners.id, inv.partnerId)).limit(1),
-      db
-        .select()
-        .from(invoiceLines)
-        .where(eq(invoiceLines.invoiceId, inv.id))
-        .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id)),
-      inv.salesOrderId
-        ? db.select().from(salesOrders).where(eq(salesOrders.id, inv.salesOrderId)).limit(1)
-        : Promise.resolve([]),
-      inv.purchaseOrderId
-        ? db.select().from(purchaseOrders).where(eq(purchaseOrders.id, inv.purchaseOrderId)).limit(1)
-        : Promise.resolve([]),
-      inv.internalWarehouseDoId
-        ? db
-            .select()
-            .from(internalWarehouseDos)
-            .where(eq(internalWarehouseDos.id, inv.internalWarehouseDoId))
-            .limit(1)
-        : Promise.resolve([]),
-      inv.customerDoId
-        ? db
-            .select()
-            .from(customerDeliveryOrders)
-            .where(eq(customerDeliveryOrders.id, inv.customerDoId))
-            .limit(1)
-        : Promise.resolve([]),
+  const bundle = await loadCompanyContextBundle(inv.companyId);
+  const [partnerRows, invLineRows, soRows, poRows, intDoRows, custDoRows] =
+    await runDbTasks([
+      () => db.select().from(partners).where(eq(partners.id, inv.partnerId)).limit(1),
+      () =>
+        db
+          .select()
+          .from(invoiceLines)
+          .where(eq(invoiceLines.invoiceId, inv.id))
+          .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id)),
+      () =>
+        inv.salesOrderId
+          ? db.select().from(salesOrders).where(eq(salesOrders.id, inv.salesOrderId)).limit(1)
+          : Promise.resolve([]),
+      () =>
+        inv.purchaseOrderId
+          ? db.select().from(purchaseOrders).where(eq(purchaseOrders.id, inv.purchaseOrderId)).limit(1)
+          : Promise.resolve([]),
+      () =>
+        inv.internalWarehouseDoId
+          ? db
+              .select()
+              .from(internalWarehouseDos)
+              .where(eq(internalWarehouseDos.id, inv.internalWarehouseDoId))
+              .limit(1)
+          : Promise.resolve([]),
+      () =>
+        inv.customerDoId
+          ? db
+              .select()
+              .from(customerDeliveryOrders)
+              .where(eq(customerDeliveryOrders.id, inv.customerDoId))
+              .limit(1)
+          : Promise.resolve([]),
     ]);
 
   const partner = partnerRows[0] ?? null;
@@ -613,6 +625,7 @@ async function buildInvoicePayload(
   }
 
   return {
+    templateDocType: isBill ? 'vendor_bill' : 'invoice',
     filename: `${sanitizeFilename(inv.invoiceNumber)}.pdf`,
     docNumber: inv.invoiceNumber,
     ownerCompany: bundle.company,
@@ -741,24 +754,35 @@ async function buildCustomerDoPayload(
     );
   }
 
-  const [bundle, partnerRows, lineRows, trdSoRows, intDoRows] = await Promise.all([
-    loadCompanyContextBundle(cdo.companyId),
-    cdo.customerId
-      ? db.select().from(partners).where(eq(partners.id, cdo.customerId)).limit(1)
-      : Promise.resolve([]),
-    db
-      .select()
-      .from(customerDeliveryOrderLines)
-      .where(eq(customerDeliveryOrderLines.customerDoId, cdo.id))
-      .orderBy(asc(customerDeliveryOrderLines.id)),
-    cdo.tradingSalesOrderId
-      ? db.select().from(salesOrders).where(eq(salesOrders.id, cdo.tradingSalesOrderId)).limit(1)
-      : Promise.resolve([]),
-    db
-      .select()
-      .from(internalWarehouseDos)
-      .where(eq(internalWarehouseDos.id, cdo.internalWarehouseDoId))
-      .limit(1),
+  const bundle = await loadCompanyContextBundle(cdo.companyId);
+  const [partnerRows, lineRows, trdSoRows, intDoRows, soLineRows] = await runDbTasks([
+    () =>
+      cdo.customerId
+        ? db.select().from(partners).where(eq(partners.id, cdo.customerId)).limit(1)
+        : Promise.resolve([]),
+    () =>
+      db
+        .select()
+        .from(customerDeliveryOrderLines)
+        .where(eq(customerDeliveryOrderLines.customerDoId, cdo.id))
+        .orderBy(asc(customerDeliveryOrderLines.id)),
+    () =>
+      cdo.tradingSalesOrderId
+        ? db.select().from(salesOrders).where(eq(salesOrders.id, cdo.tradingSalesOrderId)).limit(1)
+        : Promise.resolve([]),
+    () =>
+      db
+        .select()
+        .from(internalWarehouseDos)
+        .where(eq(internalWarehouseDos.id, cdo.internalWarehouseDoId))
+        .limit(1),
+    () =>
+      cdo.tradingSalesOrderId
+        ? db
+            .select()
+            .from(salesOrderLines)
+            .where(eq(salesOrderLines.salesOrderId, cdo.tradingSalesOrderId))
+        : Promise.resolve([]),
   ]);
 
   const productList = await db.select().from(products);
@@ -768,13 +792,27 @@ async function buildCustomerDoPayload(
   const trdSo = trdSoRows[0] ?? null;
   const intDo = intDoRows[0] ?? null;
 
+  const soPriceByProductId = new Map<number, number>();
+  for (const sl of soLineRows) {
+    if (sl.productId && !soPriceByProductId.has(sl.productId)) {
+      soPriceByProductId.set(sl.productId, Number(sl.unitPrice || 0));
+    }
+  }
+  if (trdSo?.productId && !soPriceByProductId.has(trdSo.productId)) {
+    soPriceByProductId.set(trdSo.productId, Number(trdSo.unitPrice || 0));
+  }
+
   const statusEntry = CUST_DO_TRACKING_LABELS[cdo.trackingStatus] || {
     id: cdo.trackingStatus,
     en: cdo.trackingStatus,
   };
 
+  let totalValue = 0;
   const rows: PdfTableRow[] = lineRows.map((line, idx) => {
     const prod = productMap.get(line.productId);
+    const unitPrice = soPriceByProductId.get(line.productId) ?? 0;
+    const lineSub = Math.round(Number(line.qtyDelivered || 0) * unitPrice);
+    totalValue += lineSub;
     return {
       kind: 'item',
       cells: {
@@ -784,6 +822,8 @@ async function buildCustomerDoPayload(
         batch: sanitizePdfText(line.batchNumber || '-'),
         qty: formatQty(line.qtyDelivered, fmtCfg),
         uom: sanitizePdfText(prod?.uom || 'Unit'),
+        unitPrice: unitPrice > 0 ? formatIDR(unitPrice, fmtCfg) : '-',
+        subtotal: lineSub > 0 ? formatIDR(lineSub, fmtCfg) : '-',
       },
     };
   });
@@ -791,6 +831,7 @@ async function buildCustomerDoPayload(
   const totalQty = lineRows.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
 
   return {
+    templateDocType: 'customer_do',
     filename: `${sanitizeFilename(cdo.suratJalanNumber)}.pdf`,
     docNumber: cdo.suratJalanNumber,
     ownerCompany: bundle.company,
@@ -875,16 +916,30 @@ async function buildCustomerDoPayload(
     ],
     columns: [
       { key: 'no', label: 'No', width: 28, align: 'center', mono: true },
-      { key: 'sku', label: 'SKU', width: 82, align: 'left', mono: true },
+      { key: 'sku', label: 'SKU', width: 78, align: 'left', mono: true },
       {
         key: 'product',
         label: labelText(lang, 'Nama Barang / Produk', 'Product Description'),
-        width: 205,
+        width: 195,
         align: 'left',
       },
-      { key: 'batch', label: labelText(lang, 'No. Batch / Lot', 'Batch / Lot'), width: 90, align: 'left', mono: true },
-      { key: 'qty', label: labelText(lang, 'Qty Kirim', 'Qty Delivered'), width: 62, align: 'right', mono: true },
-      { key: 'uom', label: labelText(lang, 'Satuan', 'UoM'), width: 48, align: 'center' },
+      { key: 'batch', label: labelText(lang, 'No. Batch / Lot', 'Batch / Lot'), width: 86, align: 'left', mono: true },
+      { key: 'qty', label: labelText(lang, 'Qty Kirim', 'Qty Delivered'), width: 60, align: 'right', mono: true },
+      { key: 'uom', label: labelText(lang, 'Satuan', 'UoM'), width: 46, align: 'center' },
+      {
+        key: 'unitPrice',
+        label: labelText(lang, 'Harga Satuan', 'Unit Price'),
+        width: 72,
+        align: 'right',
+        mono: true,
+      },
+      {
+        key: 'subtotal',
+        label: labelText(lang, 'Total Harga', 'Subtotal'),
+        width: 78,
+        align: 'right',
+        mono: true,
+      },
     ],
     rows,
     summaryLines: [
@@ -898,6 +953,15 @@ async function buildCustomerDoPayload(
         bold: true,
         highlight: true,
       },
+      ...(totalValue > 0
+        ? [
+            {
+              label: labelText(lang, 'Total Nilai Barang', 'Total Value'),
+              value: formatIDR(totalValue, fmtCfg),
+              bold: true,
+            },
+          ]
+        : []),
     ],
     notesTitle: labelText(lang, 'Catatan Pengiriman', 'Delivery Notes'),
     notesText:
@@ -949,14 +1013,15 @@ async function buildSalesOrderPayload(
     );
   }
 
-  const [bundle, partnerRows, soLines] = await Promise.all([
-    loadCompanyContextBundle(so.companyId),
-    db.select().from(partners).where(eq(partners.id, so.clientId)).limit(1),
-    db
-      .select()
-      .from(salesOrderLines)
-      .where(eq(salesOrderLines.salesOrderId, so.id))
-      .orderBy(asc(salesOrderLines.lineOrder), asc(salesOrderLines.id)),
+  const bundle = await loadCompanyContextBundle(so.companyId);
+  const [partnerRows, soLines] = await runDbTasks([
+    () => db.select().from(partners).where(eq(partners.id, so.clientId)).limit(1),
+    () =>
+      db
+        .select()
+        .from(salesOrderLines)
+        .where(eq(salesOrderLines.salesOrderId, so.id))
+        .orderBy(asc(salesOrderLines.lineOrder), asc(salesOrderLines.id)),
   ]);
 
   const partner = partnerRows[0] ?? null;
@@ -1035,6 +1100,7 @@ async function buildSalesOrderPayload(
   const isMaklon = so.soScope === 'shi_maklon_service';
 
   return {
+    templateDocType: 'sales_order',
     filename: `${sanitizeFilename(so.orderNumber)}.pdf`,
     docNumber: so.orderNumber,
     ownerCompany: bundle.company,
@@ -1202,35 +1268,40 @@ async function buildInternalDoPayload(
   }
 
   // Always render Kop using owner entity intDo.companyId (PT SHI)
-  const [bundle, lineRows, customerRows, diRows, shiSoRows, trdSoRows, ownerCoRows] =
-    await Promise.all([
-      loadCompanyContextBundle(intDo.companyId),
-      db
-        .select()
-        .from(internalWarehouseDoLines)
-        .where(eq(internalWarehouseDoLines.internalDoId, intDo.id))
-        .orderBy(asc(internalWarehouseDoLines.id)),
-      intDo.customerId
-        ? db.select().from(partners).where(eq(partners.id, intDo.customerId)).limit(1)
-        : Promise.resolve([]),
-      intDo.deliveryInstructionId
-        ? db
-            .select()
-            .from(deliveryInstructions)
-            .where(eq(deliveryInstructions.id, intDo.deliveryInstructionId))
-            .limit(1)
-        : Promise.resolve([]),
-      db.select().from(salesOrders).where(eq(salesOrders.id, intDo.salesOrderId)).limit(1),
-      intDo.tradingSalesOrderId
-        ? db
-            .select()
-            .from(salesOrders)
-            .where(eq(salesOrders.id, intDo.tradingSalesOrderId))
-            .limit(1)
-        : Promise.resolve([]),
-      intDo.ownerCompanyId
-        ? db.select().from(companies).where(eq(companies.id, intDo.ownerCompanyId)).limit(1)
-        : Promise.resolve([]),
+  const bundle = await loadCompanyContextBundle(intDo.companyId);
+  const [lineRows, customerRows, diRows, shiSoRows, trdSoRows, ownerCoRows] =
+    await runDbTasks([
+      () =>
+        db
+          .select()
+          .from(internalWarehouseDoLines)
+          .where(eq(internalWarehouseDoLines.internalDoId, intDo.id))
+          .orderBy(asc(internalWarehouseDoLines.id)),
+      () =>
+        intDo.customerId
+          ? db.select().from(partners).where(eq(partners.id, intDo.customerId)).limit(1)
+          : Promise.resolve([]),
+      () =>
+        intDo.deliveryInstructionId
+          ? db
+              .select()
+              .from(deliveryInstructions)
+              .where(eq(deliveryInstructions.id, intDo.deliveryInstructionId))
+              .limit(1)
+          : Promise.resolve([]),
+      () => db.select().from(salesOrders).where(eq(salesOrders.id, intDo.salesOrderId)).limit(1),
+      () =>
+        intDo.tradingSalesOrderId
+          ? db
+              .select()
+              .from(salesOrders)
+              .where(eq(salesOrders.id, intDo.tradingSalesOrderId))
+              .limit(1)
+          : Promise.resolve([]),
+      () =>
+        intDo.ownerCompanyId
+          ? db.select().from(companies).where(eq(companies.id, intDo.ownerCompanyId)).limit(1)
+          : Promise.resolve([]),
     ]);
 
   const productList = await db.select().from(products);
@@ -1273,6 +1344,7 @@ async function buildInternalDoPayload(
   const totalActual = lineRows.reduce((s, l) => s + Number(l.qtyIssuedActual || 0), 0);
 
   return {
+    templateDocType: 'internal_do',
     filename: `${sanitizeFilename(intDo.doNumber)}.pdf`,
     docNumber: intDo.doNumber,
     ownerCompany: bundle.company,
@@ -1411,27 +1483,31 @@ async function buildDeliveryInstructionPayload(
     );
   }
 
-  const [bundle, lineRows, customerRows, shiSoRows, trdSoRows, trdCoRows] = await Promise.all([
-    loadCompanyContextBundle(di.companyId),
-    db
-      .select()
-      .from(deliveryInstructionLines)
-      .where(eq(deliveryInstructionLines.deliveryInstructionId, di.id))
-      .orderBy(asc(deliveryInstructionLines.id)),
-    di.customerId
-      ? db.select().from(partners).where(eq(partners.id, di.customerId)).limit(1)
-      : Promise.resolve([]),
-    db.select().from(salesOrders).where(eq(salesOrders.id, di.salesOrderId)).limit(1),
-    di.tradingSalesOrderId
-      ? db
-          .select()
-          .from(salesOrders)
-          .where(eq(salesOrders.id, di.tradingSalesOrderId))
-          .limit(1)
-      : Promise.resolve([]),
-    di.tradingCompanyId
-      ? db.select().from(companies).where(eq(companies.id, di.tradingCompanyId)).limit(1)
-      : Promise.resolve([]),
+  const bundle = await loadCompanyContextBundle(di.companyId);
+  const [lineRows, customerRows, shiSoRows, trdSoRows, trdCoRows] = await runDbTasks([
+    () =>
+      db
+        .select()
+        .from(deliveryInstructionLines)
+        .where(eq(deliveryInstructionLines.deliveryInstructionId, di.id))
+        .orderBy(asc(deliveryInstructionLines.id)),
+    () =>
+      di.customerId
+        ? db.select().from(partners).where(eq(partners.id, di.customerId)).limit(1)
+        : Promise.resolve([]),
+    () => db.select().from(salesOrders).where(eq(salesOrders.id, di.salesOrderId)).limit(1),
+    () =>
+      di.tradingSalesOrderId
+        ? db
+            .select()
+            .from(salesOrders)
+            .where(eq(salesOrders.id, di.tradingSalesOrderId))
+            .limit(1)
+        : Promise.resolve([]),
+    () =>
+      di.tradingCompanyId
+        ? db.select().from(companies).where(eq(companies.id, di.tradingCompanyId)).limit(1)
+        : Promise.resolve([]),
   ]);
 
   const productList = await db.select().from(products);
@@ -1463,6 +1539,7 @@ async function buildDeliveryInstructionPayload(
   const totalFulfilled = lineRows.reduce((s, l) => s + Number(l.qtyFulfilled || 0), 0);
 
   return {
+    templateDocType: 'delivery_instruction',
     filename: `${sanitizeFilename(di.diNumber)}.pdf`,
     docNumber: di.diNumber,
     ownerCompany: bundle.company,
@@ -1574,60 +1651,86 @@ let pdfKitCtorPromise: Promise<typeof PDFDocumentType> | null = null;
 async function loadPdfKit(): Promise<typeof PDFDocumentType> {
   if (!pdfKitCtorPromise) {
     pdfKitCtorPromise = (async () => {
-      const [
-        pdfkitMod,
-        helvetica,
-        helveticaBold,
-        helveticaOblique,
-        courier,
-        courierBold,
-      ] = await Promise.all([
-        import('pdfkit'),
-        import('pdfkit/standard-fonts/Helvetica'),
-        import('pdfkit/standard-fonts/HelveticaBold'),
-        import('pdfkit/standard-fonts/HelveticaOblique'),
-        import('pdfkit/standard-fonts/Courier'),
-        import('pdfkit/standard-fonts/CourierBold'),
-      ]);
+      try {
+        const [
+          pdfkitMod,
+          helvetica,
+          helveticaBold,
+          helveticaOblique,
+          courier,
+          courierBold,
+        ] = await Promise.all([
+          import('pdfkit'),
+          import('pdfkit/standard-fonts/Helvetica'),
+          import('pdfkit/standard-fonts/HelveticaBold'),
+          import('pdfkit/standard-fonts/HelveticaOblique'),
+          import('pdfkit/standard-fonts/Courier'),
+          import('pdfkit/standard-fonts/CourierBold'),
+        ]);
 
-      const modAny = pdfkitMod as unknown as {
-        default?: typeof PDFDocumentType & { registerStdFonts?: (...fonts: unknown[]) => void };
-        PDFDocument?: typeof PDFDocumentType;
-        registerStdFonts?: (...fonts: unknown[]) => void;
-      };
+        const modAny = pdfkitMod as unknown as {
+          default?: typeof PDFDocumentType & { registerStdFonts?: (...fonts: unknown[]) => void };
+          PDFDocument?: typeof PDFDocumentType;
+          registerStdFonts?: (...fonts: unknown[]) => void;
+        };
 
-      const Ctor = (modAny.default ?? modAny.PDFDocument ?? pdfkitMod) as typeof PDFDocumentType;
-      const registerStdFonts =
-        modAny.registerStdFonts ?? modAny.default?.registerStdFonts;
+        const Ctor = (modAny.default ?? modAny.PDFDocument ?? pdfkitMod) as typeof PDFDocumentType;
+        const registerStdFonts =
+          modAny.registerStdFonts ?? modAny.default?.registerStdFonts;
 
-      if (typeof registerStdFonts === 'function') {
-        const unwrap = (m: unknown) =>
-          (m && typeof m === 'object' && 'default' in m ? (m as { default: unknown }).default : m);
-        registerStdFonts(
-          unwrap(helvetica),
-          unwrap(helveticaBold),
-          unwrap(helveticaOblique),
-          unwrap(courier),
-          unwrap(courierBold)
+        if (typeof registerStdFonts === 'function') {
+          const unwrap = (m: unknown) =>
+            (m && typeof m === 'object' && 'default' in m ? (m as { default: unknown }).default : m);
+          registerStdFonts(
+            unwrap(helvetica),
+            unwrap(helveticaBold),
+            unwrap(helveticaOblique),
+            unwrap(courier),
+            unwrap(courierBold)
+          );
+        }
+
+        return Ctor;
+      } catch (err) {
+        pdfKitCtorPromise = null;
+        throw new DocumentPdfError(
+          'PDF_ENGINE_UNAVAILABLE',
+          503,
+          `Engine PDF (pdfkit) tidak tersedia di runtime: ${
+            err instanceof Error ? err.message : String(err)
+          }`
         );
       }
-
-      return Ctor;
     })();
   }
   return pdfKitCtorPromise;
 }
 
+const MM_TO_PT = 2.83464567;
+
 async function renderA4PdfDocument(
   payload: PdfRenderPayload,
-  logoBuf: Buffer | null
+  logoBuf: Buffer | null,
+  template?: DocumentPrintTemplateConfig
 ): Promise<Buffer> {
   const PDFDocument = await loadPdfKit();
   return new Promise((resolve, reject) => {
+    const paperSize = template?.paperSize === 'Letter' ? 'LETTER' : 'A4';
+    const orientation = template?.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const marginTop = Math.round((template?.marginTopMm ?? 14) * MM_TO_PT);
+    const marginRight = Math.round((template?.marginRightMm ?? 14) * MM_TO_PT);
+    const marginBottom = Math.round((template?.marginBottomMm ?? 18) * MM_TO_PT);
+    const marginLeft = Math.round((template?.marginLeftMm ?? 14) * MM_TO_PT);
+
     const doc = new PDFDocument({
-      size: 'A4',
-      layout: 'portrait',
-      margins: { top: 38, bottom: 48, left: 40, right: 40 },
+      size: paperSize,
+      layout: orientation,
+      margins: {
+        top: marginTop,
+        bottom: Math.max(marginBottom, 34),
+        left: marginLeft,
+        right: marginRight,
+      },
       bufferPages: true,
       info: {
         Title: sanitizePdfText(`${payload.title} - ${payload.docNumber}`),
@@ -1641,63 +1744,110 @@ async function renderA4PdfDocument(
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', (err: Error) => reject(err));
 
-    const leftX = 40;
-    const rightX = 555.28; // A4 width 595.28 - 40
-    const contentWidth = rightX - leftX; // 515.28
-    const pageBottomY = 785; // 841.89 - 56.89 footer zone
+    const leftX = marginLeft;
+    const rightX = doc.page.width - marginRight;
+    const contentWidth = rightX - leftX;
+    const pageBottomY = doc.page.height - Math.max(marginBottom, 34) - 18;
+
+    const hdrCfg = template?.headerConfig ?? {
+      showLogo: true,
+      showLegalName: true,
+      showAddress: true,
+      showPhone: true,
+      showEmail: true,
+      showNpwp: true,
+      showBpom: true,
+    };
+    const ftrCfg = template?.footerConfig ?? {
+      showBankAccount: true,
+      customNotes: '',
+      showPageNumber: true,
+    };
+
+    // Resolve visible & scaled columns from template
+    const tplColMap = new Map(
+      (template?.tableConfig.columns ?? []).map((c) => [c.key, c])
+    );
+    const rawVisibleCols = payload.columns
+      .filter((col) => {
+        const cfg = tplColMap.get(col.key);
+        return cfg ? cfg.visible : col.key !== 'unitPrice' && col.key !== 'subtotal' || payload.templateDocType !== 'customer_do';
+      })
+      .map((col) => {
+        const cfg = tplColMap.get(col.key);
+        return {
+          ...col,
+          label: cfg?.label ? cfg.label : col.label,
+        };
+      });
+
+    const activeColsSrc = rawVisibleCols.length > 0 ? rawVisibleCols : payload.columns.slice(0, 1);
+    const rawSumW = activeColsSrc.reduce((sum, c) => sum + c.width, 0) || 1;
+    let allocatedW = 0;
+    const activeColumns: PdfTableColumn[] = activeColsSrc.map((col, idx) => {
+      if (idx === activeColsSrc.length - 1) {
+        return { ...col, width: Math.max(24, contentWidth - allocatedW) };
+      }
+      const scaled = Math.max(22, Math.round((col.width / rawSumW) * contentWidth * 100) / 100);
+      allocatedW += scaled;
+      return { ...col, width: scaled };
+    });
 
     // =========================================================================
     // 1. HEADER: LOGO + COMPANY IDENTITY + DOCUMENT TITLE & STATUS
     // =========================================================================
-    const headerStartY = 38;
+    const headerStartY = marginTop;
     const logoSize = 48;
     let infoX = leftX;
 
-    if (logoBuf) {
-      try {
-        doc.image(logoBuf, leftX, headerStartY, {
-          fit: [logoSize, logoSize],
-          align: 'center',
-          valign: 'center',
-        });
-        infoX = leftX + logoSize + 12;
-      } catch {
-        infoX = leftX;
+    if (hdrCfg.showLogo) {
+      if (logoBuf) {
+        try {
+          doc.image(logoBuf, leftX, headerStartY, {
+            fit: [logoSize, logoSize],
+            align: 'center',
+            valign: 'center',
+          });
+          infoX = leftX + logoSize + 12;
+        } catch {
+          infoX = leftX;
+        }
+      } else {
+        doc
+          .save()
+          .roundedRect(leftX, headerStartY, 42, 42, 4)
+          .fillColor(payload.accentHex)
+          .fill()
+          .fillColor('#FFFFFF')
+          .font('Helvetica-Bold')
+          .fontSize(12)
+          .text(sanitizePdfText(payload.ownerCompany.code || 'ERP').slice(0, 4), leftX, headerStartY + 14, {
+            width: 42,
+            align: 'center',
+          })
+          .restore();
+        infoX = leftX + 52;
       }
-    } else {
-      // Clean monogram badge fallback when company has no PNG/JPEG logo
-      doc
-        .save()
-        .roundedRect(leftX, headerStartY, 42, 42, 4)
-        .fillColor(payload.accentHex)
-        .fill()
-        .fillColor('#FFFFFF')
-        .font('Helvetica-Bold')
-        .fontSize(12)
-        .text(sanitizePdfText(payload.ownerCompany.code || 'ERP').slice(0, 4), leftX, headerStartY + 14, {
-          width: 42,
-          align: 'center',
-        })
-        .restore();
-      infoX = leftX + 52;
     }
 
     const titleBoxW = 205;
-    const companyInfoW = rightX - titleBoxW - 12 - infoX;
+    const companyInfoW = Math.max(120, rightX - titleBoxW - 12 - infoX);
 
     let coY = headerStartY;
-    const coLegal = sanitizePdfText(
-      payload.ownerCompany.legalName || payload.ownerCompany.shortName
-    );
-    doc
-      .fillColor('#0F172A')
-      .font('Helvetica-Bold')
-      .fontSize(12)
-      .text(coLegal, infoX, coY, { width: companyInfoW });
-    coY = doc.y + 2;
+    if (hdrCfg.showLegalName) {
+      const coLegal = sanitizePdfText(
+        payload.ownerCompany.legalName || payload.ownerCompany.shortName
+      );
+      doc
+        .fillColor('#0F172A')
+        .font('Helvetica-Bold')
+        .fontSize(12)
+        .text(coLegal, infoX, coY, { width: companyInfoW });
+      coY = doc.y + 2;
+    }
 
     doc.font('Helvetica').fontSize(8).fillColor('#475569');
-    if (payload.ownerCompany.address) {
+    if (hdrCfg.showAddress && payload.ownerCompany.address) {
       doc.text(sanitizePdfText(payload.ownerCompany.address), infoX, coY, {
         width: companyInfoW,
       });
@@ -1705,8 +1855,8 @@ async function renderA4PdfDocument(
     }
 
     const contactLine = [
-      payload.ownerCompany.phone ? `Tel: ${payload.ownerCompany.phone}` : null,
-      payload.ownerCompany.email ? payload.ownerCompany.email : null,
+      hdrCfg.showPhone && payload.ownerCompany.phone ? `Tel: ${payload.ownerCompany.phone}` : null,
+      hdrCfg.showEmail && payload.ownerCompany.email ? payload.ownerCompany.email : null,
     ]
       .filter(Boolean)
       .join(' | ');
@@ -1716,8 +1866,8 @@ async function renderA4PdfDocument(
     }
 
     const regLine = [
-      payload.ownerCompany.npwp ? `NPWP: ${payload.ownerCompany.npwp}` : null,
-      payload.ownerCompany.bpomFacilityCode
+      hdrCfg.showNpwp && payload.ownerCompany.npwp ? `NPWP: ${payload.ownerCompany.npwp}` : null,
+      hdrCfg.showBpom && payload.ownerCompany.bpomFacilityCode
         ? `BPOM: ${payload.ownerCompany.bpomFacilityCode}`
         : null,
     ]
@@ -1776,7 +1926,7 @@ async function renderA4PdfDocument(
       titleY += 20;
     }
 
-    let y = Math.max(coY, titleY, headerStartY + logoSize) + 10;
+    let y = Math.max(coY, titleY, hdrCfg.showLogo ? headerStartY + logoSize : headerStartY) + 10;
     doc
       .moveTo(leftX, y)
       .lineTo(rightX, y)
@@ -1794,7 +1944,7 @@ async function renderA4PdfDocument(
     const rightCardX = leftX + colW + gap;
 
     const measureCardHeight = (lines: PdfMetaLine[], width: number): number => {
-      let h = 24; // header + padding
+      let h = 24;
       for (const ln of lines) {
         doc.font(ln.mono ? 'Courier' : ln.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5);
         const valH = doc.heightOfString(sanitizePdfText(ln.value || '-'), {
@@ -1871,9 +2021,9 @@ async function renderA4PdfDocument(
 
       let cx = leftX;
       doc.font('Helvetica-Bold').fontSize(8).fillColor('#334155');
-      for (const col of payload.columns) {
-        doc.text(sanitizePdfText(col.label), cx + 5, startY + 6.5, {
-          width: col.width - 10,
+      for (const col of activeColumns) {
+        doc.text(sanitizePdfText(col.label), cx + 4, startY + 6.5, {
+          width: Math.max(8, col.width - 8),
           align: col.align || 'left',
           lineBreak: false,
         });
@@ -1894,7 +2044,7 @@ async function renderA4PdfDocument(
         const rowH = Math.max(18, textH + 8);
         if (y + rowH > pageBottomY) {
           doc.addPage();
-          y = drawTableHeader(38);
+          y = drawTableHeader(marginTop);
         }
         doc
           .save()
@@ -1911,17 +2061,17 @@ async function renderA4PdfDocument(
       }
 
       let maxCellH = 12;
-      for (const col of payload.columns) {
+      for (const col of activeColumns) {
         const val = sanitizePdfText(row.cells[col.key] ?? '');
         doc.font(col.mono ? 'Courier' : 'Helvetica').fontSize(8);
-        const h = doc.heightOfString(val, { width: col.width - 10 });
+        const h = doc.heightOfString(val, { width: Math.max(8, col.width - 8) });
         if (h > maxCellH) maxCellH = h;
       }
       const rowH = maxCellH + 10;
 
       if (y + rowH > pageBottomY) {
         doc.addPage();
-        y = drawTableHeader(38);
+        y = drawTableHeader(marginTop);
       }
 
       const bg = idx % 2 === 1 ? '#FAFAFA' : '#FFFFFF';
@@ -1932,14 +2082,14 @@ async function renderA4PdfDocument(
         .restore();
 
       let cx = leftX;
-      for (const col of payload.columns) {
+      for (const col of activeColumns) {
         const val = sanitizePdfText(row.cells[col.key] ?? '');
         doc
           .font(col.mono ? 'Courier' : 'Helvetica')
           .fontSize(8)
           .fillColor('#0F172A')
-          .text(val, cx + 5, y + 5, {
-            width: col.width - 10,
+          .text(val, cx + 4, y + 5, {
+            width: Math.max(8, col.width - 8),
             align: col.align || 'left',
           });
         cx += col.width;
@@ -1952,35 +2102,54 @@ async function renderA4PdfDocument(
     // =========================================================================
     // 4. BOTTOM SUMMARY + BANK BOX + NOTES + SIGNATURES
     // =========================================================================
-    const summaryW = 215;
-    const leftInfoW = contentWidth - summaryW - 18;
-    const summaryLines = payload.summaryLines || [];
+    const subtotalVisible = tplColMap.get('subtotal')?.visible ?? (payload.templateDocType !== 'customer_do');
+    const summaryLines =
+      payload.templateDocType === 'customer_do'
+        ? (payload.summaryLines || []).filter((_, i) => i < 2 || subtotalVisible)
+        : subtotalVisible
+          ? payload.summaryLines || []
+          : [];
+
+    const effectiveBankBox = ftrCfg.showBankAccount ? payload.bankBox : null;
+    const effectiveFooterNotes = [
+      ftrCfg.customNotes?.trim() ? ftrCfg.customNotes.trim() : null,
+      payload.footerNote?.trim() ? payload.footerNote.trim() : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const activeSignatures = template?.signatureConfig.columns
+      ? template.signatureConfig.columns.filter((s) => s.visible).map((s) => s.label)
+      : payload.signatures;
+
+    const summaryW = summaryLines.length > 0 ? 215 : 0;
+    const leftInfoW = summaryW > 0 ? contentWidth - summaryW - 18 : contentWidth;
     const summaryBoxH = summaryLines.length > 0 ? summaryLines.length * 17 + 14 : 0;
 
     let leftBlockH = 0;
-    if (payload.bankBox) leftBlockH += 60;
+    if (effectiveBankBox) leftBlockH += 60;
     if (payload.notesText) {
       doc.font('Helvetica').fontSize(8);
       leftBlockH += 16 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW - 12 }) + 8;
     }
-    if (payload.footerNote) {
+    if (effectiveFooterNotes) {
       doc.font('Helvetica-Oblique').fontSize(7.5);
-      leftBlockH += doc.heightOfString(sanitizePdfText(payload.footerNote), { width: leftInfoW }) + 6;
+      leftBlockH += doc.heightOfString(sanitizePdfText(effectiveFooterNotes), { width: leftInfoW }) + 6;
     }
 
-    const sigBlockH = payload.signatures.length > 0 ? 78 : 0;
+    const sigBlockH = activeSignatures.length > 0 ? 78 : 0;
     const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 20;
 
     if (y + neededBottomH > pageBottomY) {
       doc.addPage();
-      y = 42;
+      y = marginTop + 4;
     }
 
     const bottomStartY = y;
 
     // Left: Bank Box + Notes + Footer Note
     let ly = bottomStartY;
-    if (payload.bankBox) {
+    if (effectiveBankBox) {
       doc
         .save()
         .roundedRect(leftX, ly, leftInfoW, 54, 4)
@@ -1990,18 +2159,18 @@ async function renderA4PdfDocument(
         .font('Helvetica-Bold')
         .fontSize(7.5)
         .fillColor(payload.accentHex)
-        .text(sanitizePdfText(payload.bankBox.title), leftX + 8, ly + 6, { width: leftInfoW - 16 });
+        .text(sanitizePdfText(effectiveBankBox.title), leftX + 8, ly + 6, { width: leftInfoW - 16 });
       doc
         .font('Helvetica-Bold')
         .fontSize(8.5)
         .fillColor('#0F172A')
-        .text(sanitizePdfText(payload.bankBox.bankName), leftX + 8, ly + 18, { width: leftInfoW - 16 });
+        .text(sanitizePdfText(effectiveBankBox.bankName), leftX + 8, ly + 18, { width: leftInfoW - 16 });
       doc
         .font('Courier-Bold')
         .fontSize(9)
         .fillColor('#0F172A')
         .text(
-          sanitizePdfText(`${payload.bankBox.accountNumber} (${payload.bankBox.accountName})`),
+          sanitizePdfText(`${effectiveBankBox.accountNumber} (${effectiveBankBox.accountName})`),
           leftX + 8,
           ly + 30,
           { width: leftInfoW - 16 }
@@ -2024,12 +2193,12 @@ async function renderA4PdfDocument(
       ly = doc.y + 6;
     }
 
-    if (payload.footerNote) {
+    if (effectiveFooterNotes) {
       doc
         .font('Helvetica-Oblique')
         .fontSize(7.5)
         .fillColor('#64748B')
-        .text(sanitizePdfText(payload.footerNote), leftX, ly, { width: leftInfoW });
+        .text(sanitizePdfText(effectiveFooterNotes), leftX, ly, { width: leftInfoW });
       ly = doc.y + 4;
     }
 
@@ -2075,11 +2244,11 @@ async function renderA4PdfDocument(
     }
 
     // Signatures
-    if (payload.signatures.length > 0) {
+    if (activeSignatures.length > 0) {
       const sigY = Math.max(ly, ry) + 22;
-      const sigCount = payload.signatures.length;
+      const sigCount = activeSignatures.length;
       const sigColW = contentWidth / sigCount;
-      payload.signatures.forEach((sigLabel, i) => {
+      activeSignatures.forEach((sigLabel, i) => {
         const sx = leftX + i * sigColW;
         doc
           .font('Helvetica-Bold')
@@ -2114,7 +2283,7 @@ async function renderA4PdfDocument(
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
-      const footerY = 804;
+      const footerY = doc.page.height - Math.max(marginBottom, 34) + 2;
       doc
         .moveTo(leftX, footerY - 6)
         .lineTo(rightX, footerY - 6)
@@ -2131,15 +2300,17 @@ async function renderA4PdfDocument(
           footerY,
           { width: contentWidth - 110, align: 'left', lineBreak: false }
         );
-      const pageLabel =
-        payload.lang === 'en'
-          ? `Page ${i + 1} of ${range.count}`
-          : `Halaman ${i + 1} dari ${range.count}`;
-      doc.text(pageLabel, rightX - 110, footerY, {
-        width: 110,
-        align: 'right',
-        lineBreak: false,
-      });
+      if (ftrCfg.showPageNumber) {
+        const pageLabel =
+          payload.lang === 'en'
+            ? `Page ${i + 1} of ${range.count}`
+            : `Halaman ${i + 1} dari ${range.count}`;
+        doc.text(pageLabel, rightX - 110, footerY, {
+          width: 110,
+          align: 'right',
+          lineBreak: false,
+        });
+      }
     }
 
     doc.end();
@@ -2198,8 +2369,15 @@ export async function generateDocumentPdf(
       );
   }
 
-  const logoBuf = await fetchCompanyLogoBuffer(payload.ownerCompany.logoUrl);
-  const buffer = await renderA4PdfDocument(payload, logoBuf);
+  const template = await getDocumentPrintTemplateForPdf(
+    payload.ownerCompany.id,
+    ctx.activeCompany.id,
+    payload.templateDocType
+  );
+  const logoBuf = template.headerConfig.showLogo
+    ? await fetchCompanyLogoBuffer(payload.ownerCompany.logoUrl)
+    : null;
+  const buffer = await renderA4PdfDocument(payload, logoBuf, template);
 
   return {
     buffer,

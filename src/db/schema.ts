@@ -2,11 +2,13 @@ import { relations } from 'drizzle-orm';
 import {
   boolean,
   integer,
+  jsonb,
   numeric,
   pgTable,
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 // ============================================================================
@@ -1701,3 +1703,53 @@ export const userPreferencesRelations = relations(userPreferences, ({ one }) => 
     references: [users.id],
   }),
 }));
+
+export const documentPrintTemplates = pgTable(
+  'document_print_templates',
+  {
+    id: serial('id').primaryKey(),
+    companyId: integer('company_id')
+      .references(() => companies.id, { onDelete: 'cascade' })
+      .notNull(),
+    documentType: text('document_type').notNull(),
+    name: text('name').notNull().default('Default'),
+    isDefault: boolean('is_default').notNull().default(true),
+    isActive: boolean('is_active').notNull().default(true),
+    paperSize: text('paper_size').notNull().default('A4'),
+    orientation: text('orientation').notNull().default('portrait'),
+    marginTopMm: integer('margin_top_mm').notNull().default(14),
+    marginRightMm: integer('margin_right_mm').notNull().default(14),
+    marginBottomMm: integer('margin_bottom_mm').notNull().default(18),
+    marginLeftMm: integer('margin_left_mm').notNull().default(14),
+    headerConfig: jsonb('header_config').notNull().default({}),
+    footerConfig: jsonb('footer_config').notNull().default({}),
+    tableConfig: jsonb('table_config').notNull().default({}),
+    signatureConfig: jsonb('signature_config').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow(),
+    updatedAt: timestamp('updated_at').defaultNow(),
+    updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (table) => [
+    uniqueIndex('document_print_templates_company_doc_name_uq').on(
+      table.companyId,
+      table.documentType,
+      table.name
+    ),
+  ]
+);
+
+export const documentPrintTemplatesRelations = relations(
+  documentPrintTemplates,
+  ({ one }) => ({
+    company: one(companies, {
+      fields: [documentPrintTemplates.companyId],
+      references: [companies.id],
+    }),
+    updatedByUser: one(users, {
+      fields: [documentPrintTemplates.updatedByUserId],
+      references: [users.id],
+    }),
+  })
+);

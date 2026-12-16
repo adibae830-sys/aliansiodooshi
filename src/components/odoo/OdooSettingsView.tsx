@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FileText,
   Globe,
   Hash,
   Image as ImageIcon,
@@ -32,12 +33,14 @@ import {
 } from '../../types/erp';
 import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
+import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { useI18n } from '../../lib/i18n';
 
 export type SettingsSubMenu =
   | 'general'
   | 'users'
   | 'appearance'
+  | 'print_templates'
   | 'personal'
   | 'integrations';
 
@@ -939,6 +942,12 @@ export function OdooSettingsView({
             desc: t('settings.tab.appearanceDesc'),
             icon: Palette,
           },
+          {
+            key: 'print_templates' as SettingsSubMenu,
+            label: t('settings.tab.printTemplates'),
+            desc: t('settings.tab.printTemplatesDesc'),
+            icon: FileText,
+          },
         ]
       : []),
     {
@@ -974,8 +983,10 @@ export function OdooSettingsView({
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Control Panel (shown for company/admin settings, hidden on Personal Settings which has dedicated Save/Reset controls) */}
-      {effectiveSubMenu !== 'personal' && hasCompanySettingsAccess && (
+      {/* Control Panel (shown for company/admin settings, hidden on Personal Settings & Print Templates which have dedicated Save/Reset controls) */}
+      {effectiveSubMenu !== 'personal' &&
+        effectiveSubMenu !== 'print_templates' &&
+        hasCompanySettingsAccess && (
         <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -3251,7 +3262,12 @@ export function OdooSettingsView({
             </div>
           )}
 
-          {/* 3B. PERSONAL SETTINGS (PER-USER PREFERENCES) */}
+          {/* 3B. DOCUMENT PRINT TEMPLATES (PER COMPANY) */}
+          {effectiveSubMenu === 'print_templates' && hasCompanySettingsAccess && (
+            <DocumentPrintTemplatesPanel data={data} accentColor={accentColor} />
+          )}
+
+          {/* 3C. PERSONAL SETTINGS (PER-USER PREFERENCES) */}
           {effectiveSubMenu === 'personal' && (
             <PersonalSettingsPanel
               savedPreferences={resolvedPersonalPrefs}

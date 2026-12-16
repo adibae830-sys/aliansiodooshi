@@ -201,6 +201,14 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Tema, font, bahasa, angka, tanggal & tabel',
     en: 'Theme, font, language, number, date & table',
   },
+  'settings.tab.printTemplates': {
+    id: 'Template Cetak Dokumen',
+    en: 'Document Print Templates',
+  },
+  'settings.tab.printTemplatesDesc': {
+    id: 'Layout kertas, kop, kolom & tanda tangan PDF',
+    en: 'Paper layout, letterhead, columns & PDF signatures',
+  },
   'settings.tab.integrations': {
     id: 'API Eksternal & Webhook',
     en: 'External APIs & Webhooks',

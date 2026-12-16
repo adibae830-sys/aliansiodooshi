@@ -81,6 +81,7 @@ export const settingsMasterCache = new BoundedTtlCache<{
   companySettings: unknown;
 }>(300);
 export const userPreferencesCache = new BoundedTtlCache<unknown>(500);
+export const documentPrintTemplatesCache = new BoundedTtlCache<unknown>(300);
 
 export function invalidateSessionCacheByTokenHash(tokenHash: string): void {
   sessionUserCache.delete(tokenHash);
@@ -133,9 +134,18 @@ export function invalidateUserPreferencesCache(userId?: number): void {
   }
 }
 
+export function invalidateDocumentPrintTemplatesCache(companyId?: number): void {
+  if (typeof companyId === 'number') {
+    documentPrintTemplatesCache.deleteByPrefix(`${companyId}:`);
+  } else {
+    documentPrintTemplatesCache.clear();
+  }
+}
+
 export function invalidateAllCompanyContextCaches(workspaceOwnerId?: number): void {
   invalidateUserCompaniesCache();
   invalidateWorkspaceCompaniesCache(workspaceOwnerId);
   invalidateSettingsMasterCache();
+  invalidateDocumentPrintTemplatesCache();
   invalidateAllSessionCaches();
 }

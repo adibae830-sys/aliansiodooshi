@@ -433,6 +433,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       items: [
         { key: 'general', label: 'Pengaturan Umum' },
         { key: 'appearance', label: 'Tampilan & Modul' },
+        { key: 'print_templates', label: 'Template Cetak Dokumen' },
         { key: 'personal', label: 'Personal Settings' },
       ],
     },

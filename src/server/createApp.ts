@@ -186,6 +186,14 @@ import {
   PrintableDocumentType,
   VALID_PRINTABLE_DOCUMENT_TYPES,
 } from '../lib/pdfDocuments.ts';
+import {
+  assertValidTemplateDocumentType,
+  DocumentPrintTemplateError,
+  getCompanyDocumentPrintTemplate,
+  listCompanyDocumentPrintTemplates,
+  resetCompanyDocumentPrintTemplate,
+  upsertCompanyDocumentPrintTemplate,
+} from '../db/documentPrintTemplates.ts';
 
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   dotenv.config();
@@ -4112,6 +4120,123 @@ export function createApiApp(): express.Express {
           });
         }
         const msg = error instanceof Error ? error.message : 'Gagal membuat PDF dokumen.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  // Document Print Template Settings (Per Company, Per Document Type)
+  app.get(
+    '/api/document-print-templates',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'settings', action: 'view' },
+      { module: 'settings', action: 'edit' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const companyId = req.activeCompanyId!;
+        const rawDocType =
+          typeof req.query.documentType === 'string'
+            ? req.query.documentType.trim()
+            : '';
+
+        if (rawDocType) {
+          const docType = assertValidTemplateDocumentType(rawDocType);
+          const templates = await listCompanyDocumentPrintTemplates(companyId);
+          const template =
+            templates.find((item) => item.documentType === docType) ??
+            (await getCompanyDocumentPrintTemplate(companyId, docType));
+          return res.json({
+            companyId,
+            documentType: docType,
+            template,
+            templates,
+          });
+        }
+
+        const templates = await listCompanyDocumentPrintTemplates(companyId);
+        return res.json({
+          companyId,
+          templates,
+        });
+      } catch (error: unknown) {
+        if (error instanceof DocumentPrintTemplateError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal memuat template cetak dokumen.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.put(
+    '/api/document-print-templates/:documentType',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('settings', 'edit'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const docType = assertValidTemplateDocumentType(
+          String(req.params.documentType || '').trim()
+        );
+        const template = await upsertCompanyDocumentPrintTemplate(
+          req.activeCompanyId!,
+          req.dbUser!.id,
+          docType,
+          (req.body || {}) as Record<string, unknown>
+        );
+        return res.json({ ok: true, template });
+      } catch (error: unknown) {
+        if (error instanceof DocumentPrintTemplateError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal menyimpan template cetak dokumen.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/document-print-templates/:documentType/reset',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('settings', 'edit'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const docType = assertValidTemplateDocumentType(
+          String(req.params.documentType || '').trim()
+        );
+        const template = await resetCompanyDocumentPrintTemplate(
+          req.activeCompanyId!,
+          req.dbUser!.id,
+          docType
+        );
+        return res.json({ ok: true, template });
+      } catch (error: unknown) {
+        if (error instanceof DocumentPrintTemplateError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal mereset template cetak dokumen.';
         return res.status(500).json({ error: msg });
       }
     })
