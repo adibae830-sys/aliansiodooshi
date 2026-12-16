@@ -66,6 +66,7 @@ interface OdooSearchBarProps {
   onChangeGroupBy: (key: string) => void;
   onApplyAll?: (next: { filters: string[]; groupBy: string; query: string }) => void;
   maxWidthClass?: string;
+  filterChipTags?: Record<string, string>;
 }
 
 export function OdooSearchBar({
@@ -86,6 +87,7 @@ export function OdooSearchBar({
   onChangeGroupBy,
   onApplyAll,
   maxWidthClass = 'max-w-xl',
+  filterChipTags,
 }: OdooSearchBarProps) {
   const [open, setOpen] = useState(false);
   const [expandedFilterSub, setExpandedFilterSub] = useState<Record<string, boolean>>({});
@@ -211,39 +213,53 @@ export function OdooSearchBar({
   };
 
   return (
-    <div ref={containerRef} className={`relative flex-1 ${maxWidthClass} mx-auto`}>
+    <div ref={containerRef} className={`relative flex-1 ${maxWidthClass} mx-auto w-full min-w-0`}>
       <div
         onDoubleClick={() => setOpen(true)}
         title="Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit"
-        className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
+        className={`w-full min-h-[34px] flex flex-wrap items-center gap-1.5 px-2.5 py-1 border rounded-md bg-white transition-colors ${
           open
-            ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
-            : 'border-[#017E84]/45 hover:border-[#017E84]'
+            ? 'border-[#2E7D32] ring-1 ring-[#2E7D32]/30'
+            : 'border-slate-300 hover:border-slate-400'
         }`}
       >
         <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
 
-        {activeFilters.map((fk) => (
-          <span
-            key={fk}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
-          >
-            <Filter className="w-2.5 h-2.5" />
-            {filterLabelMap.get(fk) || fk}
-            <button
-              type="button"
-              onClick={() => onToggleFilter(fk)}
-              className="hover:text-rose-700"
+        {activeFilters.map((fk) => {
+          const shortTag = filterChipTags?.[fk];
+          return (
+            <span
+              key={fk}
+              className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 bg-emerald-50 text-[11px] font-medium whitespace-nowrap"
             >
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
+              {shortTag ? (
+                <span className="px-1.5 py-0.5 bg-[#2E7D32] text-white font-bold leading-none flex items-center justify-center">
+                  {shortTag}
+                </span>
+              ) : (
+                <span className="pl-1.5 text-[#2E7D32] flex items-center">
+                  <Filter className="w-2.5 h-2.5" />
+                </span>
+              )}
+              <span className="px-1.5 py-0.5 text-slate-800 leading-none">
+                {filterLabelMap.get(fk) || fk}
+              </span>
+              <button
+                type="button"
+                onClick={() => onToggleFilter(fk)}
+                aria-label={`Hapus filter ${filterLabelMap.get(fk) || fk}`}
+                className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 leading-none"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          );
+        })}
 
         {customFilters.map((cf) => (
           <span
             key={cf.id}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/30 bg-emerald-50 text-emerald-800 text-[11px] font-medium whitespace-nowrap"
           >
             <Filter className="w-2.5 h-2.5" />
             {cf.fieldLabel}: &quot;{cf.value}&quot;
@@ -258,7 +274,7 @@ export function OdooSearchBar({
         ))}
 
         {groupBy && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 bg-teal-50 text-teal-800 text-[11px] font-medium whitespace-nowrap">
             <Layers className="w-2.5 h-2.5" />
             {groupLabelMap.get(groupBy) || groupBy}
             <button

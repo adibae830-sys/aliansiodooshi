@@ -152,7 +152,14 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
     {
       id: 'mrp_ops',
       label: 'Operasi',
+      directKey: 'operations',
       items: [{ key: 'operations', label: 'Manufacturing Order' }],
+    },
+    {
+      id: 'mrp_plan',
+      label: 'Perencanaan',
+      directKey: 'planning',
+      items: [{ key: 'planning', label: 'Jadwal Produksi (PPIC)' }],
     },
     {
       id: 'mrp_prod',
@@ -165,7 +172,14 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
     {
       id: 'mrp_rep',
       label: 'Laporan',
+      directKey: 'reporting',
       items: [{ key: 'reporting', label: 'Laporan Produksi' }],
+    },
+    {
+      id: 'mrp_cfg',
+      label: 'Konfigurasi',
+      directKey: 'config',
+      items: [{ key: 'config', label: 'Workcenter & Pengaturan Produksi' }],
     },
   ],
   quality: [
@@ -1618,11 +1632,11 @@ export default function App() {
                             setOpenDropdownId(isOpen ? null : group.id);
                           }
                         }}
-                        className={`px-2.5 py-1 rounded transition-colors whitespace-nowrap shrink-0 border ${
+                        className={`px-2.5 py-1.5 rounded-t transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                           isOpen
                             ? 'border-[#2E7D32] bg-white text-slate-900 font-medium'
                             : containsActive
-                              ? 'border-transparent text-slate-900 font-semibold hover:bg-slate-100'
+                              ? 'border-[#2E7D32] text-[#2E7D32] font-semibold hover:bg-slate-100'
                               : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                         }`}
                       >
@@ -2452,6 +2466,7 @@ export default function App() {
               subMenu={subMenuMap.manufacturing as ManufacturingSubMenu}
               busyId={busyId}
               initialMoId={jumpMoId}
+              onChangeSubMenu={(sub) => setAppSubMenu('manufacturing', sub)}
               onOpenNewBom={() => setModal({ type: 'new_bom' })}
               onCreateProduct={handleCreateProduct}
               onUpdateProduct={handleUpdateProduct}

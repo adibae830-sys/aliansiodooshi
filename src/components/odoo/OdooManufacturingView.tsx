@@ -1,18 +1,27 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Columns3,
+  Download,
   List,
   Loader2,
   Lock,
+  MoreVertical,
   PackageCheck,
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
   ShoppingCart,
+  Star,
+  Table2,
+  TrendingUp,
   Truck,
   XCircle,
+  Calendar as CalendarIcon,
 } from 'lucide-react';
 import { Bom, ErpWorkspace, ManufacturingOrder, Product } from '../../types/erp';
 import {
@@ -30,14 +39,35 @@ import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import {
+  deriveMoNextActivity,
+  formatMoSource,
+  formatRelativeScheduleLabel,
+  getMoComponentPresentation,
+  getMoStatusPresentation,
+  ManufacturingActivityView,
+  ManufacturingCalendarView,
+  ManufacturingConfigView,
+  ManufacturingGraphView,
+  ManufacturingPivotView,
+  ManufacturingPlanningView,
+  NewManufacturingOrderModal,
+} from './ManufacturingSubViews';
 
-export type ManufacturingSubMenu = 'operations' | 'bom' | 'products' | 'reporting';
+export type ManufacturingSubMenu =
+  | 'operations'
+  | 'planning'
+  | 'bom'
+  | 'products'
+  | 'reporting'
+  | 'config';
 
 interface OdooManufacturingViewProps {
   data: ErpWorkspace;
   subMenu: ManufacturingSubMenu;
   busyId: string | null;
   initialMoId?: number | null;
+  onChangeSubMenu?: (sub: ManufacturingSubMenu) => void;
   onOpenNewBom: () => void;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
@@ -116,11 +146,47 @@ const MO_STAGES = [
   { key: 'done', label: 'Selesai' },
 ];
 
+type MoColumnKey =
+  | 'start'
+  | 'product'
+  | 'nextActivity'
+  | 'source'
+  | 'batchLot'
+  | 'bomCode'
+  | 'clientName'
+  | 'componentStatus'
+  | 'qty'
+  | 'unit'
+  | 'status';
+
+const MO_OPTIONAL_COLUMNS: Array<{
+  key: MoColumnKey;
+  label: string;
+  defaultVisible: boolean;
+}> = [
+  { key: 'start', label: 'Mulai', defaultVisible: true },
+  { key: 'product', label: 'Produk', defaultVisible: true },
+  { key: 'nextActivity', label: 'Aktivitas Berikutnya', defaultVisible: true },
+  { key: 'source', label: 'Sumber', defaultVisible: true },
+  { key: 'batchLot', label: 'Lot / Batch', defaultVisible: false },
+  { key: 'bomCode', label: 'Formula BoM', defaultVisible: false },
+  { key: 'clientName', label: 'Klien Maklon', defaultVisible: false },
+  { key: 'componentStatus', label: 'Status Komponen', defaultVisible: true },
+  { key: 'qty', label: 'Kuantitas', defaultVisible: true },
+  { key: 'unit', label: 'Unit', defaultVisible: true },
+  { key: 'status', label: 'Status', defaultVisible: true },
+];
+
+const STORAGE_MO_COLS_KEY = 'herbamaklon_mrp_list_cols_v1';
+const STORAGE_MO_STARS_KEY = 'herbamaklon_mrp_stars_v1';
+const MO_PAGE_SIZE = 15;
+
 export function OdooManufacturingView({
   data,
   subMenu,
   busyId,
   initialMoId,
+  onChangeSubMenu,
   onOpenNewBom,
   onCreateProduct,
   onUpdateProduct,
@@ -140,20 +206,70 @@ export function OdooManufacturingView({
   onCreateMaterialReturn,
 }: OdooManufacturingViewProps) {
   useI18n();
-  const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'form'>(
-    initialMoId ? 'form' : 'list'
-  );
+  const [viewMode, setViewMode] = useState<
+    'list' | 'kanban' | 'calendar' | 'pivot' | 'graph' | 'activity' | 'form'
+  >(initialMoId ? 'form' : 'list');
   const [selectedMoId, setSelectedMoId] = useState<number | null>(initialMoId ?? null);
   const [selectedBomId, setSelectedBomId] = useState<number | null>(null);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
-  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [activeFilters, setActiveFilters] = useState<string[]>(() => {
+    if (subMenu === 'operations' && !initialMoId) {
+      const hasTodo = data.manufacturingOrders.some(
+        (m) => m.stage !== 'done' && m.stage !== 'cancelled'
+      );
+      return hasTodo ? ['todo'] : [];
+    }
+    return [];
+  });
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'components' | 'output' | 'qc'>('components');
   const [qcInput, setQcInput] = useState('');
+
+  // List table UX state (checkboxes, stars, pagination, column settings, options menu, create modal)
+  const [selectedMoIds, setSelectedMoIds] = useState<Record<number, boolean>>({});
+  const [starredMoIds, setStarredMoIds] = useState<Record<number, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_MO_STARS_KEY);
+      return raw ? (JSON.parse(raw) as Record<number, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [visibleCols, setVisibleCols] = useState<Record<MoColumnKey, boolean>>(() => {
+    const defaults: Record<MoColumnKey, boolean> = {
+      start: true,
+      product: true,
+      nextActivity: true,
+      source: true,
+      batchLot: false,
+      bomCode: false,
+      clientName: false,
+      componentStatus: true,
+      qty: true,
+      unit: true,
+      status: true,
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE_MO_COLS_KEY);
+      if (raw) {
+        return { ...defaults, ...(JSON.parse(raw) as Partial<Record<MoColumnKey, boolean>>) };
+      }
+    } catch {
+      // ignore
+    }
+    return defaults;
+  });
+  const [currentPage, setCurrentPage] = useState(1);
+  const [colMenuOpen, setColMenuOpen] = useState(false);
+  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
+  const [newMoModalOpen, setNewMoModalOpen] = useState(false);
+
+  const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
+  const optionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Step 4: Output form & Return form & BOM New Version state
   const [outActual, setOutActual] = useState<number>(0);
@@ -183,10 +299,47 @@ export function OdooManufacturingView({
   const [schedNotes, setSchedNotes] = useState('');
 
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const canCreateMo = useMemo(() => {
+    if (isTradingCompany) return false;
+    if (data.user?.role === 'admin' || data.activeCompany?.role === 'admin') return true;
+    const actions = data.activeCompany?.allowedActions?.manufacturing;
+    if (!actions || actions.length === 0) return true;
+    return actions.includes('create_mo');
+  }, [isTradingCompany, data.user?.role, data.activeCompany]);
+
   const companyMap = useMemo(
     () => new Map([...(data.allCompanies || []), ...(data.companies || [])].map((c) => [c.id, c])),
     [data.allCompanies, data.companies]
   );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_MO_STARS_KEY, JSON.stringify(starredMoIds));
+    } catch {
+      // ignore
+    }
+  }, [starredMoIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_MO_COLS_KEY, JSON.stringify(visibleCols));
+    } catch {
+      // ignore
+    }
+  }, [visibleCols]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+        setColMenuOpen(false);
+      }
+      if (optionsMenuRef.current && !optionsMenuRef.current.contains(e.target as Node)) {
+        setOptionsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   useEffect(() => {
     if (initialMoId) {
@@ -203,11 +356,20 @@ export function OdooManufacturingView({
       setProductFormMode('list');
       setSelectedProductId(null);
     }
-    setActiveFilters([]);
+    if (subMenu === 'operations' && !initialMoId) {
+      const hasTodo = data.manufacturingOrders.some(
+        (m) => m.stage !== 'done' && m.stage !== 'cancelled'
+      );
+      setActiveFilters(hasTodo ? ['todo'] : []);
+    } else {
+      setActiveFilters([]);
+    }
     setCustomFilters([]);
     setGroupBy('');
     setCollapsedGroups({});
     setSearch('');
+    setCurrentPage(1);
+    setSelectedMoIds({});
   }, [subMenu, initialMoId]);
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
@@ -259,20 +421,33 @@ export function OdooManufacturingView({
 
   const filteredMos = data.manufacturingOrders.filter((mo) => {
     const prod = productMap.get(mo.productId)?.name || '';
+    const sku = productMap.get(mo.productId)?.sku || '';
     const client = partnerMap.get(mo.clientId)?.name || '';
+    const sourceText = formatMoSource(mo, soMap, partnerMap, data);
     for (const fk of activeFilters) {
-      if (fk === 'todo' && mo.stage === 'done') return false;
+      if (fk === 'todo' && (mo.stage === 'done' || mo.stage === 'cancelled')) return false;
+      if (fk === 'starred' && !starredMoIds[mo.id]) return false;
       if (
-        ['draft', 'material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'].includes(
-          fk
-        ) &&
+        [
+          'draft',
+          'material_check',
+          'weighing_mixing',
+          'filling_packaging',
+          'qc_passed',
+          'done',
+          'cancelled',
+        ].includes(fk) &&
         mo.stage !== fk
       ) {
         return false;
       }
       if (fk === 'material_ready' && mo.materialStatus !== 'ready') return false;
       if (fk === 'waiting_material' && mo.materialStatus === 'ready') return false;
-      if (fk === 'late' && !(mo.stage !== 'done' && mo.scheduledDate < todayIso)) return false;
+      if (
+        fk === 'late' &&
+        !(mo.stage !== 'done' && mo.stage !== 'cancelled' && mo.scheduledDate < todayIso)
+      )
+        return false;
       if (fk === 'date_today' && mo.scheduledDate !== todayIso) return false;
       if (fk === 'date_7d' && mo.scheduledDate < sevenDaysAgo) return false;
       if (fk === 'date_month' && !mo.scheduledDate.startsWith(monthPrefix)) return false;
@@ -283,7 +458,7 @@ export function OdooManufacturingView({
       if (!needle) continue;
       const target =
         cf.field === 'product'
-          ? prod
+          ? `${sku} ${prod}`
           : cf.field === 'client'
             ? client
             : cf.field === 'batchLot'
@@ -297,14 +472,102 @@ export function OdooManufacturingView({
       mo.moNumber.toLowerCase().includes(q) ||
       mo.batchLotNumber.toLowerCase().includes(q) ||
       prod.toLowerCase().includes(q) ||
-      client.toLowerCase().includes(q)
+      sku.toLowerCase().includes(q) ||
+      client.toLowerCase().includes(q) ||
+      sourceText.toLowerCase().includes(q)
     );
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredMos.length / MO_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedMos = useMemo(() => {
+    const start = (safePage - 1) * MO_PAGE_SIZE;
+    return filteredMos.slice(start, start + MO_PAGE_SIZE);
+  }, [filteredMos, safePage]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, activeFilters, customFilters, groupBy]);
+
+  const totalFilteredQty = useMemo(
+    () => filteredMos.reduce((acc, m) => acc + Number(m.qtyToProduce || 0), 0),
+    [filteredMos]
+  );
+
+  const visibleMoIds = paginatedMos.map((m) => m.id);
+  const allPageSelected =
+    visibleMoIds.length > 0 && visibleMoIds.every((id) => selectedMoIds[id]);
+  const selectedCount = Object.values(selectedMoIds).filter(Boolean).length;
+
+  const toggleSelectAllOnPage = () => {
+    if (allPageSelected) {
+      setSelectedMoIds((prev) => {
+        const next = { ...prev };
+        visibleMoIds.forEach((id) => delete next[id]);
+        return next;
+      });
+    } else {
+      setSelectedMoIds((prev) => {
+        const next = { ...prev };
+        visibleMoIds.forEach((id) => {
+          next[id] = true;
+        });
+        return next;
+      });
+    }
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Referensi',
+      'Mulai',
+      'Produk',
+      'Aktivitas Berikutnya',
+      'Sumber',
+      'Status Komponen',
+      'Kuantitas',
+      'Unit',
+      'Status',
+    ];
+    const escapeCell = (val: string | number) => {
+      const str = String(val ?? '');
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredMos.map((mo) => {
+      const prod = productMap.get(mo.productId);
+      const comp = getMoComponentPresentation(mo.materialStatus);
+      const st = getMoStatusPresentation(mo.stage);
+      return [
+        mo.moNumber,
+        mo.scheduledDate,
+        prod?.sku ? `${prod.sku} • ${prod.name}` : prod?.name || '',
+        deriveMoNextActivity(mo, data),
+        formatMoSource(mo, soMap, partnerMap, data),
+        comp.label,
+        Number(mo.qtyToProduce || 0),
+        prod?.uom || 'Unit',
+        st.label,
+      ]
+        .map(escapeCell)
+        .join(',');
+    });
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `manufacturing-orders-${todayIso}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const groupedMos = useMemo(() => {
-    if (!groupBy) return [{ label: '', rows: filteredMos }];
+    const sourceRows = groupBy ? filteredMos : paginatedMos;
+    if (!groupBy) return [{ label: '', rows: sourceRows }];
     const map = new Map<string, ManufacturingOrder[]>();
-    filteredMos.forEach((mo) => {
+    sourceRows.forEach((mo) => {
       let label = 'Lainnya';
       if (groupBy === 'product') {
         label = productMap.get(mo.productId)?.name || 'Produk';
@@ -328,7 +591,7 @@ export function OdooManufacturingView({
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredMos, groupBy, data.products, data.partners, data.boms]);
+  }, [filteredMos, paginatedMos, groupBy, data.products, data.partners, data.boms]);
 
   const filteredBoms = data.boms.filter((b) => {
     const fg = productMap.get(b.productId)?.name || '';
@@ -435,9 +698,11 @@ export function OdooManufacturingView({
 
   const subTitleMap: Record<ManufacturingSubMenu, string> = {
     operations: 'Manufacturing Orders',
+    planning: 'Perencanaan Produksi (PPIC)',
     bom: 'Bills of Materials (Formula Herbal)',
     products: 'Produk & Bahan Baku',
     reporting: 'Laporan Produksi',
+    config: 'Konfigurasi Produksi & Workcenter',
   };
 
   if (subMenu === 'products' && productFormMode !== 'list') {
@@ -474,26 +739,46 @@ export function OdooManufacturingView({
     );
   }
 
+  const showSearchBar =
+    viewMode !== 'form' &&
+    (subMenu === 'operations' || subMenu === 'bom' || subMenu === 'products');
+
+  const activeColumnCount =
+    3 + MO_OPTIONAL_COLUMNS.filter((c) => visibleCols[c.key]).length;
+  const pageStartItem = filteredMos.length === 0 ? 0 : (safePage - 1) * MO_PAGE_SIZE + 1;
+  const pageEndItem = Math.min(safePage * MO_PAGE_SIZE, filteredMos.length);
+
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+    <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {!isTradingCompany && subMenu === 'bom' && (
+      <div className="w-full min-w-0 bg-white/92 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          {canCreateMo && (subMenu === 'operations' || subMenu === 'planning') && (
             <button
+              type="button"
+              onClick={() => setNewMoModalOpen(true)}
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" /> Baru
+            </button>
+          )}
+          {canCreateMo && subMenu === 'bom' && (
+            <button
+              type="button"
               onClick={onOpenNewBom}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
           )}
           {!isTradingCompany && subMenu === 'products' && (
             <button
+              type="button"
               onClick={() => {
                 setSelectedProductId(null);
                 setProductFormMode('new');
               }}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -503,15 +788,19 @@ export function OdooManufacturingView({
               <Lock className="w-3 h-3" /> Read-Only Trading (Dikelola PT SHI)
             </span>
           )}
-          <div className="flex items-center gap-1.5 text-sm">
+
+          <div className="flex items-center gap-1.5 text-sm min-w-0">
             <button
+              type="button"
               onClick={() => {
                 setViewMode('list');
                 setSelectedMoId(null);
                 setSelectedBomId(null);
               }}
-              className={`font-medium ${
-                viewMode === 'form' ? 'text-[#017E84] hover:underline' : 'text-slate-900'
+              className={`font-semibold truncate ${
+                viewMode === 'form'
+                  ? 'text-[#017E84] hover:underline'
+                  : 'text-slate-900 text-[15px]'
               }`}
             >
               {subTitleMap[subMenu]}
@@ -532,33 +821,118 @@ export function OdooManufacturingView({
                 </span>
               </>
             )}
+
+            {subMenu === 'operations' && viewMode !== 'form' && (
+              <div ref={optionsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOptionsMenuOpen((prev) => !prev)}
+                  aria-label="Opsi Manufacturing Orders"
+                  title="Opsi Daftar Manufacturing Orders"
+                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+                {optionsMenuOpen && (
+                  <div className="absolute left-0 top-full mt-1 w-56 bg-white border border-slate-200 rounded-md shadow-xl py-1 z-40 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOptionsMenuOpen(false);
+                        handleExportCsv();
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 flex items-center gap-2"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Export CSV ({filteredMos.length} MO)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOptionsMenuOpen(false);
+                        setActiveFilters((prev) =>
+                          prev.includes('todo')
+                            ? prev.filter((x) => x !== 'todo')
+                            : ['todo', ...prev]
+                        );
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                    >
+                      {activeFilters.includes('todo')
+                        ? 'Tampilkan Semua (Termasuk Selesai)'
+                        : 'Aktifkan Filter Todo'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOptionsMenuOpen(false);
+                        setActiveFilters([]);
+                        setCustomFilters([]);
+                        setGroupBy('');
+                        setSearch('');
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                    >
+                      Reset Filter &amp; Pencarian
+                    </button>
+                    {onChangeSubMenu && (
+                      <>
+                        <div className="my-1 border-t border-slate-100" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOptionsMenuOpen(false);
+                            onChangeSubMenu('bom');
+                          }}
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                        >
+                          Buka Formula (BoM)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOptionsMenuOpen(false);
+                            onChangeSubMenu('reporting');
+                          }}
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                        >
+                          Buka Laporan Produksi
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        {viewMode !== 'form' && subMenu !== 'reporting' && (
+        {showSearchBar && (
           <OdooSearchBar
             storageKey={`herbamaklon_mrp_${subMenu}`}
             accentColor={accentColor}
             search={search}
             onSearchChange={setSearch}
+            filterChipTags={{ todo: 'T' }}
             filterSections={
               subMenu === 'operations'
                 ? [
                     [
-                      { key: 'todo', label: 'Untuk Dilakukan' },
-                      { key: 'my_mo', label: 'Order Produksi Saya' },
+                      { key: 'todo', label: 'Todo' },
+                      { key: 'starred', label: 'Favorit / Berbintang' },
                     ],
                     [
                       { key: 'draft', label: 'Draft (PPIC)' },
-                      { key: 'material_check', label: 'Cek Bahan' },
+                      { key: 'material_check', label: 'Dikonfirmasi / Cek Bahan' },
                       { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
                       { key: 'filling_packaging', label: 'Filling & Kemas' },
                       { key: 'qc_passed', label: 'Lolos QC' },
                       { key: 'done', label: 'Selesai' },
+                      { key: 'cancelled', label: 'Dibatalkan' },
                     ],
                     [
                       { key: 'material_ready', label: 'Bahan Tersedia' },
-                      { key: 'waiting_material', label: 'Menunggu Bahan' },
+                      { key: 'waiting_material', label: 'Kurang Bahan' },
                       { key: 'late', label: 'Terlambat' },
                     ],
                     [
@@ -672,142 +1046,516 @@ export function OdooManufacturingView({
           />
         )}
 
-        <div className="flex items-center gap-3">
-          {subMenu === 'operations' && (
-            <div className="flex items-center border border-slate-300 rounded overflow-hidden">
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-1.5 ${
-                  viewMode === 'list'
-                    ? 'bg-slate-200 text-slate-900'
-                    : 'bg-white text-slate-500 hover:bg-slate-50'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setViewMode('kanban')}
-                className={`p-1.5 border-l border-slate-300 ${
-                  viewMode === 'kanban'
-                    ? 'bg-slate-200 text-slate-900'
-                    : 'bg-white text-slate-500 hover:bg-slate-50'
-                }`}
-              >
-                <Columns3 className="w-3.5 h-3.5" />
-              </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {viewMode === 'form' && (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('list');
+                setSelectedMoId(null);
+                setSelectedBomId(null);
+              }}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali ke Daftar</span>
+            </button>
+          )}
+
+          {subMenu === 'operations' && viewMode !== 'form' && (
+            <div
+              role="group"
+              aria-label="Mode tampilan Manufacturing Orders"
+              className="inline-flex items-center border border-slate-200 rounded-md overflow-hidden bg-white"
+            >
+              {(
+                [
+                  { key: 'list', icon: List, title: 'Tampilan Daftar' },
+                  { key: 'kanban', icon: Columns3, title: 'Tampilan Kanban' },
+                  { key: 'calendar', icon: CalendarIcon, title: 'Tampilan Kalender' },
+                  { key: 'pivot', icon: Table2, title: 'Tampilan Pivot' },
+                  { key: 'graph', icon: TrendingUp, title: 'Tampilan Grafik' },
+                  { key: 'activity', icon: Clock, title: 'Tampilan Aktivitas' },
+                ] as const
+              ).map((item, idx) => {
+                const Icon = item.icon;
+                const active = viewMode === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    title={item.title}
+                    aria-label={item.title}
+                    onClick={() => setViewMode(item.key)}
+                    className={`p-1.5 transition-colors ${
+                      idx > 0 ? 'border-l border-slate-200' : ''
+                    } ${
+                      active
+                        ? 'bg-emerald-50 text-[#2E7D32] font-semibold'
+                        : 'bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
       {/* Body */}
-      <div className="p-4 sm:p-6 flex-1">
+      <div className="p-4 sm:p-6 flex-1 w-full min-w-0 flex flex-col">
         {subMenu === 'operations' && (
           <>
             {viewMode === 'list' && (
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">Referensi</th>
-                        <th className="py-2.5 px-4">Jadwal</th>
-                        <th className="py-2.5 px-4">Produk</th>
-                        <th className="py-2.5 px-4">Lot / Batch</th>
-                        <th className="py-2.5 px-4">Klien</th>
-                        <th className="py-2.5 px-4">Kesiapan Bahan</th>
-                        <th className="py-2.5 px-4 text-right">Kuantitas</th>
-                        <th className="py-2.5 px-4">Tahap</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {groupedMos.map((grp) => {
-                        const isCollapsed = Boolean(collapsedGroups[grp.label]);
-                        return (
-                          <Fragment key={grp.label || 'all'}>
-                            {groupBy && (
-                              <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
-                                <td colSpan={8} className="py-2 px-4">
+              <div className="flex-1 flex flex-col justify-between gap-4 w-full min-w-0">
+                <div className="w-full bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                          <th className="py-2.5 pl-4 pr-2 w-9">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua Manufacturing Order di halaman ini"
+                              checked={allPageSelected}
+                              onChange={toggleSelectAllOnPage}
+                              className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2E7D32] cursor-pointer"
+                            />
+                          </th>
+                          <th className="py-2.5 px-2 w-8" title="Favorit" />
+                          <th className="py-2.5 px-3 whitespace-nowrap">Referensi</th>
+                          {visibleCols.start && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Mulai</th>
+                          )}
+                          {visibleCols.product && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Produk</th>
+                          )}
+                          {visibleCols.nextActivity && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Aktivitas Berikutnya</th>
+                          )}
+                          {visibleCols.source && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Sumber</th>
+                          )}
+                          {visibleCols.batchLot && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Lot / Batch</th>
+                          )}
+                          {visibleCols.bomCode && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Formula BoM</th>
+                          )}
+                          {visibleCols.clientName && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Klien Maklon</th>
+                          )}
+                          {visibleCols.componentStatus && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Status Komponen</th>
+                          )}
+                          {visibleCols.qty && (
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">Kuantitas</th>
+                          )}
+                          {visibleCols.unit && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Unit</th>
+                          )}
+                          {visibleCols.status && (
+                            <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                          )}
+                          <th ref={colMenuRef} className="py-2.5 pl-2 pr-4 w-10 text-right relative">
+                            <button
+                              type="button"
+                              onClick={() => setColMenuOpen((prev) => !prev)}
+                              title="Atur kolom tabel"
+                              aria-label="Atur kolom tabel"
+                              className={`p-1 rounded transition-colors ${
+                                colMenuOpen
+                                  ? 'bg-slate-200 text-[#2E7D32]'
+                                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                              }`}
+                            >
+                              <Settings className="w-3.5 h-3.5" />
+                            </button>
+
+                            {colMenuOpen && (
+                              <div className="absolute right-3 top-full mt-1 w-60 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
+                                <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-700">
+                                  Kolom Tabel Ditampilkan
+                                </div>
+                                <div className="max-h-72 overflow-y-auto px-2 space-y-0.5">
+                                  {MO_OPTIONAL_COLUMNS.map((col) => (
+                                    <label
+                                      key={col.key}
+                                      className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 cursor-pointer text-xs text-slate-700 select-none"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(visibleCols[col.key])}
+                                        onChange={() =>
+                                          setVisibleCols((prev) => ({
+                                            ...prev,
+                                            [col.key]: !prev[col.key],
+                                          }))
+                                        }
+                                        className="w-3.5 h-3.5 rounded accent-[#2E7D32]"
+                                      />
+                                      <span>{col.label}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                                <div className="mt-1.5 pt-1.5 border-t border-slate-100 px-3">
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setCollapsedGroups((prev) => ({
-                                        ...prev,
-                                        [grp.label]: !prev[grp.label],
-                                      }))
-                                    }
-                                    className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                    onClick={() => {
+                                      const reset: Record<MoColumnKey, boolean> = {
+                                        start: true,
+                                        product: true,
+                                        nextActivity: true,
+                                        source: true,
+                                        batchLot: false,
+                                        bomCode: false,
+                                        clientName: false,
+                                        componentStatus: true,
+                                        qty: true,
+                                        unit: true,
+                                        status: true,
+                                      };
+                                      setVisibleCols(reset);
+                                    }}
+                                    className="text-[11px] font-medium text-[#017E84] hover:underline"
                                   >
-                                    <ChevronDown
-                                      className={`w-3.5 h-3.5 transition-transform ${
-                                        isCollapsed ? '-rotate-90' : ''
-                                      }`}
-                                    />
-                                    <span>
-                                      {grp.label} ({grp.rows.length})
-                                    </span>
+                                    Reset Kolom Default
                                   </button>
-                                </td>
-                              </tr>
+                                </div>
+                              </div>
                             )}
-                            {!isCollapsed &&
-                              grp.rows.map((mo) => {
-                                const prod = productMap.get(mo.productId);
-                                const client = partnerMap.get(mo.clientId);
-                                const mat = MO_MATERIAL_LABEL[mo.materialStatus] || {
-                                  label: mo.materialStatus,
-                                  tone: '',
-                                };
-                                const st = MO_STAGE_LABEL[mo.stage] || {
-                                  label: mo.stage,
-                                  tone: '',
-                                };
-                                return (
-                                  <tr
-                                    key={mo.id}
-                                    onClick={() => openMoForm(mo)}
-                                    className="hover:bg-[#2E7D32]/5 cursor-pointer transition-colors"
-                                  >
-                                    <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                                      {mo.moNumber}
-                                    </td>
-                                    <td className="py-2.5 px-4 font-mono text-slate-600">
-                                      {formatDate(mo.scheduledDate)}
-                                    </td>
-                                    <td className="py-2.5 px-4 font-medium text-slate-900">
-                                      {prod?.name}
-                                    </td>
-                                    <td className="py-2.5 px-4 font-mono text-slate-600">
-                                      {mo.batchLotNumber}
-                                    </td>
-                                    <td className="py-2.5 px-4 text-slate-700">{client?.name}</td>
-                                    <td className={`py-2.5 px-4 font-medium ${mat.tone}`}>
-                                      {mat.label}
-                                    </td>
-                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900">
-                                      {formatQty(mo.qtyToProduce)} {prod?.uom}
-                                    </td>
-                                    <td className={`py-2.5 px-4 font-medium ${st.tone}`}>
-                                      {st.label}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {filteredMos.length === 0 ? (
+                          <tr>
+                            <td colSpan={activeColumnCount} className="py-12 px-6 text-center">
+                              <div className="max-w-md mx-auto space-y-3">
+                                <div className="text-sm font-semibold text-slate-800">
+                                  Tidak ada Manufacturing Order ditemukan
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                  {activeFilters.includes('todo')
+                                    ? 'Filter "Todo" aktif dan menyembunyikan order yang sudah selesai atau dibatalkan.'
+                                    : 'Sesuaikan kata kunci pencarian atau buat Manufacturing Order baru.'}
+                                </p>
+                                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                  {(activeFilters.length > 0 ||
+                                    customFilters.length > 0 ||
+                                    search.trim() ||
+                                    groupBy) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveFilters([]);
+                                        setCustomFilters([]);
+                                        setGroupBy('');
+                                        setSearch('');
+                                      }}
+                                      className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md"
+                                    >
+                                      Tampilkan Semua Order
+                                    </button>
+                                  )}
+                                  {canCreateMo && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setNewMoModalOpen(true)}
+                                      className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span>Buat Manufacturing Order</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : (
+                          groupedMos.map((grp) => {
+                            const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                            return (
+                              <Fragment key={grp.label || 'all'}>
+                                {groupBy && (
+                                  <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                                    <td colSpan={activeColumnCount} className="py-2 px-4">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCollapsedGroups((prev) => ({
+                                            ...prev,
+                                            [grp.label]: !prev[grp.label],
+                                          }))
+                                        }
+                                        className="flex items-center gap-2 hover:text-[#2E7D32]"
+                                      >
+                                        <ChevronDown
+                                          className={`w-3.5 h-3.5 transition-transform ${
+                                            isCollapsed ? '-rotate-90' : ''
+                                          }`}
+                                        />
+                                        <span>
+                                          {grp.label} ({grp.rows.length})
+                                        </span>
+                                      </button>
                                     </td>
                                   </tr>
-                                );
-                              })}
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                )}
+                                {!isCollapsed &&
+                                  grp.rows.map((mo) => {
+                                    const prod = productMap.get(mo.productId);
+                                    const client = partnerMap.get(mo.clientId);
+                                    const bom = bomMap.get(mo.bomId);
+                                    const comp = getMoComponentPresentation(mo.materialStatus);
+                                    const st = getMoStatusPresentation(mo.stage);
+                                    const isOverdue =
+                                      mo.stage !== 'done' &&
+                                      mo.stage !== 'cancelled' &&
+                                      Boolean(mo.scheduledDate) &&
+                                      mo.scheduledDate < todayIso;
+                                    const isStarred = Boolean(starredMoIds[mo.id]);
+                                    const isChecked = Boolean(selectedMoIds[mo.id]);
+
+                                    return (
+                                      <tr
+                                        key={mo.id}
+                                        onClick={() => openMoForm(mo)}
+                                        className={`cursor-pointer transition-colors ${
+                                          isChecked
+                                            ? 'bg-emerald-50/90'
+                                            : 'hover:bg-slate-50/80'
+                                        }`}
+                                      >
+                                        <td
+                                          className="py-2.5 pl-4 pr-2 w-9"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            aria-label={`Pilih ${mo.moNumber}`}
+                                            checked={isChecked}
+                                            onChange={() =>
+                                              setSelectedMoIds((prev) => ({
+                                                ...prev,
+                                                [mo.id]: !prev[mo.id],
+                                              }))
+                                            }
+                                            className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2E7D32] cursor-pointer"
+                                          />
+                                        </td>
+                                        <td
+                                          className="py-2.5 px-2 w-8"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <button
+                                            type="button"
+                                            aria-label={
+                                              isStarred
+                                                ? `Hapus ${mo.moNumber} dari favorit`
+                                                : `Tandai ${mo.moNumber} sebagai favorit`
+                                            }
+                                            onClick={() =>
+                                              setStarredMoIds((prev) => ({
+                                                ...prev,
+                                                [mo.id]: !prev[mo.id],
+                                              }))
+                                            }
+                                            className={`transition-colors ${
+                                              isStarred
+                                                ? 'text-amber-500'
+                                                : 'text-slate-300 hover:text-amber-400'
+                                            }`}
+                                          >
+                                            <Star
+                                              className={`w-3.5 h-3.5 ${
+                                                isStarred ? 'fill-amber-400' : ''
+                                              }`}
+                                            />
+                                          </button>
+                                        </td>
+                                        <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                                          {mo.moNumber}
+                                        </td>
+                                        {visibleCols.start && (
+                                          <td
+                                            title={formatDate(mo.scheduledDate)}
+                                            className={`py-2.5 px-3 whitespace-nowrap ${
+                                              isOverdue
+                                                ? 'text-rose-600 font-medium'
+                                                : 'text-slate-600'
+                                            }`}
+                                          >
+                                            {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)}
+                                          </td>
+                                        )}
+                                        {visibleCols.product && (
+                                          <td className="py-2.5 px-3 font-medium text-slate-900 max-w-[260px] truncate">
+                                            {prod?.sku ? `${prod.sku} • ` : ''}
+                                            {prod?.name || `Produk #${mo.productId}`}
+                                          </td>
+                                        )}
+                                        {visibleCols.nextActivity && (
+                                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                            {deriveMoNextActivity(mo, data)}
+                                          </td>
+                                        )}
+                                        {visibleCols.source && (
+                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                                            {formatMoSource(mo, soMap, partnerMap, data)}
+                                          </td>
+                                        )}
+                                        {visibleCols.batchLot && (
+                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                                            {mo.batchLotNumber}
+                                          </td>
+                                        )}
+                                        {visibleCols.bomCode && (
+                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                                            {bom?.code || '-'}
+                                          </td>
+                                        )}
+                                        {visibleCols.clientName && (
+                                          <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                                            {client?.name || '-'}
+                                          </td>
+                                        )}
+                                        {visibleCols.componentStatus && (
+                                          <td className="py-2.5 px-3 whitespace-nowrap">
+                                            <span
+                                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${comp.badgeClass}`}
+                                            >
+                                              {comp.label}
+                                            </span>
+                                          </td>
+                                        )}
+                                        {visibleCols.qty && (
+                                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
+                                            {formatQty(mo.qtyToProduce)}
+                                          </td>
+                                        )}
+                                        {visibleCols.unit && (
+                                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                            {prod?.uom || 'Unit'}
+                                          </td>
+                                        )}
+                                        {visibleCols.status && (
+                                          <td className="py-2.5 px-3 whitespace-nowrap">
+                                            <span
+                                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${st.badgeClass}`}
+                                            >
+                                              {st.label}
+                                            </span>
+                                          </td>
+                                        )}
+                                        <td className="py-2.5 pl-2 pr-4 w-10" />
+                                      </tr>
+                                    );
+                                  })}
+                              </Fragment>
+                            );
+                          })
+                        )}
+                      </tbody>
+                      {filteredMos.length > 0 && (
+                        <tfoot>
+                          <tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-semibold text-slate-800">
+                            <td className="py-2.5 pl-4 pr-2" />
+                            <td className="py-2.5 px-2" />
+                            <td className="py-2.5 px-3">Total</td>
+                            {visibleCols.start && <td className="py-2.5 px-3" />}
+                            {visibleCols.product && <td className="py-2.5 px-3" />}
+                            {visibleCols.nextActivity && <td className="py-2.5 px-3" />}
+                            {visibleCols.source && <td className="py-2.5 px-3" />}
+                            {visibleCols.batchLot && <td className="py-2.5 px-3" />}
+                            {visibleCols.bomCode && <td className="py-2.5 px-3" />}
+                            {visibleCols.clientName && <td className="py-2.5 px-3" />}
+                            {visibleCols.componentStatus && <td className="py-2.5 px-3" />}
+                            {visibleCols.qty && (
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                                {formatQty(totalFilteredQty)}
+                              </td>
+                            )}
+                            {visibleCols.unit && <td className="py-2.5 px-3" />}
+                            {visibleCols.status && <td className="py-2.5 px-3" />}
+                            <td className="py-2.5 pl-2 pr-4" />
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+
+                {/* Pagination & Summary Footer */}
+                <div className="w-full flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>
+                      Menampilkan{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {pageStartItem}-{pageEndItem}
+                      </span>{' '}
+                      dari{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {filteredMos.length}
+                      </span>{' '}
+                      Manufacturing Orders
+                    </span>
+                    {selectedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMoIds({})}
+                        className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#2E7D32] font-medium hover:bg-emerald-100"
+                      >
+                        {selectedCount} dipilih · Batal pilih
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1 || Boolean(groupBy)}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      Prev
+                    </button>
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        disabled={Boolean(groupBy)}
+                        onClick={() => setCurrentPage(pageNum)}
+                        className={`min-w-[30px] px-2 py-1 rounded border font-mono text-xs transition-colors ${
+                          safePage === pageNum
+                            ? 'bg-slate-100 border-slate-300 text-slate-900 font-semibold'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages || Boolean(groupBy)}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      Next
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
 
             {viewMode === 'kanban' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3 w-full">
                 {MO_STAGES.map((col) => {
                   const items = filteredMos.filter((m) => m.stage === col.key);
                   return (
-                    <div key={col.key} className="bg-slate-200/60 rounded p-2.5 space-y-2">
+                    <div key={col.key} className="bg-slate-100/80 border border-slate-200 rounded-lg p-2.5 space-y-2">
                       <div className="flex items-center justify-between px-1">
                         <span className="text-[11px] font-semibold text-slate-800 truncate">
                           {col.label}
@@ -818,27 +1566,31 @@ export function OdooManufacturingView({
                       </div>
                       {items.map((mo) => {
                         const prod = productMap.get(mo.productId);
-                        const mat = MO_MATERIAL_LABEL[mo.materialStatus] || {
-                          label: mo.materialStatus,
-                          tone: '',
-                        };
+                        const comp = getMoComponentPresentation(mo.materialStatus);
                         return (
                           <button
                             key={mo.id}
+                            type="button"
                             onClick={() => openMoForm(mo)}
-                            className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded p-3 transition-colors"
+                            className="w-full text-left bg-white border border-slate-200 hover:border-[#2E7D32] rounded-md p-3 transition-colors space-y-1.5"
                           >
-                            <div className="text-xs font-mono font-semibold text-[#017E84]">
+                            <div className="text-xs font-mono font-semibold text-slate-900">
                               {mo.moNumber}
                             </div>
-                            <div className="mt-1 text-xs font-medium text-slate-900 truncate">
+                            <div className="text-xs font-medium text-slate-800 truncate">
+                              {prod?.sku ? `${prod.sku} • ` : ''}
                               {prod?.name}
                             </div>
-                            <div className="mt-1 text-[11px] font-mono text-slate-500">
-                              {formatQty(mo.qtyToProduce)} {prod?.uom} · {mo.batchLotNumber}
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {formatQty(mo.qtyToProduce)} {prod?.uom} ·{' '}
+                              {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)}
                             </div>
-                            <div className={`mt-1.5 text-[11px] font-medium ${mat.tone}`}>
-                              {mat.label}
+                            <div>
+                              <span
+                                className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${comp.badgeClass}`}
+                              >
+                                {comp.label}
+                              </span>
                             </div>
                           </button>
                         );
@@ -847,6 +1599,38 @@ export function OdooManufacturingView({
                   );
                 })}
               </div>
+            )}
+
+            {viewMode === 'calendar' && (
+              <ManufacturingCalendarView
+                mos={filteredMos}
+                productMap={productMap}
+                partnerMap={partnerMap}
+                soMap={soMap}
+                data={data}
+                todayIso={todayIso}
+                onOpenMo={openMoForm}
+              />
+            )}
+
+            {viewMode === 'pivot' && (
+              <ManufacturingPivotView mos={filteredMos} productMap={productMap} />
+            )}
+
+            {viewMode === 'graph' && (
+              <ManufacturingGraphView mos={filteredMos} productMap={productMap} />
+            )}
+
+            {viewMode === 'activity' && (
+              <ManufacturingActivityView
+                mos={filteredMos}
+                productMap={productMap}
+                partnerMap={partnerMap}
+                soMap={soMap}
+                data={data}
+                todayIso={todayIso}
+                onOpenMo={openMoForm}
+              />
             )}
 
             {viewMode === 'form' && selectedMo && (() => {
@@ -890,7 +1674,7 @@ export function OdooManufacturingView({
               );
 
               return (
-              <div className="max-w-5xl mx-auto space-y-3">
+              <div className="w-full min-w-0 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     {!isTradingCompany && selectedMo.stage === 'draft' && onScheduleMo && (
@@ -1982,7 +2766,7 @@ export function OdooManufacturingView({
             )}
 
             {viewMode === 'form' && selectedBom && (
-              <div className="max-w-5xl mx-auto space-y-3">
+              <div className="w-full min-w-0 space-y-3">
                 {!isTradingCompany && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -2272,33 +3056,67 @@ export function OdooManufacturingView({
           </div>
         )}
 
+        {subMenu === 'planning' && (
+          <ManufacturingPlanningView
+            data={data}
+            productMap={productMap}
+            partnerMap={partnerMap}
+            soMap={soMap}
+            todayIso={todayIso}
+            onOpenMo={(mo) => {
+              onChangeSubMenu?.('operations');
+              openMoForm(mo);
+            }}
+          />
+        )}
+
         {subMenu === 'reporting' && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white border border-slate-200 rounded p-5">
-              <p className="text-xs text-slate-500">Total Manufacturing Orders</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {data.manufacturingOrders.length}
-              </p>
+          <div className="space-y-4 w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-slate-200 rounded-lg p-5">
+                <p className="text-xs text-slate-500">Total Manufacturing Orders</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                  {data.manufacturingOrders.length}
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-lg p-5">
+                <p className="text-xs text-slate-500">Batch Selesai Produksi</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                  {data.manufacturingOrders.filter((m) => m.stage === 'done').length}
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-lg p-5">
+                <p className="text-xs text-slate-500">Menunggu Bahan (PO / Klien)</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                  {
+                    data.manufacturingOrders.filter(
+                      (m) => m.stage !== 'done' && m.materialStatus !== 'ready'
+                    ).length
+                  }
+                </p>
+              </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded p-5">
-              <p className="text-xs text-slate-500">Batch Selesai Produksi</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                {data.manufacturingOrders.filter((m) => m.stage === 'done').length}
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded p-5">
-              <p className="text-xs text-slate-500">Menunggu Bahan (PO / Klien)</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                {
-                  data.manufacturingOrders.filter(
-                    (m) => m.stage !== 'done' && m.materialStatus !== 'ready'
-                  ).length
-                }
-              </p>
-            </div>
+            <ManufacturingGraphView mos={data.manufacturingOrders} productMap={productMap} />
+            <ManufacturingPivotView mos={data.manufacturingOrders} productMap={productMap} />
           </div>
         )}
+
+        {subMenu === 'config' && (
+          <ManufacturingConfigView
+            data={data}
+            onSwitchSubMenu={onChangeSubMenu}
+            onJumpToApp={onJumpToApp}
+          />
+        )}
       </div>
+
+      <NewManufacturingOrderModal
+        open={newMoModalOpen}
+        data={data}
+        productMap={productMap}
+        onClose={() => setNewMoModalOpen(false)}
+        onOpenNewBom={onOpenNewBom}
+      />
     </div>
   );
 }
