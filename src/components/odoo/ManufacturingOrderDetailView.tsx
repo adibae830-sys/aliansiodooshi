@@ -1,0 +1,2315 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Box,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  CloudCheck,
+  DollarSign,
+  Loader2,
+  Lock,
+  MessageSquare,
+  NotebookPen,
+  PackageCheck,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Settings2,
+  Star,
+  Truck,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import {
+  Bom,
+  CompanyAccessInfo,
+  CompanyProfile,
+  ErpWorkspace,
+  ManufacturingOrder,
+  Partner,
+  Product,
+  SalesOrder,
+} from '../../types/erp';
+import {
+  FG_TRANSFER_STATUS_LABEL,
+  formatDate,
+  formatQty,
+  MATERIAL_RETURN_STATUS_LABEL,
+  MO_MATERIAL_LABEL,
+  MO_STAGE_LABEL,
+  PICKING_STATUS_LABEL,
+  PR_STATUS_LABEL,
+} from '../../lib/format';
+import { OdooAppKey } from './OdooAppSwitcher';
+import { ManufacturingSubMenu } from './OdooManufacturingView';
+
+interface ChatterMessage {
+  id: string;
+  mode: 'message' | 'note';
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+interface TimelineItem {
+  id: string;
+  authorName: string;
+  createdAt: string;
+  summary: string;
+  details?: string[];
+  badge?: string;
+}
+
+export interface ManufacturingOrderDetailViewProps {
+  data: ErpWorkspace;
+  selectedMo: ManufacturingOrder;
+  busyId: string | null;
+  isTradingCompany: boolean;
+  isStarred: boolean;
+  todayIso: string;
+  productMap: Map<number, Product>;
+  bomMap: Map<number, Bom>;
+  partnerMap: Map<number, Partner>;
+  soMap: Map<number, SalesOrder>;
+  companyMap: Map<number, CompanyProfile | CompanyAccessInfo>;
+  onBackToList: () => void;
+  onToggleStar: (moId: number) => void;
+  onJumpToApp: (app: OdooAppKey) => void;
+  onChangeSubMenu?: (sub: ManufacturingSubMenu) => void;
+  onOpenPurchasePr?: () => void;
+  onOpenInventoryPicking?: () => void;
+  onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
+  onScheduleMo?: (
+    moId: number,
+    payload: {
+      scheduledDate?: string;
+      planningNotes?: string | null;
+      batchLotNumber?: string | null;
+      confirmSchedule?: boolean;
+    }
+  ) => Promise<void>;
+  onRecalculateMoMaterials?: (moId: number) => Promise<void>;
+  onCreateComponentPicking?: (moId: number) => Promise<void>;
+  onConfirmPickingReceipt?: (pickingId: number, notes?: string) => Promise<void>;
+  onCancelMo?: (moId: number, reason?: string) => Promise<void>;
+  onReportProductionOutput?: (
+    moId: number,
+    payload: {
+      actualQtyProduced: number;
+      rejectQty?: number;
+      wasteQty?: number;
+      batchLotNumber?: string;
+      expiryDate?: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  onValidateMoCompletion?: (
+    moId: number,
+    payload?: {
+      outputId?: number;
+      actualQtyProduced?: number;
+      rejectQty?: number;
+      wasteQty?: number;
+      batchLotNumber?: string;
+      expiryDate?: string;
+      notes?: string;
+    }
+  ) => Promise<void>;
+  onCreateMaterialReturn?: (payload: {
+    moId: number;
+    pickingRequestId?: number | null;
+    notes?: string;
+    lines: Array<{
+      componentId: number;
+      lotId?: number | null;
+      lotNumber?: string;
+      qtyReturned: number;
+      conditionStatus?: 'good' | 'damaged';
+      notes?: string;
+    }>;
+  }) => Promise<void>;
+}
+
+const PIPELINE_STAGES = [
+  { key: 'draft', idleLabel: 'Draft', activeLabel: 'Draft' },
+  { key: 'confirmed', idleLabel: 'Confirmed', activeLabel: 'Confirmed / Dikonfirmasi' },
+  { key: 'in_progress', idleLabel: 'In Progress', activeLabel: 'In Progress' },
+  { key: 'to_close', idleLabel: 'To Close', activeLabel: 'To Close / Siap Tutup' },
+  { key: 'done', idleLabel: 'Done', activeLabel: 'Done' },
+] as const;
+
+function hasManufAction(
+  data: ErpWorkspace,
+  isTradingCompany: boolean,
+  ...keys: string[]
+): boolean {
+  if (isTradingCompany) return false;
+  if (data.user?.role === 'admin' || data.activeCompany?.role === 'admin') return true;
+  const actions = data.activeCompany?.allowedActions?.manufacturing;
+  if (!actions || actions.length === 0) return true;
+  return keys.some((k) => actions.includes(k));
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  if (!isoDate) return '';
+  const dt = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  dt.setDate(dt.getDate() + Math.max(0, Math.round(days)));
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatRelativeTimeId(dateIso: string | null | undefined): string {
+  if (!dateIso) return 'baru saja';
+  const parsed = new Date(dateIso);
+  if (Number.isNaN(parsed.getTime())) return formatDate(dateIso);
+  const diffMs = Date.now() - parsed.getTime();
+  if (diffMs < 0) return formatDate(dateIso);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'baru saja';
+  if (mins < 60) return `${mins} menit lalu`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} jam lalu`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return '1 hari lalu';
+  if (days < 7) return `${days} hari lalu`;
+  return formatDate(dateIso);
+}
+
+function getDateGroupLabel(dateIso: string | null | undefined): string {
+  if (!dateIso) return 'Riwayat';
+  const parsed = new Date(dateIso);
+  if (Number.isNaN(parsed.getTime())) return dateIso.slice(0, 10);
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const yest = new Date(now);
+  yest.setDate(yest.getDate() - 1);
+  const yestKey = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(
+    yest.getDate()
+  ).padStart(2, '0')}`;
+  const dKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(
+    parsed.getDate()
+  ).padStart(2, '0')}`;
+  if (dKey === todayKey) return 'Hari Ini (Today)';
+  if (dKey === yestKey) return 'Kemarin (Yesterday)';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(parsed);
+}
+
+function getAvatarTone(name: string): string {
+  const palette = [
+    'bg-emerald-600 text-white',
+    'bg-teal-600 text-white',
+    'bg-amber-600 text-white',
+    'bg-sky-600 text-white',
+    'bg-indigo-600 text-white',
+  ];
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) % palette.length;
+  }
+  return palette[Math.abs(hash) % palette.length];
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ManufacturingOrderDetailView({
+  data,
+  selectedMo,
+  busyId,
+  isTradingCompany,
+  isStarred,
+  todayIso,
+  productMap,
+  bomMap,
+  partnerMap,
+  soMap,
+  companyMap,
+  onBackToList,
+  onToggleStar,
+  onJumpToApp,
+  onChangeSubMenu,
+  onOpenPurchasePr,
+  onOpenInventoryPicking,
+  onAdvanceStage,
+  onScheduleMo,
+  onRecalculateMoMaterials,
+  onCreateComponentPicking,
+  onConfirmPickingReceipt,
+  onCancelMo,
+  onReportProductionOutput,
+  onValidateMoCompletion,
+  onCreateMaterialReturn,
+}: ManufacturingOrderDetailViewProps) {
+  const [activeTab, setActiveTab] = useState<'components' | 'work_orders' | 'misc'>('components');
+  const [schedDrawerOpen, setSchedDrawerOpen] = useState(selectedMo.stage === 'draft');
+  const [schedDate, setSchedDate] = useState(selectedMo.scheduledDate || '');
+  const [schedBatchLot, setSchedBatchLot] = useState(selectedMo.batchLotNumber || '');
+  const [schedNotes, setSchedNotes] = useState(selectedMo.planningNotes || '');
+  const [qcInput, setQcInput] = useState(selectedMo.qcNotes || '');
+
+  // Production output / completion state
+  const [outActual, setOutActual] = useState<number>(Number(selectedMo.qtyToProduce || 0));
+  const [outReject, setOutReject] = useState<number>(0);
+  const [outWaste, setOutWaste] = useState<number>(0);
+  const [outBatchLot, setOutBatchLot] = useState<string>(selectedMo.batchLotNumber || '');
+  const [outExpiry, setOutExpiry] = useState<string>('');
+  const [outNotes, setOutNotes] = useState<string>('');
+
+  // Material return / scrap state
+  const [retOpen, setRetOpen] = useState(false);
+  const [retComponentId, setRetComponentId] = useState<number>(0);
+  const [retLotId, setRetLotId] = useState<number | null>(null);
+  const [retQty, setRetQty] = useState<number>(1);
+  const [retCondition, setRetCondition] = useState<'good' | 'damaged'>('good');
+  const [retNotes, setRetNotes] = useState<string>('');
+
+  // Chatter / activity log state
+  const chatterStorageKey = `herbamaklon_mo_chatter_v1_${selectedMo.id}`;
+  const [chatterMode, setChatterMode] = useState<'message' | 'note'>('message');
+  const [chatterDraft, setChatterDraft] = useState('');
+  const [localChatter, setLocalChatter] = useState<ChatterMessage[]>([]);
+
+  const outputCardRef = useRef<HTMLDivElement | null>(null);
+  const returnCardRef = useRef<HTMLDivElement | null>(null);
+  const schedCardRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync form state whenever selected MO changes
+  useEffect(() => {
+    setSchedDrawerOpen(selectedMo.stage === 'draft');
+    setSchedDate(selectedMo.scheduledDate || '');
+    setSchedBatchLot(selectedMo.batchLotNumber || '');
+    setSchedNotes(selectedMo.planningNotes || '');
+    setQcInput(selectedMo.qcNotes || '');
+    setOutActual(
+      Number(selectedMo.qtyProduced || 0) > 0
+        ? Number(selectedMo.qtyProduced)
+        : Number(selectedMo.qtyToProduce || 0)
+    );
+    setOutReject(Number(selectedMo.rejectQty || 0));
+    setOutWaste(Number(selectedMo.wasteQty || 0));
+    setOutBatchLot(selectedMo.batchLotNumber || '');
+    setOutExpiry('');
+    setOutNotes('');
+    setRetOpen(false);
+    try {
+      const raw = localStorage.getItem(`herbamaklon_mo_chatter_v1_${selectedMo.id}`);
+      setLocalChatter(raw ? (JSON.parse(raw) as ChatterMessage[]) : []);
+    } catch {
+      setLocalChatter([]);
+    }
+  }, [selectedMo.id]);
+
+  // Derived MO relations
+  const moMoves = useMemo(
+    () => data.moMaterialMoves.filter((mv) => mv.moId === selectedMo.id),
+    [data.moMaterialMoves, selectedMo.id]
+  );
+  const moPickings = useMemo(
+    () =>
+      (data.componentPickingRequests || []).filter(
+        (p) => p.moId === selectedMo.id && p.status !== 'cancelled'
+      ),
+    [data.componentPickingRequests, selectedMo.id]
+  );
+  const moPrs = useMemo(
+    () => (data.purchaseRequests || []).filter((pr) => pr.sourceMoId === selectedMo.id),
+    [data.purchaseRequests, selectedMo.id]
+  );
+  const moOutputs = useMemo(
+    () => (data.productionOutputs || []).filter((o) => o.moId === selectedMo.id),
+    [data.productionOutputs, selectedMo.id]
+  );
+  const moFgTransfers = useMemo(
+    () => (data.fgReceiptTransfers || []).filter((f) => f.moId === selectedMo.id),
+    [data.fgReceiptTransfers, selectedMo.id]
+  );
+  const moReturns = useMemo(
+    () => (data.materialReturns || []).filter((r) => r.moId === selectedMo.id),
+    [data.materialReturns, selectedMo.id]
+  );
+  const linkedPos = useMemo(
+    () => data.purchaseOrders.filter((p) => p.sourceMoId === selectedMo.id),
+    [data.purchaseOrders, selectedMo.id]
+  );
+  const linkedCmrs = useMemo(
+    () => data.clientMaterialReceipts.filter((c) => c.sourceMoId === selectedMo.id),
+    [data.clientMaterialReceipts, selectedMo.id]
+  );
+
+  // User lookup map from registeredUsers + workspaceMembers + active user
+  const userNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    if (data.user?.id) {
+      map.set(data.user.id, data.user.displayName || data.user.email || 'Anda');
+    }
+    (data.registeredUsers || []).forEach((u) => {
+      if (u.id) map.set(u.id, u.displayName || u.email);
+    });
+    (data.workspaceMembers || []).forEach((m) => {
+      if (m.id && !map.has(m.id)) map.set(m.id, m.fullName || m.email);
+    });
+    return map;
+  }, [data.user, data.registeredUsers, data.workspaceMembers]);
+
+  const prod = productMap.get(selectedMo.productId);
+  const bom = bomMap.get(selectedMo.bomId);
+  const client = partnerMap.get(selectedMo.clientId);
+  const ownerCo = selectedMo.ownerCompanyId ? companyMap.get(selectedMo.ownerCompanyId) : null;
+  const sourceSo = selectedMo.salesOrderId ? soMap.get(selectedMo.salesOrderId) : null;
+
+  const hasShortage = moMoves.some(
+    (m) =>
+      m.status === 'shortage_pr' ||
+      m.status === 'shortage_po' ||
+      m.status === 'shortage_client'
+  );
+  const hasConfirmedPicking = moPickings.some(
+    (p) => p.status === 'received_by_production' || p.status === 'done'
+  );
+  const hasPendingPicking = moPickings.some(
+    (p) =>
+      p.status === 'waiting_warehouse' ||
+      p.status === 'partially_picked' ||
+      p.status === 'picked_by_warehouse'
+  );
+
+  // RBAC capabilities
+  const canPlanMo = hasManufAction(data, isTradingCompany, 'create_mo');
+  const canProduce = hasManufAction(data, isTradingCompany, 'produce');
+  const canReportOutput = hasManufAction(data, isTradingCompany, 'complete_output', 'validate_mo');
+  const canValidateMo = hasManufAction(data, isTradingCompany, 'validate_mo');
+  const canCancelByPerm = hasManufAction(data, isTradingCompany, 'cancel_mo');
+
+  const canCancelMo =
+    canCancelByPerm &&
+    (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+    !moPickings.some(
+      (p) =>
+        p.status === 'picked_by_warehouse' ||
+        p.status === 'received_by_production' ||
+        p.status === 'done'
+    );
+
+  // Map DB MO stage to visual 5-step pipeline
+  const pipelineKey = useMemo(() => {
+    if (selectedMo.stage === 'draft') return 'draft';
+    if (selectedMo.stage === 'material_check') return 'confirmed';
+    if (selectedMo.stage === 'weighing_mixing') return 'in_progress';
+    if (selectedMo.stage === 'filling_packaging' || selectedMo.stage === 'qc_passed') {
+      return selectedMo.stage === 'qc_passed' || moOutputs.length > 0 ? 'to_close' : 'in_progress';
+    }
+    if (selectedMo.stage === 'done') return 'done';
+    return 'cancelled';
+  }, [selectedMo.stage, moOutputs.length]);
+
+  const isScheduleOverdue =
+    Boolean(selectedMo.scheduledDate) &&
+    selectedMo.scheduledDate < todayIso &&
+    selectedMo.stage !== 'done' &&
+    selectedMo.stage !== 'cancelled';
+
+  const estCompletionDate = useMemo(
+    () => addDaysIso(selectedMo.scheduledDate, prod?.manufLeadDays ?? 1),
+    [selectedMo.scheduledDate, prod?.manufLeadDays]
+  );
+
+  const uniqueOperatorsCount = useMemo(() => {
+    const ids = new Set<number>();
+    moOutputs.forEach((o) => {
+      if (o.operatorUserId) ids.add(o.operatorUserId);
+    });
+    return ids.size;
+  }, [moOutputs]);
+
+  const picName = useMemo(() => {
+    if (selectedMo.validatedByUserId && userNameMap.has(selectedMo.validatedByUserId)) {
+      return userNameMap.get(selectedMo.validatedByUserId)!;
+    }
+    if (selectedMo.userId && userNameMap.has(selectedMo.userId)) {
+      return userNameMap.get(selectedMo.userId)!;
+    }
+    return data.user?.displayName || data.user?.email || 'PPIC & Produksi';
+  }, [selectedMo.validatedByUserId, selectedMo.userId, userNameMap, data.user]);
+
+  const pickingLineByComponent = useMemo(() => {
+    const map = new Map<number, string>();
+    const pickIds = new Set(moPickings.map((p) => p.id));
+    (data.componentPickingLines || []).forEach((line) => {
+      if (pickIds.has(line.pickingRequestId) && !map.has(line.componentId)) {
+        map.set(line.componentId, line.fromLocation);
+      }
+    });
+    return map;
+  }, [data.componentPickingLines, moPickings]);
+
+  const componentSummaryBadge = useMemo(() => {
+    if (selectedMo.stage === 'done') {
+      return {
+        label: 'Terkonsumsi Lengkap',
+        tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+        warn: false,
+      };
+    }
+    if (selectedMo.stage === 'cancelled') {
+      return {
+        label: 'Reservasi Dilepas',
+        tone: 'bg-slate-100 border-slate-200 text-slate-600',
+        warn: false,
+      };
+    }
+    if (hasShortage) {
+      return {
+        label: MO_MATERIAL_LABEL[selectedMo.materialStatus]?.label || 'Not Available / Stok Kurang',
+        tone: 'bg-rose-50 border-rose-200 text-rose-700',
+        warn: true,
+      };
+    }
+    if (selectedMo.materialStatus === 'ready' || hasConfirmedPicking || moMoves.every((m) => m.status === 'ready' || m.status === 'picked' || m.status === 'consumed')) {
+      return {
+        label: 'Tersedia / Alokasi',
+        tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+        warn: false,
+      };
+    }
+    return {
+      label: MO_MATERIAL_LABEL[selectedMo.materialStatus]?.label || 'Menunggu Pengecekan',
+      tone: 'bg-amber-50 border-amber-200 text-amber-800',
+      warn: false,
+    };
+  }, [selectedMo.stage, selectedMo.materialStatus, hasShortage, hasConfirmedPicking, moMoves]);
+
+  // Next sequential production stage action
+  const nextWorkflowStep = useMemo(() => {
+    if (selectedMo.stage === 'material_check' && canProduce) {
+      return {
+        nextStage: 'weighing_mixing',
+        label: 'Mulai Produksi (Timbang & Ekstraksi)',
+        blocked: hasShortage || (moMoves.length > 0 && (!hasConfirmedPicking || hasPendingPicking)),
+      };
+    }
+    if (selectedMo.stage === 'weighing_mixing' && canProduce) {
+      return {
+        nextStage: 'filling_packaging',
+        label: 'Lanjut Filling & Pengemasan',
+        blocked: false,
+      };
+    }
+    return null;
+  }, [selectedMo.stage, canProduce, hasShortage, moMoves.length, hasConfirmedPicking, hasPendingPicking]);
+
+  // Build grouped activity timeline from real auditLogs + MO milestones + local chatter notes
+  const groupedTimeline = useMemo(() => {
+    const items: TimelineItem[] = [];
+
+    // 1. Real audit logs matching this MO
+    (data.auditLogs || []).forEach((log) => {
+      const matchesEntity =
+        (log.entityType?.includes('manufacturing') || log.entityType?.includes('mo')) &&
+        log.entityId === selectedMo.id;
+      const matchesSummary =
+        Boolean(selectedMo.moNumber) &&
+        log.summary?.toLowerCase().includes(selectedMo.moNumber.toLowerCase());
+      if (!matchesEntity && !matchesSummary) return;
+
+      const before = parseJsonObject(log.beforeJson);
+      const after = parseJsonObject(log.afterJson);
+      const details: string[] = [];
+      if (before && after) {
+        Object.keys(after).forEach((key) => {
+          const prevVal = before[key];
+          const nextVal = after[key];
+          if (prevVal !== nextVal && nextVal !== undefined) {
+            details.push(`${String(prevVal ?? '—')} → ${String(nextVal)} (${key})`);
+          }
+        });
+      }
+
+      items.push({
+        id: `audit-${log.id}`,
+        authorName: (log.userId && userNameMap.get(log.userId)) || 'Sistem ERP',
+        createdAt: log.createdAt || selectedMo.scheduledDate,
+        summary: log.summary,
+        details: details.length > 0 ? details : undefined,
+      });
+    });
+
+    // 2. Output, picking, FG transfer & return milestones (if not duplicated)
+    moPickings.forEach((pk) => {
+      items.push({
+        id: `pick-${pk.id}`,
+        authorName:
+          (pk.productionReceivedByUserId && userNameMap.get(pk.productionReceivedByUserId)) ||
+          (pk.pickedByUserId && userNameMap.get(pk.pickedByUserId)) ||
+          'Gudang & Produksi',
+        createdAt: pk.productionReceivedAt || pk.pickedAt || pk.createdAt || selectedMo.scheduledDate,
+        summary: `Picking Komponen ${pk.pickNumber}: ${PICKING_STATUS_LABEL[pk.status]?.label || pk.status}`,
+      });
+    });
+
+    moOutputs.forEach((out) => {
+      items.push({
+        id: `out-${out.id}`,
+        authorName:
+          (out.leaderUserId && userNameMap.get(out.leaderUserId)) ||
+          (out.operatorUserId && userNameMap.get(out.operatorUserId)) ||
+          'Operator Produksi',
+        createdAt: out.validatedAt || out.reportedAt || selectedMo.scheduledDate,
+        summary: `Output Aktual Lot ${out.batchLotNumber}: ${formatQty(out.actualQtyProduced)} ${prod?.uom || ''} (Yield ${out.yieldPercent ?? 0}%)`,
+      });
+    });
+
+    moFgTransfers.forEach((fg) => {
+      items.push({
+        id: `fgt-${fg.id}`,
+        authorName:
+          (fg.receivedByUserId && userNameMap.get(fg.receivedByUserId)) ||
+          (fg.createdByUserId && userNameMap.get(fg.createdByUserId)) ||
+          'Gudang FG',
+        createdAt: fg.receivedAt || fg.createdAt || selectedMo.scheduledDate,
+        summary: `Transfer FG ${fg.transferNumber} ke ${fg.toLocation}: ${FG_TRANSFER_STATUS_LABEL[fg.status]?.label || fg.status}`,
+      });
+    });
+
+    moReturns.forEach((mr) => {
+      items.push({
+        id: `ret-${mr.id}`,
+        authorName:
+          (mr.requestedByUserId && userNameMap.get(mr.requestedByUserId)) || 'Tim Produksi',
+        createdAt: mr.receivedAt || mr.requestedAt || mr.createdAt || selectedMo.scheduledDate,
+        summary: `Retur Material ${mr.returnNumber}: ${MATERIAL_RETURN_STATUS_LABEL[mr.status]?.label || mr.status}`,
+      });
+    });
+
+    // Ensure at least baseline MO creation log if no audit log matched
+    if (items.length === 0) {
+      items.push({
+        id: `created-${selectedMo.id}`,
+        authorName: (selectedMo.userId && userNameMap.get(selectedMo.userId)) || 'PPIC',
+        createdAt: selectedMo.scheduledDate,
+        summary: `Manufacturing Order ${selectedMo.moNumber} dibuat (${MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage})`,
+      });
+    }
+
+    // 3. Local user messages / internal notes
+    localChatter.forEach((msg) => {
+      items.push({
+        id: msg.id,
+        authorName: msg.authorName,
+        createdAt: msg.createdAt,
+        summary: msg.body,
+        badge: msg.mode === 'note' ? 'Catatan Internal' : 'Pesan',
+      });
+    });
+
+    // Sort newest first
+    items.sort((a, b) => {
+      const ta = new Date(a.createdAt).getTime();
+      const tb = new Date(b.createdAt).getTime();
+      if (Number.isNaN(ta) && Number.isNaN(tb)) return 0;
+      if (Number.isNaN(ta)) return 1;
+      if (Number.isNaN(tb)) return -1;
+      return tb - ta;
+    });
+
+    const groups = new Map<string, TimelineItem[]>();
+    items.forEach((item) => {
+      const label = getDateGroupLabel(item.createdAt);
+      const list = groups.get(label) || [];
+      list.push(item);
+      groups.set(label, list);
+    });
+
+    return Array.from(groups.entries()).map(([label, list]) => ({ label, list }));
+  }, [
+    data.auditLogs,
+    selectedMo,
+    userNameMap,
+    moPickings,
+    moOutputs,
+    moFgTransfers,
+    moReturns,
+    prod?.uom,
+    localChatter,
+  ]);
+
+  const handleSendChatter = () => {
+    const trimmed = chatterDraft.trim();
+    if (!trimmed) return;
+    const nextMsg: ChatterMessage = {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      mode: chatterMode,
+      authorName: data.user?.displayName || data.user?.email || 'User Aktif',
+      body: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    const nextList = [nextMsg, ...localChatter];
+    setLocalChatter(nextList);
+    setChatterDraft('');
+    try {
+      localStorage.setItem(chatterStorageKey, JSON.stringify(nextList));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleOpenScrapForm = () => {
+    setActiveTab('work_orders');
+    if (moMoves.length > 0) {
+      setRetComponentId(moMoves[0].componentId);
+    }
+    setRetLotId(null);
+    setRetQty(1);
+    setRetCondition('damaged');
+    setRetNotes(`Limbah / scrap produksi batch ${selectedMo.moNumber}`);
+    setRetOpen(true);
+    setTimeout(() => {
+      returnCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
+  const handleMarkAsDoneClick = async () => {
+    if (!onValidateMoCompletion) return;
+    const isCompletionStage =
+      selectedMo.stage === 'filling_packaging' || selectedMo.stage === 'qc_passed';
+    if (!isCompletionStage) return;
+
+    // If user is already on Work Orders with valid qty or QC passed with outputs, validate or scroll
+    if (activeTab === 'work_orders' && outActual > 0) {
+      await onValidateMoCompletion(selectedMo.id, {
+        actualQtyProduced: outActual,
+        rejectQty: outReject,
+        wasteQty: outWaste,
+        batchLotNumber: outBatchLot || undefined,
+        expiryDate: outExpiry || undefined,
+        notes: outNotes || qcInput || undefined,
+      });
+      return;
+    }
+
+    setActiveTab('work_orders');
+    setTimeout(() => {
+      outputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
+  const activeCompanyCode = data.activeCompany?.code || 'SHI';
+  const canClickMarkDone =
+    canValidateMo &&
+    Boolean(onValidateMoCompletion) &&
+    (selectedMo.stage === 'filling_packaging' || selectedMo.stage === 'qc_passed');
+
+  // Rute kerja summary for Work Orders tab
+  const workOrderRows = useMemo(() => {
+    const order = ['draft', 'material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'];
+    const currentIdx = order.indexOf(selectedMo.stage);
+    const getStepStatus = (stepIdx: number) => {
+      if (selectedMo.stage === 'cancelled') return { label: 'Dibatalkan', tone: 'bg-rose-50 border-rose-200 text-rose-700' };
+      if (selectedMo.stage === 'done' || currentIdx > stepIdx) {
+        return { label: 'Selesai', tone: 'bg-emerald-50 border-emerald-200 text-emerald-700' };
+      }
+      if (currentIdx === stepIdx) {
+        return { label: 'Berjalan', tone: 'bg-amber-50 border-amber-200 text-amber-800' };
+      }
+      return { label: 'Menunggu', tone: 'bg-slate-100 border-slate-200 text-slate-600' };
+    };
+
+    return [
+      {
+        code: 'WO-01',
+        operation: 'Perencanaan & Jadwal PPIC',
+        workcenter: 'PPIC Planner',
+        qtyTarget: `${formatQty(selectedMo.qtyToProduce)} ${prod?.uom || ''}`,
+        status: getStepStatus(0),
+      },
+      {
+        code: 'WO-02',
+        operation: 'Alokasi & Picking Bahan Baku',
+        workcenter: `${activeCompanyCode} / Warehouse RM → Production`,
+        qtyTarget: `${moMoves.length} Item Bahan`,
+        status: getStepStatus(1),
+      },
+      {
+        code: 'WO-03',
+        operation: 'Timbang, Mixing & Ekstraksi Herbal',
+        workcenter: 'Line Ekstraksi / Produksi 01',
+        qtyTarget: `${formatQty(selectedMo.qtyToProduce)} ${prod?.uom || ''}`,
+        status: getStepStatus(2),
+      },
+      {
+        code: 'WO-04',
+        operation: 'Filling & Pengemasan Primer/Sekunder',
+        workcenter: 'Line Filling & Packaging',
+        qtyTarget: `${formatQty(selectedMo.qtyProduced || selectedMo.qtyToProduce)} ${prod?.uom || ''}`,
+        status: getStepStatus(3),
+      },
+      {
+        code: 'WO-05',
+        operation: 'Validasi Output Leader & QC CPOBAB',
+        workcenter: 'QC & Production Leader',
+        qtyTarget: `${moOutputs.length} Laporan Output`,
+        status: getStepStatus(4),
+      },
+      {
+        code: 'WO-06',
+        operation: 'Serah Terima Barang Jadi (FG) ke Gudang',
+        workcenter: `${activeCompanyCode} / Gudang FG`,
+        qtyTarget: `${moFgTransfers.length} Dokumen Transfer`,
+        status: getStepStatus(5),
+      },
+    ];
+  }, [selectedMo, prod?.uom, activeCompanyCode, moMoves.length, moOutputs.length, moFgTransfers.length]);
+
+  return (
+    <div className="w-full min-w-0 flex flex-col">
+      {/* Top Detail Control Panel (Breadcrumb + Action Bar + Stage Pipeline) */}
+      <div className="w-full min-w-0 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3 space-y-3">
+        {/* Row 1: Breadcrumb & Sync Status */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm min-w-0">
+            <button
+              type="button"
+              onClick={onBackToList}
+              title="Kembali ke daftar Manufacturing Orders"
+              className="p-1.5 rounded-md text-[#2E7D32] hover:bg-emerald-50 transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onBackToList}
+              className="font-semibold text-[#2E7D32] hover:underline truncate"
+            >
+              Manufacturing Orders
+            </button>
+            <span className="text-slate-400 font-medium">/</span>
+            <span className="font-mono font-bold text-slate-900 truncate">
+              {selectedMo.moNumber}
+            </span>
+            <span
+              title="Data tersinkronisasi dengan server ERP"
+              className="inline-flex items-center text-slate-400 ml-0.5 shrink-0"
+            >
+              <CloudCheck className="w-4 h-4" />
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isTradingCompany && (
+              <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold inline-flex items-center gap-1.5">
+                <Lock className="w-3 h-3" /> Read-Only Trading (Dikelola PT SHI)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Action Buttons (Left) + Pipeline Stage Indicator (Right) */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Mark as Done / Selesai */}
+            {!isTradingCompany &&
+              selectedMo.stage !== 'done' &&
+              selectedMo.stage !== 'cancelled' &&
+              canValidateMo &&
+              onValidateMoCompletion && (
+                <button
+                  type="button"
+                  disabled={!canClickMarkDone || busyId === `validate-mo-${selectedMo.id}`}
+                  onClick={handleMarkAsDoneClick}
+                  title={
+                    canClickMarkDone
+                      ? 'Selesaikan MO & buat Transfer Barang Jadi (FG)'
+                      : 'Tersedia setelah tahap Filling & Pengemasan'
+                  }
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                    canClickMarkDone
+                      ? 'bg-[#2E7D32] hover:bg-[#236327] text-white shadow-xs'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {busyId === `validate-mo-${selectedMo.id}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>Mark as Done / Selesai</span>
+                </button>
+              )}
+
+            {/* Plan / Jadwalkan */}
+            {canPlanMo &&
+              (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+              onScheduleMo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSchedDrawerOpen((prev) => !prev);
+                    setTimeout(() => {
+                      schedCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 50);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    schedDrawerOpen
+                      ? 'bg-slate-100 border-slate-400 text-slate-900 font-semibold'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Plan / Jadwalkan
+                </button>
+              )}
+
+            {/* Confirm PPIC Schedule fast CTA on Draft */}
+            {canPlanMo && selectedMo.stage === 'draft' && onScheduleMo && (
+              <button
+                type="button"
+                disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                onClick={() =>
+                  onScheduleMo(selectedMo.id, {
+                    scheduledDate: schedDate || selectedMo.scheduledDate,
+                    batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                    planningNotes: schedNotes,
+                    confirmSchedule: true,
+                  })
+                }
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shadow-xs"
+              >
+                {busyId === `schedule-mo-${selectedMo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Konfirmasi Jadwal → Cek Bahan</span>
+              </button>
+            )}
+
+            {/* Check Availability / Cek Stok */}
+            {canPlanMo &&
+              (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+              onRecalculateMoMaterials && (
+                <button
+                  type="button"
+                  disabled={busyId === `recalc-mo-${selectedMo.id}`}
+                  onClick={() => onRecalculateMoMaterials(selectedMo.id)}
+                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60 ${
+                    selectedMo.stage === 'material_check' && hasShortage
+                      ? 'bg-[#2E7D32] hover:bg-[#236327] text-white shadow-xs'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {busyId === `recalc-mo-${selectedMo.id}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {busyId === `recalc-mo-${selectedMo.id}`
+                      ? 'Mengecek Stok...'
+                      : 'Check Availability / Cek Stok'}
+                  </span>
+                </button>
+              )}
+
+            {/* Buat Picking Komponen */}
+            {canPlanMo &&
+              selectedMo.stage === 'material_check' &&
+              !hasShortage &&
+              moPickings.length === 0 &&
+              onCreateComponentPicking && (
+                <button
+                  type="button"
+                  disabled={busyId === `create-pick-${selectedMo.id}`}
+                  onClick={() => onCreateComponentPicking(selectedMo.id)}
+                  className="px-3 py-1.5 text-xs font-semibold bg-[#017E84] hover:bg-[#01666b] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                >
+                  <PackageCheck className="w-3.5 h-3.5" />
+                  <span>Buat Picking Komponen</span>
+                </button>
+              )}
+
+            {/* Advance Production Stage (Mulai Produksi / Lanjut Filling & Kemas) */}
+            {nextWorkflowStep && (
+              <button
+                type="button"
+                disabled={busyId === `advance-mo-${selectedMo.id}` || nextWorkflowStep.blocked}
+                onClick={() =>
+                  onAdvanceStage(
+                    selectedMo.id,
+                    nextWorkflowStep.nextStage,
+                    qcInput || selectedMo.qcNotes || undefined
+                  )
+                }
+                title={
+                  nextWorkflowStep.blocked
+                    ? 'Pastikan semua komponen siap & sudah diterima oleh produksi dari Gudang'
+                    : undefined
+                }
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-xs"
+              >
+                {busyId === `advance-mo-${selectedMo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>{nextWorkflowStep.label}</span>
+              </button>
+            )}
+
+            {/* Buka Picking / Transfers */}
+            {(moPickings.length > 0 || moFgTransfers.length > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenInventoryPicking ? onOpenInventoryPicking() : onJumpToApp('inventory')
+                }
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
+              >
+                Picking / Terima FG
+              </button>
+            )}
+
+            {/* PR Shortage shortcut */}
+            {moPrs.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPurchasePr ? onOpenPurchasePr() : onJumpToApp('purchase')
+                }
+                className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap"
+              >
+                PR Shortage ({moPrs.length})
+              </button>
+            )}
+
+            {/* Scrap / Limbah */}
+            {canProduce &&
+              selectedMo.stage !== 'cancelled' &&
+              onCreateMaterialReturn &&
+              moMoves.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenScrapForm}
+                  className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                >
+                  Scrap / Limbah
+                </button>
+              )}
+
+            {/* Batal / Cancel */}
+            {canCancelMo && onCancelMo && (
+              <button
+                type="button"
+                disabled={busyId === `cancel-mo-${selectedMo.id}`}
+                onClick={() =>
+                  onCancelMo(selectedMo.id, 'Dibatalkan sebelum picking komponen')
+                }
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>
+                  {busyId === `cancel-mo-${selectedMo.id}`
+                    ? 'Membatalkan...'
+                    : 'Batal / Cancel'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Pipeline Stages */}
+          <div className="flex items-center border border-slate-300 bg-white rounded-md overflow-hidden shrink-0">
+            {pipelineKey === 'cancelled' ? (
+              <div className="px-3.5 py-1.5 text-[11px] font-semibold bg-rose-600 text-white">
+                Dibatalkan
+              </div>
+            ) : (
+              PIPELINE_STAGES.map((st, idx) => {
+                const isCurrent = pipelineKey === st.key;
+                return (
+                  <div
+                    key={st.key}
+                    className={`px-3 py-1.5 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors ${
+                      idx > 0 ? 'border-l border-slate-200' : ''
+                    } ${
+                      isCurrent
+                        ? 'bg-[#2E7D32] text-white font-semibold'
+                        : 'text-slate-500 bg-white'
+                    }`}
+                  >
+                    {isCurrent && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-white inline-block shrink-0" />
+                    )}
+                    <span>{isCurrent ? st.activeLabel : st.idleLabel}</span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main 2-Column Workspace */}
+      <div className="p-4 sm:p-6 w-full min-w-0">
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 w-full min-w-0 items-start">
+          {/* LEFT: Main MO Sheet */}
+          <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden min-w-0 w-full">
+            {/* Smart / Stat Buttons Header Strip */}
+            <div className="border-b border-slate-200 bg-slate-50/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {ownerCo && (
+                  <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 font-semibold">
+                    Pemilik Stok: {ownerCo.shortName || ownerCo.code}
+                  </span>
+                )}
+                {selectedMo.bomVersionSnapshot && (
+                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono">
+                    BoM {selectedMo.bomVersionSnapshot}
+                  </span>
+                )}
+                {selectedMo.splitSequence && selectedMo.splitSequence > 1 && (
+                  <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-mono">
+                    Split #{selectedMo.splitSequence}
+                  </span>
+                )}
+              </div>
+
+              {/* Segmented Smart Buttons */}
+              <div className="flex flex-wrap items-stretch border border-slate-200 rounded-md overflow-hidden bg-white divide-x divide-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('components')}
+                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-slate-500" />
+                  <div className="text-left leading-tight">
+                    <div className="font-mono font-bold text-slate-900">{moMoves.length}</div>
+                    <div className="text-[10px] text-slate-500">Allocation</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onJumpToApp('sales')}
+                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                >
+                  <DollarSign className="w-3.5 h-3.5 text-[#EA580C]" />
+                  <div className="text-left leading-tight">
+                    <div className="font-mono font-bold text-slate-900">
+                      {selectedMo.salesOrderId ? 1 : 0}
+                    </div>
+                    <div className="text-[10px] text-slate-500">Penjualan</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    moPrs.length > 0 && onOpenPurchasePr
+                      ? onOpenPurchasePr()
+                      : onJumpToApp('purchase')
+                  }
+                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                >
+                  <Wrench className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <div className="text-left leading-tight">
+                    <div className="font-mono font-bold text-slate-900">
+                      {linkedPos.length + linkedCmrs.length + moPrs.length}
+                    </div>
+                    <div className="text-[10px] text-slate-500">Sumber MO</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('work_orders');
+                    setTimeout(() => {
+                      returnCardRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'center',
+                      });
+                    }, 50);
+                  }}
+                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                >
+                  <Box className="w-3.5 h-3.5 text-slate-500" />
+                  <div className="text-left leading-tight">
+                    <div className="font-mono font-bold text-slate-900">{moReturns.length}</div>
+                    <div className="text-[10px] text-slate-500">Backorders</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenInventoryPicking ? onOpenInventoryPicking() : onJumpToApp('inventory')
+                  }
+                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                >
+                  <Truck className="w-3.5 h-3.5 text-[#017E84]" />
+                  <div className="text-left leading-tight">
+                    <div className="font-mono font-bold text-slate-900">
+                      {moPickings.length + moFgTransfers.length}
+                    </div>
+                    <div className="text-[10px] text-slate-500">Transfers</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Sheet Body */}
+            <div className="p-5 sm:p-7">
+              {/* MO Number + Star */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleStar(selectedMo.id)}
+                  title={isStarred ? 'Hapus dari favorit' : 'Tandai sebagai prioritas'}
+                  className="p-1 rounded hover:bg-slate-100 transition-colors shrink-0"
+                >
+                  <Star
+                    className={`w-5 h-5 ${
+                      isStarred
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-slate-300 hover:text-amber-400'
+                    }`}
+                  />
+                </button>
+                <h2 className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight">
+                  {selectedMo.moNumber}
+                </h2>
+              </div>
+
+              {/* 2-Column Metadata Grid */}
+              <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-2.5 text-xs">
+                {/* Left Info Column */}
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Produk</span>
+                    <span className="font-semibold text-[#017E84] truncate">
+                      {prod?.sku ? `[${prod.sku}] ` : ''}
+                      {prod?.name || '—'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Bill of Material (BoM)</span>
+                    <span className="text-slate-900 font-medium truncate">
+                      {bom?.code ? `[${bom.code}] ` : ''}
+                      {prod?.name || 'Formula'} (
+                      {selectedMo.bomVersionSnapshot || bom?.version || 'v1.0'})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Kuantitas</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono tabular-nums font-semibold text-slate-900">
+                        {formatQty(selectedMo.qtyProduced || 0)} /{' '}
+                        {formatQty(selectedMo.qtyToProduce)} {prod?.uom || ''}
+                      </span>
+                      <span className="text-[11px] text-slate-500 shrink-0">
+                        {Number(selectedMo.qtyProduced || 0) > 0 && selectedMo.yieldPercent
+                          ? `Yield ${selectedMo.yieldPercent}%`
+                          : 'To Produce'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Operator Terlibat</span>
+                    <span className="font-medium text-slate-900">
+                      {uniqueOperatorsCount > 0
+                        ? `${uniqueOperatorsCount} Operator (${moOutputs.length} Laporan)`
+                        : '0'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Lot/Serial Number</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {selectedMo.batchLotNumber || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Right Info Column */}
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Tanggal Jadwal</span>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-slate-900">
+                      <span>{formatDate(selectedMo.scheduledDate)}</span>
+                      {(isScheduleOverdue || hasShortage) && (
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 text-rose-500 shrink-0"
+                          aria-label="Jadwal terdampak keterlambatan atau kekurangan bahan"
+                        />
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Estimasi Selesai</span>
+                    <span className="font-mono text-slate-900">
+                      {estCompletionDate ? formatDate(estCompletionDate) : '—'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Tanggal Selesai</span>
+                    <span className="font-mono text-slate-900">
+                      {selectedMo.completedAt ? formatDate(selectedMo.completedAt) : '—'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Status Komponen</span>
+                    <div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${componentSummaryBadge.tone}`}
+                      >
+                        {componentSummaryBadge.warn && (
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>{componentSummaryBadge.label}</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Penanggung Jawab</span>
+                    <span className="text-slate-900 font-medium truncate">{picName}</span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Perusahaan</span>
+                    <span className="text-slate-900 font-medium truncate">
+                      {data.activeCompany?.legalName || '—'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Pemilik Akses</span>
+                    <span className="text-slate-900 font-medium truncate">
+                      {ownerCo?.legalName || client?.name || data.activeCompany?.legalName || '—'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Inline PPIC Scheduler Drawer (toggled via Plan / Jadwalkan or open on draft) */}
+              {canPlanMo &&
+                schedDrawerOpen &&
+                (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+                onScheduleMo && (
+                  <div
+                    ref={schedCardRef}
+                    className="mt-5 border border-[#017E84]/30 bg-emerald-50/40 rounded-lg p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">
+                          Penjadwalan Produksi PPIC
+                          {selectedMo.autoCreatedFromSo ? ' (Auto Draft dari SO)' : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">
+                          {hasShortage
+                            ? 'Sebagian bahan baku kurang (PR Shortage diterbitkan). PPIC tetap dapat menjadwalkan dan mengonfirmasi jadwal lebih awal.'
+                            : 'Atur tanggal produksi, lot batch, dan catatan PPIC sebelum proses timbang/ekstraksi.'}
+                        </div>
+                      </div>
+                      {selectedMo.planningNotes && (
+                        <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700 font-mono">
+                          Jadwal: {formatDate(selectedMo.scheduledDate)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Tanggal Terjadwal Produksi
+                        </label>
+                        <input
+                          type="date"
+                          value={schedDate}
+                          onChange={(e) => setSchedDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Nomor Lot Batch
+                        </label>
+                        <input
+                          type="text"
+                          value={schedBatchLot}
+                          onChange={(e) => setSchedBatchLot(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Catatan PPIC
+                        </label>
+                        <input
+                          type="text"
+                          value={schedNotes}
+                          onChange={(e) => setSchedNotes(e.target.value)}
+                          placeholder="Catatan line / prioritas jadwal..."
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                        onClick={() =>
+                          onScheduleMo(selectedMo.id, {
+                            scheduledDate: schedDate || selectedMo.scheduledDate,
+                            batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                            planningNotes: schedNotes,
+                            confirmSchedule: false,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 font-semibold disabled:opacity-60"
+                      >
+                        {busyId === `schedule-mo-${selectedMo.id}`
+                          ? 'Menyimpan...'
+                          : 'Simpan Jadwal PPIC'}
+                      </button>
+                      {selectedMo.stage === 'draft' && (
+                        <button
+                          type="button"
+                          disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                          onClick={() =>
+                            onScheduleMo(selectedMo.id, {
+                              scheduledDate: schedDate || selectedMo.scheduledDate,
+                              batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
+                              planningNotes: schedNotes,
+                              confirmSchedule: true,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold disabled:opacity-60"
+                        >
+                          Konfirmasi Jadwal → Cek Bahan
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {/* Bottom Tabs */}
+              <div className="mt-7">
+                <div className="flex flex-wrap border-b border-slate-200 gap-6 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('components')}
+                    className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
+                      activeTab === 'components'
+                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {activeTab === 'components' && <Check className="w-3.5 h-3.5" />}
+                    <span>Komponen (Components)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('work_orders')}
+                    className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
+                      activeTab === 'work_orders'
+                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {activeTab === 'work_orders' && <Check className="w-3.5 h-3.5" />}
+                    <span>Work Orders (Rute Kerja)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('misc')}
+                    className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
+                      activeTab === 'misc'
+                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {activeTab === 'misc' && <Check className="w-3.5 h-3.5" />}
+                    <span>Lain-lain (Miscellaneous)</span>
+                  </button>
+                </div>
+
+                {/* TAB 1: KOMPONEN (COMPONENTS) */}
+                {activeTab === 'components' && (
+                  <div className="mt-3 space-y-5">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                            <th className="py-2.5 pr-3">Produk</th>
+                            <th className="py-2.5 px-3">Dari Lokasi</th>
+                            <th className="py-2.5 px-3 text-right">Target Konsumsi</th>
+                            <th className="py-2.5 px-3">Satuan</th>
+                            <th className="py-2.5 px-3 text-right">Dicadangkan (Reserved)</th>
+                            <th className="py-2.5 px-3 text-right">Terpakai (Consumed)</th>
+                            <th className="py-2.5 pl-3">Status Stok</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {moMoves.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="py-6 text-center text-slate-400">
+                                Belum ada baris komponen terdaftar pada MO ini.
+                              </td>
+                            </tr>
+                          ) : (
+                            moMoves.map((mv) => {
+                              const comp = productMap.get(mv.componentId);
+                              const fromLoc =
+                                pickingLineByComponent.get(mv.componentId) ||
+                                (mv.supplySource === 'client_provided'
+                                  ? `${activeCompanyCode}/Titipan Klien`
+                                  : mv.supplySource === 'trading_owned'
+                                    ? `${activeCompanyCode}/Milik Trading`
+                                    : `${activeCompanyCode}/Pre-Production`);
+                              const reservedQty = Number(
+                                mv.qtyReserved ??
+                                  (mv.status === 'picked' || mv.status === 'consumed'
+                                    ? mv.qtyPicked || mv.qtyRequired
+                                    : mv.qtyAvailable)
+                              );
+                              const requiredQty = Number(mv.qtyRequired || 0);
+                              const isShort =
+                                mv.status === 'shortage_pr' ||
+                                mv.status === 'shortage_po' ||
+                                mv.status === 'shortage_client' ||
+                                (reservedQty < requiredQty &&
+                                  mv.status !== 'picked' &&
+                                  mv.status !== 'consumed');
+
+                              return (
+                                <tr key={mv.id} className="hover:bg-slate-50/70">
+                                  <td className="py-2.5 pr-3 font-medium text-slate-900">
+                                    <span className="font-mono text-slate-500 mr-1">
+                                      {comp?.sku ? `[${comp.sku}]` : ''}
+                                    </span>
+                                    <span>{comp?.name || `Komponen #${mv.componentId}`}</span>
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+                                    {fromLoc}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
+                                    {formatQty(mv.qtyConsumed)} / {formatQty(mv.qtyRequired)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600">{comp?.uom || '-'}</td>
+                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                                    <span className="inline-flex items-center justify-end gap-1">
+                                      <span>{formatQty(reservedQty)}</span>
+                                      {isShort && (
+                                        <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                                      )}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                                    {formatQty(mv.qtyConsumed)}
+                                  </td>
+                                  <td className="py-2.5 pl-3">
+                                    {mv.status === 'ready' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                                        Tersedia / Alokasi
+                                      </span>
+                                    )}
+                                    {mv.status === 'picked' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-semibold">
+                                        Sudah Dipick
+                                      </span>
+                                    )}
+                                    {mv.status === 'consumed' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                                        Terkonsumsi
+                                      </span>
+                                    )}
+                                    {mv.status === 'shortage_pr' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold">
+                                        Kurang Stok
+                                      </span>
+                                    )}
+                                    {mv.status === 'shortage_po' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-semibold">
+                                        Menunggu PO
+                                      </span>
+                                    )}
+                                    {mv.status === 'shortage_client' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold">
+                                        Menunggu Bahan Klien
+                                      </span>
+                                    )}
+                                    {mv.status === 'cancelled' && (
+                                      <span className="inline-flex px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 text-[11px] font-semibold">
+                                        Dibatalkan
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* + Tambah Komponen (Add a line) */}
+                    {!isTradingCompany && onChangeSubMenu && (
+                      <div className="pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => onChangeSubMenu('bom')}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2E7D32] hover:underline"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Tambah Komponen (Add a line) via Formula BoM</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Component Picking Requests */}
+                    <div className="border border-slate-200 rounded-lg p-4 space-y-2.5 bg-slate-50/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-800 text-xs">
+                          Component Picking Request (Gudang → Produksi)
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenInventoryPicking
+                              ? onOpenInventoryPicking()
+                              : onJumpToApp('inventory')
+                          }
+                          className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                        >
+                          Kelola Antrean Picking di Inventaris →
+                        </button>
+                      </div>
+                      {moPickings.length === 0 ? (
+                        <div className="text-[11px] text-slate-500">
+                          Belum ada picking request (akan dibuat saat semua stok tersedia/siap).
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {moPickings.map((pk) => {
+                            const st = PICKING_STATUS_LABEL[pk.status] || {
+                              label: pk.status,
+                              tone: 'text-slate-700',
+                            };
+                            const firstPickLine = (data.componentPickingLines || []).find(
+                              (pl) => pl.pickingRequestId === pk.id
+                            );
+                            return (
+                              <div
+                                key={pk.id}
+                                className="bg-white border border-slate-200 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <div>
+                                  <span className="font-mono font-semibold text-[#017E84]">
+                                    {pk.pickNumber}
+                                  </span>
+                                  <span className="mx-2 text-slate-300">|</span>
+                                  <span className={`font-semibold ${st.tone}`}>{st.label}</span>
+                                  <span className="ml-2 text-[11px] text-slate-500 font-mono">
+                                    ({firstPickLine?.fromLocation || 'WH-SHI/RM'} →{' '}
+                                    {firstPickLine?.toLocation || 'WH-SHI/Production'})
+                                  </span>
+                                </div>
+                                {!isTradingCompany &&
+                                  canProduce &&
+                                  pk.status === 'picked_by_warehouse' &&
+                                  onConfirmPickingReceipt && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `confirm-pick-${pk.id}`}
+                                      onClick={() => onConfirmPickingReceipt(pk.id)}
+                                      className="px-3 py-1 rounded bg-[#2E7D32] hover:bg-[#236327] text-white text-[11px] font-semibold disabled:opacity-60"
+                                    >
+                                      {busyId === `confirm-pick-${pk.id}`
+                                        ? 'Mengonfirmasi...'
+                                        : 'Konfirmasi Terima Bahan di Produksi'}
+                                    </button>
+                                  )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Linked Purchase Requests */}
+                    {moPrs.length > 0 && (
+                      <div className="border border-amber-200 rounded-lg p-4 space-y-2 bg-amber-50/50">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-amber-900 text-xs">
+                            Purchase Request Shortage Bahan Baku ({moPrs.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPurchasePr ? onOpenPurchasePr() : onJumpToApp('purchase')
+                            }
+                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                          >
+                            Buka Persetujuan PR di Pembelian →
+                          </button>
+                        </div>
+                        <div className="space-y-1.5 text-xs">
+                          {moPrs.map((pr) => {
+                            const comp = productMap.get(pr.componentId);
+                            const buyerCo = companyMap.get(
+                              pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0
+                            );
+                            const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
+                              label: pr.approvalStatus,
+                              tone: 'text-slate-700',
+                            };
+                            return (
+                              <div
+                                key={pr.id}
+                                className="bg-white border border-amber-200 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-semibold text-slate-900">
+                                    {pr.prNumber}
+                                  </span>
+                                  <span>— {comp?.name} ·</span>
+                                  <span className="font-mono font-semibold text-rose-700">
+                                    Shortage: {formatQty(pr.shortageQty)} {comp?.uom || ''}
+                                  </span>
+                                  {buyerCo && (
+                                    <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
+                                      Buyer: {buyerCo.shortName || buyerCo.code}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className={`font-semibold text-[11px] ${prSt.tone}`}>
+                                  {prSt.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 2: WORK ORDERS (RUTE KERJA), OUTPUT, FG TRANSFER & RETUR */}
+                {activeTab === 'work_orders' && (
+                  <div className="mt-4 space-y-5 text-xs">
+                    {/* Rute Kerja Table */}
+                    <div className="border border-slate-200 rounded-lg overflow-hidden">
+                      <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
+                        <span>Rute Operasi &amp; Workcenter</span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          Batch {selectedMo.batchLotNumber}
+                        </span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                              <th className="py-2 px-3">Kode</th>
+                              <th className="py-2 px-3">Operasi</th>
+                              <th className="py-2 px-3">Workcenter</th>
+                              <th className="py-2 px-3 text-right">Target / Output</th>
+                              <th className="py-2 px-3">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {workOrderRows.map((row) => (
+                              <tr key={row.code}>
+                                <td className="py-2 px-3 font-mono font-semibold text-slate-700">
+                                  {row.code}
+                                </td>
+                                <td className="py-2 px-3 font-medium text-slate-900">
+                                  {row.operation}
+                                </td>
+                                <td className="py-2 px-3 text-slate-600">{row.workcenter}</td>
+                                <td className="py-2 px-3 text-right font-mono">{row.qtyTarget}</td>
+                                <td className="py-2 px-3">
+                                  <span
+                                    className={`inline-flex px-2 py-0.5 rounded border text-[10px] font-semibold ${row.status.tone}`}
+                                  >
+                                    {row.status.label}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Output & Leader Validation Form */}
+                    {!isTradingCompany &&
+                      selectedMo.stage !== 'done' &&
+                      selectedMo.stage !== 'cancelled' && (
+                        <div
+                          ref={outputCardRef}
+                          className="border border-slate-200 rounded-lg p-4 space-y-3 bg-slate-50/70"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold text-slate-900">
+                              Catat Output Produksi Aktual &amp; Validasi Selesai MO (Leader)
+                            </div>
+                            <span className="text-[11px] text-slate-500">
+                              Stage saat ini:{' '}
+                              <strong>
+                                {MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Qty Aktual
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={outActual}
+                                onChange={(e) => setOutActual(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Reject
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={outReject}
+                                onChange={(e) => setOutReject(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Waste / Susut
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={outWaste}
+                                onChange={(e) => setOutWaste(Number(e.target.value))}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                No. Lot Batch FG
+                              </label>
+                              <input
+                                type="text"
+                                value={outBatchLot}
+                                onChange={(e) => setOutBatchLot(e.target.value)}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Kedaluwarsa
+                              </label>
+                              <input
+                                type="date"
+                                value={outExpiry}
+                                onChange={(e) => setOutExpiry(e.target.value)}
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                              />
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            placeholder="Catatan produksi / deviasi batch..."
+                            value={outNotes}
+                            onChange={(e) => setOutNotes(e.target.value)}
+                            className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="text-[11px] font-mono text-slate-600">
+                              Estimasi Yield:{' '}
+                              <span className="font-bold text-[#2E7D32]">
+                                {Number(selectedMo.qtyToProduce) > 0
+                                  ? ((outActual / Number(selectedMo.qtyToProduce)) * 100).toFixed(2)
+                                  : '0.00'}
+                                %
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {canReportOutput && onReportProductionOutput && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `output-mo-${selectedMo.id}` || outActual <= 0}
+                                  onClick={() =>
+                                    onReportProductionOutput(selectedMo.id, {
+                                      actualQtyProduced: outActual,
+                                      rejectQty: outReject,
+                                      wasteQty: outWaste,
+                                      batchLotNumber: outBatchLot || undefined,
+                                      expiryDate: outExpiry || undefined,
+                                      notes: outNotes || undefined,
+                                    })
+                                  }
+                                  className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded disabled:opacity-60"
+                                >
+                                  {busyId === `output-mo-${selectedMo.id}`
+                                    ? 'Menyimpan...'
+                                    : 'Laporkan Output Operator'}
+                                </button>
+                              )}
+                              {canValidateMo && onValidateMoCompletion && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    busyId === `validate-mo-${selectedMo.id}` ||
+                                    (selectedMo.stage !== 'filling_packaging' &&
+                                      selectedMo.stage !== 'qc_passed')
+                                  }
+                                  onClick={() =>
+                                    onValidateMoCompletion(selectedMo.id, {
+                                      actualQtyProduced: outActual,
+                                      rejectQty: outReject,
+                                      wasteQty: outWaste,
+                                      batchLotNumber: outBatchLot || undefined,
+                                      expiryDate: outExpiry || undefined,
+                                      notes: outNotes || undefined,
+                                    })
+                                  }
+                                  className="px-3.5 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold rounded disabled:opacity-50 inline-flex items-center gap-1.5"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {busyId === `validate-mo-${selectedMo.id}`
+                                      ? 'Memvalidasi...'
+                                      : 'Leader Validasi Selesai MO → Buat Transfer FG'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Production Outputs History */}
+                    {moOutputs.length > 0 && (
+                      <div className="border border-slate-200 rounded-lg overflow-hidden">
+                        <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+                          Riwayat Output Produksi ({moOutputs.length})
+                        </div>
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                              <th className="py-2 px-3">Lot</th>
+                              <th className="py-2 px-3 text-right">Aktual</th>
+                              <th className="py-2 px-3 text-right">Reject</th>
+                              <th className="py-2 px-3 text-right">Waste</th>
+                              <th className="py-2 px-3 text-right">Yield</th>
+                              <th className="py-2 px-3">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {moOutputs.map((out) => (
+                              <tr key={out.id}>
+                                <td className="py-2 px-3 font-mono">{out.batchLotNumber}</td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {formatQty(out.actualQtyProduced)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-rose-700">
+                                  {formatQty(out.rejectQty)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-amber-700">
+                                  {formatQty(out.wasteQty ?? 0)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-semibold">
+                                  {out.yieldPercent ?? 0}%
+                                </td>
+                                <td className="py-2 px-3 font-semibold text-emerald-700">
+                                  {out.status === 'validated' ? 'Tervalidasi Leader' : 'Dilaporkan'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Linked FG Receipt Transfers */}
+                    {moFgTransfers.length > 0 && (
+                      <div className="border border-emerald-200 rounded-lg p-4 bg-emerald-50/50 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-emerald-900">
+                            Transfer Barang Jadi (FG) ke Gudang (WH-SHI/FG)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenInventoryPicking
+                                ? onOpenInventoryPicking()
+                                : onJumpToApp('inventory')
+                            }
+                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                          >
+                            Terima FG di Modul Inventaris →
+                          </button>
+                        </div>
+                        {moFgTransfers.map((fgt) => {
+                          const fSt = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
+                            label: fgt.status,
+                            tone: 'text-slate-700',
+                          };
+                          return (
+                            <div
+                              key={fgt.id}
+                              className="bg-white border border-emerald-200 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-mono font-semibold text-[#017E84]">
+                                  {fgt.transferNumber}
+                                </span>{' '}
+                                · Lot <span className="font-mono">{fgt.lotNumber}</span> · Qty
+                                Transfer:{' '}
+                                <strong>
+                                  {formatQty(
+                                    fgt.status === 'received'
+                                      ? fgt.actualQtyReceived
+                                      : fgt.qtyExpected
+                                  )}
+                                </strong>{' '}
+                                · Lokasi: <span className="font-mono">{fgt.toLocation}</span>
+                              </div>
+                              <span className={`font-semibold text-[11px] ${fSt.tone}`}>
+                                {fSt.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Material Return / Scrap & Waste */}
+                    <div
+                      ref={returnCardRef}
+                      className="border border-slate-200 rounded-lg p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                          <RotateCcw className="w-3.5 h-3.5 text-[#017E84]" />
+                          Retur Sisa Material &amp; Scrap ke Gudang ({moReturns.length})
+                        </div>
+                        {canProduce && onCreateMaterialReturn && moMoves.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstMv = moMoves[0];
+                              setRetComponentId(firstMv.componentId);
+                              setRetLotId(null);
+                              setRetQty(1);
+                              setRetCondition('good');
+                              setRetNotes('');
+                              setRetOpen((prev) => !prev);
+                            }}
+                            className="px-2.5 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 font-semibold text-[11px]"
+                          >
+                            {retOpen ? 'Tutup Form Retur' : '+ Ajukan Retur / Scrap'}
+                          </button>
+                        )}
+                      </div>
+
+                      {retOpen && onCreateMaterialReturn && (
+                        <div className="p-3 rounded bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] text-slate-600 mb-1">
+                              Komponen Sisa / Limbah
+                            </label>
+                            <select
+                              value={retComponentId}
+                              onChange={(e) => setRetComponentId(Number(e.target.value))}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                            >
+                              {moMoves.map((mv) => (
+                                <option key={mv.id} value={mv.componentId}>
+                                  {productMap.get(mv.componentId)?.name} (Picked:{' '}
+                                  {formatQty(mv.qtyPicked || 0)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-600 mb-1">
+                              Qty Retur
+                            </label>
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="any"
+                              value={retQty}
+                              onChange={(e) => setRetQty(Number(e.target.value))}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-600 mb-1">
+                              Kondisi
+                            </label>
+                            <select
+                              value={retCondition}
+                              onChange={(e) =>
+                                setRetCondition(e.target.value as 'good' | 'damaged')
+                              }
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                            >
+                              <option value="good">Baik (WH-SHI/RM)</option>
+                              <option value="damaged">Rusak / Scrap (WH-SHI/Scrap)</option>
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyId === `return-mo-${selectedMo.id}` || retQty <= 0}
+                            onClick={async () => {
+                              await onCreateMaterialReturn({
+                                moId: selectedMo.id,
+                                pickingRequestId: moPickings[0]?.id ?? null,
+                                notes: retNotes || undefined,
+                                lines: [
+                                  {
+                                    componentId: retComponentId,
+                                    lotId: retLotId,
+                                    qtyReturned: retQty,
+                                    conditionStatus: retCondition,
+                                  },
+                                ],
+                              });
+                              setRetOpen(false);
+                            }}
+                            className="px-3 py-1.5 bg-[#017E84] text-white font-semibold rounded hover:bg-[#01666b] disabled:opacity-60"
+                          >
+                            Kirim Retur
+                          </button>
+                        </div>
+                      )}
+
+                      {moReturns.map((mr) => {
+                        const rSt = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
+                          label: mr.status,
+                          tone: 'text-slate-700',
+                        };
+                        return (
+                          <div
+                            key={mr.id}
+                            className="bg-slate-50 border border-slate-200 rounded px-3 py-2 flex items-center justify-between"
+                          >
+                            <div>
+                              <span className="font-mono font-semibold">{mr.returnNumber}</span> ·{' '}
+                              {mr.notes || 'Retur sisa produksi'}
+                            </div>
+                            <span className={`font-semibold text-[11px] ${rSt.tone}`}>
+                              {rSt.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: LAIN-LAIN (MISCELLANEOUS & QC CPOBAB) */}
+                {activeTab === 'misc' && (
+                  <div className="mt-4 space-y-5 text-xs">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/70 border border-slate-200 rounded-lg p-4">
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                          <Settings2 className="w-3.5 h-3.5" />
+                          Traceability &amp; Maklon
+                        </div>
+                        <div className="flex justify-between gap-2 border-b border-slate-200/70 pb-1.5">
+                          <span className="text-slate-500">Klien Maklon</span>
+                          <span className="font-semibold text-slate-900">
+                            {client?.name || '—'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2 border-b border-slate-200/70 pb-1.5">
+                          <span className="text-slate-500">Dokumen Sumber SO</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {sourceSo?.orderNumber || '—'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2 border-b border-slate-200/70 pb-1.5">
+                          <span className="text-slate-500">BoM Snapshot</span>
+                          <span className="font-mono text-slate-800">
+                            {selectedMo.bomVersionSnapshot || bom?.version || 'v1.0'} (Basis{' '}
+                            {formatQty(selectedMo.bomBatchSizeSnapshot || bom?.batchSize || 0)})
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-500">Catatan PPIC</span>
+                          <span className="text-slate-800 text-right">
+                            {selectedMo.planningNotes || '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          Catatan Uji QC / CPOBAB
+                        </label>
+                        <textarea
+                          rows={4}
+                          disabled={isTradingCompany}
+                          value={qcInput}
+                          onChange={(e) => setQcInput(e.target.value)}
+                          placeholder="Catat hasil uji IPC, homogenitas, pH, organoleptik, atau standar CPOBAB..."
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#2E7D32] disabled:bg-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT: Riwayat Aktivitas & Catatan (Chatter) */}
+          <aside className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden flex flex-col w-full min-w-0 xl:sticky xl:top-4">
+            {/* Chatter Header */}
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-slate-500" />
+              <h3 className="text-xs font-bold text-slate-900 tracking-wide">
+                Riwayat Aktivitas &amp; Catatan
+              </h3>
+            </div>
+
+            {/* Action Toggle Buttons */}
+            <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/40">
+              <button
+                type="button"
+                onClick={() => setChatterMode('message')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                  chatterMode === 'message'
+                    ? 'bg-emerald-50 border-[#2E7D32]/40 text-[#2E7D32]'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Kirim Pesan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatterMode('note')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                  chatterMode === 'note'
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <NotebookPen className="w-3.5 h-3.5" />
+                <span>Log Catatan</span>
+              </button>
+            </div>
+
+            {/* Grouped Timeline */}
+            <div className="p-4 space-y-5 max-h-[540px] overflow-y-auto">
+              {groupedTimeline.map((group) => (
+                <div key={group.label} className="space-y-3">
+                  <div className="text-[11px] font-bold text-slate-500">{group.label}</div>
+                  <div className="space-y-3.5">
+                    {group.list.map((entry) => {
+                      const initial = entry.authorName.trim().charAt(0).toUpperCase() || 'S';
+                      return (
+                        <div key={entry.id} className="flex items-start gap-2.5 text-xs">
+                          <div
+                            className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${getAvatarTone(
+                              entry.authorName
+                            )}`}
+                          >
+                            {initial}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {entry.authorName}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                · {formatRelativeTimeId(entry.createdAt)}
+                              </span>
+                              {entry.badge && (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[10px] font-semibold ${
+                                    entry.badge === 'Catatan Internal'
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  }`}
+                                >
+                                  {entry.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-700 leading-relaxed break-words">
+                              {entry.summary}
+                            </p>
+                            {entry.details && entry.details.length > 0 && (
+                              <ul className="space-y-0.5 pl-3 border-l-2 border-slate-200 text-[11px] text-slate-600">
+                                {entry.details.slice(0, 4).map((det, idx) => (
+                                  <li key={idx} className="break-words">
+                                    • {det}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Bottom Composer */}
+            <div className="p-3 border-t border-slate-200 bg-slate-50/60">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChatter();
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={chatterDraft}
+                  onChange={(e) => setChatterDraft(e.target.value)}
+                  placeholder={
+                    chatterMode === 'note'
+                      ? 'Tulis catatan internal di sini...'
+                      : 'Tulis pesan atau catatan internal di sini...'
+                  }
+                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2E7D32]"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatterDraft.trim()}
+                  title="Kirim"
+                  className="p-2 rounded-md bg-slate-100 hover:bg-[#2E7D32] hover:text-white text-slate-600 border border-slate-300 hover:border-[#2E7D32] transition-colors disabled:opacity-40 shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}

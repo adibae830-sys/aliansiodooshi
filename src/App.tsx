@@ -587,6 +587,9 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'productionOutputs',
     'materialReturns',
     'materialReturnLines',
+    'auditLogs',
+    'registeredUsers',
+    'workspaceMembers',
   ],
   quality: [
     'partners',
