@@ -4,13 +4,11 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  Clock,
   FileText,
   Globe,
   Hash,
   Image as ImageIcon,
   Loader2,
-  Lock,
   Palette,
   Play,
   Plus,
@@ -20,7 +18,6 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
-  UserCheck,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -28,12 +25,12 @@ import {
   CompanyProfile,
   CompanySequence,
   ErpWorkspace,
-  RegisteredCompanyUser,
   UserPreferences,
 } from '../../types/erp';
 import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
 import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
+import { UserAccessManagementPanel } from './UserAccessManagementPanel';
 import { useI18n } from '../../lib/i18n';
 
 export type SettingsSubMenu =
@@ -607,7 +604,6 @@ export function OdooSettingsView({
   const [userDrafts, setUserDrafts] = useState<
     Record<number, { role: string; department: string; allowedModules: string[] }>
   >({});
-  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<number | null>(null);
 
   // Multi-company profiles & user-company matrix drafts
   const [companyDrafts, setCompanyDrafts] = useState<
@@ -802,40 +798,6 @@ export function OdooSettingsView({
     }
     setCompanyMatrixDrafts(nextMatrix);
   }, [data.registeredUsers, data.allCompanies, data.userCompanyMatrix]);
-
-  const getDraftForUser = (u: RegisteredCompanyUser) =>
-    userDrafts[u.id] || {
-      role: u.role || 'staff',
-      department: u.department || 'Menunggu Penempatan',
-      allowedModules: u.allowedModules || [],
-    };
-
-  const handleUserRolePresetChange = (u: RegisteredCompanyUser, nextRole: string) => {
-    const preset = JOB_DESK_PRESETS[nextRole];
-    setUserDrafts((prev) => ({
-      ...prev,
-      [u.id]: {
-        role: nextRole,
-        department: preset ? preset.department : getDraftForUser(u).department,
-        allowedModules: preset ? [...preset.modules] : getDraftForUser(u).allowedModules,
-      },
-    }));
-  };
-
-  const handleToggleUserModule = (u: RegisteredCompanyUser, moduleKey: string) => {
-    const current = getDraftForUser(u);
-    const exists = current.allowedModules.includes(moduleKey);
-    const nextMods = exists
-      ? current.allowedModules.filter((k) => k !== moduleKey)
-      : [...current.allowedModules, moduleKey];
-    setUserDrafts((prev) => ({
-      ...prev,
-      [u.id]: {
-        ...current,
-        allowedModules: nextMods,
-      },
-    }));
-  };
 
   const handleSaveAllSettings = async () => {
     await onSaveSettings({
@@ -2204,699 +2166,28 @@ export function OdooSettingsView({
           {/* 2. USER ACCOUNT, APPROVALS & WORKSPACE MEMBERS */}
           {effectiveSubMenu === 'users' && isAdmin && (
             <div className="w-full min-w-0 space-y-6">
-              <div className="bg-white border border-slate-200 rounded p-6 w-full min-w-0">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <UserCheck className="w-4 h-4 text-[#017E84]" />
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Akun Utama Anda (Administrator)
-                    </h2>
-                  </div>
-                  <span className="text-[11px] font-medium text-emerald-700">
-                    {data.user.uid.startsWith('local:')
-                      ? 'Akun Email Terverifikasi'
-                      : 'Login Google Terverifikasi'}
-                  </span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs [&>*]:min-w-0">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Nama Tampilan User
-                    </label>
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Nama Administrator"
-                      className="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-[#714B67]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Email Akun
-                    </label>
-                    <input
-                      type="text"
-                      disabled
-                      value={data.user.email}
-                      className="w-full px-3 py-2 border border-slate-200 bg-slate-50 text-slate-500 rounded font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Persetujuan & Hak Akses Akun Terdaftar */}
-              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
-                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#2E7D32]" />
-                      Persetujuan &amp; Hak Akses Akun Karyawan Terdaftar
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Setiap akun baru yang mendaftar masuk dalam keadaan terkunci. Pilih job desk &amp; modul yang diizinkan lalu klik Setujui &amp; Buka Akses.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] font-semibold">
-                    {pendingRegistrationsCount > 0 && (
-                      <span className="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded">
-                        {pendingRegistrationsCount} Menunggu Persetujuan
-                      </span>
-                    )}
-                    <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded">
-                      Total {(data.registeredUsers || []).length} Akun
-                    </span>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-slate-200">
-                  {[...(data.registeredUsers || [])]
-                    .sort((a, b) => {
-                      const rank = (u: RegisteredCompanyUser) =>
-                        u.approvalStatus === 'pending'
-                          ? 0
-                          : u.id === data.user.id
-                            ? 1
-                            : u.approvalStatus === 'approved'
-                              ? 2
-                              : 3;
-                      return rank(a) - rank(b) || a.id - b.id;
-                    })
-                    .map((u) => {
-                      const isSelf = u.id === data.user.id;
-                      const draft = getDraftForUser(u);
-                      const isRowBusy =
-                        busyId === `user-access-${u.id}` || busyId === `del-user-${u.id}`;
-                      const isPending = u.approvalStatus === 'pending';
-                      const isApproved = u.approvalStatus === 'approved';
-                      const canApproveOrSave =
-                        draft.role === 'admin' || draft.allowedModules.length > 0;
-
-                      return (
-                        <div
-                          key={u.id}
-                          className={`p-5 text-xs space-y-3.5 ${
-                            isPending ? 'bg-amber-50/35' : 'bg-white'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-bold text-slate-900 text-[13px]">
-                                  {u.displayName || u.email.split('@')[0]}
-                                </span>
-                                {isSelf && (
-                                  <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-                                    Akun Anda · Administrator Utama
-                                  </span>
-                                )}
-                                {!isSelf && isPending && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300 rounded">
-                                    <Clock className="w-3 h-3" />
-                                    Menunggu Persetujuan (Terkunci)
-                                  </span>
-                                )}
-                                {!isSelf && isApproved && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-                                    <CheckCircle2 className="w-3 h-3" />
-                                    Aktif · {u.allowedModules.length} Modul Terbuka
-                                  </span>
-                                )}
-                                {!isSelf && u.approvalStatus === 'rejected' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-rose-50 text-rose-800 border border-rose-200 rounded">
-                                    <Lock className="w-3 h-3" />
-                                    Akses Dikunci
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                                <span className="font-mono">{u.email}</span>
-                                <span>·</span>
-                                <span>
-                                  {u.uid.startsWith('local:') ? 'Daftar Email & Sandi' : 'Akun Google'}
-                                </span>
-                              </div>
-                            </div>
-
-                            {!isSelf && (
-                              <div className="flex items-center gap-2 shrink-0">
-                                {confirmDeleteUserId === u.id ? (
-                                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded px-2 py-1">
-                                    <span className="text-[11px] text-rose-800 font-medium">
-                                      Hapus akun?
-                                    </span>
-                                    <button
-                                      type="button"
-                                      disabled={isRowBusy}
-                                      onClick={async () => {
-                                        await onDeleteCompanyUser(u.id);
-                                        setConfirmDeleteUserId(null);
-                                      }}
-                                      className="px-2 py-0.5 bg-rose-700 text-white rounded text-[11px] font-semibold"
-                                    >
-                                      Ya
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteUserId(null)}
-                                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 rounded text-[11px]"
-                                    >
-                                      Batal
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteUserId(u.id)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
-                                    title="Hapus akun pengguna"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          {!isSelf && (
-                            <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 space-y-3 w-full min-w-0">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 [&>*]:min-w-0">
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    Job Desk / Role
-                                  </label>
-                                  <select
-                                    value={draft.role}
-                                    onChange={(e) => handleUserRolePresetChange(u, e.target.value)}
-                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
-                                  >
-                                    {Object.entries(JOB_DESK_PRESETS).map(([roleKey, info]) => (
-                                      <option key={roleKey} value={roleKey}>
-                                        {info.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    Departemen
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={draft.department}
-                                    onChange={(e) =>
-                                      setUserDrafts((prev) => ({
-                                        ...prev,
-                                        [u.id]: {
-                                          ...getDraftForUser(u),
-                                          department: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    placeholder="Contoh: Produksi / Sales / Gudang"
-                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
-                                  />
-                                </div>
-                              </div>
-
-                              <div>
-                                <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
-                                  Modul yang Diizinkan Sesuai Job Desk:
-                                </div>
-                                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                                  {ACCESSIBLE_MODULES.map((m) => {
-                                    const checked =
-                                      draft.role === 'admin' ||
-                                      draft.allowedModules.includes(m.key);
-                                    return (
-                                      <label
-                                        key={m.key}
-                                        className={`inline-flex items-center gap-1.5 select-none ${
-                                          draft.role === 'admin'
-                                            ? 'opacity-70 cursor-not-allowed'
-                                            : 'cursor-pointer'
-                                        }`}
-                                      >
-                                        <input
-                                          type="checkbox"
-                                          disabled={draft.role === 'admin'}
-                                          checked={checked}
-                                          onChange={() => handleToggleUserModule(u, m.key)}
-                                          className="accent-[#2E7D32]"
-                                        />
-                                        <span className="text-slate-700">
-                                          {appLabels[m.key] || m.defaultLabel}
-                                        </span>
-                                      </label>
-                                    );
-                                  })}
-                                </div>
-                                {!canApproveOrSave && (
-                                  <p className="mt-1.5 text-[11px] text-amber-700">
-                                    Pilih minimal satu modul sesuai job desk untuk membuka akses akun ini.
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                                {isApproved && (
-                                  <button
-                                    type="button"
-                                    disabled={isRowBusy}
-                                    onClick={() =>
-                                      onUpdateUserAccess(u.id, {
-                                        approvalStatus: 'rejected',
-                                        role: draft.role,
-                                        department: draft.department,
-                                        allowedModules: [],
-                                      })
-                                    }
-                                    className="px-3 py-1.5 border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 rounded font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  >
-                                    <Lock className="w-3.5 h-3.5" />
-                                    Kunci Akses
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={isRowBusy || !canApproveOrSave}
-                                  onClick={() =>
-                                    onUpdateUserAccess(u.id, {
-                                      approvalStatus: 'approved',
-                                      role: draft.role,
-                                      department: draft.department,
-                                      allowedModules:
-                                        draft.role === 'admin'
-                                          ? ACCESSIBLE_MODULES.map((m) => m.key)
-                                          : draft.allowedModules,
-                                    })
-                                  }
-                                  className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  style={{ backgroundColor: accentColor }}
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  {isRowBusy
-                                    ? 'Menyimpan...'
-                                    : isApproved
-                                      ? 'Simpan Perubahan Akses'
-                                      : 'Setujui & Buka Akses'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
-                          {!isSelf &&
-                            isApproved &&
-                            (data.allCompanies || []).length > 0 &&
-                            onUpdateUserCompanies && (
-                              <div className="bg-emerald-50/40 border border-emerald-200/80 rounded-lg p-3.5 space-y-3 w-full min-w-0">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div>
-                                    <div className="text-[11px] font-bold text-slate-800">
-                                      Hak Akses Multi-Company (PT SHI &amp; Trading Company)
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      Atur akses per perusahaan, role konteks, level persetujuan, dan izin finance lintas perusahaan.
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    disabled={busyId === `user-companies-${u.id}`}
-                                    onClick={() => {
-                                      const perUser = companyMatrixDrafts[u.id] || {};
-                                      const list = (data.allCompanies || [])
-                                        .map((c) => perUser[c.id])
-                                        .filter((item): item is UserCompanyAssignmentDraft =>
-                                          Boolean(item)
-                                        );
-                                      onUpdateUserCompanies(u.id, list);
-                                    }}
-                                    className="px-3 py-1.5 bg-[#0F766E] hover:bg-[#0D5F59] text-white rounded text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  >
-                                    <Save className="w-3 h-3" />
-                                    {busyId === `user-companies-${u.id}`
-                                      ? 'Menyimpan...'
-                                      : 'Simpan Akses Multi-Company'}
-                                  </button>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 [&>*]:min-w-0">
-                                  {(data.allCompanies || []).map((c) => {
-                                    const assign = companyMatrixDrafts[u.id]?.[c.id];
-                                    if (!assign) return null;
-                                    const isTrading = c.companyRole === 'trading';
-                                    const updateAssign = (
-                                      patch: Partial<UserCompanyAssignmentDraft>
-                                    ) => {
-                                      setCompanyMatrixDrafts((prev) => {
-                                        const userMap = { ...(prev[u.id] || {}) };
-                                        if (patch.isDefault) {
-                                          for (const key of Object.keys(userMap)) {
-                                            const cid = Number(key);
-                                            userMap[cid] = {
-                                              ...userMap[cid],
-                                              isDefault: false,
-                                            };
-                                          }
-                                        }
-                                        userMap[c.id] = {
-                                          ...(userMap[c.id] || assign),
-                                          ...patch,
-                                        };
-                                        return { ...prev, [u.id]: userMap };
-                                      });
-                                    };
-
-                                    return (
-                                      <div
-                                        key={c.id}
-                                        className={`border rounded p-3 space-y-2.5 bg-white w-full min-w-0 ${
-                                          assign.isActive
-                                            ? 'border-emerald-300'
-                                            : 'border-slate-200 opacity-75'
-                                        }`}
-                                      >
-                                        <div className="flex items-center justify-between gap-2">
-                                          <label className="inline-flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
-                                            <input
-                                              type="checkbox"
-                                              checked={assign.isActive}
-                                              onChange={(e) =>
-                                                updateAssign({ isActive: e.target.checked })
-                                              }
-                                              className="accent-[#2E7D32]"
-                                            />
-                                            <span
-                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                isTrading
-                                                  ? 'bg-teal-100 text-teal-900'
-                                                  : 'bg-emerald-100 text-emerald-900'
-                                              }`}
-                                            >
-                                              {c.code}
-                                            </span>
-                                            <span>{c.shortName}</span>
-                                          </label>
-
-                                          {assign.isActive && (
-                                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
-                                              <input
-                                                type="radio"
-                                                name={`default-co-${u.id}`}
-                                                checked={assign.isDefault}
-                                                onChange={() => updateAssign({ isDefault: true })}
-                                                className="accent-[#2E7D32]"
-                                              />
-                                              <span>Default</span>
-                                            </label>
-                                          )}
-                                        </div>
-
-                                        {assign.isActive && (
-                                          <div className="space-y-2 pt-1 border-t border-slate-100">
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 [&>*]:min-w-0">
-                                              <div>
-                                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                                                  Role di {c.code}
-                                                </label>
-                                                  <select
-                                                    value={assign.role}
-                                                    onChange={(e) => {
-                                                      const nextR = e.target.value;
-                                                      const preset = JOB_DESK_PRESETS[nextR];
-                                                      const nextMods = preset
-                                                        ? isTrading
-                                                          ? preset.modules.filter(
-                                                              (m) =>
-                                                                ![
-                                                                  'manufacturing',
-                                                                  'quality',
-                                                                  'shopfloor',
-                                                                ].includes(m)
-                                                            )
-                                                          : [...preset.modules]
-                                                        : assign.allowedModules;
-                                                      updateAssign({
-                                                        role: nextR,
-                                                        department: preset
-                                                          ? preset.department
-                                                          : assign.department,
-                                                        approvalLevel: preset
-                                                          ? preset.defaultApprovalLevel
-                                                          : assign.approvalLevel,
-                                                        allowedModules: nextMods,
-                                                        allowedActions:
-                                                          getClientDefaultActionsForRole(
-                                                            nextR,
-                                                            isTrading
-                                                          ),
-                                                      });
-                                                    }}
-                                                    className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
-                                                  >
-                                                    {Object.entries(JOB_DESK_PRESETS).map(
-                                                      ([rk, rv]) => (
-                                                        <option key={rk} value={rk}>
-                                                          {rv.label}
-                                                        </option>
-                                                      )
-                                                    )}
-                                                  </select>
-                                                </div>
-                                                <div>
-                                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
-                                                    Level Persetujuan
-                                                  </label>
-                                                  <select
-                                                    value={assign.approvalLevel}
-                                                    onChange={(e) =>
-                                                      updateAssign({
-                                                        approvalLevel: Number(e.target.value),
-                                                      })
-                                                    }
-                                                    className="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"
-                                                  >
-                                                    <option value={0}>0 · Staff</option>
-                                                    <option value={1}>1 · Supervisor / Lead</option>
-                                                    <option value={2}>2 · Manager</option>
-                                                    <option value={3}>3 · Finance / Direktur</option>
-                                                    <option value={9}>9 · Administrator</option>
-                                                  </select>
-                                                </div>
-                                              </div>
-
-                                              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                                                <input
-                                                  type="checkbox"
-                                                  checked={assign.canCrossCompanyFinance}
-                                                  onChange={(e) =>
-                                                    updateAssign({
-                                                      canCrossCompanyFinance: e.target.checked,
-                                                    })
-                                                  }
-                                                  className="accent-[#0F766E]"
-                                                />
-                                                <span>
-                                                  Izin akuntansi / vendor bill lintas perusahaan (Finance SHI → Trading)
-                                                </span>
-                                              </label>
-
-                                              <div className="space-y-1.5">
-                                                <div className="flex items-center justify-between">
-                                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                                    Modul &amp; Aksi Granular ({c.code})
-                                                  </span>
-                                                  {assign.role !== 'admin' && (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        updateAssign({
-                                                          allowedActions:
-                                                            getClientDefaultActionsForRole(
-                                                              assign.role,
-                                                              isTrading
-                                                            ),
-                                                        })
-                                                      }
-                                                      className="text-[10px] font-semibold text-teal-700 hover:underline"
-                                                    >
-                                                      Reset Default Aksi
-                                                    </button>
-                                                  )}
-                                                </div>
-
-                                                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                                                  {ACCESSIBLE_MODULES.filter(
-                                                    (m) =>
-                                                      !isTrading ||
-                                                      ![
-                                                        'manufacturing',
-                                                        'quality',
-                                                        'shopfloor',
-                                                      ].includes(m.key)
-                                                  ).map((m) => {
-                                                    const modChecked =
-                                                      assign.role === 'admin' ||
-                                                      assign.allowedModules.includes(m.key);
-                                                    return (
-                                                      <label
-                                                        key={m.key}
-                                                        className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer"
-                                                      >
-                                                        <input
-                                                          type="checkbox"
-                                                          disabled={assign.role === 'admin'}
-                                                          checked={modChecked}
-                                                          onChange={() => {
-                                                            const exists =
-                                                              assign.allowedModules.includes(m.key);
-                                                            const nextMods = exists
-                                                              ? assign.allowedModules.filter(
-                                                                  (k) => k !== m.key
-                                                                )
-                                                              : [...assign.allowedModules, m.key];
-                                                            const nextActions = {
-                                                              ...(assign.allowedActions || {}),
-                                                            };
-                                                            if (!exists && (!nextActions[m.key] || nextActions[m.key].length === 0)) {
-                                                              const presetActs =
-                                                                getClientDefaultActionsForRole(
-                                                                  assign.role,
-                                                                  isTrading
-                                                                )[m.key];
-                                                              nextActions[m.key] =
-                                                                presetActs && presetActs.length > 0
-                                                                  ? presetActs
-                                                                  : ['view'];
-                                                            }
-                                                            updateAssign({
-                                                              allowedModules: nextMods,
-                                                              allowedActions: nextActions,
-                                                            });
-                                                          }}
-                                                          className="accent-[#2E7D32]"
-                                                        />
-                                                        <span>
-                                                          {appLabels[m.key] || m.defaultLabel}
-                                                        </span>
-                                                      </label>
-                                                    );
-                                                  })}
-                                                </div>
-
-                                                {assign.role !== 'admin' &&
-                                                  assign.allowedModules.length > 0 && (
-                                                    <div className="mt-2 pt-2 border-t border-slate-100 space-y-2">
-                                                      {assign.allowedModules
-                                                        .filter(
-                                                          (modKey) =>
-                                                            Boolean(CLIENT_ACTION_CATALOG[modKey]) &&
-                                                            (!isTrading ||
-                                                              ![
-                                                                'manufacturing',
-                                                                'quality',
-                                                                'shopfloor',
-                                                              ].includes(modKey))
-                                                        )
-                                                        .map((modKey) => {
-                                                          const catalog =
-                                                            CLIENT_ACTION_CATALOG[modKey] || [];
-                                                          const currentActs =
-                                                            assign.allowedActions?.[modKey] || [];
-                                                          return (
-                                                            <div
-                                                              key={modKey}
-                                                              className="bg-slate-50 border border-slate-200/80 rounded px-2.5 py-1.5"
-                                                            >
-                                                              <div className="text-[10px] font-bold text-slate-700 mb-1 uppercase">
-                                                                Aksi {appLabels[modKey] || modKey}
-                                                              </div>
-                                                              <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-                                                                {catalog.map((act) => {
-                                                                  const checked =
-                                                                    currentActs.includes(act.key);
-                                                                  return (
-                                                                    <label
-                                                                      key={act.key}
-                                                                      className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer"
-                                                                    >
-                                                                      <input
-                                                                        type="checkbox"
-                                                                        checked={checked}
-                                                                        onChange={() => {
-                                                                          const updatedActs = checked
-                                                                            ? currentActs.filter(
-                                                                                (a) => a !== act.key
-                                                                              )
-                                                                            : [
-                                                                                ...currentActs,
-                                                                                act.key,
-                                                                              ];
-                                                                          updateAssign({
-                                                                            allowedActions: {
-                                                                              ...(assign.allowedActions ||
-                                                                                {}),
-                                                                              [modKey]: updatedActs,
-                                                                            },
-                                                                          });
-                                                                        }}
-                                                                        className="accent-[#0F766E]"
-                                                                      />
-                                                                      <span>{act.label}</span>
-                                                                    </label>
-                                                                  );
-                                                                })}
-                                                              </div>
-                                                            </div>
-                                                          );
-                                                        })}
-                                                    </div>
-                                                  )}
-                                              </div>
-                                            </div>
-                                          )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-                        </div>
-                      );
-                    })}
-                  {(data.registeredUsers || []).length === 0 && (
-                    <div className="py-8 text-center text-xs text-slate-500">
-                      Belum ada akun karyawan yang terdaftar.
+              {showNewMember && (
+                <div className="bg-white border border-emerald-300 rounded-xl overflow-hidden w-full min-w-0">
+                  <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-emerald-50/40">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Tambah Akun Anggota Tim
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Daftarkan profil tim internal (Sales, Produksi, Gudang, Keuangan).
+                      </p>
                     </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
-                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Daftar Akun Pengguna & Hak Akses Modul
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Kelola tim Sales, Operator Produksi, Gudang, dan Keuangan.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewMember(false)}
+                      className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-lg"
+                    >
+                      Tutup
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowNewMember((v) => !v)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 shrink-0"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Tambah User
-                  </button>
-                </div>
-
-                {showNewMember && (
                   <form
                     onSubmit={handleCreateMemberSubmit}
-                    className="p-5 bg-slate-50 border-b border-slate-200 space-y-4 text-xs"
+                    className="p-5 bg-slate-50/50 space-y-4 text-xs"
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                       <div>
@@ -3006,7 +2297,54 @@ export function OdooSettingsView({
                       </button>
                     </div>
                   </form>
-                )}
+                </div>
+              )}
+
+              <UserAccessManagementPanel
+                currentUserId={data.user.id}
+                currentDisplayName={displayName}
+                onChangeCurrentDisplayName={setDisplayName}
+                onSaveSelfProfile={handleSaveAllSettings}
+                isSavingSelfProfile={isSaving}
+                registeredUsers={data.registeredUsers || []}
+                allCompanies={data.allCompanies || []}
+                activeCompanyId={activeCompany?.id ?? null}
+                appLabels={appLabels}
+                accentColor={accentColor}
+                busyId={busyId}
+                jobDeskPresets={JOB_DESK_PRESETS}
+                getDefaultActionsForRole={getClientDefaultActionsForRole}
+                userDrafts={userDrafts}
+                setUserDrafts={setUserDrafts}
+                companyMatrixDrafts={companyMatrixDrafts}
+                setCompanyMatrixDrafts={setCompanyMatrixDrafts}
+                onUpdateUserAccess={onUpdateUserAccess}
+                onUpdateUserCompanies={onUpdateUserCompanies}
+                onDeleteCompanyUser={onDeleteCompanyUser}
+                onOpenNewMemberForm={() => setShowNewMember(true)}
+                onChangeSubMenu={onChangeSubMenu}
+              />
+
+              {data.workspaceMembers.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl w-full min-w-0">
+                  <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Daftar Anggota Tim Internal ({data.workspaceMembers.length})
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Profil anggota operasional perusahaan aktif.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewMember((v) => !v)}
+                      className="px-3 py-1.5 text-xs font-semibold text-white rounded-lg flex items-center gap-1.5 shrink-0"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Tambah User
+                    </button>
+                  </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -3074,10 +2412,11 @@ export function OdooSettingsView({
                     )}
                   </tbody>
                   </table>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
+              <div className="bg-white border border-slate-200 rounded-xl w-full min-w-0">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
