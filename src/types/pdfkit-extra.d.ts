@@ -8,12 +8,22 @@ declare module 'pdfkit/standard-fonts/CourierBold' {
   export default font;
 }
 
+declare module 'pdfkit/standard-fonts/CourierBoldOblique' {
+  const font: unknown;
+  export default font;
+}
+
 declare module 'pdfkit/standard-fonts/Helvetica' {
   const font: unknown;
   export default font;
 }
 
 declare module 'pdfkit/standard-fonts/HelveticaBold' {
+  const font: unknown;
+  export default font;
+}
+
+declare module 'pdfkit/standard-fonts/HelveticaBoldOblique' {
   const font: unknown;
   export default font;
 }

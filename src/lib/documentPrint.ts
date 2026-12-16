@@ -3,10 +3,13 @@ import type { CompanyAccessInfo, ErpUser } from '../types/erp';
 
 export type PrintableDocumentType =
   | 'sales_order'
+  | 'purchase_order'
   | 'delivery_instruction'
   | 'internal_do'
   | 'customer_do'
-  | 'invoice';
+  | 'invoice'
+  | 'payment_receipt'
+  | 'shipping_label';
 
 function hasClientCompanyPermission(
   activeCompany: CompanyAccessInfo | null,
@@ -56,6 +59,11 @@ export function canViewPrintableDocument(params: {
         hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
         hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view')
       );
+    case 'purchase_order':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'purchase', 'view') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view')
+      );
     case 'delivery_instruction':
       return (
         hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
@@ -67,6 +75,7 @@ export function canViewPrintableDocument(params: {
         hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view')
       );
     case 'customer_do':
+    case 'shipping_label':
       return (
         hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view') ||
         hasClientCompanyPermission(activeCompany, companies, role, 'inventory', 'view') ||
@@ -83,6 +92,8 @@ export function canViewPrintableDocument(params: {
         hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view', true) ||
         hasClientCompanyPermission(activeCompany, companies, role, 'sales', 'view')
       );
+    case 'payment_receipt':
+      return hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view', true);
     default:
       return false;
   }
@@ -133,6 +144,45 @@ export async function fetchDocumentPdfBlob(
     parseFilenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
     `${fallbackBase}.pdf`;
 
+  return { blob, filename };
+}
+
+export async function fetchTemplateTestPdfBlob(
+  documentType: string,
+  getToken: () => Promise<string | null>,
+  draftPayload?: Record<string, unknown>
+): Promise<{ blob: Blob; filename: string }> {
+  const token = await getToken();
+  const activeId = getActiveCompanyHeaderId();
+  const selectedIds = getSelectedCompanyHeaderIds();
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(activeId ? { 'X-Company-Id': String(activeId) } : {}),
+    ...(selectedIds.length > 0 ? { 'X-Company-Ids': selectedIds.join(',') } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const res = await fetch(
+    `/api/document-print-templates/${encodeURIComponent(documentType)}/test-pdf`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify(draftPayload ?? {}),
+    }
+  );
+
+  if (!res.ok) {
+    const errPayload = await res.json().catch(() => ({}));
+    throw new Error(errPayload?.error || `Gagal membuat test PDF (${res.status}).`);
+  }
+
+  const blob = await res.blob();
+  const filename =
+    parseFilenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
+    `TEST-${documentType}.pdf`;
   return { blob, filename };
 }
 

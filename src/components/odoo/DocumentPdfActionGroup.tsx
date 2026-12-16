@@ -16,6 +16,8 @@ interface DocumentPdfActionGroupProps {
   isBill?: boolean;
   variant?: 'toolbar' | 'compact';
   accentColor?: string;
+  customLabel?: string;
+  hideDownloadButton?: boolean;
 }
 
 export function DocumentPdfActionGroup({
@@ -25,6 +27,8 @@ export function DocumentPdfActionGroup({
   isBill,
   variant = 'toolbar',
   accentColor = '#2E7D32',
+  customLabel,
+  hideDownloadButton = false,
 }: DocumentPdfActionGroupProps) {
   const { activeCompany, companies, user, getToken } = useAuth();
   const { language } = useI18n();
@@ -153,23 +157,25 @@ export function DocumentPdfActionGroup({
           ) : (
             <Printer className={`${iconCls} text-slate-600`} />
           )}
-          <span>{isEn ? 'Print' : 'Cetak'}</span>
+          <span>{customLabel || (isEn ? 'Print' : 'Cetak')}</span>
         </button>
 
-        <button
-          type="button"
-          disabled={loadingMode !== null}
-          onClick={() => void handleDownload()}
-          title={isEn ? 'Download Formal PDF' : 'Unduh PDF Formal'}
-          className={btnCls}
-        >
-          {loadingMode === 'download' ? (
-            <Loader2 className={`${iconCls} animate-spin`} />
-          ) : (
-            <Download className={`${iconCls} text-slate-600`} />
-          )}
-          <span>{isEn ? 'Download PDF' : 'Unduh PDF'}</span>
-        </button>
+        {!hideDownloadButton && (
+          <button
+            type="button"
+            disabled={loadingMode !== null}
+            onClick={() => void handleDownload()}
+            title={isEn ? 'Download Formal PDF' : 'Unduh PDF Formal'}
+            className={btnCls}
+          >
+            {loadingMode === 'download' ? (
+              <Loader2 className={`${iconCls} animate-spin`} />
+            ) : (
+              <Download className={`${iconCls} text-slate-600`} />
+            )}
+            <span>{isEn ? 'Download PDF' : 'Unduh PDF'}</span>
+          </button>
+        )}
       </div>
 
       {errorMsg && (
@@ -198,7 +204,7 @@ export function DocumentPdfActionGroup({
             <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 truncate">
-                  {isEn ? 'Print Preview (A4 Formal)' : 'Pratinjau Cetak Dokumen (A4 Formal)'}
+                  {isEn ? 'Print Preview (Formal Document)' : 'Pratinjau Cetak Dokumen'}
                 </h3>
                 <p className="text-[11px] font-mono text-slate-500 truncate">
                   {previewState.filename}

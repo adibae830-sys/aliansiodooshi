@@ -34,11 +34,19 @@ function getPgCode(err: unknown): string | undefined {
 }
 
 function handleWriteError(err: unknown): never {
-  if (getPgCode(err) === '42P01') {
+  const code = getPgCode(err);
+  if (code === '42P01') {
     throw new DocumentPrintTemplateError(
       'PRINT_TEMPLATES_TABLE_MISSING',
       503,
-      'Tabel document_print_templates belum tersedia di database. Jalankan migrasi src/db/migrations/014_document_print_templates.sql terlebih dahulu.'
+      'Tabel document_print_templates belum tersedia di database. Jalankan migrasi 014 & 015 terlebih dahulu.'
+    );
+  }
+  if (code === '23514') {
+    throw new DocumentPrintTemplateError(
+      'PRINT_TEMPLATES_MIGRATION_REQUIRED',
+      503,
+      'Skema constraint document_print_templates di database perlu diperbarui. Jalankan migrasi src/db/migrations/015_document_print_templates_v2.sql di SQL Editor Supabase.'
     );
   }
   throw err;
@@ -56,8 +64,8 @@ export function assertValidTemplateDocumentType(raw: string): TemplateDocumentTy
 }
 
 /**
- * Lists all 6 document print templates for the active company (using db inside RLS context).
- * Falls back cleanly to defaults if migration 014 has not been applied yet.
+ * Lists all document print templates for the active company (using db inside RLS context).
+ * Falls back cleanly to defaults if migration 014/015 has not been applied yet.
  */
 export async function listCompanyDocumentPrintTemplates(
   companyId: number
@@ -204,7 +212,7 @@ export async function upsertCompanyDocumentPrintTemplate(
     throw new DocumentPrintTemplateError(
       'INVALID_PAPER_SIZE',
       400,
-      'Ukuran kertas tidak valid. Pilih A4 atau Letter.'
+      `Ukuran kertas tidak valid. Pilihan: ${VALID_PAPER_SIZES.join(', ')}.`
     );
   }
 
@@ -223,11 +231,11 @@ export async function upsertCompanyDocumentPrintTemplate(
   for (const field of ['marginTopMm', 'marginRightMm', 'marginBottomMm', 'marginLeftMm'] as const) {
     if (input[field] !== undefined) {
       const val = Number(input[field]);
-      if (!Number.isFinite(val) || val < 5 || val > 40) {
+      if (!Number.isFinite(val) || val < 2 || val > 40) {
         throw new DocumentPrintTemplateError(
           'INVALID_MARGIN',
           400,
-          `Margin (${field}) harus antara 5 mm hingga 40 mm.`
+          `Margin (${field}) harus antara 2 mm hingga 40 mm.`
         );
       }
     }

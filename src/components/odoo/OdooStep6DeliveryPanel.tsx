@@ -1207,6 +1207,15 @@ export function OdooStep6DeliveryPanel({
                             variant="compact"
                             accentColor={accentColor}
                           />
+                          <DocumentPdfActionGroup
+                            docType="shipping_label"
+                            docId={cdo.id}
+                            docNumber={`LABEL-${cdo.suratJalanNumber}`}
+                            variant="compact"
+                            accentColor={accentColor}
+                            customLabel="Label 100×100"
+                            hideDownloadButton
+                          />
                           {nextStep && onUpdateCustomerDoTracking ? (
                             <button
                               type="button"

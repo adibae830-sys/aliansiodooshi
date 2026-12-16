@@ -770,6 +770,14 @@ export function OdooPurchaseFormSheet({
                       <ExternalLink className="w-3.5 h-3.5" /> Lihat Tagihan Vendor
                     </button>
                   )}
+
+                  <DocumentPdfActionGroup
+                    docType="purchase_order"
+                    docId={selectedPo.id}
+                    docNumber={selectedPo.poNumber}
+                    variant="toolbar"
+                    accentColor={accentColor}
+                  />
                 </>
               )}
             </>

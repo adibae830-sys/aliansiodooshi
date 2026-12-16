@@ -2569,6 +2569,7 @@ export function OdooAccountingView({
                       <th className="py-2.5 px-4">Jurnal GL</th>
                       <th className="py-2.5 px-4 text-right">Nominal</th>
                       <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Kwitansi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2626,12 +2627,22 @@ export function OdooAccountingView({
                               {pay.state === 'posted' ? 'Posted' : 'Reversed'}
                             </span>
                           </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <DocumentPdfActionGroup
+                              docType="payment_receipt"
+                              docId={pay.id}
+                              docNumber={pay.paymentNumber}
+                              variant="compact"
+                              accentColor={accentColor}
+                              hideDownloadButton
+                            />
+                          </td>
                         </tr>
                       );
                     })}
                     {filteredPayments.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="py-10 text-center text-slate-500">
+                        <td colSpan={9} className="py-10 text-center text-slate-500">
                           Belum ada riwayat pembayaran pada kategori ini. Gunakan tombol &quot;Catat Pembayaran&quot; pada faktur/tagihan Posted.
                         </td>
                       </tr>
@@ -3386,14 +3397,24 @@ export function OdooAccountingView({
                         {selectedInvJournalData.payments.map((p) => (
                           <div
                             key={p.id}
-                            className="flex flex-wrap items-center justify-between text-xs bg-emerald-50/60 border border-emerald-200 rounded px-3 py-1.5"
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs bg-emerald-50/60 border border-emerald-200 rounded px-3 py-1.5"
                           >
                             <span className="font-mono font-semibold text-emerald-900">
                               {p.paymentNumber} · {p.paymentDate} ({p.paymentMethod.toUpperCase()})
                             </span>
-                            <span className="font-mono font-bold text-emerald-800">
-                              {formatIDR(p.amount)}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-emerald-800">
+                                {formatIDR(p.amount)}
+                              </span>
+                              <DocumentPdfActionGroup
+                                docType="payment_receipt"
+                                docId={p.id}
+                                docNumber={p.paymentNumber}
+                                variant="compact"
+                                accentColor={accentColor}
+                                hideDownloadButton
+                              />
+                            </div>
                           </div>
                         ))}
                       </div>

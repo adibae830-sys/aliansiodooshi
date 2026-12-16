@@ -183,6 +183,7 @@ import {
 import {
   DocumentPdfError,
   generateDocumentPdf,
+  generateTemplateTestPdf,
   PrintableDocumentType,
   VALID_PRINTABLE_DOCUMENT_TYPES,
 } from '../lib/pdfDocuments.ts';
@@ -4237,6 +4238,62 @@ export function createApiApp(): express.Express {
           error instanceof Error
             ? error.message
             : 'Gagal mereset template cetak dokumen.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/document-print-templates/:documentType/test-pdf',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'settings', action: 'view' },
+      { module: 'settings', action: 'edit' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const docType = assertValidTemplateDocumentType(
+          String(req.params.documentType || '').trim()
+        );
+        const prefs = await getUserPreferences(req.dbUser!.id);
+        const draftInput =
+          req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? (req.body as Record<string, unknown>)
+            : undefined;
+
+        const result = await generateTemplateTestPdf(
+          docType,
+          {
+            workspaceUserId: req.workspaceUserId!,
+            actorUserId: req.dbUser!.id,
+            activeCompany: req.activeCompany!,
+            allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
+            allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
+            userRole: req.dbUser!.role,
+            preferences: {
+              language: prefs.language,
+              numberFormat: prefs.numberFormat,
+              dateFormat: prefs.dateFormat,
+            },
+          },
+          draftInput
+        );
+
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${result.filename}"`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        return res.status(200).send(result.buffer);
+      } catch (error: unknown) {
+        if (error instanceof DocumentPrintTemplateError || error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat test PDF template.';
         return res.status(500).json({ error: msg });
       }
     })
