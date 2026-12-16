@@ -22219,7 +22219,7 @@ async function renderShippingLabelPdf(payload, logoBuf, template) {
     const mLeft = Math.round(Math.min(14, Math.max(2, template.marginLeftMm)) * MM_TO_PT);
     const doc = new PDFDocument({
       size: [labelPt, labelPt],
-      margins: { top: mTop, right: mRight, bottom: mBottom, left: mLeft },
+      margins: { top: mTop, right: mRight, bottom: 0, left: mLeft },
       bufferPages: true,
       info: {
         Title: sanitizePdfText(`${payload.title} - ${payload.docNumber}`),
@@ -22400,12 +22400,13 @@ async function renderStandardDocumentPdf(payload, logoBuf, template) {
     const marginRight = Math.round((template?.marginRightMm ?? 14) * MM_TO_PT);
     const marginBottom = Math.round((template?.marginBottomMm ?? 18) * MM_TO_PT);
     const marginLeft = Math.round((template?.marginLeftMm ?? 14) * MM_TO_PT);
+    const reservedBottom = Math.max(marginBottom, 34);
     const doc = new PDFDocument({
       size: paperSize,
       layout: orientation,
       margins: {
         top: marginTop,
-        bottom: Math.max(marginBottom, 34),
+        bottom: 0,
         left: marginLeft,
         right: marginRight
       },
@@ -22423,7 +22424,7 @@ async function renderStandardDocumentPdf(payload, logoBuf, template) {
     const leftX = marginLeft;
     const rightX = doc.page.width - marginRight;
     const contentWidth = rightX - leftX;
-    const pageBottomY = doc.page.height - Math.max(marginBottom, 34) - 18;
+    const pageBottomY = doc.page.height - reservedBottom - 18;
     const isNarrowPage = contentWidth < 395;
     const defTemplate = buildDefaultDocumentPrintTemplate(
       payload.ownerCompany.id,
@@ -22718,17 +22719,29 @@ async function renderStandardDocumentPdf(payload, logoBuf, template) {
     const showTotalKoliBox = ftrCfg.showTotalKoli;
     let leftBlockH = 0;
     if (showTotalKoliBox) leftBlockH += 30;
-    if (effectiveBankBox) leftBlockH += effectiveBankBox.dueDateText ? 68 : 58;
+    if (effectiveBankBox) leftBlockH += effectiveBankBox.dueDateText ? 70 : 60;
     if (payload.notesText) {
       doc.font(resolvePdfFont("Helvetica", typo.notesStyle)).fontSize(bodyFontPt);
-      leftBlockH += 15 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW - 10 }) + 6;
+      leftBlockH += 16 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW }) + 6;
     }
     if (effectiveFooterNotes) {
       doc.font(resolvePdfFont("Helvetica", typo.footerStyle)).fontSize(footerFontPt);
       leftBlockH += doc.heightOfString(sanitizePdfText(effectiveFooterNotes), { width: leftInfoW }) + 6;
     }
-    const sigBlockH = activeSignatures.length > 0 ? 74 : 0;
-    const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 18;
+    let maxSigLabelH = 12;
+    if (activeSignatures.length > 0) {
+      doc.font(resolvePdfFont("Helvetica", typo.signatureStyle)).fontSize(Math.max(7, bodyFontPt - 0.5));
+      const sigColW = contentWidth / activeSignatures.length;
+      for (const sigLabel of activeSignatures) {
+        const h = doc.heightOfString(sanitizePdfText(sigLabel), {
+          width: Math.max(20, sigColW - 12)
+        });
+        if (h > maxSigLabelH) maxSigLabelH = h;
+      }
+    }
+    const sigLineOffset = Math.max(42, maxSigLabelH + 24);
+    const sigBlockH = activeSignatures.length > 0 ? 20 + sigLineOffset + 16 : 0;
+    const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 8;
     if (y + neededBottomH > pageBottomY) {
       doc.addPage();
       y = marginTop + 4;
@@ -22824,34 +22837,42 @@ async function renderStandardDocumentPdf(payload, logoBuf, template) {
           align: typo.signatureStyle.align || "center",
           underline: typo.signatureStyle.underline
         });
-        doc.moveTo(sx + 16, sigY + 42).lineTo(sx + sigColW - 16, sigY + 42).lineWidth(0.75).strokeColor("#94A3B8").stroke();
+        doc.moveTo(sx + 16, sigY + sigLineOffset).lineTo(sx + sigColW - 16, sigY + sigLineOffset).lineWidth(0.75).strokeColor("#94A3B8").stroke();
         doc.font("Helvetica").fontSize(Math.max(6.2, footerFontPt - 0.5)).fillColor("#64748B").text(
           labelText(payload.lang, "( Nama & Tanggal )", "( Name & Date )"),
           sx + 6,
-          sigY + 46,
-          { width: sigColW - 12, align: typo.signatureStyle.align || "center" }
+          sigY + sigLineOffset + 4,
+          {
+            width: sigColW - 12,
+            align: typo.signatureStyle.align || "center",
+            lineBreak: false
+          }
         );
       });
     }
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
-      const footerY = doc.page.height - Math.max(marginBottom, 34) + 2;
+      const prevBottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      const footerY = doc.page.height - reservedBottom + 8;
       doc.moveTo(leftX, footerY - 6).lineTo(rightX, footerY - 6).lineWidth(0.5).strokeColor("#CBD5E1").stroke();
       doc.font("Helvetica").fontSize(Math.max(6.5, footerFontPt)).fillColor("#64748B").text(
         sanitizePdfText(`${payload.ownerCompany.legalName} \xB7 ${payload.docNumber}`),
         leftX,
         footerY,
-        { width: contentWidth - 105, align: "left", lineBreak: false }
+        { width: contentWidth - 105, align: "left", lineBreak: false, height: 14 }
       );
       if (ftrCfg.showPageNumber) {
         const pageLabel = payload.lang === "en" ? `Page ${i + 1} of ${range.count}` : `Halaman ${i + 1} dari ${range.count}`;
         doc.text(pageLabel, rightX - 105, footerY, {
           width: 105,
           align: "right",
-          lineBreak: false
+          lineBreak: false,
+          height: 14
         });
       }
+      doc.page.margins.bottom = prevBottomMargin;
     }
     doc.end();
   });
