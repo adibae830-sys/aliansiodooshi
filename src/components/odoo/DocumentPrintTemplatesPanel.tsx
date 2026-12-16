@@ -449,7 +449,7 @@ export function DocumentPrintTemplatesPanel({
   const sampleQtySum = sampleDoc.rows.reduce((s, r) => s + Number(r.qty || 0), 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 w-full min-w-0">
       {/* Header Banner */}
       <div className="bg-white border border-slate-200 rounded p-5 flex flex-wrap items-center justify-between gap-3">
         <div>

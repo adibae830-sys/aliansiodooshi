@@ -260,7 +260,7 @@ export function PersonalSettingsPanel({
   ];
 
   return (
-    <div className="space-y-6 w-full">
+    <div className="space-y-6 w-full min-w-0">
       {/* Header & Action Toolbar */}
       <div className="bg-white border border-slate-200 rounded p-5 flex flex-wrap items-center justify-between gap-4">
         <div>

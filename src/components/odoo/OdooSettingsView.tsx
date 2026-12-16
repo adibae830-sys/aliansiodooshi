@@ -982,7 +982,7 @@ export function OdooSettingsView({
     };
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+    <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
       {/* Control Panel (shown for company/admin settings, hidden on Personal Settings & Print Templates which have dedicated Save/Reset controls) */}
       {effectiveSubMenu !== 'personal' &&
         effectiveSubMenu !== 'print_templates' &&
@@ -1010,7 +1010,7 @@ export function OdooSettingsView({
       )}
 
       {/* Odoo Split Settings Body */}
-      <div className="flex-1 flex flex-col md:flex-row">
+      <div className="flex-1 w-full min-w-0 flex flex-col md:flex-row">
         {/* Left Sidebar Navigation */}
         <aside className="w-full md:w-64 bg-white/88 backdrop-blur-xs border-b md:border-b-0 md:border-r border-[#2E7D32]/15 p-3 space-y-1 shrink-0">
           {sidebarItems.map((item) => {
@@ -1049,11 +1049,11 @@ export function OdooSettingsView({
         </aside>
 
         {/* Main Settings Content */}
-        <main className="flex-1 p-5 sm:p-7 max-w-5xl space-y-6">
+        <main className="flex-1 min-w-0 w-full p-4 sm:p-6 lg:p-7 max-w-none space-y-6">
           {/* 1. GENERAL SETTINGS */}
           {effectiveSubMenu === 'general' && hasCompanySettingsAccess && (
-            <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded p-6">
+            <div className="w-full min-w-0 space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6 w-full min-w-0">
                 <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-slate-900">
                     {isActiveTrading
@@ -1072,7 +1072,7 @@ export function OdooSettingsView({
                     </span>
                   )}
                 </div>
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs [&>*]:min-w-0">
                   <div className={isActiveTrading ? 'sm:col-span-2' : ''}>
                     <label className="block font-semibold text-slate-700 mb-1">
                       {isActiveTrading ? t('settings.field.legalName') : t('settings.field.factoryName')}
@@ -1226,7 +1226,7 @@ export function OdooSettingsView({
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded p-6">
+              <div className="bg-white border border-slate-200 rounded p-6 w-full min-w-0">
                 <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
                   Standar Operasional Order & Produksi (MTO)
                 </h2>
@@ -1305,7 +1305,7 @@ export function OdooSettingsView({
                 </div>
               </div>
               {isAdmin && (data.allCompanies || []).length > 0 && onUpdateCompanyProfile && (
-                <div className="bg-white border border-slate-200 rounded p-6 space-y-4">
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 w-full min-w-0">
                   <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-bold text-slate-900">
@@ -1600,7 +1600,7 @@ export function OdooSettingsView({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 [&>*]:min-w-0">
                     {(data.allCompanies || []).map((c) => {
                       const draft = companyDrafts[c.id] || {
                         code: c.code,
@@ -1948,7 +1948,7 @@ export function OdooSettingsView({
               )}
 
               {isAdmin && onFetchCompanySequences && (
-                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs w-full min-w-0">
                   <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-start gap-2">
                       <Hash className="w-4 h-4 text-[#2E7D32] mt-0.5 shrink-0" />
@@ -2107,7 +2107,7 @@ export function OdooSettingsView({
               )}
 
               {isAdmin && onFetchIntegrityCheck && (
-                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
+                <div className="bg-white border border-slate-200 rounded p-6 space-y-4 text-xs w-full min-w-0">
                   <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-bold text-slate-900">
@@ -2203,9 +2203,9 @@ export function OdooSettingsView({
 
           {/* 2. USER ACCOUNT, APPROVALS & WORKSPACE MEMBERS */}
           {effectiveSubMenu === 'users' && isAdmin && (
-            <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded p-6">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="w-full min-w-0 space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6 w-full min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-[#017E84]" />
                     <h2 className="text-sm font-bold text-slate-900">
@@ -2219,7 +2219,7 @@ export function OdooSettingsView({
                   </span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs [&>*]:min-w-0">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Nama Tampilan User
@@ -2247,7 +2247,7 @@ export function OdooSettingsView({
               </div>
 
               {/* Persetujuan & Hak Akses Akun Terdaftar */}
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -2380,8 +2380,8 @@ export function OdooSettingsView({
                           </div>
 
                           {!isSelf && (
-                            <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 space-y-3">
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 space-y-3 w-full min-w-0">
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 [&>*]:min-w-0">
                                 <div>
                                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                                     Job Desk / Role
@@ -2510,7 +2510,7 @@ export function OdooSettingsView({
                             isApproved &&
                             (data.allCompanies || []).length > 0 &&
                             onUpdateUserCompanies && (
-                              <div className="bg-emerald-50/40 border border-emerald-200/80 rounded-lg p-3.5 space-y-3">
+                              <div className="bg-emerald-50/40 border border-emerald-200/80 rounded-lg p-3.5 space-y-3 w-full min-w-0">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div>
                                     <div className="text-[11px] font-bold text-slate-800">
@@ -2541,7 +2541,7 @@ export function OdooSettingsView({
                                   </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 [&>*]:min-w-0">
                                   {(data.allCompanies || []).map((c) => {
                                     const assign = companyMatrixDrafts[u.id]?.[c.id];
                                     if (!assign) return null;
@@ -2571,7 +2571,7 @@ export function OdooSettingsView({
                                     return (
                                       <div
                                         key={c.id}
-                                        className={`border rounded p-3 space-y-2.5 bg-white ${
+                                        className={`border rounded p-3 space-y-2.5 bg-white w-full min-w-0 ${
                                           assign.isActive
                                             ? 'border-emerald-300'
                                             : 'border-slate-200 opacity-75'
@@ -2615,7 +2615,7 @@ export function OdooSettingsView({
 
                                         {assign.isActive && (
                                           <div className="space-y-2 pt-1 border-t border-slate-100">
-                                            <div className="grid grid-cols-2 gap-2">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 [&>*]:min-w-0">
                                               <div>
                                                 <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                                                   Role di {c.code}
@@ -2873,8 +2873,8 @@ export function OdooSettingsView({
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
                       Daftar Akun Pengguna & Hak Akses Modul
@@ -3008,7 +3008,8 @@ export function OdooSettingsView({
                   </form>
                 )}
 
-                <table className="w-full text-left border-collapse text-xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                       <th className="py-2.5 px-4">Nama</th>
@@ -3072,11 +3073,12 @@ export function OdooSettingsView({
                       </tr>
                     )}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
+                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
                       {t('settings.audit.title')}
@@ -3089,7 +3091,7 @@ export function OdooSettingsView({
                     {t('settings.audit.recentCount', { count: (data.auditLogs || []).length })}
                   </span>
                 </div>
-                <div className="max-h-72 overflow-y-auto">
+                <div className="max-h-72 overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
@@ -3138,8 +3140,8 @@ export function OdooSettingsView({
 
           {/* 3. APPEARANCE & MODULE CUSTOMIZATION */}
           {effectiveSubMenu === 'appearance' && hasCompanySettingsAccess && (
-            <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded p-6 space-y-5 text-xs">
+            <div className="w-full min-w-0 space-y-6">
+              <div className="bg-white border border-slate-200 rounded p-6 space-y-5 text-xs w-full min-w-0">
                 <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
                   {t('settings.appearance.title')}
                 </h2>
@@ -3175,7 +3177,7 @@ export function OdooSettingsView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 [&>*]:min-w-0">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1.5">
                       Kepadatan Baris Tabel
@@ -3209,7 +3211,7 @@ export function OdooSettingsView({
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded p-6 text-xs">
+              <div className="bg-white border border-slate-200 rounded p-6 text-xs w-full min-w-0">
                 <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
                   Kustomisasi Modul di Menu Utama (Tampil / Sembunyikan & Ubah Nama)
                 </h2>
@@ -3237,7 +3239,7 @@ export function OdooSettingsView({
                           </span>
                         </label>
 
-                        <div className="flex items-center gap-2 flex-1 max-w-sm">
+                        <div className="flex items-center gap-2 flex-1 min-w-0 sm:max-w-lg">
                           <span className="text-slate-400 whitespace-nowrap">
                             Label Tampil:
                           </span>
@@ -3294,8 +3296,8 @@ export function OdooSettingsView({
 
           {/* 4. EXTERNAL API & WEBHOOK INTEGRATIONS */}
           {effectiveSubMenu === 'integrations' && isAdmin && (
-            <div className="space-y-5">
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div className="w-full min-w-0 space-y-5">
+              <div className="bg-white border border-slate-200 rounded w-full min-w-0">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
@@ -3474,7 +3476,8 @@ export function OdooSettingsView({
                   </form>
                 )}
 
-                <table className="w-full text-left border-collapse text-xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                       <th className="py-2.5 px-4">Integrasi</th>
@@ -3564,7 +3567,8 @@ export function OdooSettingsView({
                       </tr>
                     )}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             </div>
           )}
