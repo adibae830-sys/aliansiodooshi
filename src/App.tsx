@@ -576,6 +576,7 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'manufacturingOrders',
     'moMaterialMoves',
     'purchaseOrders',
+    'purchaseOrderLines',
     'clientMaterialReceipts',
     'accounts',
     'purchaseRequests',
@@ -587,6 +588,16 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'productionOutputs',
     'materialReturns',
     'materialReturnLines',
+    'goodsReceipts',
+    'goodsReceiptLines',
+    'invoices',
+    'invoiceLines',
+    'deliveryInstructions',
+    'deliveryInstructionLines',
+    'internalWarehouseDos',
+    'internalWarehouseDoLines',
+    'customerDeliveryOrders',
+    'customerDeliveryOrderLines',
     'auditLogs',
     'registeredUsers',
     'workspaceMembers',
@@ -2636,6 +2647,170 @@ export default function App() {
                   'Permintaan retur sisa material ke Gudang berhasil dibuat.'
                 )
               }
+              onUpdateDraftSo={(soId, payload) =>
+                runAction(
+                  'save-so',
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Perubahan penawaran tersimpan.',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onConfirmSo={(soId) =>
+                runAction(
+                  `confirm-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/confirm`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Sales Order berhasil dikonfirmasi.',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onCancelSo={(soId) =>
+                runAction(
+                  `cancel-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/cancel`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Penawaran dibatalkan.',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onDeliverSo={(soId) =>
+                runAction(
+                  `deliver-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/deliver`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Delivery Order (DO) berhasil divalidasi Gudang.',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onUnlockSo={(soId) =>
+                runAction(
+                  `unlock-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/unlock`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Kunci Sales Order dibuka (Sales Order).',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onLockSo={(soId) =>
+                runAction(
+                  `lock-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/lock`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Sales Order dikunci kembali (Locked).',
+                  ['sales', 'manufacturing']
+                )
+              }
+              onCreateInvoiceForSo={(soId) =>
+                runAction(
+                  `inv-so-${soId}`,
+                  () =>
+                    apiRequest(`/api/sales-orders/${soId}/create-invoice`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Faktur untuk Sales Order berhasil diproses.',
+                  ['sales', 'manufacturing', 'invoicing']
+                )
+              }
+              onCreateMaklonPoFromSo={async (soId, payload) => {
+                setBusyId(`maklon-po-${soId}`);
+                try {
+                  const created = await apiRequest<{ id: number; poNumber: string }>(
+                    `/api/trading/sales-orders/${soId}/create-maklon-po`,
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload || { autoSend: true }),
+                    }
+                  );
+                  await refreshAfterMutation(['sales', 'manufacturing']);
+                  showToast(
+                    'ok',
+                    `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onCreateMoFromSo={async (soId, payload) => {
+                setBusyId(`create-mo-so-${soId}`);
+                try {
+                  const res = await apiRequest<{
+                    mos?: Array<{ id: number; moNumber: string }>;
+                    mo?: { id: number; moNumber: string };
+                    purchaseRequests?: Array<{ id: number; prNumber: string }>;
+                    pickings?: Array<{ id: number; pickingNumber: string }>;
+                  }>('/api/manufacturing-orders/from-sales-order', getToken, {
+                    method: 'POST',
+                    body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
+                  });
+                  await refreshAfterMutation(['sales', 'manufacturing']);
+                  const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
+                  const prCount = res?.purchaseRequests?.length || 0;
+                  const pickingCount = res?.pickings?.length || 0;
+                  showToast(
+                    'ok',
+                    createdMos.length > 0
+                      ? `${createdMos.length} MO (${createdMos.map((m) => m.moNumber).join(', ')}) dibuat${pickingCount ? `, ${pickingCount} Picking` : ''}${prCount ? `, & ${prCount} PR Shortage diterbitkan` : ''}.`
+                      : 'Manufacturing Order berhasil dibuat dari Sales Order.'
+                  );
+                  return createdMos[0]?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal membuat Manufacturing Order dari Sales Order.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onOpenPurchaseOrder={(poId) => {
+                if (!canAccessApp('purchase')) {
+                  showToast('err', 'Akses ke modul Pembelian ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpPoId(poId);
+                setSubMenuMap((prev) => ({ ...prev, purchase: 'rfq' }));
+                setActiveApp('purchase');
+                setLastApp('purchase');
+              }}
+              onCreateTradingSalesInvoiceDraft={handleCreateTradingSalesInvoiceDraft}
+              onCreateShiServiceInvoiceDraft={handleCreateShiServiceInvoiceDraft}
+              onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onOpenDelivery={() => {
+                if (!canAccessApp('inventory')) {
+                  showToast('err', 'Akses ke modul Inventaris ditutup untuk akun Anda.');
+                  return;
+                }
+                setSubMenuMap((prev) => ({ ...prev, inventory: 'deliveries' }));
+                setActiveApp('inventory');
+                setLastApp('inventory');
+              }}
             />
           )}
 

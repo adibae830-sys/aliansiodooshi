@@ -138,10 +138,10 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     manufacturingOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor'),
     moMaterialMoves: has('inventory', 'manufacturing', 'shopfloor'),
     purchaseOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
-    purchaseOrderLines: has('sales', 'purchase', 'inventory'),
+    purchaseOrderLines: has('sales', 'purchase', 'inventory', 'manufacturing'),
     clientMaterialReceipts: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality'),
-    invoices: has('sales', 'purchase', 'invoicing'),
-    invoiceLines: has('sales', 'purchase', 'invoicing'),
+    invoices: has('sales', 'purchase', 'invoicing', 'manufacturing'),
+    invoiceLines: has('sales', 'purchase', 'invoicing', 'manufacturing'),
     accounts: has('sales', 'purchase', 'inventory', 'manufacturing', 'invoicing'),
     registeredUsers: has('home', 'settings', 'manufacturing'),
     userCompanyMatrix: has('settings'),
@@ -149,12 +149,12 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     externalIntegrations: has('settings', 'quality'),
     quality: has('quality'),
     purchaseRequests: has('purchase', 'manufacturing'),
-    deliveryInstructions: has('sales', 'inventory'),
-    deliveryInstructionLines: has('sales', 'inventory'),
-    internalWarehouseDos: has('sales', 'inventory', 'invoicing'),
-    internalWarehouseDoLines: has('sales', 'inventory', 'invoicing'),
-    customerDeliveryOrders: has('sales', 'inventory', 'invoicing'),
-    customerDeliveryOrderLines: has('sales', 'inventory', 'invoicing'),
+    deliveryInstructions: has('sales', 'inventory', 'manufacturing'),
+    deliveryInstructionLines: has('sales', 'inventory', 'manufacturing'),
+    internalWarehouseDos: has('sales', 'inventory', 'invoicing', 'manufacturing'),
+    internalWarehouseDoLines: has('sales', 'inventory', 'invoicing', 'manufacturing'),
+    customerDeliveryOrders: has('sales', 'inventory', 'invoicing', 'manufacturing'),
+    customerDeliveryOrderLines: has('sales', 'inventory', 'invoicing', 'manufacturing'),
     stockMoves: has('inventory'),
     fgReceiptTransfers: has('inventory', 'manufacturing'),
     intercompanyTransactions: has('invoicing'),
@@ -166,8 +166,8 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     productionOutputs: has('inventory', 'manufacturing', 'shopfloor'),
     materialReturns: has('inventory', 'manufacturing'),
     materialReturnLines: has('inventory', 'manufacturing'),
-    goodsReceipts: has('purchase', 'inventory', 'quality'),
-    goodsReceiptLines: has('inventory', 'quality'),
+    goodsReceipts: has('purchase', 'inventory', 'quality', 'manufacturing'),
+    goodsReceiptLines: has('inventory', 'quality', 'manufacturing'),
     qcInspections: has('inventory', 'quality'),
     qcSortingRecords: has('inventory', 'quality'),
     rejectRecords: has('purchase', 'inventory'),
@@ -3201,6 +3201,124 @@ async function reserveFromLots(
   return { reserved: totalReserved, primaryLotId, allocations };
 }
 
+async function upsertConsolidatedWaitingPickingForMo(
+  tx: DbExecutor,
+  mo: {
+    id: number;
+    companyId: number | null;
+    salesOrderId: number | null;
+    ownerCompanyId: number | null;
+    moNumber: string;
+  },
+  allocs: Array<{
+    componentId: number;
+    lotId: number;
+    lotNumber: string;
+    expiryDate: string | null;
+    fromLocation: string;
+    qty: number;
+  }>,
+  notes: string
+) {
+  if (!mo.companyId || allocs.length === 0) return null;
+
+  const [openPick] = await tx
+    .select()
+    .from(componentPickingRequests)
+    .where(
+      and(
+        eq(componentPickingRequests.moId, mo.id),
+        eq(componentPickingRequests.status, 'waiting_warehouse')
+      )
+    )
+    .orderBy(asc(componentPickingRequests.id))
+    .limit(1);
+
+  if (openPick) {
+    const existingLines = await tx
+      .select()
+      .from(componentPickingLines)
+      .where(eq(componentPickingLines.pickingRequestId, openPick.id));
+
+    const toInsert: Array<{
+      pickingRequestId: number;
+      componentId: number;
+      lotId: number;
+      lotNumber: string;
+      expiryDate: string | null;
+      fromLocation: string;
+      toLocation: string;
+      qtyRequested: string;
+      qtyPickedActual: string;
+      qtyReceivedProduction: string;
+    }> = [];
+
+    for (const alloc of allocs) {
+      const matched = existingLines.find(
+        (l) => l.componentId === alloc.componentId && l.lotId === alloc.lotId
+      );
+      if (matched) {
+        const nextReq = Number((Number(matched.qtyRequested || 0) + alloc.qty).toFixed(3));
+        await tx
+          .update(componentPickingLines)
+          .set({ qtyRequested: nextReq.toFixed(3) })
+          .where(eq(componentPickingLines.id, matched.id));
+        matched.qtyRequested = nextReq.toFixed(3);
+      } else {
+        toInsert.push({
+          pickingRequestId: openPick.id,
+          componentId: alloc.componentId,
+          lotId: alloc.lotId,
+          lotNumber: alloc.lotNumber,
+          expiryDate: alloc.expiryDate,
+          fromLocation: alloc.fromLocation,
+          toLocation: 'WH-SHI/Production',
+          qtyRequested: alloc.qty.toFixed(3),
+          qtyPickedActual: '0.000',
+          qtyReceivedProduction: '0.000',
+        });
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await tx.insert(componentPickingLines).values(toInsert);
+    }
+
+    return openPick;
+  }
+
+  const pickNumber = await getNextCompanySequence(tx, mo.companyId, 'PICK');
+  const [newPick] = await tx
+    .insert(componentPickingRequests)
+    .values({
+      companyId: mo.companyId,
+      pickNumber,
+      salesOrderId: mo.salesOrderId,
+      moId: mo.id,
+      ownerCompanyId: mo.ownerCompanyId ?? mo.companyId,
+      status: 'waiting_warehouse',
+      notes,
+    })
+    .returning();
+
+  await tx.insert(componentPickingLines).values(
+    allocs.map((alloc) => ({
+      pickingRequestId: newPick.id,
+      componentId: alloc.componentId,
+      lotId: alloc.lotId,
+      lotNumber: alloc.lotNumber,
+      expiryDate: alloc.expiryDate,
+      fromLocation: alloc.fromLocation,
+      toLocation: 'WH-SHI/Production',
+      qtyRequested: alloc.qty.toFixed(3),
+      qtyPickedActual: '0.000',
+      qtyReceivedProduction: '0.000',
+    }))
+  );
+
+  return newPick;
+}
+
 async function recalculateWaitingMosForProduct(
   tx: DbExecutor,
   userId: number,
@@ -3220,6 +3338,26 @@ async function recalculateWaitingMosForProduct(
       ).map(normalizeLegacyMoMove);
 
   const affectedMoIds = new Set<number>();
+  const pendingPickAllocationsByMo = new Map<
+    number,
+    {
+      mo: {
+        id: number;
+        companyId: number | null;
+        salesOrderId: number | null;
+        ownerCompanyId: number | null;
+        moNumber: string;
+      };
+      allocs: Array<{
+        componentId: number;
+        lotId: number;
+        lotNumber: string;
+        expiryDate: string | null;
+        fromLocation: string;
+        qty: number;
+      }>;
+    }
+  >();
 
   for (const move of shortageMoves) {
     if (
@@ -3289,38 +3427,40 @@ async function recalculateWaitingMosForProduct(
         .where(eq(moMaterialMoves.id, move.id));
 
       if (mcReady && mo.companyId && allocations.length > 0) {
-        const pickNumber = await getNextCompanySequence(tx, mo.companyId, 'PICK');
-        const [newPick] = await tx
-          .insert(componentPickingRequests)
-          .values({
+        const entry = pendingPickAllocationsByMo.get(mo.id) || {
+          mo: {
+            id: mo.id,
             companyId: mo.companyId,
-            pickNumber,
             salesOrderId: mo.salesOrderId,
-            moId: mo.id,
             ownerCompanyId: mo.ownerCompanyId ?? mo.companyId,
-            status: 'waiting_warehouse',
-            notes: `Picking tambahan setelah stok komponen tersedia (${mo.moNumber})`,
-          })
-          .returning();
-
-        await tx.insert(componentPickingLines).values(
-          allocations.map((alloc) => ({
-            pickingRequestId: newPick.id,
+            moNumber: mo.moNumber,
+          },
+          allocs: [],
+        };
+        for (const alloc of allocations) {
+          entry.allocs.push({
             componentId,
             lotId: alloc.lotId,
             lotNumber: alloc.lotNumber,
             expiryDate: alloc.expiryDate,
             fromLocation: alloc.fromLocation,
-            toLocation: 'WH-SHI/Production',
-            qtyRequested: alloc.qty.toFixed(3),
-            qtyPickedActual: '0.000',
-            qtyReceivedProduction: '0.000',
-          }))
-        );
+            qty: alloc.qty,
+          });
+        }
+        pendingPickAllocationsByMo.set(mo.id, entry);
       }
 
       affectedMoIds.add(mo.id);
     }
+  }
+
+  for (const entry of pendingPickAllocationsByMo.values()) {
+    await upsertConsolidatedWaitingPickingForMo(
+      tx,
+      entry.mo,
+      entry.allocs,
+      `Picking komponen terpadu ${entry.mo.moNumber} (FEFO/FIFO)`
+    );
   }
 
   for (const moId of affectedMoIds) {
@@ -7690,34 +7830,21 @@ export async function createComponentPickingForMo(
       throw new Error('Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.');
     }
 
-    const pickNumber = await getNextCompanySequence(tx, shiCompanyId, 'PICK');
-    const [created] = await tx
-      .insert(componentPickingRequests)
-      .values({
+    const created = await upsertConsolidatedWaitingPickingForMo(
+      tx,
+      {
+        id: mo.id,
         companyId: shiCompanyId,
-        pickNumber,
         salesOrderId: mo.salesOrderId,
-        moId: mo.id,
         ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
-        status: 'waiting_warehouse',
-        notes: `Picking komponen ${mo.moNumber}`,
-      })
-      .returning();
-
-    await tx.insert(componentPickingLines).values(
-      allocationsToCreate.map((a) => ({
-        pickingRequestId: created.id,
-        componentId: a.componentId,
-        lotId: a.lotId,
-        lotNumber: a.lotNumber,
-        expiryDate: a.expiryDate,
-        fromLocation: a.fromLocation,
-        toLocation: 'WH-SHI/Production',
-        qtyRequested: a.qty.toFixed(3),
-        qtyPickedActual: '0.000',
-        qtyReceivedProduction: '0.000',
-      }))
+        moNumber: mo.moNumber,
+      },
+      allocationsToCreate,
+      `Picking komponen terpadu ${mo.moNumber}`
     );
+    if (!created) {
+      throw new Error('Gagal membuat dokumen Picking Request komponen.');
+    }
 
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
@@ -7725,7 +7852,7 @@ export async function createComponentPickingForMo(
       action: 'create_component_picking',
       entityType: 'component_picking_request',
       entityId: created.id,
-      summary: `Membuat Picking Request ${created.pickNumber} untuk ${mo.moNumber}`,
+      summary: `Menyusun Picking Request terpadu ${created.pickNumber} untuk ${mo.moNumber} (${allocationsToCreate.length} baris komponen)`,
     });
 
     return created;

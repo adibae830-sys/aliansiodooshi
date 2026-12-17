@@ -26,6 +26,7 @@ import {
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
+import { SalesOrderPayload } from './OdooSalesFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { ManufacturingOrderDetailView } from './ManufacturingOrderDetailView';
 import {
@@ -125,6 +126,50 @@ interface OdooManufacturingViewProps {
       notes?: string;
     }>;
   }) => Promise<void>;
+  onUpdateDraftSo?: (soId: number, payload: SalesOrderPayload) => Promise<void>;
+  onConfirmSo?: (soId: number) => Promise<void>;
+  onCancelSo?: (soId: number) => Promise<void>;
+  onDeliverSo?: (soId: number) => Promise<void>;
+  onUnlockSo?: (soId: number) => Promise<void>;
+  onLockSo?: (soId: number) => Promise<void>;
+  onCreateInvoiceForSo?: (soId: number) => Promise<void>;
+  onCreateMaklonPoFromSo?: (
+    soId: number,
+    payload?: { expectedDate?: string; autoSend?: boolean; notes?: string }
+  ) => Promise<number | void>;
+  onCreateMoFromSo?: (
+    soId: number,
+    payload?: {
+      plans?: Array<{
+        salesOrderLineId?: number | null;
+        productId?: number | null;
+        bomId?: number | null;
+        batches: Array<{
+          qtyToProduce: number;
+          scheduledDate: string;
+          batchLotNumber?: string;
+          notes?: string;
+        }>;
+      }>;
+      bomId?: number | null;
+      qtyToProduce?: number;
+      scheduledDate?: string;
+      batchLotNumber?: string;
+      notes?: string;
+    }
+  ) => Promise<number | void>;
+  onOpenPurchaseOrder?: (poId: number) => void;
+  onCreateTradingSalesInvoiceDraft?: (payload: {
+    customerDoId?: number | null;
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
+  onCreateShiServiceInvoiceDraft?: (payload: {
+    internalWarehouseDoId?: number | null;
+    salesOrderId?: number | null;
+  }) => Promise<number | void>;
+  onOpenNewPartner?: () => void;
+  onOpenDelivery?: () => void;
 }
 
 const MO_STAGES = [
@@ -195,6 +240,20 @@ export function OdooManufacturingView({
   onReportProductionOutput,
   onValidateMoCompletion,
   onCreateMaterialReturn,
+  onUpdateDraftSo,
+  onConfirmSo,
+  onCancelSo,
+  onDeliverSo,
+  onUnlockSo,
+  onLockSo,
+  onCreateInvoiceForSo,
+  onCreateMaklonPoFromSo,
+  onCreateMoFromSo,
+  onOpenPurchaseOrder,
+  onCreateTradingSalesInvoiceDraft,
+  onCreateShiServiceInvoiceDraft,
+  onOpenNewPartner,
+  onOpenDelivery,
 }: OdooManufacturingViewProps) {
   useI18n();
   const [viewMode, setViewMode] = useState<
@@ -734,6 +793,24 @@ export function OdooManufacturingView({
           onReportProductionOutput={onReportProductionOutput}
           onValidateMoCompletion={onValidateMoCompletion}
           onCreateMaterialReturn={onCreateMaterialReturn}
+          onSelectMo={(moId) => {
+            setSelectedMoId(moId);
+            setViewMode('form');
+          }}
+          onUpdateDraftSo={onUpdateDraftSo}
+          onConfirmSo={onConfirmSo}
+          onCancelSo={onCancelSo}
+          onDeliverSo={onDeliverSo}
+          onUnlockSo={onUnlockSo}
+          onLockSo={onLockSo}
+          onCreateInvoiceForSo={onCreateInvoiceForSo}
+          onCreateMaklonPoFromSo={onCreateMaklonPoFromSo}
+          onCreateMoFromSo={onCreateMoFromSo}
+          onOpenPurchaseOrder={onOpenPurchaseOrder}
+          onCreateTradingSalesInvoiceDraft={onCreateTradingSalesInvoiceDraft}
+          onCreateShiServiceInvoiceDraft={onCreateShiServiceInvoiceDraft}
+          onOpenNewPartner={onOpenNewPartner}
+          onOpenDelivery={onOpenDelivery}
         />
         <NewManufacturingOrderModal
           open={newMoModalOpen}
