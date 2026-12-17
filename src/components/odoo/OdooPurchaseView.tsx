@@ -86,6 +86,8 @@ interface OdooPurchaseViewProps {
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
   onRejectPr?: (prId: number, notes?: string) => Promise<void>;
   onOpenManufacturingOrder?: (moId: number) => void;
+  filterMoId?: number | null;
+  onClearFilterMoId?: () => void;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
   onUpdateVendorReturnStage?: (
@@ -127,6 +129,8 @@ export function OdooPurchaseView({
   onApprovePr,
   onRejectPr,
   onOpenManufacturingOrder,
+  filterMoId,
+  onClearFilterMoId,
   onCreateProduct,
   onUpdateProduct,
   onUpdateVendorReturnStage,
@@ -214,6 +218,10 @@ export function OdooPurchaseView({
     setGroupBy('');
     setSearch('');
   }, [subMenu]);
+
+  useEffect(() => {
+    setSelectedPrIds([]);
+  }, [filterMoId, subMenu]);
 
   const isShiCompany = data.activeCompany?.companyRole === 'manufacturer_maklon';
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
@@ -547,6 +555,7 @@ export function OdooPurchaseView({
   };
 
   const filteredPrs = (data.purchaseRequests || []).filter((pr) => {
+    if (filterMoId && pr.sourceMoId !== filterMoId) return false;
     for (const fk of activeFilters) {
       if (fk === 'pending_approval' && pr.approvalStatus !== 'pending_approval') return false;
       if (fk === 'approved' && pr.approvalStatus !== 'approved') return false;
@@ -1660,8 +1669,47 @@ export function OdooPurchaseView({
             setConvertPrModalOpen(true);
           };
 
+          const activeFilterMo = filterMoId ? moMap.get(filterMoId) || null : null;
+
           return (
           <div className="p-4 sm:p-5 space-y-4">
+            {filterMoId && (
+              <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-teal-900">
+                  <span className="font-semibold">
+                    Filter Aktif MO:{' '}
+                    <span className="font-mono">
+                      {activeFilterMo?.moNumber || `MO #${filterMoId}`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-teal-800">
+                    Menampilkan hanya Purchase Request Shortage milik MO ini.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeFilterMo && onOpenManufacturingOrder && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenManufacturingOrder(activeFilterMo.id)}
+                      className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
+                    >
+                      Kembali ke Detail MO
+                    </button>
+                  )}
+                  {onClearFilterMoId && (
+                    <button
+                      type="button"
+                      onClick={onClearFilterMoId}
+                      className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Tampilkan Semua MO
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="bg-amber-50 border border-amber-200 rounded px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-semibold">Purchase Request Otomatis dari Kekurangan Bahan MO</span>
@@ -1724,7 +1772,9 @@ export function OdooPurchaseView({
                     {filteredPrs.length === 0 ? (
                       <tr>
                         <td colSpan={11} className="py-10 text-center text-slate-500">
-                          Belum ada Purchase Request shortage bahan baku.
+                          {filterMoId
+                            ? `Tidak ada Purchase Request shortage untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
+                            : 'Belum ada Purchase Request shortage bahan baku.'}
                         </td>
                       </tr>
                     ) : (

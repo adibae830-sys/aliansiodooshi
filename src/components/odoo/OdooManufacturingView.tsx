@@ -71,8 +71,9 @@ interface OdooManufacturingViewProps {
     }
   ) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
-  onOpenPurchasePr?: () => void;
-  onOpenInventoryPicking?: () => void;
+  onOpenPurchasePr?: (moId?: number) => void;
+  onOpenInventoryPicking?: (moId?: number) => void;
+  onOpenSalesOrder?: (soId: number) => void;
   onCreateBomVersion?: (
     bomId: number,
     payload?: {
@@ -184,6 +185,7 @@ export function OdooManufacturingView({
   onJumpToApp,
   onOpenPurchasePr,
   onOpenInventoryPicking,
+  onOpenSalesOrder,
   onCreateBomVersion,
   onActivateBomVersion,
   onRecalculateMoMaterials,
@@ -722,6 +724,7 @@ export function OdooManufacturingView({
           onChangeSubMenu={onChangeSubMenu}
           onOpenPurchasePr={onOpenPurchasePr}
           onOpenInventoryPicking={onOpenInventoryPicking}
+          onOpenSalesOrder={onOpenSalesOrder}
           onAdvanceStage={onAdvanceStage}
           onScheduleMo={onScheduleMo}
           onRecalculateMoMaterials={onRecalculateMoMaterials}
@@ -752,7 +755,8 @@ export function OdooManufacturingView({
             <button
               type="button"
               onClick={() => setNewMoModalOpen(true)}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
+              style={{ backgroundColor: accentColor }}
+              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -761,7 +765,8 @@ export function OdooManufacturingView({
             <button
               type="button"
               onClick={onOpenNewBom}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
+              style={{ backgroundColor: accentColor }}
+              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -773,7 +778,8 @@ export function OdooManufacturingView({
                 setSelectedProductId(null);
                 setProductFormMode('new');
               }}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
+              style={{ backgroundColor: accentColor }}
+              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
@@ -1082,11 +1088,16 @@ export function OdooManufacturingView({
                     title={item.title}
                     aria-label={item.title}
                     onClick={() => setViewMode(item.key)}
+                    style={
+                      active
+                        ? { backgroundColor: `${accentColor}1A`, color: accentColor }
+                        : undefined
+                    }
                     className={`p-1.5 transition-colors ${
                       idx > 0 ? 'border-l border-slate-200' : ''
                     } ${
                       active
-                        ? 'bg-emerald-50 text-[#2E7D32] font-semibold'
+                        ? 'font-semibold'
                         : 'bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                     }`}
                   >
@@ -1259,7 +1270,8 @@ export function OdooManufacturingView({
                                     <button
                                       type="button"
                                       onClick={() => setNewMoModalOpen(true)}
-                                      className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5"
+                                      style={{ backgroundColor: accentColor }}
+                                      className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 transition-opacity"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
                                       <span>Buat Manufacturing Order</span>
@@ -1733,7 +1745,8 @@ export function OdooManufacturingView({
                           type="button"
                           disabled={busyId === `bom-act-${selectedBom.id}`}
                           onClick={() => onActivateBomVersion(selectedBom.id)}
-                          className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] text-white rounded hover:bg-[#236327] disabled:opacity-60"
+                          style={{ backgroundColor: accentColor }}
+                          className="px-3.5 py-1.5 text-xs font-semibold text-white rounded hover:opacity-95 disabled:opacity-60 transition-opacity"
                         >
                           {busyId === `bom-act-${selectedBom.id}`
                             ? 'Mengaktifkan...'

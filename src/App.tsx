@@ -740,6 +740,8 @@ export default function App() {
   const [jumpMoId, setJumpMoId] = useState<number | null>(null);
   const [jumpSoId, setJumpSoId] = useState<number | null>(null);
   const [jumpPoId, setJumpPoId] = useState<number | null>(null);
+  const [jumpInventoryMoId, setJumpInventoryMoId] = useState<number | null>(null);
+  const [jumpPurchaseMoId, setJumpPurchaseMoId] = useState<number | null>(null);
   const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -933,12 +935,16 @@ export default function App() {
     setActiveApp(app);
     setOpenDropdownId(null);
     setJumpMoId(null);
+    if (app !== 'inventory') setJumpInventoryMoId(null);
+    if (app !== 'purchase') setJumpPurchaseMoId(null);
   };
 
   const setAppSubMenu = (app: Exclude<OdooAppKey, 'home'>, sub: string) => {
     setSubMenuMap((prev) => ({ ...prev, [app]: sub }));
     setOpenDropdownId(null);
     setJumpMoId(null);
+    if (app === 'inventory' && sub !== 'picking_fg') setJumpInventoryMoId(null);
+    if (app === 'purchase' && sub !== 'pr_shortage') setJumpPurchaseMoId(null);
   };
 
   const workspaceCacheRef = useRef<Map<string, ErpWorkspace>>(new Map());
@@ -1286,6 +1292,9 @@ export default function App() {
     if (resolvedApp !== activeAppRef.current) {
       setActiveApp(resolvedApp);
     }
+    setJumpMoId(null);
+    setJumpInventoryMoId(null);
+    setJumpPurchaseMoId(null);
     const targetScopeKey = buildScopeKey(user?.id, nextCompanyId, nextSelectedIds);
     const cached = workspaceCacheRef.current.get(targetScopeKey);
     if (cached) {
@@ -2474,15 +2483,38 @@ export default function App() {
               onCreateProduct={handleCreateProduct}
               onUpdateProduct={handleUpdateProduct}
               onJumpToApp={selectApp}
-              onOpenPurchasePr={() => {
-                setAppSubMenu('purchase', 'pr_shortage');
+              onOpenPurchasePr={(moId) => {
+                if (!canAccessApp('purchase')) {
+                  showToast('err', 'Akses ke modul Pembelian ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpPurchaseMoId(moId ?? null);
+                setSubMenuMap((prev) => ({ ...prev, purchase: 'pr_shortage' }));
                 setActiveApp('purchase');
                 setLastApp('purchase');
+                setOpenDropdownId(null);
               }}
-              onOpenInventoryPicking={() => {
-                setAppSubMenu('inventory', 'picking_fg');
+              onOpenInventoryPicking={(moId) => {
+                if (!canAccessApp('inventory')) {
+                  showToast('err', 'Akses ke modul Inventaris ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpInventoryMoId(moId ?? null);
+                setSubMenuMap((prev) => ({ ...prev, inventory: 'picking_fg' }));
                 setActiveApp('inventory');
                 setLastApp('inventory');
+                setOpenDropdownId(null);
+              }}
+              onOpenSalesOrder={(soId) => {
+                if (!canAccessApp('sales')) {
+                  showToast('err', 'Akses ke modul Penjualan ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpSoId(soId);
+                setSubMenuMap((prev) => ({ ...prev, sales: 'orders' }));
+                setActiveApp('sales');
+                setLastApp('sales');
+                setOpenDropdownId(null);
               }}
               onAdvanceStage={(moId, nextStage, qcNotes) =>
                 runAction(
@@ -3018,6 +3050,8 @@ export default function App() {
                 setActiveApp('manufacturing');
                 setLastApp('manufacturing');
               }}
+              filterMoId={jumpInventoryMoId}
+              onClearFilterMoId={() => setJumpInventoryMoId(null)}
               onJumpToApp={selectApp}
             />
           )}
@@ -3097,6 +3131,8 @@ export default function App() {
               onJumpToApp={selectApp}
               jumpPoId={jumpPoId}
               onConsumeJumpPoId={() => setJumpPoId(null)}
+              filterMoId={jumpPurchaseMoId}
+              onClearFilterMoId={() => setJumpPurchaseMoId(null)}
               onCreateShiSoFromPo={async (poId) => {
                 setBusyId(`shi-so-from-po-${poId}`);
                 try {

@@ -79,8 +79,9 @@ export interface ManufacturingOrderDetailViewProps {
   onToggleStar: (moId: number) => void;
   onJumpToApp: (app: OdooAppKey) => void;
   onChangeSubMenu?: (sub: ManufacturingSubMenu) => void;
-  onOpenPurchasePr?: () => void;
-  onOpenInventoryPicking?: () => void;
+  onOpenPurchasePr?: (moId?: number) => void;
+  onOpenInventoryPicking?: (moId?: number) => void;
+  onOpenSalesOrder?: (soId: number) => void;
   onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
   onScheduleMo?: (
     moId: number,
@@ -248,6 +249,7 @@ export function ManufacturingOrderDetailView({
   onChangeSubMenu,
   onOpenPurchasePr,
   onOpenInventoryPicking,
+  onOpenSalesOrder,
   onAdvanceStage,
   onScheduleMo,
   onRecalculateMoMaterials,
@@ -258,7 +260,10 @@ export function ManufacturingOrderDetailView({
   onValidateMoCompletion,
   onCreateMaterialReturn,
 }: ManufacturingOrderDetailViewProps) {
-  const [activeTab, setActiveTab] = useState<'components' | 'work_orders' | 'misc'>('components');
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const [activeTab, setActiveTab] = useState<'components' | 'transfers' | 'work_orders' | 'misc'>(
+    'components'
+  );
   const [schedDrawerOpen, setSchedDrawerOpen] = useState(selectedMo.stage === 'draft');
   const [schedDate, setSchedDate] = useState(selectedMo.scheduledDate || '');
   const [schedBatchLot, setSchedBatchLot] = useState(selectedMo.batchLotNumber || '');
@@ -290,6 +295,7 @@ export function ManufacturingOrderDetailView({
   const outputCardRef = useRef<HTMLDivElement | null>(null);
   const returnCardRef = useRef<HTMLDivElement | null>(null);
   const schedCardRef = useRef<HTMLDivElement | null>(null);
+  const tabsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Sync form state whenever selected MO changes
   useEffect(() => {
@@ -317,42 +323,110 @@ export function ManufacturingOrderDetailView({
     }
   }, [selectedMo.id]);
 
-  // Derived MO relations
+  // Derived MO relations (strictly scoped to selectedMo.id AND active company scope)
+  const scopedCompanyIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (selectedMo.companyId) ids.add(selectedMo.companyId);
+    if (selectedMo.ownerCompanyId) ids.add(selectedMo.ownerCompanyId);
+    if (data.activeCompany?.id) ids.add(data.activeCompany.id);
+    (data.selectedCompanyIds || []).forEach((id) => ids.add(id));
+    return ids;
+  }, [selectedMo.companyId, selectedMo.ownerCompanyId, data.activeCompany?.id, data.selectedCompanyIds]);
+
+  const matchesCompanyScope = (
+    companyId?: number | null,
+    ownerCompanyId?: number | null,
+    physicalCompanyId?: number | null
+  ) => {
+    if (scopedCompanyIds.size === 0) return true;
+    const refs = [companyId, ownerCompanyId, physicalCompanyId].filter(
+      (x): x is number => typeof x === 'number' && x > 0
+    );
+    if (refs.length === 0) return true;
+    return refs.some((id) => scopedCompanyIds.has(id));
+  };
+
   const moMoves = useMemo(
-    () => data.moMaterialMoves.filter((mv) => mv.moId === selectedMo.id),
-    [data.moMaterialMoves, selectedMo.id]
+    () =>
+      data.moMaterialMoves.filter(
+        (mv) =>
+          mv.moId === selectedMo.id &&
+          matchesCompanyScope(mv.companyId, mv.ownerCompanyId)
+      ),
+    [data.moMaterialMoves, selectedMo.id, scopedCompanyIds]
   );
+
   const moPickings = useMemo(
     () =>
       (data.componentPickingRequests || []).filter(
-        (p) => p.moId === selectedMo.id && p.status !== 'cancelled'
+        (p) =>
+          p.moId === selectedMo.id &&
+          p.status !== 'cancelled' &&
+          matchesCompanyScope(p.companyId, p.ownerCompanyId)
       ),
-    [data.componentPickingRequests, selectedMo.id]
+    [data.componentPickingRequests, selectedMo.id, scopedCompanyIds]
   );
+
   const moPrs = useMemo(
-    () => (data.purchaseRequests || []).filter((pr) => pr.sourceMoId === selectedMo.id),
-    [data.purchaseRequests, selectedMo.id]
+    () =>
+      (data.purchaseRequests || []).filter(
+        (pr) =>
+          pr.sourceMoId === selectedMo.id &&
+          pr.approvalStatus !== 'cancelled' &&
+          matchesCompanyScope(
+            pr.companyId,
+            pr.buyerCompanyId ?? pr.tradingOwnerId,
+            pr.physicalCompanyId
+          )
+      ),
+    [data.purchaseRequests, selectedMo.id, scopedCompanyIds]
   );
+
   const moOutputs = useMemo(
-    () => (data.productionOutputs || []).filter((o) => o.moId === selectedMo.id),
-    [data.productionOutputs, selectedMo.id]
+    () =>
+      (data.productionOutputs || []).filter(
+        (o) => o.moId === selectedMo.id && matchesCompanyScope(o.companyId)
+      ),
+    [data.productionOutputs, selectedMo.id, scopedCompanyIds]
   );
+
   const moFgTransfers = useMemo(
-    () => (data.fgReceiptTransfers || []).filter((f) => f.moId === selectedMo.id),
-    [data.fgReceiptTransfers, selectedMo.id]
+    () =>
+      (data.fgReceiptTransfers || []).filter(
+        (f) =>
+          f.moId === selectedMo.id &&
+          matchesCompanyScope(f.companyId, f.ownerCompanyId)
+      ),
+    [data.fgReceiptTransfers, selectedMo.id, scopedCompanyIds]
   );
+
   const moReturns = useMemo(
-    () => (data.materialReturns || []).filter((r) => r.moId === selectedMo.id),
-    [data.materialReturns, selectedMo.id]
+    () =>
+      (data.materialReturns || []).filter(
+        (r) =>
+          r.moId === selectedMo.id &&
+          r.status !== 'cancelled' &&
+          matchesCompanyScope(r.companyId, r.ownerCompanyId)
+      ),
+    [data.materialReturns, selectedMo.id, scopedCompanyIds]
   );
-  const linkedPos = useMemo(
-    () => data.purchaseOrders.filter((p) => p.sourceMoId === selectedMo.id),
-    [data.purchaseOrders, selectedMo.id]
-  );
+
+  const linkedPos = useMemo(() => {
+    const convertedPoIds = new Set(
+      moPrs.map((pr) => pr.convertedPoId).filter((id): id is number => Boolean(id))
+    );
+    return data.purchaseOrders.filter(
+      (p) => p.sourceMoId === selectedMo.id || convertedPoIds.has(p.id)
+    );
+  }, [data.purchaseOrders, selectedMo.id, moPrs]);
+
   const linkedCmrs = useMemo(
     () => data.clientMaterialReceipts.filter((c) => c.sourceMoId === selectedMo.id),
     [data.clientMaterialReceipts, selectedMo.id]
   );
+
+  const moTransfersCount =
+    moPickings.length + moPrs.length + moFgTransfers.length + moReturns.length;
 
   // User lookup map from registeredUsers + workspaceMembers + active user
   const userNameMap = useMemo(() => {
@@ -788,14 +862,16 @@ export function ManufacturingOrderDetailView({
               type="button"
               onClick={onBackToList}
               title="Kembali ke daftar Manufacturing Orders"
-              className="p-1.5 rounded-md text-[#2E7D32] hover:bg-emerald-50 transition-colors shrink-0"
+              style={{ color: accentColor }}
+              className="p-1.5 rounded-md hover:bg-slate-100 transition-colors shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onBackToList}
-              className="font-semibold text-[#2E7D32] hover:underline truncate"
+              style={{ color: accentColor }}
+              className="font-semibold hover:underline truncate"
             >
               Manufacturing Orders
             </button>
@@ -838,9 +914,10 @@ export function ManufacturingOrderDetailView({
                       ? 'Selesaikan MO & buat Transfer Barang Jadi (FG)'
                       : 'Tersedia setelah tahap Filling & Pengemasan'
                   }
+                  style={canClickMarkDone ? { backgroundColor: accentColor } : undefined}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
                     canClickMarkDone
-                      ? 'bg-[#2E7D32] hover:bg-[#236327] text-white shadow-xs'
+                      ? 'text-white shadow-xs hover:opacity-95'
                       : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
@@ -888,7 +965,8 @@ export function ManufacturingOrderDetailView({
                     confirmSchedule: true,
                   })
                 }
-                className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shadow-xs"
+                style={{ backgroundColor: accentColor }}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shadow-xs"
               >
                 {busyId === `schedule-mo-${selectedMo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -905,9 +983,14 @@ export function ManufacturingOrderDetailView({
                   type="button"
                   disabled={busyId === `recalc-mo-${selectedMo.id}`}
                   onClick={() => onRecalculateMoMaterials(selectedMo.id)}
+                  style={
+                    selectedMo.stage === 'material_check' && hasShortage
+                      ? { backgroundColor: accentColor }
+                      : undefined
+                  }
                   className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60 ${
                     selectedMo.stage === 'material_check' && hasShortage
-                      ? 'bg-[#2E7D32] hover:bg-[#236327] text-white shadow-xs'
+                      ? 'text-white shadow-xs hover:opacity-95'
                       : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
@@ -958,7 +1041,8 @@ export function ManufacturingOrderDetailView({
                     ? 'Pastikan semua komponen siap & sudah diterima oleh produksi dari Gudang'
                     : undefined
                 }
-                className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-xs"
+                style={{ backgroundColor: accentColor }}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-xs"
               >
                 {busyId === `advance-mo-${selectedMo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -967,25 +1051,28 @@ export function ManufacturingOrderDetailView({
               </button>
             )}
 
-            {/* Buka Picking / Transfers */}
-            {(moPickings.length > 0 || moFgTransfers.length > 0) && (
+            {/* Buka Picking / Transfers khusus MO ini */}
+            {moTransfersCount > 0 && (
               <button
                 type="button"
-                onClick={() =>
-                  onOpenInventoryPicking ? onOpenInventoryPicking() : onJumpToApp('inventory')
-                }
+                onClick={() => {
+                  setActiveTab('transfers');
+                  setTimeout(() => {
+                    tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 50);
+                }}
                 className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
               >
-                Picking / Terima FG
+                Transfers MO ({moTransfersCount})
               </button>
             )}
 
-            {/* PR Shortage shortcut */}
+            {/* PR Shortage khusus MO ini */}
             {moPrs.length > 0 && (
               <button
                 type="button"
                 onClick={() =>
-                  onOpenPurchasePr ? onOpenPurchasePr() : onJumpToApp('purchase')
+                  onOpenPurchasePr ? onOpenPurchasePr(selectedMo.id) : onJumpToApp('purchase')
                 }
                 className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap"
               >
@@ -1039,12 +1126,11 @@ export function ManufacturingOrderDetailView({
                 return (
                   <div
                     key={st.key}
+                    style={isCurrent ? { backgroundColor: accentColor } : undefined}
                     className={`px-3 py-1.5 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors ${
                       idx > 0 ? 'border-l border-slate-200' : ''
                     } ${
-                      isCurrent
-                        ? 'bg-[#2E7D32] text-white font-semibold'
-                        : 'text-slate-500 bg-white'
+                      isCurrent ? 'text-white font-semibold' : 'text-slate-500 bg-white'
                     }`}
                   >
                     {isCurrent && (
@@ -1088,7 +1174,12 @@ export function ManufacturingOrderDetailView({
               <div className="flex flex-wrap items-stretch border border-slate-200 rounded-md overflow-hidden bg-white divide-x divide-slate-200">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('components')}
+                  onClick={() => {
+                    setActiveTab('components');
+                    setTimeout(() => {
+                      tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 50);
+                  }}
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <ClipboardList className="w-3.5 h-3.5 text-slate-500" />
@@ -1100,8 +1191,13 @@ export function ManufacturingOrderDetailView({
 
                 <button
                   type="button"
-                  onClick={() => onJumpToApp('sales')}
-                  className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
+                  disabled={!selectedMo.salesOrderId}
+                  onClick={() => {
+                    if (!selectedMo.salesOrderId) return;
+                    if (onOpenSalesOrder) onOpenSalesOrder(selectedMo.salesOrderId);
+                    else onJumpToApp('sales');
+                  }}
+                  className="px-3 py-1.5 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-default flex items-center gap-2 text-xs transition-colors"
                 >
                   <DollarSign className="w-3.5 h-3.5 text-[#EA580C]" />
                   <div className="text-left leading-tight">
@@ -1114,11 +1210,12 @@ export function ManufacturingOrderDetailView({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    moPrs.length > 0 && onOpenPurchasePr
-                      ? onOpenPurchasePr()
-                      : onJumpToApp('purchase')
-                  }
+                  onClick={() => {
+                    setActiveTab('transfers');
+                    setTimeout(() => {
+                      tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 50);
+                  }}
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <Wrench className="w-3.5 h-3.5 text-[#0284C7]" />
@@ -1152,16 +1249,18 @@ export function ManufacturingOrderDetailView({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    onOpenInventoryPicking ? onOpenInventoryPicking() : onJumpToApp('inventory')
-                  }
+                  onClick={() => {
+                    setActiveTab('transfers');
+                    setTimeout(() => {
+                      tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 50);
+                  }}
+                  title="Tampilkan Pick Komponen, PR Shortage, Transfer FG & Retur milik MO ini"
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <Truck className="w-3.5 h-3.5 text-[#017E84]" />
                   <div className="text-left leading-tight">
-                    <div className="font-mono font-bold text-slate-900">
-                      {moPickings.length + moFgTransfers.length}
-                    </div>
+                    <div className="font-mono font-bold text-slate-900">{moTransfersCount}</div>
                     <div className="text-[10px] text-slate-500">Transfers</div>
                   </div>
                 </button>
@@ -1391,7 +1490,8 @@ export function ManufacturingOrderDetailView({
                               confirmSchedule: true,
                             })
                           }
-                          className="px-3 py-1.5 rounded bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold disabled:opacity-60"
+                          style={{ backgroundColor: accentColor }}
+                          className="px-3 py-1.5 rounded text-white hover:opacity-95 font-semibold disabled:opacity-60"
                         >
                           Konfirmasi Jadwal → Cek Bahan
                         </button>
@@ -1401,14 +1501,19 @@ export function ManufacturingOrderDetailView({
                 )}
 
               {/* Bottom Tabs */}
-              <div className="mt-7">
+              <div ref={tabsSectionRef} className="mt-7">
                 <div className="flex flex-wrap border-b border-slate-200 gap-6 text-xs">
                   <button
                     type="button"
                     onClick={() => setActiveTab('components')}
+                    style={
+                      activeTab === 'components'
+                        ? { borderBottomColor: accentColor, color: accentColor }
+                        : undefined
+                    }
                     className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
                       activeTab === 'components'
-                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        ? ''
                         : 'border-transparent text-slate-500 hover:text-slate-900'
                     }`}
                   >
@@ -1417,10 +1522,32 @@ export function ManufacturingOrderDetailView({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setActiveTab('transfers')}
+                    style={
+                      activeTab === 'transfers'
+                        ? { borderBottomColor: accentColor, color: accentColor }
+                        : undefined
+                    }
+                    className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
+                      activeTab === 'transfers'
+                        ? ''
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {activeTab === 'transfers' && <Check className="w-3.5 h-3.5" />}
+                    <span>Transfers ({moTransfersCount})</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('work_orders')}
+                    style={
+                      activeTab === 'work_orders'
+                        ? { borderBottomColor: accentColor, color: accentColor }
+                        : undefined
+                    }
                     className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
                       activeTab === 'work_orders'
-                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        ? ''
                         : 'border-transparent text-slate-500 hover:text-slate-900'
                     }`}
                   >
@@ -1430,9 +1557,14 @@ export function ManufacturingOrderDetailView({
                   <button
                     type="button"
                     onClick={() => setActiveTab('misc')}
+                    style={
+                      activeTab === 'misc'
+                        ? { borderBottomColor: accentColor, color: accentColor }
+                        : undefined
+                    }
                     className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
                       activeTab === 'misc'
-                        ? 'border-[#2E7D32] text-[#2E7D32]'
+                        ? ''
                         : 'border-transparent text-slate-500 hover:text-slate-900'
                     }`}
                   >
@@ -1566,7 +1698,8 @@ export function ManufacturingOrderDetailView({
                         <button
                           type="button"
                           onClick={() => onChangeSubMenu('bom')}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2E7D32] hover:underline"
+                          style={{ color: accentColor }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>Tambah Komponen (Add a line) via Formula BoM</span>
@@ -1584,12 +1717,12 @@ export function ManufacturingOrderDetailView({
                           type="button"
                           onClick={() =>
                             onOpenInventoryPicking
-                              ? onOpenInventoryPicking()
+                              ? onOpenInventoryPicking(selectedMo.id)
                               : onJumpToApp('inventory')
                           }
                           className="text-[11px] font-semibold text-[#017E84] hover:underline"
                         >
-                          Kelola Antrean Picking di Inventaris →
+                          Kelola Picking MO Ini di Inventaris →
                         </button>
                       </div>
                       {moPickings.length === 0 ? (
@@ -1630,7 +1763,8 @@ export function ManufacturingOrderDetailView({
                                       type="button"
                                       disabled={busyId === `confirm-pick-${pk.id}`}
                                       onClick={() => onConfirmPickingReceipt(pk.id)}
-                                      className="px-3 py-1 rounded bg-[#2E7D32] hover:bg-[#236327] text-white text-[11px] font-semibold disabled:opacity-60"
+                                      style={{ backgroundColor: accentColor }}
+                                      className="px-3 py-1 rounded text-white hover:opacity-95 text-[11px] font-semibold disabled:opacity-60"
                                     >
                                       {busyId === `confirm-pick-${pk.id}`
                                         ? 'Mengonfirmasi...'
@@ -1654,11 +1788,13 @@ export function ManufacturingOrderDetailView({
                           <button
                             type="button"
                             onClick={() =>
-                              onOpenPurchasePr ? onOpenPurchasePr() : onJumpToApp('purchase')
+                              onOpenPurchasePr
+                                ? onOpenPurchasePr(selectedMo.id)
+                                : onJumpToApp('purchase')
                             }
                             className="text-[11px] font-semibold text-[#017E84] hover:underline"
                           >
-                            Buka Persetujuan PR di Pembelian →
+                            Buka PR Shortage MO Ini di Pembelian →
                           </button>
                         </div>
                         <div className="space-y-1.5 text-xs">
@@ -1696,6 +1832,327 @@ export function ManufacturingOrderDetailView({
                               </div>
                             );
                           })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 2: TRANSFERS & PR SHORTAGE KHUSUS MO AKTIF */}
+                {activeTab === 'transfers' && (
+                  <div className="mt-4 space-y-5 text-xs">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-900">
+                          Dokumen Transfers &amp; Pemenuhan Bahan Khusus MO {selectedMo.moNumber}
+                        </span>
+                        <span className="ml-2 text-[11px] text-slate-500">
+                          ({moPickings.length} Pick · {moPrs.length} PR Shortage · {moFgTransfers.length} Transfer FG · {moReturns.length} Retur)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {onOpenInventoryPicking && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInventoryPicking(selectedMo.id)}
+                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
+                          >
+                            Buka di Inventaris (Filter MO Ini) →
+                          </button>
+                        )}
+                        {moPrs.length > 0 && onOpenPurchasePr && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPurchasePr(selectedMo.id)}
+                            className="text-[11px] font-semibold text-amber-700 hover:underline"
+                          >
+                            Kelola PR Shortage MO Ini →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 1. Pick Komponen */}
+                    <div className="border border-slate-200 rounded-lg overflow-hidden">
+                      <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
+                        <span>1. Pick Komponen (WH-SHI/RM → WH-SHI/Production)</span>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {moPickings.length} Dokumen
+                        </span>
+                      </div>
+                      {moPickings.length === 0 ? (
+                        <div className="p-4 text-slate-500">
+                          Belum ada Pick Komponen untuk MO {selectedMo.moNumber}.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {moPickings.map((pk) => {
+                            const st = PICKING_STATUS_LABEL[pk.status] || {
+                              label: pk.status,
+                              tone: 'text-slate-700',
+                            };
+                            const pkLines = (data.componentPickingLines || []).filter(
+                              (l) => l.pickingRequestId === pk.id
+                            );
+                            return (
+                              <div key={pk.id} className="p-3.5 space-y-2 bg-white">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono font-bold text-[#017E84]">
+                                      {pk.pickNumber}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700">
+                                      {selectedMo.moNumber}
+                                    </span>
+                                    <span className={`font-semibold text-[11px] ${st.tone}`}>
+                                      {st.label}
+                                    </span>
+                                  </div>
+                                  {!isTradingCompany &&
+                                    canProduce &&
+                                    pk.status === 'picked_by_warehouse' &&
+                                    onConfirmPickingReceipt && (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === `confirm-pick-${pk.id}`}
+                                        onClick={() => onConfirmPickingReceipt(pk.id)}
+                                        style={{ backgroundColor: accentColor }}
+                                        className="px-3 py-1 rounded text-white hover:opacity-95 text-[11px] font-semibold disabled:opacity-60"
+                                      >
+                                        {busyId === `confirm-pick-${pk.id}`
+                                          ? 'Mengonfirmasi...'
+                                          : 'Konfirmasi Terima Bahan di Produksi'}
+                                      </button>
+                                    )}
+                                </div>
+                                {pkLines.length > 0 && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600">
+                                    {pkLines.map((pl) => {
+                                      const comp = productMap.get(pl.componentId);
+                                      return (
+                                        <div
+                                          key={pl.id}
+                                          className="flex items-center justify-between px-2.5 py-1 rounded bg-slate-50 border border-slate-100"
+                                        >
+                                          <span className="truncate mr-2">
+                                            {comp?.name || `Komponen #${pl.componentId}`}
+                                          </span>
+                                          <span className="font-mono shrink-0">
+                                            {formatQty(pl.qtyPickedActual || 0)} /{' '}
+                                            {formatQty(pl.qtyRequested)} {comp?.uom || ''}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. PR Shortage Terhubung ke MO */}
+                    <div className="border border-amber-200 rounded-lg overflow-hidden">
+                      <div className="px-3.5 py-2.5 bg-amber-50/50 border-b border-amber-200 font-semibold text-amber-900 flex items-center justify-between">
+                        <span>2. Purchase Request Shortage (PR Kebutuhan MO {selectedMo.moNumber})</span>
+                        <span className="font-mono text-[11px] text-amber-800">
+                          {moPrs.length} Dokumen
+                        </span>
+                      </div>
+                      {moPrs.length === 0 ? (
+                        <div className="p-4 bg-white text-slate-500">
+                          Tidak ada PR Shortage untuk MO {selectedMo.moNumber}.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto bg-white">
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                                <th className="py-2 px-3">No. PR</th>
+                                <th className="py-2 px-3">Komponen</th>
+                                <th className="py-2 px-3">Pembeli Resmi</th>
+                                <th className="py-2 px-3 text-right">Shortage</th>
+                                <th className="py-2 px-3">PO Terkait</th>
+                                <th className="py-2 px-3">Status PR</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {moPrs.map((pr) => {
+                                const comp = productMap.get(pr.componentId);
+                                const buyerCo = companyMap.get(
+                                  pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0
+                                );
+                                const convPo = pr.convertedPoId
+                                  ? linkedPos.find((p) => p.id === pr.convertedPoId)
+                                  : null;
+                                const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
+                                  label: pr.approvalStatus,
+                                  tone: 'text-slate-700',
+                                };
+                                return (
+                                  <tr key={pr.id}>
+                                    <td className="py-2 px-3 font-mono font-semibold text-[#017E84]">
+                                      {pr.prNumber}
+                                    </td>
+                                    <td className="py-2 px-3 font-medium text-slate-900">
+                                      {comp?.name || pr.componentName}
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
+                                        {buyerCo?.shortName || buyerCo?.code || 'Trading'}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono font-semibold text-rose-700">
+                                      {formatQty(pr.shortageQty)} {comp?.uom || pr.uom}
+                                    </td>
+                                    <td className="py-2 px-3 font-mono text-slate-700">
+                                      {convPo ? convPo.poNumber : '—'}
+                                    </td>
+                                    <td className={`py-2 px-3 font-semibold ${prSt.tone}`}>
+                                      {prSt.label}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. Transfer FG & Retur Material MO */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
+                          <span>3. Transfer Barang Jadi (FG)</span>
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {moFgTransfers.length}
+                          </span>
+                        </div>
+                        {moFgTransfers.length === 0 ? (
+                          <div className="p-4 text-slate-500">
+                            Belum ada transfer FG untuk MO ini.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-100">
+                            {moFgTransfers.map((fgt) => {
+                              const fSt = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
+                                label: fgt.status,
+                                tone: 'text-slate-700',
+                              };
+                              return (
+                                <div
+                                  key={fgt.id}
+                                  className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <div className="font-mono font-semibold text-[#017E84]">
+                                      {fgt.transferNumber}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 font-mono">
+                                      Lot {fgt.lotNumber} · Qty{' '}
+                                      {formatQty(
+                                        fgt.status === 'received'
+                                          ? fgt.actualQtyReceived
+                                          : fgt.qtyExpected
+                                      )}{' '}
+                                      → {fgt.toLocation}
+                                    </div>
+                                  </div>
+                                  <span className={`font-semibold text-[11px] ${fSt.tone}`}>
+                                    {fSt.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
+                          <span>4. Retur / Scrap Material MO</span>
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {moReturns.length}
+                          </span>
+                        </div>
+                        {moReturns.length === 0 ? (
+                          <div className="p-4 text-slate-500">
+                            Belum ada retur material untuk MO ini.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-100">
+                            {moReturns.map((mr) => {
+                              const rSt = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
+                                label: mr.status,
+                                tone: 'text-slate-700',
+                              };
+                              return (
+                                <div
+                                  key={mr.id}
+                                  className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <div className="font-mono font-semibold text-slate-900">
+                                      {mr.returnNumber}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {mr.fromLocation} → {mr.toLocation}
+                                    </div>
+                                  </div>
+                                  <span className={`font-semibold text-[11px] ${rSt.tone}`}>
+                                    {rSt.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 5. PO / Titipan Sumber Khusus MO Ini */}
+                    {(linkedPos.length > 0 || linkedCmrs.length > 0) && (
+                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800">
+                          5. PO &amp; Titipan Bahan Khusus MO {selectedMo.moNumber} (
+                          {linkedPos.length + linkedCmrs.length})
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {linkedPos.map((po) => (
+                            <div
+                              key={`po-${po.id}`}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-mono font-semibold text-[#017E84]">
+                                  {po.poNumber}
+                                </span>
+                                <span className="ml-2 text-slate-500">PO Pengadaan Bahan MO</span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+                                {po.state}
+                              </span>
+                            </div>
+                          ))}
+                          {linkedCmrs.map((cmr) => (
+                            <div
+                              key={`cmr-${cmr.id}`}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-mono font-semibold text-indigo-700">
+                                  {cmr.receiptNumber}
+                                </span>
+                                <span className="ml-2 text-slate-500">Titipan Bahan Klien MO</span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+                                {cmr.state}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -1841,7 +2298,7 @@ export function ManufacturingOrderDetailView({
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="text-[11px] font-mono text-slate-600">
                               Estimasi Yield:{' '}
-                              <span className="font-bold text-[#2E7D32]">
+                              <span className="font-bold" style={{ color: accentColor }}>
                                 {Number(selectedMo.qtyToProduce) > 0
                                   ? ((outActual / Number(selectedMo.qtyToProduce)) * 100).toFixed(2)
                                   : '0.00'}
@@ -1888,7 +2345,8 @@ export function ManufacturingOrderDetailView({
                                       notes: outNotes || undefined,
                                     })
                                   }
-                                  className="px-3.5 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold rounded disabled:opacity-50 inline-flex items-center gap-1.5"
+                                  style={{ backgroundColor: accentColor }}
+                                  className="px-3.5 py-1.5 hover:opacity-95 text-white font-semibold rounded disabled:opacity-50 inline-flex items-center gap-1.5 transition-opacity"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   <span>
@@ -1957,7 +2415,7 @@ export function ManufacturingOrderDetailView({
                             type="button"
                             onClick={() =>
                               onOpenInventoryPicking
-                                ? onOpenInventoryPicking()
+                                ? onOpenInventoryPicking(selectedMo.id)
                                 : onJumpToApp('inventory')
                             }
                             className="text-[11px] font-semibold text-[#017E84] hover:underline"
@@ -2171,7 +2629,7 @@ export function ManufacturingOrderDetailView({
                           value={qcInput}
                           onChange={(e) => setQcInput(e.target.value)}
                           placeholder="Catat hasil uji IPC, homogenitas, pH, organoleptik, atau standar CPOBAB..."
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#2E7D32] disabled:bg-slate-100"
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-slate-500 disabled:bg-slate-100"
                         />
                       </div>
                     </div>
@@ -2196,9 +2654,18 @@ export function ManufacturingOrderDetailView({
               <button
                 type="button"
                 onClick={() => setChatterMode('message')}
+                style={
+                  chatterMode === 'message'
+                    ? {
+                        backgroundColor: `${accentColor}1A`,
+                        borderColor: `${accentColor}66`,
+                        color: accentColor,
+                      }
+                    : undefined
+                }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
                   chatterMode === 'message'
-                    ? 'bg-emerald-50 border-[#2E7D32]/40 text-[#2E7D32]'
+                    ? 'font-semibold'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
@@ -2295,13 +2762,18 @@ export function ManufacturingOrderDetailView({
                       ? 'Tulis catatan internal di sini...'
                       : 'Tulis pesan atau catatan internal di sini...'
                   }
-                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2E7D32]"
+                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-500"
                 />
                 <button
                   type="submit"
                   disabled={!chatterDraft.trim()}
                   title="Kirim"
-                  className="p-2 rounded-md bg-slate-100 hover:bg-[#2E7D32] hover:text-white text-slate-600 border border-slate-300 hover:border-[#2E7D32] transition-colors disabled:opacity-40 shrink-0"
+                  style={chatterDraft.trim() ? { backgroundColor: accentColor, borderColor: accentColor } : undefined}
+                  className={`p-2 rounded-md border transition-colors disabled:opacity-40 shrink-0 ${
+                    chatterDraft.trim()
+                      ? 'text-white hover:opacity-95'
+                      : 'bg-slate-100 text-slate-600 border-slate-300'
+                  }`}
                 >
                   <Send className="w-4 h-4" />
                 </button>

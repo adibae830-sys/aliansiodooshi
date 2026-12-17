@@ -141,6 +141,8 @@ interface OdooInventoryViewProps {
     }
   ) => Promise<void>;
   onJumpToMo?: (moId: number) => void;
+  filterMoId?: number | null;
+  onClearFilterMoId?: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -201,6 +203,8 @@ export function OdooInventoryView({
   onCreateCustomerDo,
   onUpdateCustomerDoTracking,
   onJumpToMo,
+  filterMoId,
+  onClearFilterMoId,
   onJumpToApp,
 }: OdooInventoryViewProps) {
   useI18n();
@@ -845,13 +849,97 @@ export function OdooInventoryView({
           )}
 
         {/* 1B. ANTREAN PICKING KOMPONEN, TERIMA FG & RETUR MATERIAL */}
-        {subMenu === 'picking_fg' && (
+        {subMenu === 'picking_fg' && (() => {
+          const activeFilterMo = filterMoId ? moMap.get(filterMoId) || null : null;
+          const scopedPickings = filterMoId
+            ? componentPickings.filter((pk) => pk.moId === filterMoId)
+            : componentPickings;
+          const scopedFgTransfers = filterMoId
+            ? fgTransfers.filter((fgt) => fgt.moId === filterMoId)
+            : fgTransfers;
+          const scopedMaterialReturns = filterMoId
+            ? materialReturns.filter((mr) => mr.moId === filterMoId)
+            : materialReturns;
+
+          const visiblePickings = scopedPickings.filter((pk) => {
+            if (!search.trim()) return true;
+            const q = search.toLowerCase();
+            const moNum = moMap.get(pk.moId)?.moNumber?.toLowerCase() || '';
+            return pk.pickNumber.toLowerCase().includes(q) || moNum.includes(q);
+          });
+          const visibleFgTransfers = scopedFgTransfers.filter((fgt) => {
+            if (!search.trim()) return true;
+            const q = search.toLowerCase();
+            const moNum = moMap.get(fgt.moId)?.moNumber?.toLowerCase() || '';
+            const prodName = productMap.get(fgt.productId)?.name?.toLowerCase() || '';
+            return (
+              fgt.transferNumber.toLowerCase().includes(q) ||
+              fgt.lotNumber.toLowerCase().includes(q) ||
+              moNum.includes(q) ||
+              prodName.includes(q)
+            );
+          });
+          const visibleMaterialReturns = scopedMaterialReturns.filter((mr) => {
+            if (!search.trim()) return true;
+            const q = search.toLowerCase();
+            const moNum = moMap.get(mr.moId)?.moNumber?.toLowerCase() || '';
+            return mr.returnNumber.toLowerCase().includes(q) || moNum.includes(q);
+          });
+
+          const scopedPendingPickings = scopedPickings.filter(
+            (p) => p.status === 'waiting_warehouse' || p.status === 'partially_picked'
+          ).length;
+          const scopedPendingFg = scopedFgTransfers.filter(
+            (f) => f.status === 'pending_warehouse'
+          ).length;
+          const scopedPendingReturns = scopedMaterialReturns.filter(
+            (r) => r.status === 'requested'
+          ).length;
+
+          return (
           <div className="space-y-5">
+            {filterMoId && (
+              <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-teal-900">
+                  <span className="font-semibold">
+                    Filter Aktif MO:{' '}
+                    <span className="font-mono">
+                      {activeFilterMo?.moNumber || `MO #${filterMoId}`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-teal-800">
+                    Menampilkan hanya Pick Komponen, Transfer FG, dan Retur milik MO ini.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeFilterMo && onJumpToMo && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToMo(activeFilterMo.id)}
+                      className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
+                    >
+                      Kembali ke Detail MO
+                    </button>
+                  )}
+                  {onClearFilterMoId && (
+                    <button
+                      type="button"
+                      onClick={onClearFilterMoId}
+                      className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Tampilkan Semua MO
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-200 rounded p-4">
                 <div className="text-xs text-slate-500">Antrean Picking Komponen (FEFO)</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {pendingPickingsCount} Menunggu
+                  {scopedPendingPickings} Menunggu
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/RM → WH-SHI/Production
@@ -860,7 +948,7 @@ export function OdooInventoryView({
               <div className="bg-white border border-slate-200 rounded p-4">
                 <div className="text-xs text-slate-500">Antrean Terima Barang Jadi (FG)</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                  {pendingFgCount} Batch
+                  {scopedPendingFg} Batch
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/Production → WH-SHI/FG (Owner: Trading)
@@ -869,7 +957,7 @@ export function OdooInventoryView({
               <div className="bg-white border border-slate-200 rounded p-4">
                 <div className="text-xs text-slate-500">Antrean Retur Sisa Material</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-sky-700">
-                  {pendingReturnsCount} Dokumen
+                  {scopedPendingReturns} Dokumen
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/Production → WH-SHI/RM / Scrap
@@ -885,7 +973,7 @@ export function OdooInventoryView({
                   1. Permintaan Picking Komponen Gudang (WH-SHI/RM → WH-SHI/Production)
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {componentPickings.length} Total Dokumen Picking
+                  {visiblePickings.length} Total Dokumen Picking
                 </span>
               </div>
               <div className="overflow-x-auto">
@@ -901,110 +989,105 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {componentPickings
-                      .filter((pk) => {
-                        if (!search.trim()) return true;
-                        const q = search.toLowerCase();
-                        const moNum = moMap.get(pk.moId)?.moNumber?.toLowerCase() || '';
-                        return pk.pickNumber.toLowerCase().includes(q) || moNum.includes(q);
-                      })
-                      .map((pk) => {
-                        const mo = moMap.get(pk.moId);
-                        const ownerCompany = pk.ownerCompanyId
-                          ? companyMap.get(pk.ownerCompanyId)
-                          : null;
-                        const lines = pickingLines.filter((l) => l.pickingRequestId === pk.id);
-                        const st = PICKING_STATUS_LABEL[pk.status] || {
-                          label: pk.status,
-                          tone: 'text-slate-600',
-                        };
-                        const canPick =
-                          !isTradingCompany &&
-                          (pk.status === 'waiting_warehouse' || pk.status === 'partially_picked');
-                        return (
-                          <tr key={pk.id} className="hover:bg-slate-50 align-top">
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] whitespace-nowrap">
-                              {pk.pickNumber}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              {mo ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onJumpToMo?.(mo.id)}
-                                  className="font-mono font-semibold text-[#714B67] hover:underline"
-                                >
-                                  {mo.moNumber}
-                                </button>
-                              ) : (
-                                `MO #${pk.moId}`
-                              )}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-700">
-                              <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
-                                {ownerCompany?.shortName || 'Milik Trading'}
+                    {visiblePickings.map((pk) => {
+                      const mo = moMap.get(pk.moId);
+                      const ownerCompany = pk.ownerCompanyId
+                        ? companyMap.get(pk.ownerCompanyId)
+                        : null;
+                      const lines = pickingLines.filter((l) => l.pickingRequestId === pk.id);
+                      const st = PICKING_STATUS_LABEL[pk.status] || {
+                        label: pk.status,
+                        tone: 'text-slate-600',
+                      };
+                      const canPick =
+                        !isTradingCompany &&
+                        (pk.status === 'waiting_warehouse' || pk.status === 'partially_picked');
+                      return (
+                        <tr key={pk.id} className="hover:bg-slate-50 align-top">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] whitespace-nowrap">
+                            {pk.pickNumber}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            {mo ? (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToMo?.(mo.id)}
+                                className="font-mono font-semibold text-[#714B67] hover:underline"
+                              >
+                                {mo.moNumber}
+                              </button>
+                            ) : (
+                              `MO #${pk.moId}`
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
+                              {ownerCompany?.shortName || 'Milik Trading'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="space-y-1">
+                              {lines.map((line) => {
+                                const comp = productMap.get(line.componentId);
+                                const lot = line.lotId ? lotMap.get(line.lotId) : null;
+                                return (
+                                  <div
+                                    key={line.id}
+                                    className="flex items-center justify-between gap-3 text-[11px]"
+                                  >
+                                    <span className="text-slate-800">
+                                      {comp?.name || `Komponen #${line.componentId}`}
+                                      {(line.lotNumber || lot?.lotNumber) && (
+                                        <span className="ml-1.5 font-mono text-slate-500">
+                                          ({line.lotNumber || lot?.lotNumber})
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="font-mono tabular-nums text-slate-700 shrink-0">
+                                      {formatQty(line.qtyPickedActual || 0)} /{' '}
+                                      {formatQty(line.qtyRequested)} {comp?.uom}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className={`font-semibold text-[11px] ${st.tone}`}>
+                              {st.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            {canPick ? (
+                              <button
+                                type="button"
+                                disabled={busyId === `pick-comp-${pk.id}`}
+                                onClick={() => onPickComponent?.(pk.id)}
+                                className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                {busyId === `pick-comp-${pk.id}` && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+                                Pick Komponen (FEFO)
+                              </button>
+                            ) : pk.status === 'picked_by_warehouse' ? (
+                              <span className="text-[11px] text-indigo-700 font-medium">
+                                Menunggu Konfirmasi Produksi
                               </span>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <div className="space-y-1">
-                                {lines.map((line) => {
-                                  const comp = productMap.get(line.componentId);
-                                  const lot = line.lotId ? lotMap.get(line.lotId) : null;
-                                  return (
-                                    <div
-                                      key={line.id}
-                                      className="flex items-center justify-between gap-3 text-[11px]"
-                                    >
-                                      <span className="text-slate-800">
-                                        {comp?.name || `Komponen #${line.componentId}`}
-                                        {(line.lotNumber || lot?.lotNumber) && (
-                                          <span className="ml-1.5 font-mono text-slate-500">
-                                            ({line.lotNumber || lot?.lotNumber})
-                                          </span>
-                                        )}
-                                      </span>
-                                      <span className="font-mono tabular-nums text-slate-700 shrink-0">
-                                        {formatQty(line.qtyPickedActual || 0)} /{' '}
-                                        {formatQty(line.qtyRequested)} {comp?.uom}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className={`font-semibold text-[11px] ${st.tone}`}>
-                                {st.label}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              {canPick ? (
-                                <button
-                                  type="button"
-                                  disabled={busyId === `pick-comp-${pk.id}`}
-                                  onClick={() => onPickComponent?.(pk.id)}
-                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
-                                  style={{ backgroundColor: accentColor }}
-                                >
-                                  {busyId === `pick-comp-${pk.id}` && (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  )}
-                                  Pick Komponen (FEFO)
-                                </button>
-                              ) : pk.status === 'picked_by_warehouse' ? (
-                                <span className="text-[11px] text-indigo-700 font-medium">
-                                  Menunggu Konfirmasi Produksi
-                                </span>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    {componentPickings.length === 0 && (
+                            ) : (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {visiblePickings.length === 0 && (
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-slate-400">
-                          Belum ada permintaan picking komponen dari Produksi.
+                          {filterMoId
+                            ? `Tidak ada permintaan picking komponen untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
+                            : 'Belum ada permintaan picking komponen dari Produksi.'}
                         </td>
                       </tr>
                     )}
@@ -1021,7 +1104,7 @@ export function OdooInventoryView({
                   2. Serah Terima Barang Jadi Produksi → WH-SHI/FG
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {fgTransfers.length} Total Transfer FG
+                  {visibleFgTransfers.length} Total Transfer FG
                 </span>
               </div>
               <div className="overflow-x-auto">
@@ -1039,120 +1122,109 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {fgTransfers
-                      .filter((fgt) => {
-                        if (!search.trim()) return true;
-                        const q = search.toLowerCase();
-                        const moNum = moMap.get(fgt.moId)?.moNumber?.toLowerCase() || '';
-                        const prodName = productMap.get(fgt.productId)?.name?.toLowerCase() || '';
-                        return (
-                          fgt.transferNumber.toLowerCase().includes(q) ||
-                          fgt.lotNumber.toLowerCase().includes(q) ||
-                          moNum.includes(q) ||
-                          prodName.includes(q)
-                        );
-                      })
-                      .map((fgt) => {
-                        const mo = moMap.get(fgt.moId);
-                        const prod = productMap.get(fgt.productId);
-                        const ownerCompany = companyMap.get(fgt.ownerCompanyId);
-                        const st = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
-                          label: fgt.status,
-                          tone: 'text-slate-600',
-                        };
-                        const qtyVal = fgReceiveQtyMap[fgt.id] ?? fgt.qtyExpected;
-                        const canReceive = !isTradingCompany && fgt.status === 'pending_warehouse';
-                        return (
-                          <tr key={fgt.id} className="hover:bg-slate-50">
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                              {fgt.transferNumber}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              {mo ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onJumpToMo?.(mo.id)}
-                                  className="font-mono font-semibold text-[#714B67] hover:underline"
-                                >
-                                  {mo.moNumber}
-                                </button>
-                              ) : (
-                                `MO #${fgt.moId}`
-                              )}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <div className="font-medium text-slate-900">
-                                {prod?.name || `Produk #${fgt.productId}`}
-                              </div>
-                              <div className="text-[11px] font-mono text-slate-500">
-                                Lot: {fgt.lotNumber}
-                                {fgt.expiryDate ? ` • ED ${formatDate(fgt.expiryDate)}` : ''}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium">
-                                {ownerCompany?.shortName || `Trading #${fgt.ownerCompanyId}`}
+                    {visibleFgTransfers.map((fgt) => {
+                      const mo = moMap.get(fgt.moId);
+                      const prod = productMap.get(fgt.productId);
+                      const ownerCompany = companyMap.get(fgt.ownerCompanyId);
+                      const st = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
+                        label: fgt.status,
+                        tone: 'text-slate-600',
+                      };
+                      const qtyVal = fgReceiveQtyMap[fgt.id] ?? fgt.qtyExpected;
+                      const canReceive = !isTradingCompany && fgt.status === 'pending_warehouse';
+                      return (
+                        <tr key={fgt.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            {fgt.transferNumber}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            {mo ? (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToMo?.(mo.id)}
+                                className="font-mono font-semibold text-[#714B67] hover:underline"
+                              >
+                                {mo.moNumber}
+                              </button>
+                            ) : (
+                              `MO #${fgt.moId}`
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">
+                              {prod?.name || `Produk #${fgt.productId}`}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500">
+                              Lot: {fgt.lotNumber}
+                              {fgt.expiryDate ? ` • ED ${formatDate(fgt.expiryDate)}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium">
+                              {ownerCompany?.shortName || `Trading #${fgt.ownerCompanyId}`}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {formatQty(fgt.qtyExpected)} {prod?.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            {canReceive ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                value={qtyVal}
+                                onChange={(e) =>
+                                  setFgReceiveQtyMap((prev) => ({
+                                    ...prev,
+                                    [fgt.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                              />
+                            ) : (
+                              <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                                {formatQty(fgt.actualQtyReceived || fgt.qtyExpected)} {prod?.uom}
                               </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                              {formatQty(fgt.qtyExpected)} {prod?.uom}
-                            </td>
-                            <td className="py-2.5 px-4 text-right">
-                              {canReceive ? (
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step="0.01"
-                                  value={qtyVal}
-                                  onChange={(e) =>
-                                    setFgReceiveQtyMap((prev) => ({
-                                      ...prev,
-                                      [fgt.id]: e.target.value,
-                                    }))
-                                  }
-                                  className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
-                                />
-                              ) : (
-                                <span className="font-mono tabular-nums font-semibold text-emerald-700">
-                                  {formatQty(fgt.actualQtyReceived || fgt.qtyExpected)} {prod?.uom}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className={`font-semibold text-[11px] ${st.tone}`}>
-                                {st.label}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              {canReceive ? (
-                                <button
-                                  type="button"
-                                  disabled={busyId === `fg-recv-${fgt.id}`}
-                                  onClick={() =>
-                                    onReceiveFgTransfer?.(fgt.id, {
-                                      actualQtyReceived:
-                                        Number(qtyVal) || Number(fgt.qtyExpected) || 0,
-                                    })
-                                  }
-                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
-                                  style={{ backgroundColor: accentColor }}
-                                >
-                                  {busyId === `fg-recv-${fgt.id}` && (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  )}
-                                  Terima ke WH-SHI/FG
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">Diterima</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    {fgTransfers.length === 0 && (
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className={`font-semibold text-[11px] ${st.tone}`}>
+                              {st.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            {canReceive ? (
+                              <button
+                                type="button"
+                                disabled={busyId === `fg-recv-${fgt.id}`}
+                                onClick={() =>
+                                  onReceiveFgTransfer?.(fgt.id, {
+                                    actualQtyReceived:
+                                      Number(qtyVal) || Number(fgt.qtyExpected) || 0,
+                                  })
+                                }
+                                className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                {busyId === `fg-recv-${fgt.id}` && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+                                Terima ke WH-SHI/FG
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Diterima</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {visibleFgTransfers.length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-8 text-center text-slate-400">
-                          Belum ada transfer Barang Jadi yang menunggu penerimaan gudang.
+                          {filterMoId
+                            ? `Tidak ada transfer Barang Jadi untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
+                            : 'Belum ada transfer Barang Jadi yang menunggu penerimaan gudang.'}
                         </td>
                       </tr>
                     )}
@@ -1169,7 +1241,7 @@ export function OdooInventoryView({
                   3. Retur Sisa Material Produksi → WH-SHI/RM / Scrap
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {materialReturns.length} Dokumen Retur
+                  {visibleMaterialReturns.length} Dokumen Retur
                 </span>
               </div>
               <div className="overflow-x-auto">
@@ -1186,104 +1258,99 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {materialReturns
-                      .filter((mr) => {
-                        if (!search.trim()) return true;
-                        const q = search.toLowerCase();
-                        const moNum = moMap.get(mr.moId)?.moNumber?.toLowerCase() || '';
-                        return mr.returnNumber.toLowerCase().includes(q) || moNum.includes(q);
-                      })
-                      .map((mr) => {
-                        const mo = moMap.get(mr.moId);
-                        const ownerCompany = companyMap.get(mr.ownerCompanyId);
-                        const lines = materialReturnLines.filter(
-                          (l) => l.materialReturnId === mr.id
-                        );
-                        const st = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
-                          label: mr.status,
-                          tone: 'text-slate-600',
-                        };
-                        const canReceiveReturn = !isTradingCompany && mr.status === 'requested';
-                        return (
-                          <tr key={mr.id} className="hover:bg-slate-50 align-top">
-                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                              {mr.returnNumber}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              {mo ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onJumpToMo?.(mo.id)}
-                                  className="font-mono font-semibold text-[#714B67] hover:underline"
-                                >
-                                  {mo.moNumber}
-                                </button>
-                              ) : (
-                                `MO #${mr.moId}`
-                              )}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
-                                {ownerCompany?.shortName || `Trading #${mr.ownerCompanyId}`}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
-                              {mr.fromLocation} → {mr.toLocation}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <div className="space-y-1">
-                                {lines.map((line) => {
-                                  const comp = productMap.get(line.componentId);
-                                  return (
-                                    <div key={line.id} className="text-[11px] text-slate-700">
-                                      {comp?.name || `Komponen #${line.componentId}`}:{' '}
-                                      <span className="font-mono font-semibold">
-                                        {formatQty(line.qtyReturned)} {comp?.uom}
-                                      </span>{' '}
-                                      <span
-                                        className={
-                                          line.conditionStatus === 'damaged'
-                                            ? 'text-rose-700'
-                                            : 'text-emerald-700'
-                                        }
-                                      >
-                                        ({line.conditionStatus === 'damaged' ? 'Rusak/Scrap' : 'Baik'})
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className={`font-semibold text-[11px] ${st.tone}`}>
-                                {st.label}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              {canReceiveReturn ? (
-                                <button
-                                  type="button"
-                                  disabled={busyId === `mat-ret-${mr.id}`}
-                                  onClick={() => onReceiveMaterialReturn?.(mr.id)}
-                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
-                                  style={{ backgroundColor: accentColor }}
-                                >
-                                  {busyId === `mat-ret-${mr.id}` && (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  )}
-                                  Terima Retur Material
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    {materialReturns.length === 0 && (
+                    {visibleMaterialReturns.map((mr) => {
+                      const mo = moMap.get(mr.moId);
+                      const ownerCompany = companyMap.get(mr.ownerCompanyId);
+                      const lines = materialReturnLines.filter(
+                        (l) => l.materialReturnId === mr.id
+                      );
+                      const st = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
+                        label: mr.status,
+                        tone: 'text-slate-600',
+                      };
+                      const canReceiveReturn = !isTradingCompany && mr.status === 'requested';
+                      return (
+                        <tr key={mr.id} className="hover:bg-slate-50 align-top">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            {mr.returnNumber}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            {mo ? (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToMo?.(mo.id)}
+                                className="font-mono font-semibold text-[#714B67] hover:underline"
+                              >
+                                {mo.moNumber}
+                              </button>
+                            ) : (
+                              `MO #${mr.moId}`
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
+                              {ownerCompany?.shortName || `Trading #${mr.ownerCompanyId}`}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
+                            {mr.fromLocation} → {mr.toLocation}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="space-y-1">
+                              {lines.map((line) => {
+                                const comp = productMap.get(line.componentId);
+                                return (
+                                  <div key={line.id} className="text-[11px] text-slate-700">
+                                    {comp?.name || `Komponen #${line.componentId}`}:{' '}
+                                    <span className="font-mono font-semibold">
+                                      {formatQty(line.qtyReturned)} {comp?.uom}
+                                    </span>{' '}
+                                    <span
+                                      className={
+                                        line.conditionStatus === 'damaged'
+                                          ? 'text-rose-700'
+                                          : 'text-emerald-700'
+                                      }
+                                    >
+                                      ({line.conditionStatus === 'damaged' ? 'Rusak/Scrap' : 'Baik'})
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className={`font-semibold text-[11px] ${st.tone}`}>
+                              {st.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            {canReceiveReturn ? (
+                              <button
+                                type="button"
+                                disabled={busyId === `mat-ret-${mr.id}`}
+                                onClick={() => onReceiveMaterialReturn?.(mr.id)}
+                                className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                {busyId === `mat-ret-${mr.id}` && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+                                Terima Retur Material
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {visibleMaterialReturns.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-8 text-center text-slate-400">
-                          Belum ada pengajuan retur sisa material.
+                          {filterMoId
+                            ? `Tidak ada retur material untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
+                            : 'Belum ada pengajuan retur sisa material.'}
                         </td>
                       </tr>
                     )}
@@ -1292,7 +1359,8 @@ export function OdooInventoryView({
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* 5. INVENTARIS FISIK (Penyesuaian Stok Lot) */}
         {subMenu === 'physical_inventory' && (
