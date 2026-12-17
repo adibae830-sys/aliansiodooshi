@@ -8235,6 +8235,7 @@ export async function validateMoCompletion(
     batchLotNumber?: string;
     expiryDate?: string;
     notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
   },
   ctx?: ErpMutationContext
 ) {
@@ -8347,16 +8348,36 @@ export async function validateMoCompletion(
       targetOutput = updatedOutput;
     }
 
-    // Record consumed material moves & close picking requests
+    // Record consumed material moves & close picking requests (respecting manual/saved qtyConsumed)
+    const consumedOverrideMap = new Map<number, number>();
+    if (Array.isArray(input?.consumedMoves)) {
+      for (const item of input.consumedMoves) {
+        const mId = Number(item.moveId);
+        const qtyVal = Number(item.qtyConsumed);
+        if (Number.isInteger(mId) && mId > 0 && Number.isFinite(qtyVal) && qtyVal >= 0) {
+          consumedOverrideMap.set(mId, qtyVal);
+        }
+      }
+    }
     const moves = await tx.select().from(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id));
     for (const move of moves) {
+      const overrideVal = consumedOverrideMap.get(move.id);
+      const existingSaved = Number(move.qtyConsumed || 0);
       const pickedQty = Number(move.qtyPicked || 0);
       const returnedQty = Number(move.qtyReturned || 0);
-      const consumedQty = Number(Math.max(0, pickedQty - returnedQty).toFixed(3));
+      const defaultFromPicked = Number(Math.max(0, pickedQty - returnedQty).toFixed(3));
+      const finalConsumed =
+        overrideVal !== undefined
+          ? overrideVal.toFixed(3)
+          : existingSaved > 0
+            ? existingSaved.toFixed(3)
+            : defaultFromPicked > 0
+              ? defaultFromPicked.toFixed(3)
+              : move.qtyRequired;
       await tx
         .update(moMaterialMoves)
         .set({
-          qtyConsumed: consumedQty > 0 ? consumedQty.toFixed(3) : move.qtyRequired,
+          qtyConsumed: finalConsumed,
           status: 'consumed',
         })
         .where(eq(moMaterialMoves.id, move.id));
@@ -8985,6 +9006,202 @@ export async function cancelManufacturingOrder(
     });
 
     return updated;
+  });
+}
+
+export async function updateMoConsumption(
+  userId: number,
+  moId: number,
+  input: {
+    qtyProduced?: number;
+    moves: Array<{ moveId: number; qtyConsumed: number }>;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  const shiCompanyId = ctx.companyId;
+  return await db.transaction(async (tx) => {
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, shiCompanyId)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+    if (mo.stage === 'cancelled' || mo.stage === 'done') {
+      throw new Error(`MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat diubah konsumsinya.`);
+    }
+
+    const existingMoves = await tx
+      .select()
+      .from(moMaterialMoves)
+      .where(eq(moMaterialMoves.moId, mo.id));
+    const moveIds = new Set(existingMoves.map((m) => m.id));
+
+    for (const item of input.moves || []) {
+      const mId = Number(item.moveId);
+      const qtyVal = Number(item.qtyConsumed);
+      if (!moveIds.has(mId) || !Number.isFinite(qtyVal) || qtyVal < 0) continue;
+      await tx
+        .update(moMaterialMoves)
+        .set({ qtyConsumed: qtyVal.toFixed(3) })
+        .where(eq(moMaterialMoves.id, mId));
+    }
+
+    let updatedMo = mo;
+    if (
+      input.qtyProduced !== undefined &&
+      Number.isFinite(Number(input.qtyProduced)) &&
+      Number(input.qtyProduced) >= 0
+    ) {
+      const nextQtyProduced = Math.max(0, Number(input.qtyProduced));
+      const plannedQty = Math.max(1, Number(mo.qtyToProduce || 1));
+      const yieldPct = Number(((nextQtyProduced / plannedQty) * 100).toFixed(2));
+      const [savedMo] = await tx
+        .update(manufacturingOrders)
+        .set({
+          qtyProduced: nextQtyProduced.toFixed(2),
+          yieldPercent: nextQtyProduced > 0 ? yieldPct.toFixed(2) : null,
+        })
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+      if (savedMo) updatedMo = savedMo;
+    }
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'update_mo_consumption',
+      entityType: 'manufacturing_order',
+      entityId: mo.id,
+      summary: `Memperbarui kuantitas proses (${updatedMo.qtyProduced}) & konsumsi aktual bahan pada ${mo.moNumber}`,
+      afterJson: JSON.stringify({
+        qtyProduced: updatedMo.qtyProduced,
+        updatedMovesCount: (input.moves || []).length,
+      }),
+    });
+
+    return updatedMo;
+  });
+}
+
+export async function addManualMoComponentLine(
+  userId: number,
+  moId: number,
+  input: {
+    componentId: number;
+    qtyRequired: number;
+    qtyConsumed?: number;
+    supplySource?: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  const shiCompanyId = ctx.companyId;
+  const componentId = Number(input.componentId);
+  const qtyRequired = Number(input.qtyRequired);
+  const qtyConsumed = Math.max(0, Number(input.qtyConsumed ?? 0));
+  if (!Number.isInteger(componentId) || componentId <= 0) {
+    throw new Error('Produk/komponen wajib dipilih.');
+  }
+  if (!Number.isFinite(qtyRequired) || qtyRequired <= 0) {
+    throw new Error('Target konsumsi (qtyRequired) harus lebih besar dari 0.');
+  }
+
+  return await db.transaction(async (tx) => {
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, shiCompanyId)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+    if (mo.stage === 'cancelled' || mo.stage === 'done') {
+      throw new Error(`MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat ditambah komponen.`);
+    }
+
+    const [product] = await tx.select().from(products).where(eq(products.id, componentId)).limit(1);
+    if (!product) throw new Error('Komponen/produk tidak ditemukan.');
+
+    const supplySource =
+      input.supplySource === 'client_provided' ||
+      input.supplySource === 'trading_owned' ||
+      input.supplySource === 'factory_stock'
+        ? input.supplySource
+        : product.ownership === 'client_consigned'
+          ? 'client_provided'
+          : product.ownership === 'trading_owned'
+            ? 'trading_owned'
+            : 'factory_stock';
+
+    // Check available stock in active warehouse without modifying master BoM
+    const candidateLots = await tx
+      .select()
+      .from(stockLots)
+      .where(
+        and(
+          eq(stockLots.companyId, shiCompanyId),
+          eq(stockLots.productId, componentId),
+          eq(stockLots.qcStatus, 'passed'),
+          eq(stockLots.stockStatus, 'available')
+        )
+      )
+      .orderBy(asc(stockLots.expiryDate), asc(stockLots.id));
+
+    let totalAvailable = 0;
+    let firstLotId: number | null = null;
+    for (const lot of candidateLots) {
+      const free = Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved));
+      if (free > 0 && firstLotId === null) firstLotId = lot.id;
+      totalAvailable += free;
+    }
+
+    const status =
+      totalAvailable + 0.0001 >= qtyRequired
+        ? 'ready'
+        : supplySource === 'client_provided'
+          ? 'shortage_client'
+          : 'shortage_pr';
+
+    const [createdMove] = await tx
+      .insert(moMaterialMoves)
+      .values({
+        userId: mo.userId,
+        companyId: shiCompanyId,
+        ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+        moId: mo.id,
+        componentId,
+        supplySource,
+        qtyRequired: qtyRequired.toFixed(3),
+        qtyAvailable: totalAvailable.toFixed(3),
+        qtyReserved: Math.min(totalAvailable, qtyRequired).toFixed(3),
+        qtyPicked: '0.000',
+        qtyConsumed: qtyConsumed.toFixed(3),
+        qtyReturned: '0.000',
+        lotId: firstLotId,
+        status,
+      })
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'add_manual_mo_component',
+      entityType: 'manufacturing_order',
+      entityId: mo.id,
+      summary: `Menambahkan komponen manual/opsional ${product.sku || ''} ${product.name} (${qtyRequired} ${product.uom}) ke ${mo.moNumber} (tanpa mengubah BoM)`,
+      afterJson: JSON.stringify({
+        moveId: createdMove.id,
+        componentId,
+        qtyRequired,
+        qtyConsumed,
+        supplySource,
+      }),
+    });
+
+    return createdMove;
   });
 }
 

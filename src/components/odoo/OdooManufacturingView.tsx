@@ -111,6 +111,23 @@ interface OdooManufacturingViewProps {
       batchLotNumber?: string;
       expiryDate?: string;
       notes?: string;
+      consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    }
+  ) => Promise<void>;
+  onUpdateMoConsumption?: (
+    moId: number,
+    payload: {
+      qtyProduced?: number;
+      moves: Array<{ moveId: number; qtyConsumed: number }>;
+    }
+  ) => Promise<void>;
+  onAddMoComponentLine?: (
+    moId: number,
+    payload: {
+      componentId: number;
+      qtyRequired: number;
+      qtyConsumed?: number;
+      supplySource?: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
     }
   ) => Promise<void>;
   onCreateMaterialReturn?: (payload: {
@@ -239,6 +256,8 @@ export function OdooManufacturingView({
   onCancelMo,
   onReportProductionOutput,
   onValidateMoCompletion,
+  onUpdateMoConsumption,
+  onAddMoComponentLine,
   onCreateMaterialReturn,
   onUpdateDraftSo,
   onConfirmSo,
@@ -792,6 +811,8 @@ export function OdooManufacturingView({
           onCancelMo={onCancelMo}
           onReportProductionOutput={onReportProductionOutput}
           onValidateMoCompletion={onValidateMoCompletion}
+          onUpdateMoConsumption={onUpdateMoConsumption}
+          onAddMoComponentLine={onAddMoComponentLine}
           onCreateMaterialReturn={onCreateMaterialReturn}
           onSelectMo={(moId) => {
             setSelectedMoId(moId);

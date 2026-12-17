@@ -2636,6 +2636,28 @@ export default function App() {
                   'Validasi selesai MO berhasil & dokumen Transfer Barang Jadi (FG) dibuat untuk Gudang.'
                 )
               }
+              onUpdateMoConsumption={(moId, payload) =>
+                runAction(
+                  `consume-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/consumption`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Kuantitas proses & konsumsi bahan MO tersimpan.'
+                )
+              }
+              onAddMoComponentLine={(moId, payload) =>
+                runAction(
+                  `add-comp-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/components`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Komponen tambahan berhasil ditambahkan ke MO ini (tanpa mengubah BoM).'
+                )
+              }
               onCreateMaterialReturn={(payload) =>
                 runAction(
                   `return-mo-${payload.moId}`,

@@ -57,6 +57,7 @@ import {
 import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import {
   activateBomVersion,
+  addManualMoComponentLine,
   addStockLot,
   advanceManufacturingStage,
   approvePurchaseRequest,
@@ -100,6 +101,7 @@ import {
   submitWarehouseSorting,
   unlockSalesOrder,
   updateDraftSalesOrder,
+  updateMoConsumption,
   cancelSalesOrder,
   createManualInvoice,
   createPurchaseOrder,
@@ -1621,6 +1623,85 @@ export function createApiApp(): express.Express {
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memvalidasi selesai MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/manufacturing-orders/:id/consumption',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'manufacturing', action: 'complete_output' },
+      { module: 'manufacturing', action: 'validate_mo' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const qtyProduced =
+          req.body?.qtyProduced !== undefined && req.body?.qtyProduced !== null
+            ? Number(req.body.qtyProduced)
+            : undefined;
+        const moves = Array.isArray(req.body?.moves)
+          ? (req.body.moves as Array<{ moveId: number; qtyConsumed: number }>)
+          : [];
+        const updated = await updateMoConsumption(
+          req.workspaceUserId!,
+          moId,
+          { qtyProduced, moves },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui konsumsi bahan MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/components',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'manufacturing', action: 'complete_output' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const created = await addManualMoComponentLine(
+          req.workspaceUserId!,
+          moId,
+          {
+            componentId: Number(req.body?.componentId),
+            qtyRequired: Number(req.body?.qtyRequired),
+            qtyConsumed:
+              req.body?.qtyConsumed !== undefined ? Number(req.body.qtyConsumed) : 0,
+            supplySource:
+              typeof req.body?.supplySource === 'string'
+                ? req.body.supplySource
+                : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menambah baris komponen manual MO.';
         res.status(400).json({ error: msg });
       }
     })

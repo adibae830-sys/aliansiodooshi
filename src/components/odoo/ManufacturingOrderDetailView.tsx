@@ -123,6 +123,23 @@ export interface ManufacturingOrderDetailViewProps {
       batchLotNumber?: string;
       expiryDate?: string;
       notes?: string;
+      consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    }
+  ) => Promise<void>;
+  onUpdateMoConsumption?: (
+    moId: number,
+    payload: {
+      qtyProduced?: number;
+      moves: Array<{ moveId: number; qtyConsumed: number }>;
+    }
+  ) => Promise<void>;
+  onAddMoComponentLine?: (
+    moId: number,
+    payload: {
+      componentId: number;
+      qtyRequired: number;
+      qtyConsumed?: number;
+      supplySource?: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
     }
   ) => Promise<void>;
   onCreateMaterialReturn?: (payload: {
@@ -309,6 +326,8 @@ export function ManufacturingOrderDetailView({
   onCancelMo,
   onReportProductionOutput,
   onValidateMoCompletion,
+  onUpdateMoConsumption,
+  onAddMoComponentLine,
   onCreateMaterialReturn,
   onSelectMo,
   onUpdateDraftSo,
@@ -328,9 +347,7 @@ export function ManufacturingOrderDetailView({
 }: ManufacturingOrderDetailViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale'>('mo');
-  const [activeTab, setActiveTab] = useState<'components' | 'transfers' | 'work_orders' | 'misc'>(
-    'components'
-  );
+  const [activeTab, setActiveTab] = useState<'components' | 'work_orders' | 'misc'>('components');
   const [transferSearch, setTransferSearch] = useState('');
   const [transferTypeFilter, setTransferTypeFilter] = useState<
     'all' | 'pick' | 'pr_shortage' | 'po_gr' | 'fg_transfer' | 'return' | 'cmr'
@@ -392,6 +409,21 @@ export function ManufacturingOrderDetailView({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
+  // Quantity & Component Consumption inline editing state
+  const [moQtyInput, setMoQtyInput] = useState<string>(String(Number(selectedMo.qtyProduced || 0)));
+  const [consumedByMoveId, setConsumedByMoveId] = useState<Record<number, string>>({});
+  const [manualConsumedIds, setManualConsumedIds] = useState<Record<number, boolean>>({});
+  const [consumptionDirty, setConsumptionDirty] = useState<boolean>(false);
+
+  // Manual/optional Add a line state (MO-only, never alters master BoM)
+  const [addLineOpen, setAddLineOpen] = useState<boolean>(false);
+  const [addLineCompId, setAddLineCompId] = useState<number>(0);
+  const [addLineQtyRequired, setAddLineQtyRequired] = useState<string>('1');
+  const [addLineQtyConsumed, setAddLineQtyConsumed] = useState<string>('0');
+  const [addLineSupplySource, setAddLineSupplySource] = useState<
+    'factory_stock' | 'client_provided' | 'trading_owned'
+  >('factory_stock');
+
   // Sync form state whenever selected MO changes
   useEffect(() => {
     setDetailSubView('mo');
@@ -414,6 +446,21 @@ export function ManufacturingOrderDetailView({
     setOutExpiry('');
     setOutNotes('');
     setRetOpen(false);
+    setMoQtyInput(String(Number(selectedMo.qtyProduced || 0)));
+    const nextConsumed: Record<number, string> = {};
+    data.moMaterialMoves
+      .filter((mv) => mv.moId === selectedMo.id)
+      .forEach((mv) => {
+        nextConsumed[mv.id] = String(Number(Number(mv.qtyConsumed || 0).toFixed(3)));
+      });
+    setConsumedByMoveId(nextConsumed);
+    setManualConsumedIds({});
+    setConsumptionDirty(false);
+    setAddLineOpen(false);
+    setAddLineCompId(0);
+    setAddLineQtyRequired('1');
+    setAddLineQtyConsumed('0');
+    setAddLineSupplySource('factory_stock');
     try {
       const raw = localStorage.getItem(`herbamaklon_mo_chatter_v1_${selectedMo.id}`);
       setLocalChatter(raw ? (JSON.parse(raw) as ChatterMessage[]) : []);
@@ -454,6 +501,114 @@ export function ManufacturingOrderDetailView({
       ),
     [data.moMaterialMoves, selectedMo.id, scopedCompanyIds]
   );
+
+  // Preserve manual row edits across background refreshes; populate newly added moves or non-dirty rows
+  useEffect(() => {
+    setConsumedByMoveId((prev) => {
+      const next: Record<number, string> = { ...prev };
+      let changed = false;
+      moMoves.forEach((mv) => {
+        if (manualConsumedIds[mv.id]) return;
+        const formatted = String(Number(Number(mv.qtyConsumed || 0).toFixed(3)));
+        if (prev[mv.id] === undefined || !consumptionDirty) {
+          if (prev[mv.id] !== formatted) {
+            next[mv.id] = formatted;
+            changed = true;
+          }
+        }
+      });
+      return changed ? next : prev;
+    });
+    if (!consumptionDirty) {
+      setMoQtyInput(String(Number(selectedMo.qtyProduced || 0)));
+    }
+  }, [moMoves, selectedMo.qtyProduced, consumptionDirty, manualConsumedIds]);
+
+  const formatEditableQty = (val: number): string => {
+    const clean = Math.max(0, Number.isFinite(val) ? val : 0);
+    return String(Number(clean.toFixed(3)));
+  };
+
+  const handleQuantityInputChange = (rawVal: string) => {
+    setMoQtyInput(rawVal);
+    setManualConsumedIds({});
+    setConsumptionDirty(true);
+    const parsedQty = Math.max(0, Number(rawVal) || 0);
+    if (parsedQty > 0) {
+      setOutActual(parsedQty);
+    }
+    const targetMoQty = Number(selectedMo.qtyToProduce || 0);
+    const nextMap: Record<number, string> = {};
+    moMoves.forEach((mv) => {
+      const ratio = targetMoQty > 0 ? Number(mv.qtyRequired || 0) / targetMoQty : 0;
+      nextMap[mv.id] = formatEditableQty(parsedQty * ratio);
+    });
+    setConsumedByMoveId(nextMap);
+  };
+
+  const handleManualConsumedChange = (moveId: number, rawVal: string) => {
+    setConsumedByMoveId((prev) => ({ ...prev, [moveId]: rawVal }));
+    setManualConsumedIds((prev) => ({ ...prev, [moveId]: true }));
+    setConsumptionDirty(true);
+  };
+
+  const handleResetConsumedToAuto = () => {
+    const parsedQty = Math.max(0, Number(moQtyInput) || 0);
+    const targetMoQty = Number(selectedMo.qtyToProduce || 0);
+    const nextMap: Record<number, string> = {};
+    moMoves.forEach((mv) => {
+      const ratio = targetMoQty > 0 ? Number(mv.qtyRequired || 0) / targetMoQty : 0;
+      nextMap[mv.id] = formatEditableQty(parsedQty * ratio);
+    });
+    setConsumedByMoveId(nextMap);
+    setManualConsumedIds({});
+    setConsumptionDirty(true);
+  };
+
+  const buildConsumedMovesPayload = () =>
+    moMoves.map((mv) => ({
+      moveId: mv.id,
+      qtyConsumed: Math.max(0, Number(consumedByMoveId[mv.id] ?? mv.qtyConsumed ?? 0) || 0),
+    }));
+
+  const handleSaveConsumption = async () => {
+    if (!onUpdateMoConsumption) return;
+    await onUpdateMoConsumption(selectedMo.id, {
+      qtyProduced: Math.max(0, Number(moQtyInput) || 0),
+      moves: buildConsumedMovesPayload(),
+    });
+    setManualConsumedIds({});
+    setConsumptionDirty(false);
+  };
+
+  const candidateAddLineProducts = useMemo(() => {
+    const filtered = data.products.filter(
+      (p) => p.id !== selectedMo.productId && p.productType !== 'finished'
+    );
+    return filtered.length > 0 ? filtered : data.products.filter((p) => p.id !== selectedMo.productId);
+  }, [data.products, selectedMo.productId]);
+
+  const handleOpenAddLine = () => {
+    const defaultProd = candidateAddLineProducts[0];
+    setAddLineCompId(defaultProd?.id || 0);
+    setAddLineQtyRequired('1');
+    setAddLineQtyConsumed('0');
+    setAddLineSupplySource('factory_stock');
+    setAddLineOpen(true);
+  };
+
+  const handleSubmitAddLine = async () => {
+    if (!onAddMoComponentLine || !addLineCompId) return;
+    const reqQty = Math.max(0.001, Number(addLineQtyRequired) || 0);
+    const consQty = Math.max(0, Number(addLineQtyConsumed) || 0);
+    await onAddMoComponentLine(selectedMo.id, {
+      componentId: addLineCompId,
+      qtyRequired: reqQty,
+      qtyConsumed: consQty,
+      supplySource: addLineSupplySource,
+    });
+    setAddLineOpen(false);
+  };
 
   const moPickings = useMemo(
     () =>
@@ -1295,6 +1450,7 @@ export function ManufacturingOrderDetailView({
         batchLotNumber: outBatchLot || undefined,
         expiryDate: outExpiry || undefined,
         notes: outNotes || qcInput || undefined,
+        consumedMoves: buildConsumedMovesPayload(),
       });
       return;
     }
@@ -2320,16 +2476,64 @@ export function ManufacturingOrderDetailView({
                       {selectedMo.bomVersionSnapshot || bom?.version || 'v1.0'})
                     </span>
                   </div>
-                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
                     <span className="font-semibold text-slate-500">Kuantitas</span>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono tabular-nums font-semibold text-slate-900">
-                        {formatQty(selectedMo.qtyProduced || 0)} /{' '}
-                        {formatQty(selectedMo.qtyToProduce)} {prod?.uom || ''}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {!isTradingCompany &&
+                      selectedMo.stage !== 'done' &&
+                      selectedMo.stage !== 'cancelled' &&
+                      onUpdateMoConsumption ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={moQtyInput}
+                            onChange={(e) => handleQuantityInputChange(e.target.value)}
+                            aria-label="Kuantitas diproses (Quantity)"
+                            className="w-24 px-2 py-0.5 border border-slate-300 rounded font-mono tabular-nums font-semibold text-slate-900 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                          />
+                          <span className="font-mono tabular-nums font-semibold text-slate-700">
+                            / {formatQty(selectedMo.qtyToProduce)} {prod?.uom || ''}
+                          </span>
+                          {(consumptionDirty || Object.keys(manualConsumedIds).length > 0) && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId === `update-consumption-${selectedMo.id}`}
+                                onClick={handleSaveConsumption}
+                                style={{ backgroundColor: accentColor }}
+                                className="px-2 py-0.5 rounded text-white text-[11px] font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1"
+                              >
+                                {busyId === `update-consumption-${selectedMo.id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Check className="w-3 h-3" />
+                                )}
+                                <span>Simpan</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleResetConsumedToAuto}
+                                title="Hitung ulang semua Consumed mengikuti rasio BoM dari Quantity"
+                                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-medium inline-flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Reset</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">
+                          {formatQty(selectedMo.qtyProduced || 0)} /{' '}
+                          {formatQty(selectedMo.qtyToProduce)} {prod?.uom || ''}
+                        </span>
+                      )}
                       <span className="text-[11px] text-slate-500 shrink-0">
-                        {Number(selectedMo.qtyProduced || 0) > 0 && selectedMo.yieldPercent
-                          ? `Yield ${selectedMo.yieldPercent}%`
+                        {Number(moQtyInput || selectedMo.qtyProduced || 0) > 0 &&
+                        Number(selectedMo.qtyToProduce) > 0
+                          ? `Yield ${((Number(moQtyInput || selectedMo.qtyProduced || 0) / Number(selectedMo.qtyToProduce)) * 100).toFixed(1)}%`
                           : 'To Produce'}
                       </span>
                     </div>
@@ -2511,7 +2715,7 @@ export function ManufacturingOrderDetailView({
                   </div>
                 )}
 
-              {/* Bottom Tabs */}
+              {/* Bottom Tabs (Components, Work Orders, Miscellaneous) */}
               <div ref={tabsSectionRef} className="mt-7">
                 <div className="flex flex-wrap border-b border-slate-200 gap-6 text-xs">
                   <button
@@ -2530,23 +2734,6 @@ export function ManufacturingOrderDetailView({
                   >
                     {activeTab === 'components' && <Check className="w-3.5 h-3.5" />}
                     <span>Komponen (Components)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('transfers')}
-                    style={
-                      activeTab === 'transfers'
-                        ? { borderBottomColor: accentColor, color: accentColor }
-                        : undefined
-                    }
-                    className={`pb-2.5 px-1 font-semibold border-b-2 inline-flex items-center gap-1.5 transition-colors ${
-                      activeTab === 'transfers'
-                        ? ''
-                        : 'border-transparent text-slate-500 hover:text-slate-900'
-                    }`}
-                  >
-                    {activeTab === 'transfers' && <Check className="w-3.5 h-3.5" />}
-                    <span>Transfers ({moTransfersCount})</span>
                   </button>
                   <button
                     type="button"
@@ -2586,7 +2773,7 @@ export function ManufacturingOrderDetailView({
 
                 {/* TAB 1: KOMPONEN (COMPONENTS) */}
                 {activeTab === 'components' && (
-                  <div className="mt-3 space-y-5">
+                  <div className="mt-3 space-y-3">
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
@@ -2631,6 +2818,17 @@ export function ManufacturingOrderDetailView({
                                 (reservedQty < requiredQty &&
                                   mv.status !== 'picked' &&
                                   mv.status !== 'consumed');
+                              const consumedInputVal =
+                                consumedByMoveId[mv.id] ??
+                                String(Number(Number(mv.qtyConsumed || 0).toFixed(3)));
+                              const effectiveConsumedNum = Math.max(
+                                0,
+                                Number(consumedInputVal) || 0
+                              );
+                              const canEditRow =
+                                !isTradingCompany &&
+                                selectedMo.stage !== 'done' &&
+                                selectedMo.stage !== 'cancelled';
 
                               return (
                                 <tr key={mv.id} className="hover:bg-slate-50/70">
@@ -2644,7 +2842,7 @@ export function ManufacturingOrderDetailView({
                                     {fromLoc}
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
-                                    {formatQty(mv.qtyConsumed)} / {formatQty(mv.qtyRequired)}
+                                    {formatQty(effectiveConsumedNum)} / {formatQty(mv.qtyRequired)}
                                   </td>
                                   <td className="py-2.5 px-3 text-slate-600">{comp?.uom || '-'}</td>
                                   <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
@@ -2655,8 +2853,42 @@ export function ManufacturingOrderDetailView({
                                       )}
                                     </span>
                                   </td>
-                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                                    {formatQty(mv.qtyConsumed)}
+                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                                    {canEditRow ? (
+                                      <div className="inline-flex items-center justify-end gap-1">
+                                        {manualConsumedIds[mv.id] && (
+                                          <span
+                                            title="Diubah manual per baris"
+                                            className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                                          />
+                                        )}
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="any"
+                                          value={consumedInputVal}
+                                          onChange={(e) =>
+                                            handleManualConsumedChange(mv.id, e.target.value)
+                                          }
+                                          aria-label={`Terpakai untuk ${comp?.name || mv.componentId}`}
+                                          className={`w-24 px-2 py-0.5 border border-slate-200 hover:border-slate-300 focus:border-emerald-600 rounded font-mono tabular-nums text-right bg-white focus:outline-none ${
+                                            effectiveConsumedNum > 0
+                                              ? 'text-emerald-600 font-semibold'
+                                              : 'text-slate-700'
+                                          }`}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <span
+                                        className={
+                                          effectiveConsumedNum > 0
+                                            ? 'text-emerald-600 font-semibold'
+                                            : 'text-slate-700'
+                                        }
+                                      >
+                                        {formatQty(effectiveConsumedNum)}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2.5 pl-3">
                                     {mv.status === 'ready' && (
@@ -2703,480 +2935,135 @@ export function ManufacturingOrderDetailView({
                       </table>
                     </div>
 
-                    {/* + Tambah Komponen (Add a line) */}
-                    {!isTradingCompany && onChangeSubMenu && (
-                      <div className="pt-1 border-t border-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => onChangeSubMenu('bom')}
-                          style={{ color: accentColor }}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Tambah Komponen (Add a line) via Formula BoM</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Component Picking Requests */}
-                    <div className="border border-slate-200 rounded-lg p-4 space-y-2.5 bg-slate-50/70">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-semibold text-slate-800 text-xs">
-                          Component Picking Request (Gudang → Produksi)
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenInventoryPicking
-                              ? onOpenInventoryPicking(selectedMo.id)
-                              : onJumpToApp('inventory')
-                          }
-                          className="text-[11px] font-semibold text-[#017E84] hover:underline"
-                        >
-                          Kelola Picking MO Ini di Inventaris →
-                        </button>
-                      </div>
-                      {moPickings.length === 0 ? (
-                        <div className="text-[11px] text-slate-500">
-                          Belum ada picking request (akan dibuat saat semua stok tersedia/siap).
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {moPickings.map((pk) => {
-                            const st = PICKING_STATUS_LABEL[pk.status] || {
-                              label: pk.status,
-                              tone: 'text-slate-700',
-                            };
-                            const firstPickLine = (data.componentPickingLines || []).find(
-                              (pl) => pl.pickingRequestId === pk.id
-                            );
-                            return (
-                              <div
-                                key={pk.id}
-                                className="bg-white border border-slate-200 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                              >
-                                <div>
-                                  <span className="font-mono font-semibold text-[#017E84]">
-                                    {pk.pickNumber}
-                                  </span>
-                                  <span className="mx-2 text-slate-300">|</span>
-                                  <span className={`font-semibold ${st.tone}`}>{st.label}</span>
-                                  <span className="ml-2 text-[11px] text-slate-500 font-mono">
-                                    ({firstPickLine?.fromLocation || 'WH-SHI/RM'} →{' '}
-                                    {firstPickLine?.toLocation || 'WH-SHI/Production'})
-                                  </span>
-                                </div>
-                                {!isTradingCompany &&
-                                  canProduce &&
-                                  pk.status === 'picked_by_warehouse' &&
-                                  onConfirmPickingReceipt && (
-                                    <button
-                                      type="button"
-                                      disabled={busyId === `confirm-pick-${pk.id}`}
-                                      onClick={() => onConfirmPickingReceipt(pk.id)}
-                                      style={{ backgroundColor: accentColor }}
-                                      className="px-3 py-1 rounded text-white hover:opacity-95 text-[11px] font-semibold disabled:opacity-60"
-                                    >
-                                      {busyId === `confirm-pick-${pk.id}`
-                                        ? 'Mengonfirmasi...'
-                                        : 'Konfirmasi Terima Bahan di Produksi'}
-                                    </button>
-                                  )}
+                    {/* + Add a line (MO-only manual/optional component — never modifies master BoM) */}
+                    {!isTradingCompany &&
+                      selectedMo.stage !== 'done' &&
+                      selectedMo.stage !== 'cancelled' &&
+                      onAddMoComponentLine && (
+                        <div className="pt-1 border-t border-slate-100">
+                          {!addLineOpen ? (
+                            <button
+                              type="button"
+                              onClick={handleOpenAddLine}
+                              style={{ color: accentColor }}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add a line</span>
+                            </button>
+                          ) : (
+                            <div className="mt-1 p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-slate-800">
+                                  Tambah Komponen Manual / Opsional Khusus MO Ini (Tidak Mengubah Master BoM)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAddLineOpen(false)}
+                                  className="text-[11px] text-slate-500 hover:text-slate-800"
+                                >
+                                  Tutup
+                                </button>
                               </div>
-                            );
-                          })}
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
+                                <div className="sm:col-span-5">
+                                  <label className="block text-[11px] text-slate-600 mb-1">
+                                    Produk Komponen
+                                  </label>
+                                  <select
+                                    value={addLineCompId}
+                                    onChange={(e) => setAddLineCompId(Number(e.target.value))}
+                                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                                  >
+                                    {candidateAddLineProducts.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.sku ? `[${p.sku}] ` : ''}
+                                        {p.name} ({p.uom})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] text-slate-600 mb-1">
+                                    Target Qty
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0.001}
+                                    step="any"
+                                    value={addLineQtyRequired}
+                                    onChange={(e) => setAddLineQtyRequired(e.target.value)}
+                                    className="w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] text-slate-600 mb-1">
+                                    Consumed
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={addLineQtyConsumed}
+                                    onChange={(e) => setAddLineQtyConsumed(e.target.value)}
+                                    className="w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label className="block text-[11px] text-slate-600 mb-1">
+                                    Sumber Bahan
+                                  </label>
+                                  <select
+                                    value={addLineSupplySource}
+                                    onChange={(e) =>
+                                      setAddLineSupplySource(
+                                        e.target.value as
+                                          | 'factory_stock'
+                                          | 'client_provided'
+                                          | 'trading_owned'
+                                      )
+                                    }
+                                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                                  >
+                                    <option value="factory_stock">Stok Pabrik (SHI)</option>
+                                    <option value="client_provided">Titipan Klien</option>
+                                    <option value="trading_owned">Milik Trading</option>
+                                  </select>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setAddLineOpen(false)}
+                                  className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-semibold"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !addLineCompId || busyId === `add-component-${selectedMo.id}`
+                                  }
+                                  onClick={handleSubmitAddLine}
+                                  style={{ backgroundColor: accentColor }}
+                                  className="px-3 py-1 rounded text-white hover:opacity-95 text-[11px] font-semibold disabled:opacity-60 inline-flex items-center gap-1"
+                                >
+                                  {busyId === `add-component-${selectedMo.id}` ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3 h-3" />
+                                  )}
+                                  <span>Simpan ke MO</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
-                    </div>
-
-                    {/* Linked Purchase Requests */}
-                    {moPrs.length > 0 && (
-                      <div className="border border-amber-200 rounded-lg p-4 space-y-2 bg-amber-50/50">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-amber-900 text-xs">
-                            Purchase Request Shortage Bahan Baku ({moPrs.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenPurchasePr
-                                ? onOpenPurchasePr(selectedMo.id)
-                                : onJumpToApp('purchase')
-                            }
-                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
-                          >
-                            Buka PR Shortage MO Ini di Pembelian →
-                          </button>
-                        </div>
-                        <div className="space-y-1.5 text-xs">
-                          {moPrs.map((pr) => {
-                            const comp = productMap.get(pr.componentId);
-                            const buyerCo = companyMap.get(
-                              pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0
-                            );
-                            const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
-                              label: pr.approvalStatus,
-                              tone: 'text-slate-700',
-                            };
-                            return (
-                              <div
-                                key={pr.id}
-                                className="bg-white border border-amber-200 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                              >
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono font-semibold text-slate-900">
-                                    {pr.prNumber}
-                                  </span>
-                                  <span>— {comp?.name} ·</span>
-                                  <span className="font-mono font-semibold text-rose-700">
-                                    Shortage: {formatQty(pr.shortageQty)} {comp?.uom || ''}
-                                  </span>
-                                  {buyerCo && (
-                                    <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
-                                      Buyer: {buyerCo.shortName || buyerCo.code}
-                                    </span>
-                                  )}
-                                </div>
-                                <span className={`font-semibold text-[11px] ${prSt.tone}`}>
-                                  {prSt.label}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 )}
 
-                {/* TAB 2: TRANSFERS & PR SHORTAGE KHUSUS MO AKTIF */}
-                {activeTab === 'transfers' && (
-                  <div className="mt-4 space-y-5 text-xs">
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold text-slate-900">
-                          Dokumen Transfers &amp; Pemenuhan Bahan Khusus MO {selectedMo.moNumber}
-                        </span>
-                        <span className="ml-2 text-[11px] text-slate-500">
-                          ({moPickings.length} Pick · {moPrs.length} PR Shortage · {moFgTransfers.length} Transfer FG · {moReturns.length} Retur)
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setDetailSubView('transfers')}
-                          className="text-[11px] font-semibold hover:underline"
-                          style={{ color: accentColor }}
-                        >
-                          Buka Daftar Transfers Penuh →
-                        </button>
-                        {onOpenInventoryPicking && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenInventoryPicking(selectedMo.id)}
-                            className="text-[11px] font-semibold text-[#017E84] hover:underline"
-                          >
-                            Buka di Inventaris (Filter MO Ini) →
-                          </button>
-                        )}
-                        {moPrs.length > 0 && onOpenPurchasePr && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenPurchasePr(selectedMo.id)}
-                            className="text-[11px] font-semibold text-amber-700 hover:underline"
-                          >
-                            Kelola PR Shortage MO Ini →
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 1. Pick Komponen */}
-                    <div className="border border-slate-200 rounded-lg overflow-hidden">
-                      <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
-                        <span>1. Pick Komponen (WH-SHI/RM → WH-SHI/Production)</span>
-                        <span className="font-mono text-[11px] text-slate-500">
-                          {moPickings.length} Dokumen
-                        </span>
-                      </div>
-                      {moPickings.length === 0 ? (
-                        <div className="p-4 text-slate-500">
-                          Belum ada Pick Komponen untuk MO {selectedMo.moNumber}.
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-slate-100">
-                          {moPickings.map((pk) => {
-                            const st = PICKING_STATUS_LABEL[pk.status] || {
-                              label: pk.status,
-                              tone: 'text-slate-700',
-                            };
-                            const pkLines = (data.componentPickingLines || []).filter(
-                              (l) => l.pickingRequestId === pk.id
-                            );
-                            return (
-                              <div key={pk.id} className="p-3.5 space-y-2 bg-white">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-mono font-bold text-[#017E84]">
-                                      {pk.pickNumber}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700">
-                                      {selectedMo.moNumber}
-                                    </span>
-                                    <span className={`font-semibold text-[11px] ${st.tone}`}>
-                                      {st.label}
-                                    </span>
-                                  </div>
-                                  {!isTradingCompany &&
-                                    canProduce &&
-                                    pk.status === 'picked_by_warehouse' &&
-                                    onConfirmPickingReceipt && (
-                                      <button
-                                        type="button"
-                                        disabled={busyId === `confirm-pick-${pk.id}`}
-                                        onClick={() => onConfirmPickingReceipt(pk.id)}
-                                        style={{ backgroundColor: accentColor }}
-                                        className="px-3 py-1 rounded text-white hover:opacity-95 text-[11px] font-semibold disabled:opacity-60"
-                                      >
-                                        {busyId === `confirm-pick-${pk.id}`
-                                          ? 'Mengonfirmasi...'
-                                          : 'Konfirmasi Terima Bahan di Produksi'}
-                                      </button>
-                                    )}
-                                </div>
-                                {pkLines.length > 0 && (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600">
-                                    {pkLines.map((pl) => {
-                                      const comp = productMap.get(pl.componentId);
-                                      return (
-                                        <div
-                                          key={pl.id}
-                                          className="flex items-center justify-between px-2.5 py-1 rounded bg-slate-50 border border-slate-100"
-                                        >
-                                          <span className="truncate mr-2">
-                                            {comp?.name || `Komponen #${pl.componentId}`}
-                                          </span>
-                                          <span className="font-mono shrink-0">
-                                            {formatQty(pl.qtyPickedActual || 0)} /{' '}
-                                            {formatQty(pl.qtyRequested)} {comp?.uom || ''}
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 2. PR Shortage Terhubung ke MO */}
-                    <div className="border border-amber-200 rounded-lg overflow-hidden">
-                      <div className="px-3.5 py-2.5 bg-amber-50/50 border-b border-amber-200 font-semibold text-amber-900 flex items-center justify-between">
-                        <span>2. Purchase Request Shortage (PR Kebutuhan MO {selectedMo.moNumber})</span>
-                        <span className="font-mono text-[11px] text-amber-800">
-                          {moPrs.length} Dokumen
-                        </span>
-                      </div>
-                      {moPrs.length === 0 ? (
-                        <div className="p-4 bg-white text-slate-500">
-                          Tidak ada PR Shortage untuk MO {selectedMo.moNumber}.
-                        </div>
-                      ) : (
-                        <div className="overflow-x-auto bg-white">
-                          <table className="w-full text-left border-collapse">
-                            <thead>
-                              <tr className="border-b border-slate-200 text-[11px] text-slate-500">
-                                <th className="py-2 px-3">No. PR</th>
-                                <th className="py-2 px-3">Komponen</th>
-                                <th className="py-2 px-3">Pembeli Resmi</th>
-                                <th className="py-2 px-3 text-right">Shortage</th>
-                                <th className="py-2 px-3">PO Terkait</th>
-                                <th className="py-2 px-3">Status PR</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {moPrs.map((pr) => {
-                                const comp = productMap.get(pr.componentId);
-                                const buyerCo = companyMap.get(
-                                  pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0
-                                );
-                                const convPo = pr.convertedPoId
-                                  ? linkedPos.find((p) => p.id === pr.convertedPoId)
-                                  : null;
-                                const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
-                                  label: pr.approvalStatus,
-                                  tone: 'text-slate-700',
-                                };
-                                return (
-                                  <tr key={pr.id}>
-                                    <td className="py-2 px-3 font-mono font-semibold text-[#017E84]">
-                                      {pr.prNumber}
-                                    </td>
-                                    <td className="py-2 px-3 font-medium text-slate-900">
-                                      {comp?.name || pr.componentName}
-                                    </td>
-                                    <td className="py-2 px-3">
-                                      <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
-                                        {buyerCo?.shortName || buyerCo?.code || 'Trading'}
-                                      </span>
-                                    </td>
-                                    <td className="py-2 px-3 text-right font-mono font-semibold text-rose-700">
-                                      {formatQty(pr.shortageQty)} {comp?.uom || pr.uom}
-                                    </td>
-                                    <td className="py-2 px-3 font-mono text-slate-700">
-                                      {convPo ? convPo.poNumber : '—'}
-                                    </td>
-                                    <td className={`py-2 px-3 font-semibold ${prSt.tone}`}>
-                                      {prSt.label}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 3. Transfer FG & Retur Material MO */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
-                          <span>3. Transfer Barang Jadi (FG)</span>
-                          <span className="font-mono text-[11px] text-slate-500">
-                            {moFgTransfers.length}
-                          </span>
-                        </div>
-                        {moFgTransfers.length === 0 ? (
-                          <div className="p-4 text-slate-500">
-                            Belum ada transfer FG untuk MO ini.
-                          </div>
-                        ) : (
-                          <div className="divide-y divide-slate-100">
-                            {moFgTransfers.map((fgt) => {
-                              const fSt = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
-                                label: fgt.status,
-                                tone: 'text-slate-700',
-                              };
-                              return (
-                                <div
-                                  key={fgt.id}
-                                  className="px-3.5 py-2.5 flex items-center justify-between gap-2"
-                                >
-                                  <div>
-                                    <div className="font-mono font-semibold text-[#017E84]">
-                                      {fgt.transferNumber}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 font-mono">
-                                      Lot {fgt.lotNumber} · Qty{' '}
-                                      {formatQty(
-                                        fgt.status === 'received'
-                                          ? fgt.actualQtyReceived
-                                          : fgt.qtyExpected
-                                      )}{' '}
-                                      → {fgt.toLocation}
-                                    </div>
-                                  </div>
-                                  <span className={`font-semibold text-[11px] ${fSt.tone}`}>
-                                    {fSt.label}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800 flex items-center justify-between">
-                          <span>4. Retur / Scrap Material MO</span>
-                          <span className="font-mono text-[11px] text-slate-500">
-                            {moReturns.length}
-                          </span>
-                        </div>
-                        {moReturns.length === 0 ? (
-                          <div className="p-4 text-slate-500">
-                            Belum ada retur material untuk MO ini.
-                          </div>
-                        ) : (
-                          <div className="divide-y divide-slate-100">
-                            {moReturns.map((mr) => {
-                              const rSt = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
-                                label: mr.status,
-                                tone: 'text-slate-700',
-                              };
-                              return (
-                                <div
-                                  key={mr.id}
-                                  className="px-3.5 py-2.5 flex items-center justify-between gap-2"
-                                >
-                                  <div>
-                                    <div className="font-mono font-semibold text-slate-900">
-                                      {mr.returnNumber}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      {mr.fromLocation} → {mr.toLocation}
-                                    </div>
-                                  </div>
-                                  <span className={`font-semibold text-[11px] ${rSt.tone}`}>
-                                    {rSt.label}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 5. PO / Titipan Sumber Khusus MO Ini */}
-                    {(linkedPos.length > 0 || linkedCmrs.length > 0) && (
-                      <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-800">
-                          5. PO &amp; Titipan Bahan Khusus MO {selectedMo.moNumber} (
-                          {linkedPos.length + linkedCmrs.length})
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {linkedPos.map((po) => (
-                            <div
-                              key={`po-${po.id}`}
-                              className="px-3.5 py-2 flex items-center justify-between gap-2"
-                            >
-                              <div>
-                                <span className="font-mono font-semibold text-[#017E84]">
-                                  {po.poNumber}
-                                </span>
-                                <span className="ml-2 text-slate-500">PO Pengadaan Bahan MO</span>
-                              </div>
-                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
-                                {po.state}
-                              </span>
-                            </div>
-                          ))}
-                          {linkedCmrs.map((cmr) => (
-                            <div
-                              key={`cmr-${cmr.id}`}
-                              className="px-3.5 py-2 flex items-center justify-between gap-2"
-                            >
-                              <div>
-                                <span className="font-mono font-semibold text-indigo-700">
-                                  {cmr.receiptNumber}
-                                </span>
-                                <span className="ml-2 text-slate-500">Titipan Bahan Klien MO</span>
-                              </div>
-                              <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
-                                {cmr.state}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                {/* Stacked Component Picking Request, PR Shortage, and Transfers tab removed — accessible via Smart Buttons & Action Bar */}
 
                 {/* TAB 2: WORK ORDERS (RUTE KERJA), OUTPUT, FG TRANSFER & RETUR */}
                 {activeTab === 'work_orders' && (
@@ -3362,6 +3249,7 @@ export function ManufacturingOrderDetailView({
                                       batchLotNumber: outBatchLot || undefined,
                                       expiryDate: outExpiry || undefined,
                                       notes: outNotes || undefined,
+                                      consumedMoves: buildConsumedMovesPayload(),
                                     })
                                   }
                                   style={{ backgroundColor: accentColor }}
