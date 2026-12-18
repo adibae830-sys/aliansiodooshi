@@ -203,10 +203,10 @@ export interface ManufacturingOrderDetailViewProps {
 }
 
 const PIPELINE_STAGES = [
-  { key: 'draft', idleLabel: 'DRAFT', activeLabel: 'DRAFT' },
-  { key: 'confirmed', idleLabel: 'CONFIRMED', activeLabel: 'CONFIRMED' },
-  { key: 'in_progress', idleLabel: 'IN PROGRESS', activeLabel: 'IN PROGRESS' },
-  { key: 'done', idleLabel: 'DONE', activeLabel: 'DONE' },
+  { key: 'draft', idleLabel: 'Draft', activeLabel: 'Draft' },
+  { key: 'confirmed', idleLabel: 'Confirmed', activeLabel: 'Confirmed' },
+  { key: 'in_progress', idleLabel: 'In Progress', activeLabel: 'In Progress' },
+  { key: 'done', idleLabel: 'Done', activeLabel: 'Done' },
 ] as const;
 
 function hasManufAction(
@@ -420,10 +420,8 @@ export function ManufacturingOrderDetailView({
     status: true,
   });
   const transferColMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
-  const [schedDrawerOpen, setSchedDrawerOpen] = useState(selectedMo.stage === 'draft');
+  const [editingScheduleDate, setEditingScheduleDate] = useState(false);
   const [schedDate, setSchedDate] = useState(selectedMo.scheduledDate || '');
-  const [schedBatchLot, setSchedBatchLot] = useState(selectedMo.batchLotNumber || '');
-  const [schedNotes, setSchedNotes] = useState(selectedMo.planningNotes || '');
   const [qcInput, setQcInput] = useState(selectedMo.qcNotes || '');
 
   // Production output / completion state
@@ -450,7 +448,7 @@ export function ManufacturingOrderDetailView({
 
   const outputCardRef = useRef<HTMLDivElement | null>(null);
   const returnCardRef = useRef<HTMLDivElement | null>(null);
-  const schedCardRef = useRef<HTMLDivElement | null>(null);
+  const schedDateInputRef = useRef<HTMLInputElement | null>(null);
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -518,10 +516,8 @@ export function ManufacturingOrderDetailView({
     setExpandedTransferIds({});
     setTransferSearch('');
     setTransferTypeFilter('all');
-    setSchedDrawerOpen(selectedMo.stage === 'draft');
+    setEditingScheduleDate(false);
     setSchedDate(selectedMo.scheduledDate || '');
-    setSchedBatchLot(selectedMo.batchLotNumber || '');
-    setSchedNotes(selectedMo.planningNotes || '');
     setQcInput(selectedMo.qcNotes || '');
     setOutActual(
       Number(selectedMo.qtyProduced || 0) > 0
@@ -568,6 +564,12 @@ export function ManufacturingOrderDetailView({
       setLocalChatter([]);
     }
   }, [selectedMo.id]);
+
+  useEffect(() => {
+    if (!editingScheduleDate) {
+      setSchedDate(selectedMo.scheduledDate || '');
+    }
+  }, [selectedMo.scheduledDate, editingScheduleDate]);
 
   // Derived MO relations (strictly scoped to selectedMo.id AND active company scope)
   const scopedCompanyIds = useMemo(() => {
@@ -1543,15 +1545,61 @@ export function ManufacturingOrderDetailView({
     Number(moQtyInput || 0) > 0 ? Number(moQtyInput) : Number(selectedMo.qtyProduced || 0)
   );
 
-  const handleValidateActionClick = async () => {
-    if (isTradingCompany || selectedMo.stage === 'done' || selectedMo.stage === 'cancelled') return;
+  const handleOpenInlineScheduleEditor = () => {
+    setSchedDate(selectedMo.scheduledDate || '');
+    setEditingScheduleDate(true);
+    setTimeout(() => {
+      schedDateInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      schedDateInputRef.current?.focus();
+    }, 40);
+  };
+
+  const handleSaveHeaderScheduleDate = async () => {
+    if (!onScheduleMo || !schedDate) return;
+    await onScheduleMo(selectedMo.id, {
+      scheduledDate: schedDate,
+      batchLotNumber: selectedMo.batchLotNumber,
+      planningNotes: selectedMo.planningNotes ?? undefined,
+      confirmSchedule: false,
+    });
+    setEditingScheduleDate(false);
+  };
+
+  const handleConfirmDraftPlan = async () => {
+    if (isTradingCompany || selectedMo.stage !== 'draft' || !canPlanMo || !onScheduleMo) return;
+    if (consumptionDirty && onUpdateMoConsumption) {
+      await onUpdateMoConsumption(selectedMo.id, {
+        qtyProduced: Math.max(0, Number(moQtyInput) || 0),
+        moves: buildConsumedMovesPayload(),
+      });
+      setManualConsumedIds({});
+      setConsumptionDirty(false);
+    }
+    await onScheduleMo(selectedMo.id, {
+      scheduledDate: schedDate || selectedMo.scheduledDate,
+      batchLotNumber: selectedMo.batchLotNumber,
+      planningNotes: selectedMo.planningNotes ?? undefined,
+      confirmSchedule: true,
+    });
+    setEditingScheduleDate(false);
+  };
+
+  const handleValidateInProgressClick = async () => {
+    if (
+      isTradingCompany ||
+      !canValidateMo ||
+      !onValidateMoCompletion ||
+      (selectedMo.stage !== 'filling_packaging' && selectedMo.stage !== 'qc_passed')
+    ) {
+      return;
+    }
 
     const qtyForValidation =
       Math.max(0, Number(moQtyInput) || 0) ||
       Math.max(0, Number(outActual) || 0) ||
       Math.max(0, Number(selectedMo.qtyProduced || 0));
 
-    // Persist dirty Quantity / Consumed edits seamlessly before advancing/validating
+    // Persist dirty Quantity / Consumed edits seamlessly before validating completion
     if (consumptionDirty && onUpdateMoConsumption) {
       await onUpdateMoConsumption(selectedMo.id, {
         qtyProduced: Math.max(0, Number(moQtyInput) || 0),
@@ -1561,43 +1609,7 @@ export function ManufacturingOrderDetailView({
       setConsumptionDirty(false);
     }
 
-    if (selectedMo.stage === 'draft') {
-      if (canPlanMo && onScheduleMo) {
-        await onScheduleMo(selectedMo.id, {
-          scheduledDate: schedDate || selectedMo.scheduledDate,
-          batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
-          planningNotes: schedNotes,
-          confirmSchedule: true,
-        });
-      }
-      return;
-    }
-
-    if (selectedMo.stage === 'material_check') {
-      if (moMoves.length > 0 && !hasShortage && moPickings.length === 0 && onCreateComponentPicking) {
-        await onCreateComponentPicking(selectedMo.id);
-        return;
-      }
-      if (!hasShortage && hasConfirmedPicking && !hasPendingPicking && canProduce && onAdvanceStage) {
-        await onAdvanceStage(
-          selectedMo.id,
-          'weighing_mixing',
-          qcInput || selectedMo.qcNotes || undefined
-        );
-        return;
-      }
-      if (onRecalculateMoMaterials) {
-        await onRecalculateMoMaterials(selectedMo.id);
-      }
-      return;
-    }
-
-    if (
-      canValidateMo &&
-      onValidateMoCompletion &&
-      qtyForValidation > 0 &&
-      (moPickings.length > 0 && !hasPendingPicking)
-    ) {
+    if (qtyForValidation > 0 && moPickings.length > 0 && !hasPendingPicking) {
       await onValidateMoCompletion(selectedMo.id, {
         actualQtyProduced: qtyForValidation,
         rejectQty: outReject,
@@ -1612,26 +1624,11 @@ export function ManufacturingOrderDetailView({
       return;
     }
 
-    if (selectedMo.stage === 'weighing_mixing' && canProduce && onAdvanceStage) {
-      await onAdvanceStage(
-        selectedMo.id,
-        'filling_packaging',
-        qcInput || selectedMo.qcNotes || undefined
-      );
-      return;
-    }
-
     setActiveTab('work_orders');
     setTimeout(() => {
       outputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 60);
   };
-
-  const canClickValidateBar =
-    !isTradingCompany &&
-    selectedMo.stage !== 'done' &&
-    selectedMo.stage !== 'cancelled' &&
-    (canValidateMo || canProduce || canPlanMo);
 
   // Odoo-style Work Order rows synced with Step 1–8 MO stage + local Start/Block/Timer/Edit/Add-a-line
   interface WorkOrderRowView {
@@ -1916,8 +1913,8 @@ export function ManufacturingOrderDetailView({
       if (row.id === 'WO-01' && selectedMo.stage === 'draft' && canPlanMo && onScheduleMo) {
         await onScheduleMo(selectedMo.id, {
           scheduledDate: schedDate || selectedMo.scheduledDate,
-          batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
-          planningNotes: schedNotes,
+          batchLotNumber: selectedMo.batchLotNumber,
+          planningNotes: selectedMo.planningNotes ?? undefined,
           confirmSchedule: true,
         });
       } else if (row.id === 'WO-02' && selectedMo.stage === 'material_check') {
@@ -2624,180 +2621,274 @@ export function ManufacturingOrderDetailView({
         {/* Row 1: Breadcrumb & Sync Status */}
         {renderBreadcrumbBar()}
 
-        {/* Row 2: Action Buttons (Left) + Pipeline Stage Indicator (Right) */}
+        {/* Row 2: Dynamic Action Buttons by MO Status (Left) + Pipeline Stage Indicator (Right) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {/* VALIDATE */}
-            {canClickValidateBar && (
-              <button
-                type="button"
-                disabled={
-                  busyId === `validate-mo-${selectedMo.id}` ||
-                  busyId === `schedule-mo-${selectedMo.id}` ||
-                  busyId === `advance-mo-${selectedMo.id}` ||
-                  busyId === `consume-mo-${selectedMo.id}`
-                }
-                onClick={handleValidateActionClick}
-                title={
-                  selectedMo.stage === 'draft'
-                    ? 'Konfirmasi Jadwal PPIC ke tahap Confirmed'
-                    : selectedMo.stage === 'material_check'
-                      ? 'Buat Picking / Cek Ketersediaan / Mulai Produksi'
-                      : effectiveProcessedQty > 0
-                        ? 'Validasi hasil produksi & konsumsi aktual MO'
-                        : 'Validasi & lanjutkan tahap produksi'
-                }
-                style={{ backgroundColor: accentColor }}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 text-white shadow-xs hover:opacity-95 transition-opacity whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {(busyId === `validate-mo-${selectedMo.id}` ||
-                  busyId === `schedule-mo-${selectedMo.id}` ||
-                  busyId === `advance-mo-${selectedMo.id}` ||
-                  busyId === `consume-mo-${selectedMo.id}`) && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            {/* STATUS: DRAFT -> Confirm/Plan, Cancel */}
+            {!isTradingCompany && selectedMo.stage === 'draft' && (
+              <>
+                {canPlanMo && onScheduleMo && (
+                  <button
+                    type="button"
+                    disabled={
+                      busyId === `schedule-mo-${selectedMo.id}` ||
+                      busyId === `consume-mo-${selectedMo.id}`
+                    }
+                    onClick={handleConfirmDraftPlan}
+                    title="Konfirmasi jadwal & pindah ke tahap Confirmed"
+                    style={{ backgroundColor: accentColor }}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 text-white shadow-xs hover:opacity-95 transition-opacity whitespace-nowrap disabled:opacity-50"
+                  >
+                    {(busyId === `schedule-mo-${selectedMo.id}` ||
+                      busyId === `consume-mo-${selectedMo.id}`) && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Confirm / Plan</span>
+                  </button>
                 )}
-                <span>VALIDATE</span>
-              </button>
+                {canCancelMo && onCancelMo && (
+                  <button
+                    type="button"
+                    disabled={busyId === `cancel-mo-${selectedMo.id}`}
+                    onClick={() =>
+                      onCancelMo(selectedMo.id, 'Dibatalkan pada tahap Draft')
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <span>
+                      {busyId === `cancel-mo-${selectedMo.id}` ? 'Cancelling...' : 'Cancel'}
+                    </span>
+                  </button>
+                )}
+              </>
             )}
 
-            {/* PLAN */}
-            {canPlanMo &&
-              (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
-              onScheduleMo && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSchedDrawerOpen((prev) => !prev);
-                    setTimeout(() => {
-                      schedCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    }, 50);
-                  }}
-                  style={
-                    selectedMo.stage === 'draft' || schedDrawerOpen
-                      ? { backgroundColor: accentColor, color: '#ffffff', borderColor: accentColor }
-                      : undefined
-                  }
-                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
-                    selectedMo.stage === 'draft' || schedDrawerOpen
-                      ? 'hover:opacity-95 shadow-xs'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  PLAN
-                </button>
-              )}
+            {/* STATUS: CONFIRMED (material_check) -> Check Availability, Plan/Ubah Jadwal, PR Shortage / Mulai Produksi, Cancel */}
+            {!isTradingCompany && selectedMo.stage === 'material_check' && (
+              <>
+                {canPlanMo && onRecalculateMoMaterials && (
+                  <button
+                    type="button"
+                    disabled={busyId === `recalc-mo-${selectedMo.id}`}
+                    onClick={() => onRecalculateMoMaterials(selectedMo.id)}
+                    style={hasShortage ? { backgroundColor: accentColor, color: '#ffffff', borderColor: accentColor } : undefined}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60 ${
+                      hasShortage
+                        ? 'hover:opacity-95 shadow-xs'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {busyId === `recalc-mo-${selectedMo.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {busyId === `recalc-mo-${selectedMo.id}`
+                        ? 'Checking...'
+                        : 'Check Availability'}
+                    </span>
+                  </button>
+                )}
 
-            {/* CHECK AVAILABILITY */}
-            {canPlanMo &&
-              selectedMo.stage !== 'done' &&
-              selectedMo.stage !== 'cancelled' &&
-              onRecalculateMoMaterials && (
-                <button
-                  type="button"
-                  disabled={busyId === `recalc-mo-${selectedMo.id}`}
-                  onClick={() => onRecalculateMoMaterials(selectedMo.id)}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60"
-                >
-                  {busyId === `recalc-mo-${selectedMo.id}` && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {canPlanMo && onScheduleMo && (
+                  <button
+                    type="button"
+                    onClick={handleOpenInlineScheduleEditor}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                  >
+                    Ubah Jadwal
+                  </button>
+                )}
+
+                {hasShortage && (
+                  <button
+                    type="button"
+                    disabled={moPrs.length === 0 && busyId === `recalc-mo-${selectedMo.id}`}
+                    onClick={() => {
+                      if (moPrs.length > 0) {
+                        if (onOpenPurchasePr) onOpenPurchasePr(selectedMo.id);
+                        else onJumpToApp('purchase');
+                      } else if (onRecalculateMoMaterials) {
+                        onRecalculateMoMaterials(selectedMo.id);
+                      } else if (onOpenPurchasePr) {
+                        onOpenPurchasePr(selectedMo.id);
+                      } else {
+                        onJumpToApp('purchase');
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap disabled:opacity-60"
+                  >
+                    PR Shortage{moPrs.length > 0 ? ` (${moPrs.length})` : ''}
+                  </button>
+                )}
+
+                {!hasShortage &&
+                  canPlanMo &&
+                  moMoves.length > 0 &&
+                  moPickings.length === 0 &&
+                  onCreateComponentPicking && (
+                    <button
+                      type="button"
+                      disabled={busyId === `create-pick-${selectedMo.id}`}
+                      onClick={() => onCreateComponentPicking(selectedMo.id)}
+                      className="px-3 py-1.5 text-xs font-semibold bg-[#017E84] hover:bg-[#01666b] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                    >
+                      <PackageCheck className="w-3.5 h-3.5" />
+                      <span>Buat Picking Komponen</span>
+                    </button>
                   )}
-                  <span>
-                    {busyId === `recalc-mo-${selectedMo.id}` ? 'CHECKING...' : 'CHECK AVAILABILITY'}
-                  </span>
-                </button>
-              )}
 
-            {/* SCRAP */}
-            {canProduce &&
-              selectedMo.stage !== 'done' &&
-              selectedMo.stage !== 'cancelled' &&
-              onCreateMaterialReturn &&
-              moMoves.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleOpenScrapForm}
-                  className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
-                >
-                  SCRAP
-                </button>
-              )}
-
-            {/* CANCEL */}
-            {canCancelMo && onCancelMo && (
-              <button
-                type="button"
-                disabled={busyId === `cancel-mo-${selectedMo.id}`}
-                onClick={() =>
-                  onCancelMo(selectedMo.id, 'Dibatalkan sebelum picking komponen')
-                }
-                className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
-              >
-                <span>
-                  {busyId === `cancel-mo-${selectedMo.id}` ? 'CANCELLING...' : 'CANCEL'}
-                </span>
-              </button>
-            )}
-
-            {/* Contextual Step 1–8 workflow shortcuts */}
-            {canPlanMo &&
-              selectedMo.stage === 'material_check' &&
-              !hasShortage &&
-              moPickings.length === 0 &&
-              onCreateComponentPicking && (
-                <button
-                  type="button"
-                  disabled={busyId === `create-pick-${selectedMo.id}`}
-                  onClick={() => onCreateComponentPicking(selectedMo.id)}
-                  className="px-3 py-1.5 text-xs font-semibold bg-[#017E84] hover:bg-[#01666b] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
-                >
-                  <PackageCheck className="w-3.5 h-3.5" />
-                  <span>Buat Picking Komponen</span>
-                </button>
-              )}
-
-            {nextWorkflowStep && (
-              <button
-                type="button"
-                disabled={busyId === `advance-mo-${selectedMo.id}` || nextWorkflowStep.blocked}
-                onClick={() =>
-                  onAdvanceStage(
-                    selectedMo.id,
-                    nextWorkflowStep.nextStage,
-                    qcInput || selectedMo.qcNotes || undefined
-                  )
-                }
-                title={
-                  nextWorkflowStep.blocked
-                    ? 'Pastikan semua komponen siap & sudah diterima oleh produksi dari Gudang'
-                    : undefined
-                }
-                className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                {busyId === `advance-mo-${selectedMo.id}` && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {!hasShortage && canProduce && nextWorkflowStep && (
+                  <button
+                    type="button"
+                    disabled={busyId === `advance-mo-${selectedMo.id}` || nextWorkflowStep.blocked}
+                    onClick={() =>
+                      onAdvanceStage(
+                        selectedMo.id,
+                        nextWorkflowStep.nextStage,
+                        qcInput || selectedMo.qcNotes || undefined
+                      )
+                    }
+                    title={
+                      nextWorkflowStep.blocked
+                        ? 'Pastikan picking komponen dari Gudang sudah diterima oleh Produksi'
+                        : 'Mulai proses produksi (Timbang & Ekstraksi)'
+                    }
+                    style={!nextWorkflowStep.blocked ? { backgroundColor: accentColor } : undefined}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50 disabled:cursor-not-allowed ${
+                      !nextWorkflowStep.blocked
+                        ? 'text-white shadow-xs hover:opacity-95'
+                        : 'bg-white border border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    {busyId === `advance-mo-${selectedMo.id}` && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Mulai Produksi</span>
+                  </button>
                 )}
-                <span>{nextWorkflowStep.label}</span>
-              </button>
+
+                {canCancelMo && onCancelMo && (
+                  <button
+                    type="button"
+                    disabled={busyId === `cancel-mo-${selectedMo.id}`}
+                    onClick={() =>
+                      onCancelMo(selectedMo.id, 'Dibatalkan sebelum picking komponen')
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <span>
+                      {busyId === `cancel-mo-${selectedMo.id}` ? 'Cancelling...' : 'Cancel'}
+                    </span>
+                  </button>
+                )}
+              </>
             )}
 
-            {moPrs.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenPurchasePr ? onOpenPurchasePr(selectedMo.id) : onJumpToApp('purchase')
-                }
-                className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap"
-              >
-                PR Shortage ({moPrs.length})
-              </button>
-            )}
+            {/* STATUS: IN PROGRESS -> Aksi Produksi / Output, Scrap, Validate (role-aware) */}
+            {!isTradingCompany &&
+              (selectedMo.stage === 'weighing_mixing' ||
+                selectedMo.stage === 'filling_packaging' ||
+                selectedMo.stage === 'qc_passed') && (
+                <>
+                  {selectedMo.stage === 'weighing_mixing' && canProduce && nextWorkflowStep && (
+                    <button
+                      type="button"
+                      disabled={busyId === `advance-mo-${selectedMo.id}`}
+                      onClick={() =>
+                        onAdvanceStage(
+                          selectedMo.id,
+                          nextWorkflowStep.nextStage,
+                          qcInput || selectedMo.qcNotes || undefined
+                        )
+                      }
+                      style={{ backgroundColor: accentColor }}
+                      className="px-3.5 py-1.5 text-xs font-semibold rounded-md text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                    >
+                      {busyId === `advance-mo-${selectedMo.id}` && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      <span>{nextWorkflowStep.label}</span>
+                    </button>
+                  )}
+
+                  {(selectedMo.stage === 'filling_packaging' || selectedMo.stage === 'qc_passed') &&
+                    (canReportOutput || canProduce) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('work_orders');
+                          setTimeout(() => {
+                            outputCardRef.current?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                          }, 60);
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                      >
+                        Catat Output
+                      </button>
+                    )}
+
+                  {canProduce && onCreateMaterialReturn && moMoves.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleOpenScrapForm}
+                      className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                    >
+                      Scrap
+                    </button>
+                  )}
+
+                  {canValidateMo && onValidateMoCompletion && (
+                    <button
+                      type="button"
+                      disabled={
+                        busyId === `validate-mo-${selectedMo.id}` ||
+                        busyId === `consume-mo-${selectedMo.id}` ||
+                        selectedMo.stage === 'weighing_mixing' ||
+                        moPickings.length === 0 ||
+                        hasPendingPicking
+                      }
+                      onClick={handleValidateInProgressClick}
+                      title={
+                        selectedMo.stage === 'weighing_mixing'
+                          ? 'Lanjutkan tahap ke Filling & Pengemasan terlebih dahulu sebelum validasi selesai'
+                          : moPickings.length === 0 || hasPendingPicking
+                            ? 'Pastikan picking komponen dari Gudang sudah diterima Produksi'
+                            : 'Validasi hasil produksi & konsumsi aktual MO'
+                      }
+                      style={
+                        selectedMo.stage !== 'weighing_mixing' &&
+                        moPickings.length > 0 &&
+                        !hasPendingPicking
+                          ? { backgroundColor: accentColor }
+                          : undefined
+                      }
+                      className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50 disabled:cursor-not-allowed ${
+                        selectedMo.stage !== 'weighing_mixing' &&
+                        moPickings.length > 0 &&
+                        !hasPendingPicking
+                          ? 'text-white shadow-xs hover:opacity-95'
+                          : 'bg-white border border-slate-300 text-slate-600'
+                      }`}
+                    >
+                      {(busyId === `validate-mo-${selectedMo.id}` ||
+                        busyId === `consume-mo-${selectedMo.id}`) && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      <span>Validate</span>
+                    </button>
+                  )}
+                </>
+              )}
           </div>
 
-          {/* Pipeline Stages (DRAFT -> CONFIRMED -> IN PROGRESS -> DONE) */}
+          {/* Pipeline Stages (Draft -> Confirmed -> In Progress -> Done) */}
           <div className="flex items-center border border-slate-300 bg-white rounded-md overflow-hidden shrink-0">
             {pipelineKey === 'cancelled' ? (
               <div className="px-3.5 py-1.5 text-[11px] font-bold bg-rose-600 text-white tracking-wide">
-                CANCELLED
+                Cancelled
               </div>
             ) : (
               PIPELINE_STAGES.map((st, idx) => {
@@ -3064,16 +3155,73 @@ export function ManufacturingOrderDetailView({
                 {/* Right Info Column */}
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Tanggal Jadwal</span>
-                    <span className="inline-flex items-center gap-1.5 font-mono text-slate-900">
-                      <span>{formatDate(selectedMo.scheduledDate)}</span>
-                      {(isScheduleOverdue || hasShortage) && (
-                        <AlertTriangle
-                          className="w-3.5 h-3.5 text-rose-500 shrink-0"
-                          aria-label="Jadwal terdampak keterlambatan atau kekurangan bahan"
-                        />
-                      )}
+                    <span className="font-semibold text-slate-500">Tanggal Dibuat</span>
+                    <span className="font-mono text-slate-900">
+                      {selectedMo.createdAt ? formatDate(selectedMo.createdAt) : '—'}
                     </span>
+                  </div>
+                  <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
+                    <span className="font-semibold text-slate-500">Tanggal Jadwal</span>
+                    {editingScheduleDate &&
+                    canPlanMo &&
+                    (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+                    onScheduleMo ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          ref={schedDateInputRef}
+                          type="date"
+                          value={schedDate}
+                          onChange={(e) => setSchedDate(e.target.value)}
+                          className="px-2 py-0.5 text-xs border border-slate-300 rounded font-mono bg-white text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyId === `schedule-mo-${selectedMo.id}` || !schedDate}
+                          onClick={handleSaveHeaderScheduleDate}
+                          style={{ backgroundColor: accentColor }}
+                          className="px-2 py-0.5 rounded text-white text-[11px] font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1"
+                        >
+                          {busyId === `schedule-mo-${selectedMo.id}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Check className="w-3 h-3" />
+                          )}
+                          <span>Simpan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchedDate(selectedMo.scheduledDate || '');
+                            setEditingScheduleDate(false);
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-medium"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5 font-mono text-slate-900">
+                        <span>{formatDate(selectedMo.scheduledDate)}</span>
+                        {(isScheduleOverdue || hasShortage) && (
+                          <AlertTriangle
+                            className="w-3.5 h-3.5 text-rose-500 shrink-0"
+                            aria-label="Jadwal terdampak keterlambatan atau kekurangan bahan"
+                          />
+                        )}
+                        {canPlanMo &&
+                          (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
+                          onScheduleMo && (
+                            <button
+                              type="button"
+                              onClick={handleOpenInlineScheduleEditor}
+                              title="Ubah Tanggal Jadwal"
+                              className="p-0.5 text-slate-400 hover:text-slate-700 rounded transition-colors"
+                            >
+                              <SquarePen className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                      </div>
+                    )}
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
                     <span className="font-semibold text-slate-500">Estimasi Selesai</span>
@@ -3118,109 +3266,6 @@ export function ManufacturingOrderDetailView({
                   </div>
                 </div>
               </div>
-
-              {/* Inline PPIC Scheduler Drawer (toggled via Plan / Jadwalkan or open on draft) */}
-              {canPlanMo &&
-                schedDrawerOpen &&
-                (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
-                onScheduleMo && (
-                  <div
-                    ref={schedCardRef}
-                    className="mt-5 border border-[#017E84]/30 bg-emerald-50/40 rounded-lg p-4 space-y-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-slate-900">
-                          Penjadwalan Produksi PPIC
-                          {selectedMo.autoCreatedFromSo ? ' (Auto Draft dari SO)' : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-600 mt-0.5">
-                          {hasShortage
-                            ? 'Sebagian bahan baku kurang (PR Shortage diterbitkan). PPIC tetap dapat menjadwalkan dan mengonfirmasi jadwal lebih awal.'
-                            : 'Atur tanggal produksi, lot batch, dan catatan PPIC sebelum proses timbang/ekstraksi.'}
-                        </div>
-                      </div>
-                      {selectedMo.planningNotes && (
-                        <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700 font-mono">
-                          Jadwal: {formatDate(selectedMo.scheduledDate)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          Tanggal Terjadwal Produksi
-                        </label>
-                        <input
-                          type="date"
-                          value={schedDate}
-                          onChange={(e) => setSchedDate(e.target.value)}
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          Nomor Lot Batch
-                        </label>
-                        <input
-                          type="text"
-                          value={schedBatchLot}
-                          onChange={(e) => setSchedBatchLot(e.target.value)}
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          Catatan PPIC
-                        </label>
-                        <input
-                          type="text"
-                          value={schedNotes}
-                          onChange={(e) => setSchedNotes(e.target.value)}
-                          placeholder="Catatan line / prioritas jadwal..."
-                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
-                        />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busyId === `schedule-mo-${selectedMo.id}`}
-                        onClick={() =>
-                          onScheduleMo(selectedMo.id, {
-                            scheduledDate: schedDate || selectedMo.scheduledDate,
-                            batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
-                            planningNotes: schedNotes,
-                            confirmSchedule: false,
-                          })
-                        }
-                        className="px-3 py-1.5 rounded bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 font-semibold disabled:opacity-60"
-                      >
-                        {busyId === `schedule-mo-${selectedMo.id}`
-                          ? 'Menyimpan...'
-                          : 'Simpan Jadwal PPIC'}
-                      </button>
-                      {selectedMo.stage === 'draft' && (
-                        <button
-                          type="button"
-                          disabled={busyId === `schedule-mo-${selectedMo.id}`}
-                          onClick={() =>
-                            onScheduleMo(selectedMo.id, {
-                              scheduledDate: schedDate || selectedMo.scheduledDate,
-                              batchLotNumber: schedBatchLot || selectedMo.batchLotNumber,
-                              planningNotes: schedNotes,
-                              confirmSchedule: true,
-                            })
-                          }
-                          style={{ backgroundColor: accentColor }}
-                          className="px-3 py-1.5 rounded text-white hover:opacity-95 font-semibold disabled:opacity-60"
-                        >
-                          Konfirmasi Jadwal → Cek Bahan
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
 
               {/* Bottom Tabs (Components, Work Orders, Miscellaneous) */}
               <div ref={tabsSectionRef} className="mt-7">

@@ -452,6 +452,7 @@ export interface ManufacturingOrder {
   validatedByUserId?: number | null;
   validatedAt?: string | null;
   completedAt?: string | null;
+  createdAt?: string | null;
   autoCreatedFromSo?: boolean;
 }
 
