@@ -255,6 +255,8 @@ export function normalizeLegacyMo(
     validatedAt: null,
     planningNotes: null,
     autoCreatedFromSo: false,
+    parentMoId: null,
+    backorderSequence: 0,
   };
 }
 

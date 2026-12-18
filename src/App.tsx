@@ -2675,18 +2675,38 @@ export default function App() {
                   ['manufacturing']
                 )
               }
-              onValidateMoCompletion={(moId, payload) =>
-                runAction(
-                  `validate-mo-${moId}`,
-                  () =>
-                    apiRequest(`/api/manufacturing-orders/${moId}/validate-completion`, getToken, {
-                      method: 'POST',
-                      body: JSON.stringify(payload || {}),
-                    }),
-                  'MO selesai divalidasi: komponen terpotong & FG masuk staging WH-SHI/FG-Production (menunggu serah terima Gudang).',
-                  ['manufacturing', 'inventory', 'sales']
-                )
-              }
+              onValidateMoCompletion={async (moId, payload) => {
+                setBusyId(`validate-mo-${moId}`);
+                try {
+                  const res = await apiRequest<{
+                    backorderMo?: { moNumber: string; qtyToProduce: string } | null;
+                  }>(`/api/manufacturing-orders/${moId}/validate-completion`, getToken, {
+                    method: 'POST',
+                    body: JSON.stringify(payload || {}),
+                  });
+                  await refreshAfterMutation(['manufacturing', 'inventory', 'sales', 'purchase']);
+                  if (res?.backorderMo) {
+                    showToast(
+                      'ok',
+                      `MO selesai partial & Backorder ${res.backorderMo.moNumber} (${res.backorderMo.qtyToProduce}) berhasil dibuat. FG masuk staging WH-SHI/FG-Production.`
+                    );
+                  } else {
+                    showToast(
+                      'ok',
+                      'MO selesai divalidasi: komponen terpotong & FG masuk staging WH-SHI/FG-Production (menunggu serah terima Gudang).'
+                    );
+                  }
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : translate(activePreferences.language, 'common.errorGeneric')
+                  );
+                } finally {
+                  setBusyId(null);
+                }
+              }}
               onUpdateMoConsumption={(moId, payload) =>
                 runAction(
                   `consume-mo-${moId}`,

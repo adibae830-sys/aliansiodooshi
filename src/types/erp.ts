@@ -454,6 +454,8 @@ export interface ManufacturingOrder {
   completedAt?: string | null;
   createdAt?: string | null;
   autoCreatedFromSo?: boolean;
+  parentMoId?: number | null;
+  backorderSequence?: number;
 }
 
 export interface MoMaterialMove {

@@ -682,6 +682,8 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   validatedAt: timestamp('validated_at'),
   completedAt: timestamp('completed_at'),
   autoCreatedFromSo: boolean('auto_created_from_so').notNull().default(false),
+  parentMoId: integer('parent_mo_id'),
+  backorderSequence: integer('backorder_sequence').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

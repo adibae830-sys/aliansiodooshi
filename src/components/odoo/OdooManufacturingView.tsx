@@ -123,6 +123,7 @@ interface OdooManufacturingViewProps {
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
       confirmShortage?: boolean;
+      createBackorder?: boolean;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -1501,7 +1502,17 @@ export function OdooManufacturingView({
                                           </button>
                                         </td>
                                         <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                                          {mo.moNumber}
+                                          <div className="inline-flex items-center gap-1.5">
+                                            <span>{mo.moNumber}</span>
+                                            {mo.parentMoId && (
+                                              <span
+                                                title={`Backorder dari MO #${mo.parentMoId}`}
+                                                className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-sans text-[10px] font-semibold"
+                                              >
+                                                Backorder
+                                              </span>
+                                            )}
+                                          </div>
                                         </td>
                                         {visibleCols.start && (
                                           <td

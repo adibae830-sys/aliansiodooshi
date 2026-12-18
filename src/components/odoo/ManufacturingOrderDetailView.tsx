@@ -139,6 +139,7 @@ export interface ManufacturingOrderDetailViewProps {
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
       confirmShortage?: boolean;
+      createBackorder?: boolean;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -425,7 +426,7 @@ export function ManufacturingOrderDetailView({
   onOpenDelivery,
 }: ManufacturingOrderDetailViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
-  const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale'>('mo');
+  const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale' | 'backorders'>('mo');
   const [activeTab, setActiveTab] = useState<'components' | 'work_orders' | 'misc'>('components');
   const [transferSearch, setTransferSearch] = useState('');
   const [transferTypeFilter, setTransferTypeFilter] = useState<
@@ -487,6 +488,21 @@ export function ManufacturingOrderDetailView({
     expiryDate?: string;
     notes?: string;
     consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    createBackorder?: boolean;
+  } | null>(null);
+  const [backorderDialogOpen, setBackorderDialogOpen] = useState(false);
+  const [pendingBackorderPayload, setPendingBackorderPayload] = useState<{
+    outputId?: number;
+    actualQtyProduced?: number;
+    rejectQty?: number;
+    wasteQty?: number;
+    batchLotNumber?: string;
+    expiryDate?: string;
+    notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    actualQty: number;
+    targetQty: number;
+    remainingQty: number;
   } | null>(null);
 
   useEffect(() => {
@@ -554,6 +570,8 @@ export function ManufacturingOrderDetailView({
     setSelectedPickingId(null);
     setShortageConfirmOpen(false);
     setPendingValidatePayload(null);
+    setBackorderDialogOpen(false);
+    setPendingBackorderPayload(null);
     setExpandedTransferIds({});
     setTransferSearch('');
     setTransferTypeFilter('all');
@@ -1303,6 +1321,30 @@ export function ManufacturingOrderDetailView({
       p.status === 'picked_by_warehouse'
   );
 
+  const childBackorders = useMemo(
+    () =>
+      data.manufacturingOrders
+        .filter(
+          (m) =>
+            m.parentMoId === selectedMo.id &&
+            matchesCompanyScope(m.companyId, m.ownerCompanyId)
+        )
+        .sort((a, b) => a.id - b.id),
+    [data.manufacturingOrders, selectedMo.id, scopedCompanyIds]
+  );
+
+  const parentBackorderMo = useMemo(
+    () =>
+      selectedMo.parentMoId
+        ? data.manufacturingOrders.find(
+            (m) =>
+              m.id === selectedMo.parentMoId &&
+              matchesCompanyScope(m.companyId, m.ownerCompanyId)
+          ) || null
+        : null,
+    [data.manufacturingOrders, selectedMo.parentMoId, scopedCompanyIds]
+  );
+
   // RBAC capabilities
   const canPlanMo = hasManufAction(data, isTradingCompany, 'create_mo');
   const canProduce = hasManufAction(data, isTradingCompany, 'produce');
@@ -1735,6 +1777,28 @@ export function ManufacturingOrderDetailView({
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [moMoves, productMap, moPickings.length, hasPendingPicking]);
 
+  const submitValidationWithShortageCheck = async (payload: {
+    outputId?: number;
+    actualQtyProduced?: number;
+    rejectQty?: number;
+    wasteQty?: number;
+    batchLotNumber?: string;
+    expiryDate?: string;
+    notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    createBackorder?: boolean;
+  }) => {
+    if (!onValidateMoCompletion || !canValidateMo || isTradingCompany) return;
+    if (shortageOrUnpickedMoves.length > 0) {
+      setPendingValidatePayload(payload);
+      setShortageConfirmOpen(true);
+      return;
+    }
+    await onValidateMoCompletion(selectedMo.id, payload);
+    setManualConsumedIds({});
+    setConsumptionDirty(false);
+  };
+
   const executeValidateWithShortageCheck = async (payload: {
     outputId?: number;
     actualQtyProduced?: number;
@@ -1746,14 +1810,30 @@ export function ManufacturingOrderDetailView({
     consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
   }) => {
     if (!onValidateMoCompletion || !canValidateMo || isTradingCompany) return;
-    if (shortageOrUnpickedMoves.length > 0) {
-      setPendingValidatePayload(payload);
-      setShortageConfirmOpen(true);
+    const targetQty = Math.max(0, Number(selectedMo.qtyToProduce || 0));
+    const actualQty =
+      payload.actualQtyProduced !== undefined
+        ? Math.max(0, Number(payload.actualQtyProduced))
+        : Math.max(0, Number(moQtyInput || 0)) || Math.max(0, Number(outActual || 0));
+
+    if (targetQty > 0 && actualQty < targetQty - 0.001) {
+      const remainingQty = Number(Math.max(0, targetQty - actualQty).toFixed(2));
+      setPendingBackorderPayload({
+        ...payload,
+        actualQtyProduced: actualQty,
+        actualQty,
+        targetQty,
+        remainingQty,
+      });
+      setBackorderDialogOpen(true);
       return;
     }
-    await onValidateMoCompletion(selectedMo.id, payload);
-    setManualConsumedIds({});
-    setConsumptionDirty(false);
+
+    await submitValidationWithShortageCheck({
+      ...payload,
+      actualQtyProduced: actualQty,
+      createBackorder: false,
+    });
   };
 
   const handleValidateInProgressClick = async () => {
@@ -2119,7 +2199,7 @@ export function ManufacturingOrderDetailView({
       ) {
         const qtyVal = Math.max(0, Number(moQtyInput) || 0) || outActual;
         if (qtyVal > 0 && moPickings.length > 0 && !hasPendingPicking) {
-          await onValidateMoCompletion(selectedMo.id, {
+          await executeValidateWithShortageCheck({
             actualQtyProduced: qtyVal,
             rejectQty: outReject,
             wasteQty: outWaste,
@@ -2298,7 +2378,9 @@ export function ManufacturingOrderDetailView({
             <span className="font-semibold text-slate-900 truncate">
               {detailSubView === 'transfers'
                 ? 'Transfers'
-                : sourceSo?.orderNumber || `SO #${selectedMo.salesOrderId}`}
+                : detailSubView === 'backorders'
+                  ? 'Backorders'
+                  : sourceSo?.orderNumber || `SO #${selectedMo.salesOrderId}`}
             </span>
           </>
         )}
@@ -2846,6 +2928,138 @@ export function ManufacturingOrderDetailView({
     );
   }
 
+  // SUB-VIEW: BACKORDERS LINKED TO THIS MO (STAYS INSIDE MANUFACTURING NAVBAR & MO BREADCRUMB)
+  if (detailSubView === 'backorders') {
+    return (
+      <div className="w-full min-w-0 flex flex-col">
+        <div className="w-full min-w-0 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3">
+          {renderBreadcrumbBar()}
+        </div>
+        <div className="p-4 sm:p-6 w-full min-w-0 space-y-4">
+          {parentBackorderMo && (
+            <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">MO Induk (Asal Backorder)</div>
+                <div className="font-mono font-bold text-slate-900 mt-0.5">
+                  {parentBackorderMo.moNumber} • Hasil {formatQty(parentBackorderMo.qtyProduced)} /{' '}
+                  {formatQty(parentBackorderMo.qtyToProduce)} {prod?.uom || ''}
+                </div>
+              </div>
+              {onSelectMo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailSubView('mo');
+                    onSelectMo(parentBackorderMo.id);
+                  }}
+                  style={{ color: accentColor }}
+                  className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka MO Induk</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="w-full min-w-0 bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900">
+                Daftar MO Backorder Turunan dari {selectedMo.moNumber} ({childBackorders.length})
+              </div>
+            </div>
+            <div className="overflow-x-auto w-full">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-2.5 px-3">No. MO Backorder</th>
+                    <th className="py-2.5 px-3">Produk</th>
+                    <th className="py-2.5 px-3 text-right">Target Qty</th>
+                    <th className="py-2.5 px-3 text-right">Dihasilkan</th>
+                    <th className="py-2.5 px-3">Jadwal</th>
+                    <th className="py-2.5 px-3">Status Bahan</th>
+                    <th className="py-2.5 px-3">Tahap</th>
+                    <th className="py-2.5 px-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {childBackorders.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 px-4 text-center text-slate-500">
+                        Belum ada MO Backorder yang dibuat dari {selectedMo.moNumber}.
+                      </td>
+                    </tr>
+                  ) : (
+                    childBackorders.map((bo) => {
+                      const boProd = productMap.get(bo.productId);
+                      const boStage = MO_STAGE_LABEL[bo.stage] || {
+                        label: bo.stage,
+                        tone: 'bg-slate-100 text-slate-700 border-slate-200',
+                      };
+                      const boMat = MO_MATERIAL_LABEL[bo.materialStatus] || {
+                        label: bo.materialStatus,
+                        tone: 'bg-slate-100 text-slate-700 border-slate-200',
+                      };
+                      return (
+                        <tr key={bo.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">
+                            {bo.moNumber}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            {boProd?.sku ? `[${boProd.sku}] ` : ''}
+                            {boProd?.name || `Produk #${bo.productId}`}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                            {formatQty(bo.qtyToProduce)} {boProd?.uom || ''}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                            {formatQty(bo.qtyProduced)} {boProd?.uom || ''}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600">
+                            {formatDate(bo.scheduledDate)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${boMat.tone}`}
+                            >
+                              {boMat.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${boStage.tone}`}
+                            >
+                              {boStage.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {onSelectMo && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDetailSubView('mo');
+                                  onSelectMo(bo.id);
+                                }}
+                                style={{ color: accentColor }}
+                                className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-300 rounded hover:bg-slate-50"
+                              >
+                                Buka MO
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full min-w-0 flex flex-col">
       {/* Top Detail Control Panel (Breadcrumb + Action Bar + Stage Pipeline) */}
@@ -3169,6 +3383,15 @@ export function ManufacturingOrderDetailView({
                     Split #{selectedMo.splitSequence}
                   </span>
                 )}
+                {parentBackorderMo && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectMo?.(parentBackorderMo.id)}
+                    className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-semibold hover:bg-sky-100/70 inline-flex items-center gap-1"
+                  >
+                    <span>Backorder dari {parentBackorderMo.moNumber}</span>
+                  </button>
+                )}
               </div>
 
               {/* Segmented Smart Buttons */}
@@ -3229,20 +3452,13 @@ export function ManufacturingOrderDetailView({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveTab('work_orders');
-                    setTimeout(() => {
-                      returnCardRef.current?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'center',
-                      });
-                    }, 50);
-                  }}
+                  onClick={() => setDetailSubView('backorders')}
+                  title={`Lihat MO Backorder terkait (${childBackorders.length} backorder turunan)`}
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <Box className="w-3.5 h-3.5 text-slate-500" />
                   <div className="text-left leading-tight">
-                    <div className="font-mono font-bold text-slate-900">{moReturns.length}</div>
+                    <div className="font-mono font-bold text-slate-900">{childBackorders.length}</div>
                     <div className="text-[10px] text-slate-500">Backorders</div>
                   </div>
                 </button>
@@ -5295,6 +5511,152 @@ export function ManufacturingOrderDetailView({
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
                 <span>Ya, Lanjutkan Validate (Done)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Partial Production Backorder Confirmation Dialog (Odoo-style) */}
+      {backorderDialogOpen && pendingBackorderPayload && onValidateMoCompletion && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Konfirmasi Backorder Produksi Partial"
+            className="w-full max-w-lg bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <Box className="w-4 h-4 text-[#017E84] shrink-0" />
+                <span>Buat Backorder untuk Sisa Produksi?</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBackorderDialogOpen(false);
+                  setPendingBackorderPayload(null);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <p className="text-slate-700 leading-relaxed">
+                Hasil produksi aktual pada{' '}
+                <span className="font-mono font-semibold text-slate-900">
+                  {selectedMo.moNumber}
+                </span>{' '}
+                lebih kecil dari target rencana produksi:
+              </p>
+
+              <div className="grid grid-cols-3 gap-2 p-3 rounded-md border border-slate-200 bg-slate-50">
+                <div>
+                  <div className="text-[11px] text-slate-500">Target MO</div>
+                  <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                    {formatQty(pendingBackorderPayload.targetQty)} {prod?.uom || ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Hasil Aktual</div>
+                  <div className="font-mono font-bold text-emerald-700 tabular-nums mt-0.5">
+                    {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Sisa Belum Jadi</div>
+                  <div className="font-mono font-bold text-amber-700 tabular-nums mt-0.5">
+                    {formatQty(pendingBackorderPayload.remainingQty)} {prod?.uom || ''}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 text-[11px] text-slate-600 leading-relaxed">
+                <div className="p-2.5 rounded border border-slate-200 bg-white">
+                  <span className="font-semibold text-slate-900">Opsi A — Buat Backorder:</span>{' '}
+                  MO ini menjadi <strong>Done</strong> untuk{' '}
+                  <strong>
+                    {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
+                  </strong>
+                  , dan sistem otomatis membuat MO Backorder baru untuk sisa{' '}
+                  <strong>
+                    {formatQty(pendingBackorderPayload.remainingQty)} {prod?.uom || ''}
+                  </strong>{' '}
+                  (terkait ke {selectedMo.moNumber}).
+                </div>
+                <div className="p-2.5 rounded border border-slate-200 bg-white">
+                  <span className="font-semibold text-slate-900">
+                    Opsi B — Tidak, tutup MO ini saja:
+                  </span>{' '}
+                  MO ini ditutup partial pada{' '}
+                  <strong>
+                    {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
+                  </strong>{' '}
+                  tanpa membuat MO baru.
+                </div>
+              </div>
+
+              {pendingBackorderPayload.actualQty <= 0 && (
+                <div className="p-2.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px]">
+                  Hasil aktual masih 0. Isi kuantitas hasil aktual &gt; 0 jika ingin membuat
+                  Backorder.
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBackorderDialogOpen(false);
+                  setPendingBackorderPayload(null);
+                }}
+                className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyId === `validate-mo-${selectedMo.id}`}
+                onClick={async () => {
+                  const { actualQty: _a, targetQty: _t, remainingQty: _r, ...basePayload } =
+                    pendingBackorderPayload;
+                  setBackorderDialogOpen(false);
+                  setPendingBackorderPayload(null);
+                  await submitValidationWithShortageCheck({
+                    ...basePayload,
+                    createBackorder: false,
+                  });
+                }}
+                className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-100 disabled:opacity-60"
+              >
+                Tidak, tutup MO ini saja
+              </button>
+              <button
+                type="button"
+                disabled={
+                  busyId === `validate-mo-${selectedMo.id}` ||
+                  pendingBackorderPayload.actualQty <= 0
+                }
+                onClick={async () => {
+                  const { actualQty: _a, targetQty: _t, remainingQty: _r, ...basePayload } =
+                    pendingBackorderPayload;
+                  setBackorderDialogOpen(false);
+                  setPendingBackorderPayload(null);
+                  await submitValidationWithShortageCheck({
+                    ...basePayload,
+                    createBackorder: true,
+                  });
+                }}
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {busyId === `validate-mo-${selectedMo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Buat Backorder</span>
               </button>
             </div>
           </div>

@@ -416,6 +416,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !jeCols.has('total_debit') ||
     !payCols.has('payment_method');
 
+  const hasMissingMoBackorder =
+    !moCols.has('parent_mo_id') || !moCols.has('backorder_sequence');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -423,7 +426,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap1 &&
     !hasMissingStep5 &&
     !hasMissingStep6 &&
-    !hasMissingStep7
+    !hasMissingStep7 &&
+    !hasMissingMoBackorder
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -508,6 +512,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlStep7);
     }
+    if (hasMissingMoBackorder) {
+      const sqlMoBackorder = await readMigrationSqlFile('016_mo_backorder.sql');
+      if (!sqlMoBackorder) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 016_mo_backorder.sql belum diterapkan di database. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlMoBackorder);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -525,7 +540,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                 ? 'Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda.'
                 : hasMissingStep6
                   ? 'Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.'
-                  : 'Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.';
+                  : hasMissingStep7
+                    ? 'Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.'
+                    : 'Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

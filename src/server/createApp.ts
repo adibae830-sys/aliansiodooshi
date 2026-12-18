@@ -1673,10 +1673,14 @@ export function createApiApp(): express.Express {
         if (!Number.isInteger(moId) || moId <= 0) {
           return res.status(400).json({ error: 'ID MO tidak valid.' });
         }
+        const rawBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
         const result = await validateMoCompletion(
           req.workspaceUserId!,
           moId,
-          req.body || {},
+          {
+            ...rawBody,
+            createBackorder: rawBody.createBackorder === true,
+          },
           getMutationCtx(req)
         );
         res.json(result);

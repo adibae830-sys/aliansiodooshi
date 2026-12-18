@@ -8460,6 +8460,7 @@ export async function validateMoCompletion(
     notes?: string;
     consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
     confirmShortage?: boolean;
+    createBackorder?: boolean;
   },
   ctx?: ErpMutationContext
 ) {
@@ -8557,17 +8558,37 @@ export async function validateMoCompletion(
         ? existingOutputs.find((o) => o.id === input.outputId)
         : existingOutputs.find((o) => o.status === 'reported')) || existingOutputs[0];
 
+    const originalQtyToProduce = Number(mo.qtyToProduce || 0);
     const fallbackQtyProduced =
-      Number(mo.qtyProduced || 0) > 0 ? Number(mo.qtyProduced) : Number(mo.qtyToProduce || 0);
+      Number(mo.qtyProduced || 0) > 0 ? Number(mo.qtyProduced) : originalQtyToProduce;
+
+    const plannedActualNum = !targetOutput
+      ? Math.max(
+          0,
+          input?.actualQtyProduced !== undefined ? Number(input.actualQtyProduced) : fallbackQtyProduced
+        )
+      : input?.actualQtyProduced !== undefined
+        ? Math.max(0, Number(input.actualQtyProduced))
+        : Number(targetOutput.actualQtyProduced);
+
+    const remainingForBackorder = Number(
+      Math.max(0, originalQtyToProduce - plannedActualNum).toFixed(2)
+    );
+    if (input?.createBackorder === true && plannedActualNum <= 0) {
+      throw new Error('Kuantitas hasil aktual harus lebih dari 0 untuk membuat Backorder.');
+    }
+    const shouldCreateBackorder =
+      input?.createBackorder === true && remainingForBackorder > 0.001;
+    const yieldDenom = Math.max(
+      1,
+      shouldCreateBackorder ? plannedActualNum : originalQtyToProduce
+    );
 
     if (!targetOutput) {
-      const actualNum = Math.max(
-        0,
-        input?.actualQtyProduced !== undefined ? Number(input.actualQtyProduced) : fallbackQtyProduced
-      );
+      const actualNum = plannedActualNum;
       const rejectNum = Math.max(0, Number(input?.rejectQty || 0));
       const wasteNum = Math.max(0, Number(input?.wasteQty || 0));
-      const yieldPct = Number(((actualNum / Math.max(1, Number(mo.qtyToProduce))) * 100).toFixed(2));
+      const yieldPct = Number(((actualNum / yieldDenom) * 100).toFixed(2));
       const [inserted] = await tx
         .insert(productionOutputs)
         .values({
@@ -8589,10 +8610,7 @@ export async function validateMoCompletion(
         .returning();
       targetOutput = inserted;
     } else {
-      const actualNum =
-        input?.actualQtyProduced !== undefined
-          ? Math.max(0, Number(input.actualQtyProduced))
-          : Number(targetOutput.actualQtyProduced);
+      const actualNum = plannedActualNum;
       const rejectNum =
         input?.rejectQty !== undefined
           ? Math.max(0, Number(input.rejectQty))
@@ -8601,7 +8619,7 @@ export async function validateMoCompletion(
         input?.wasteQty !== undefined
           ? Math.max(0, Number(input.wasteQty))
           : Number(targetOutput.wasteQty || 0);
-      const yieldPct = Number(((actualNum / Math.max(1, Number(mo.qtyToProduce))) * 100).toFixed(2));
+      const yieldPct = Number(((actualNum / yieldDenom) * 100).toFixed(2));
 
       const [updatedOutput] = await tx
         .update(productionOutputs)
@@ -8888,6 +8906,7 @@ export async function validateMoCompletion(
     const [updatedMo] = await tx
       .update(manufacturingOrders)
       .set({
+        ...(shouldCreateBackorder ? { qtyToProduce: targetOutput.actualQtyProduced } : {}),
         qtyProduced: targetOutput.actualQtyProduced,
         rejectQty: targetOutput.rejectQty,
         wasteQty: targetOutput.wasteQty,
@@ -8940,13 +8959,304 @@ export async function validateMoCompletion(
       fgTransfer = createdTransfer;
     }
 
+    // Create Backorder MO for remaining qty when Leader/PPIC confirms partial backorder
+    let backorderMo: typeof manufacturingOrders.$inferSelect | null = null;
+    if (shouldCreateBackorder) {
+      const backorderMoNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
+      const nextBackorderSeq = Number(mo.backorderSequence || 0) + 1;
+      const baseLot = (mo.batchLotNumber || `BATCH-${mo.id}`).replace(/-BO\d+$/i, '');
+      const backorderBatchLot = `${baseLot}-BO${nextBackorderSeq}`;
+
+      const [insertedBo] = await tx
+        .insert(manufacturingOrders)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+          moNumber: backorderMoNumber,
+          salesOrderId: mo.salesOrderId,
+          salesOrderLineId: mo.salesOrderLineId,
+          splitSequence: (mo.splitSequence || 1) + 1,
+          productId: mo.productId,
+          bomId: mo.bomId,
+          bomVersionSnapshot: mo.bomVersionSnapshot,
+          bomBatchSizeSnapshot: mo.bomBatchSizeSnapshot,
+          clientId: mo.clientId,
+          qtyToProduce: remainingForBackorder.toFixed(2),
+          qtyProduced: '0.00',
+          batchLotNumber: backorderBatchLot,
+          stage: 'draft',
+          materialStatus: 'checking',
+          autoCreatedFromSo: false,
+          parentMoId: mo.id,
+          backorderSequence: nextBackorderSeq,
+          planningNotes: `Backorder #${nextBackorderSeq} dari ${mo.moNumber} (sisa ${remainingForBackorder.toFixed(2)})`,
+          qcNotes: mo.qcNotes,
+          scheduledDate: mo.scheduledDate,
+        })
+        .returning();
+
+      const [bom] = await tx
+        .select()
+        .from(boms)
+        .where(eq(boms.id, mo.bomId))
+        .limit(1);
+      const bomLineRows = bom
+        ? await tx.select().from(bomLines).where(eq(bomLines.bomId, bom.id))
+        : [];
+
+      const boItemsToPlan: Array<{
+        componentId: number;
+        supplySource: string;
+        qtyRequired: number;
+      }> = [];
+
+      if (bom && bomLineRows.length > 0) {
+        const batchBase = Math.max(
+          1,
+          Number(mo.bomBatchSizeSnapshot || bom.batchSize || 1)
+        );
+        const scale = remainingForBackorder / batchBase;
+        for (const bl of bomLineRows) {
+          const allowanceFactor = 1 + Math.max(0, Number(bl.allowancePct || 0)) / 100;
+          const reqQty = Number((Number(bl.qtyPerBatch) * scale * allowanceFactor).toFixed(3));
+          if (reqQty > 0) {
+            boItemsToPlan.push({
+              componentId: bl.componentId,
+              supplySource: bl.supplySource,
+              qtyRequired: reqQty,
+            });
+          }
+        }
+      } else {
+        const ratio =
+          originalQtyToProduce > 0 ? remainingForBackorder / originalQtyToProduce : 0;
+        for (const mv of moves) {
+          const reqQty = Number((Number(mv.qtyRequired || 0) * ratio).toFixed(3));
+          if (reqQty > 0) {
+            boItemsToPlan.push({
+              componentId: mv.componentId,
+              supplySource: mv.supplySource,
+              qtyRequired: reqQty,
+            });
+          }
+        }
+      }
+
+      const cmrCountRow = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(clientMaterialReceipts)
+        .where(eq(clientMaterialReceipts.userId, userId));
+      let boCmrSeq = (cmrCountRow[0]?.count || 0) + 1;
+      const tradingBuyerId = mo.ownerCompanyId ?? shiCompanyId;
+      let boHasPrShortage = false;
+      let boHasClientShortage = false;
+      const boPickingAllocations: Array<{
+        componentId: number;
+        lotId: number;
+        lotNumber: string;
+        expiryDate: string | null;
+        fromLocation: string;
+        qty: number;
+      }> = [];
+
+      for (const item of boItemsToPlan) {
+        const [comp] = await tx
+          .select()
+          .from(products)
+          .where(eq(products.id, item.componentId))
+          .limit(1);
+
+        const matchingLots = await getAvailableLotsForComponent(
+          tx,
+          userId,
+          item.componentId,
+          item.supplySource,
+          mo.clientId,
+          mo.ownerCompanyId ?? null,
+          shiCompanyId,
+          true
+        );
+        const totalAvailable = Number(
+          matchingLots
+            .reduce(
+              (sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved)),
+              0
+            )
+            .toFixed(3)
+        );
+        const toReserve = Number(Math.min(totalAvailable, item.qtyRequired).toFixed(3));
+        const { primaryLotId, reserved, allocations } =
+          toReserve > 0
+            ? await reserveFromLots(tx, matchingLots, toReserve)
+            : { primaryLotId: null, reserved: 0, allocations: [] };
+
+        for (const alloc of allocations) {
+          boPickingAllocations.push({
+            componentId: item.componentId,
+            lotId: alloc.lotId,
+            lotNumber: alloc.lotNumber,
+            expiryDate: alloc.expiryDate,
+            fromLocation: alloc.fromLocation,
+            qty: alloc.qty,
+          });
+        }
+
+        const shortage = Number(Math.max(0, item.qtyRequired - reserved).toFixed(3));
+        if (shortage <= 0.001) {
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'ready',
+          });
+        } else if (item.supplySource === 'client_provided') {
+          boHasClientShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'shortage_client',
+          });
+          await tx.insert(clientMaterialReceipts).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            receiptNumber: `CMR-2026-${String(boCmrSeq++).padStart(3, '0')}`,
+            clientId: mo.clientId,
+            sourceMoId: insertedBo.id,
+            productId: item.componentId,
+            qtyExpected: shortage.toFixed(2),
+            qtyReceived: '0.00',
+            lotNumber: null,
+            expiryDate: null,
+            state: 'waiting_client',
+          });
+        } else {
+          boHasPrShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: '0.000',
+            lotId: primaryLotId,
+            status: 'shortage_pr',
+          });
+          const prNumber = await getNextCompanySequence(tx, shiCompanyId, 'PR');
+          await tx.insert(purchaseRequests).values({
+            userId,
+            companyId: shiCompanyId,
+            prNumber,
+            componentId: item.componentId,
+            componentName: comp?.name || `Komponen #${item.componentId}`,
+            uom: comp?.uom || 'Kg',
+            requiredQty: item.qtyRequired.toFixed(3),
+            availableQty: totalAvailable.toFixed(3),
+            reservedQty: reserved.toFixed(3),
+            shortageQty: shortage.toFixed(3),
+            tradingOwnerId: tradingBuyerId,
+            buyerCompanyId: tradingBuyerId,
+            physicalCompanyId: shiCompanyId,
+            salesOrderId: mo.salesOrderId,
+            sourceMoId: insertedBo.id,
+            requiredDate: mo.scheduledDate,
+            approvalStatus: 'pending_approval',
+            notes: `Kekurangan bahan baku Backorder MO ${backorderMoNumber} (induk ${mo.moNumber})`,
+          });
+        }
+      }
+
+      if (boPickingAllocations.length > 0) {
+        const pickNumber = await getNextCompanySequence(tx, shiCompanyId, 'PICK');
+        const [pickingReq] = await tx
+          .insert(componentPickingRequests)
+          .values({
+            companyId: shiCompanyId,
+            pickNumber,
+            salesOrderId: mo.salesOrderId,
+            moId: insertedBo.id,
+            ownerCompanyId: tradingBuyerId,
+            status: 'waiting_warehouse',
+            notes: `Picking komponen Backorder MO ${backorderMoNumber} (induk ${mo.moNumber})`,
+          })
+          .returning();
+
+        await tx.insert(componentPickingLines).values(
+          boPickingAllocations.map((alloc) => ({
+            pickingRequestId: pickingReq.id,
+            componentId: alloc.componentId,
+            lotId: alloc.lotId,
+            lotNumber: alloc.lotNumber,
+            expiryDate: alloc.expiryDate,
+            fromLocation: alloc.fromLocation,
+            toLocation: 'WH-SHI/Production',
+            qtyRequested: alloc.qty.toFixed(3),
+            qtyPickedActual: '0.000',
+            qtyReceivedProduction: '0.000',
+          }))
+        );
+      }
+
+      let boMaterialStatus = boPickingAllocations.length > 0 ? 'waiting_picking' : 'ready';
+      if (boHasPrShortage && boHasClientShortage) boMaterialStatus = 'waiting_both';
+      else if (boHasPrShortage) boMaterialStatus = 'waiting_pr';
+      else if (boHasClientShortage) boMaterialStatus = 'waiting_client_material';
+
+      const [finalBo] = await tx
+        .update(manufacturingOrders)
+        .set({ materialStatus: boMaterialStatus })
+        .where(eq(manufacturingOrders.id, insertedBo.id))
+        .returning();
+      backorderMo = finalBo;
+
+      await writeAuditLog(tx, {
+        companyId: shiCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: 'create_mo_backorder',
+        entityType: 'manufacturing_order',
+        entityId: insertedBo.id,
+        summary: `Membuat Backorder ${backorderMoNumber} (sisa=${remainingForBackorder.toFixed(2)}) dari MO partial ${mo.moNumber}`,
+        afterJson: JSON.stringify({
+          backorderMoNumber,
+          parentMoId: mo.id,
+          parentMoNumber: mo.moNumber,
+          qtyToProduce: remainingForBackorder.toFixed(2),
+          stage: 'draft',
+          materialStatus: boMaterialStatus,
+          ownerCompanyId: mo.ownerCompanyId,
+        }),
+      });
+    }
+
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
       userId: ctx.actorUserId ?? userId,
       action: 'validate_mo_completion',
       entityType: 'manufacturing_order',
       entityId: mo.id,
-      summary: `Leader/PPIC menyelesaikan ${mo.moNumber} (hasil=${targetOutput.actualQtyProduced}, FG staging=WH-SHI/FG-Production, FGT=${fgTransfer?.transferNumber || '-'}${shortageItems.length > 0 ? ', dengan konfirmasi shortage' : ''})`,
+      summary: `Leader/PPIC menyelesaikan ${mo.moNumber} (hasil=${targetOutput.actualQtyProduced}, FG staging=WH-SHI/FG-Production, FGT=${fgTransfer?.transferNumber || '-'}${backorderMo ? `, Backorder=${backorderMo.moNumber}` : remainingForBackorder > 0.001 ? ', partial tanpa backorder' : ''}${shortageItems.length > 0 ? ', dengan konfirmasi shortage' : ''})`,
       afterJson: JSON.stringify({
         moNumber: mo.moNumber,
         outputId: targetOutput.id,
@@ -8957,10 +9267,17 @@ export async function validateMoCompletion(
         fgTransferNumber: fgTransfer?.transferNumber ?? null,
         ownerCompanyId: mo.ownerCompanyId,
         shortageConfirmed: shortageItems.length > 0,
+        backorderMoId: backorderMo?.id ?? null,
+        backorderMoNumber: backorderMo?.moNumber ?? null,
       }),
     });
 
-    return { manufacturingOrder: updatedMo, productionOutput: targetOutput, fgTransfer };
+    return {
+      manufacturingOrder: updatedMo,
+      productionOutput: targetOutput,
+      fgTransfer,
+      backorderMo,
+    };
   });
 }
 

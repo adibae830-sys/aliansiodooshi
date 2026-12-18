@@ -666,6 +666,8 @@ var init_schema = __esm({
       validatedAt: (0, import_pg_core.timestamp)("validated_at"),
       completedAt: (0, import_pg_core.timestamp)("completed_at"),
       autoCreatedFromSo: (0, import_pg_core.boolean)("auto_created_from_so").notNull().default(false),
+      parentMoId: (0, import_pg_core.integer)("parent_mo_id"),
+      backorderSequence: (0, import_pg_core.integer)("backorder_sequence").notNull().default(0),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
     });
     moMaterialMoves = (0, import_pg_core.pgTable)("mo_material_moves", {
@@ -1741,7 +1743,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingStep5 = !existingTables.has("goods_receipts") || !existingTables.has("goods_receipt_lines") || !existingTables.has("qc_sorting_records") || !existingTables.has("reject_records") || !existingTables.has("vendor_returns") || !existingTables.has("vendor_return_lines");
   const hasMissingStep6 = !existingTables.has("invoice_lines") || !invCols.has("posted_at") || !intDoCols.has("trading_sales_order_id");
   const hasMissingStep7 = !existingTables.has("company_accounting_configs") || !invCols.has("amount_paid") || !invCols.has("residual_amount") || !jeCols.has("total_debit") || !payCols.has("payment_method");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7) {
+  const hasMissingMoBackorder = !moCols.has("parent_mo_id") || !moCols.has("backorder_sequence");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -1817,12 +1820,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlStep7);
     }
+    if (hasMissingMoBackorder) {
+      const sqlMoBackorder = await readMigrationSqlFile("016_mo_backorder.sql");
+      if (!sqlMoBackorder) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 016_mo_backorder.sql belum diterapkan di database. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlMoBackorder);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -3654,7 +3667,9 @@ function normalizeLegacyMo(row) {
     validatedByUserId: null,
     validatedAt: null,
     planningNotes: null,
-    autoCreatedFromSo: false
+    autoCreatedFromSo: false,
+    parentMoId: null,
+    backorderSequence: 0
   };
 }
 function normalizeLegacyMoMove(row) {
@@ -16678,15 +16693,28 @@ async function validateMoCompletion(userId, moId, input, ctx) {
     }
     const existingOutputs = await tx.select().from(productionOutputs).where((0, import_drizzle_orm11.eq)(productionOutputs.moId, mo.id)).orderBy((0, import_drizzle_orm11.desc)(productionOutputs.id));
     let targetOutput = (input?.outputId ? existingOutputs.find((o) => o.id === input.outputId) : existingOutputs.find((o) => o.status === "reported")) || existingOutputs[0];
-    const fallbackQtyProduced = Number(mo.qtyProduced || 0) > 0 ? Number(mo.qtyProduced) : Number(mo.qtyToProduce || 0);
+    const originalQtyToProduce = Number(mo.qtyToProduce || 0);
+    const fallbackQtyProduced = Number(mo.qtyProduced || 0) > 0 ? Number(mo.qtyProduced) : originalQtyToProduce;
+    const plannedActualNum = !targetOutput ? Math.max(
+      0,
+      input?.actualQtyProduced !== void 0 ? Number(input.actualQtyProduced) : fallbackQtyProduced
+    ) : input?.actualQtyProduced !== void 0 ? Math.max(0, Number(input.actualQtyProduced)) : Number(targetOutput.actualQtyProduced);
+    const remainingForBackorder = Number(
+      Math.max(0, originalQtyToProduce - plannedActualNum).toFixed(2)
+    );
+    if (input?.createBackorder === true && plannedActualNum <= 0) {
+      throw new Error("Kuantitas hasil aktual harus lebih dari 0 untuk membuat Backorder.");
+    }
+    const shouldCreateBackorder = input?.createBackorder === true && remainingForBackorder > 1e-3;
+    const yieldDenom = Math.max(
+      1,
+      shouldCreateBackorder ? plannedActualNum : originalQtyToProduce
+    );
     if (!targetOutput) {
-      const actualNum = Math.max(
-        0,
-        input?.actualQtyProduced !== void 0 ? Number(input.actualQtyProduced) : fallbackQtyProduced
-      );
+      const actualNum = plannedActualNum;
       const rejectNum = Math.max(0, Number(input?.rejectQty || 0));
       const wasteNum = Math.max(0, Number(input?.wasteQty || 0));
-      const yieldPct = Number((actualNum / Math.max(1, Number(mo.qtyToProduce)) * 100).toFixed(2));
+      const yieldPct = Number((actualNum / yieldDenom * 100).toFixed(2));
       const [inserted] = await tx.insert(productionOutputs).values({
         companyId: shiCompanyId,
         moId: mo.id,
@@ -16705,10 +16733,10 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       }).returning();
       targetOutput = inserted;
     } else {
-      const actualNum = input?.actualQtyProduced !== void 0 ? Math.max(0, Number(input.actualQtyProduced)) : Number(targetOutput.actualQtyProduced);
+      const actualNum = plannedActualNum;
       const rejectNum = input?.rejectQty !== void 0 ? Math.max(0, Number(input.rejectQty)) : Number(targetOutput.rejectQty || 0);
       const wasteNum = input?.wasteQty !== void 0 ? Math.max(0, Number(input.wasteQty)) : Number(targetOutput.wasteQty || 0);
-      const yieldPct = Number((actualNum / Math.max(1, Number(mo.qtyToProduce)) * 100).toFixed(2));
+      const yieldPct = Number((actualNum / yieldDenom * 100).toFixed(2));
       const [updatedOutput] = await tx.update(productionOutputs).set({
         leaderUserId: ctx.actorUserId ?? userId,
         actualQtyProduced: actualNum.toFixed(2),
@@ -16914,6 +16942,7 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       });
     }
     const [updatedMo] = await tx.update(manufacturingOrders).set({
+      ...shouldCreateBackorder ? { qtyToProduce: targetOutput.actualQtyProduced } : {},
       qtyProduced: targetOutput.actualQtyProduced,
       rejectQty: targetOutput.rejectQty,
       wasteQty: targetOutput.wasteQty,
@@ -16953,13 +16982,248 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       }).returning();
       fgTransfer = createdTransfer;
     }
+    let backorderMo = null;
+    if (shouldCreateBackorder) {
+      const backorderMoNumber = await getNextCompanySequence(tx, shiCompanyId, "MO");
+      const nextBackorderSeq = Number(mo.backorderSequence || 0) + 1;
+      const baseLot = (mo.batchLotNumber || `BATCH-${mo.id}`).replace(/-BO\d+$/i, "");
+      const backorderBatchLot = `${baseLot}-BO${nextBackorderSeq}`;
+      const [insertedBo] = await tx.insert(manufacturingOrders).values({
+        userId,
+        companyId: shiCompanyId,
+        ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+        moNumber: backorderMoNumber,
+        salesOrderId: mo.salesOrderId,
+        salesOrderLineId: mo.salesOrderLineId,
+        splitSequence: (mo.splitSequence || 1) + 1,
+        productId: mo.productId,
+        bomId: mo.bomId,
+        bomVersionSnapshot: mo.bomVersionSnapshot,
+        bomBatchSizeSnapshot: mo.bomBatchSizeSnapshot,
+        clientId: mo.clientId,
+        qtyToProduce: remainingForBackorder.toFixed(2),
+        qtyProduced: "0.00",
+        batchLotNumber: backorderBatchLot,
+        stage: "draft",
+        materialStatus: "checking",
+        autoCreatedFromSo: false,
+        parentMoId: mo.id,
+        backorderSequence: nextBackorderSeq,
+        planningNotes: `Backorder #${nextBackorderSeq} dari ${mo.moNumber} (sisa ${remainingForBackorder.toFixed(2)})`,
+        qcNotes: mo.qcNotes,
+        scheduledDate: mo.scheduledDate
+      }).returning();
+      const [bom] = await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.id, mo.bomId)).limit(1);
+      const bomLineRows = bom ? await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.bomId, bom.id)) : [];
+      const boItemsToPlan = [];
+      if (bom && bomLineRows.length > 0) {
+        const batchBase = Math.max(
+          1,
+          Number(mo.bomBatchSizeSnapshot || bom.batchSize || 1)
+        );
+        const scale = remainingForBackorder / batchBase;
+        for (const bl of bomLineRows) {
+          const allowanceFactor = 1 + Math.max(0, Number(bl.allowancePct || 0)) / 100;
+          const reqQty = Number((Number(bl.qtyPerBatch) * scale * allowanceFactor).toFixed(3));
+          if (reqQty > 0) {
+            boItemsToPlan.push({
+              componentId: bl.componentId,
+              supplySource: bl.supplySource,
+              qtyRequired: reqQty
+            });
+          }
+        }
+      } else {
+        const ratio = originalQtyToProduce > 0 ? remainingForBackorder / originalQtyToProduce : 0;
+        for (const mv of moves) {
+          const reqQty = Number((Number(mv.qtyRequired || 0) * ratio).toFixed(3));
+          if (reqQty > 0) {
+            boItemsToPlan.push({
+              componentId: mv.componentId,
+              supplySource: mv.supplySource,
+              qtyRequired: reqQty
+            });
+          }
+        }
+      }
+      const cmrCountRow = await tx.select({ count: import_drizzle_orm11.sql`count(*)::int` }).from(clientMaterialReceipts).where((0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId));
+      let boCmrSeq = (cmrCountRow[0]?.count || 0) + 1;
+      const tradingBuyerId = mo.ownerCompanyId ?? shiCompanyId;
+      let boHasPrShortage = false;
+      let boHasClientShortage = false;
+      const boPickingAllocations = [];
+      for (const item of boItemsToPlan) {
+        const [comp] = await tx.select().from(products).where((0, import_drizzle_orm11.eq)(products.id, item.componentId)).limit(1);
+        const matchingLots = await getAvailableLotsForComponent(
+          tx,
+          userId,
+          item.componentId,
+          item.supplySource,
+          mo.clientId,
+          mo.ownerCompanyId ?? null,
+          shiCompanyId,
+          true
+        );
+        const totalAvailable = Number(
+          matchingLots.reduce(
+            (sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved)),
+            0
+          ).toFixed(3)
+        );
+        const toReserve = Number(Math.min(totalAvailable, item.qtyRequired).toFixed(3));
+        const { primaryLotId, reserved, allocations } = toReserve > 0 ? await reserveFromLots(tx, matchingLots, toReserve) : { primaryLotId: null, reserved: 0, allocations: [] };
+        for (const alloc of allocations) {
+          boPickingAllocations.push({
+            componentId: item.componentId,
+            lotId: alloc.lotId,
+            lotNumber: alloc.lotNumber,
+            expiryDate: alloc.expiryDate,
+            fromLocation: alloc.fromLocation,
+            qty: alloc.qty
+          });
+        }
+        const shortage = Number(Math.max(0, item.qtyRequired - reserved).toFixed(3));
+        if (shortage <= 1e-3) {
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: "0.000",
+            lotId: primaryLotId,
+            status: "ready"
+          });
+        } else if (item.supplySource === "client_provided") {
+          boHasClientShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: "0.000",
+            lotId: primaryLotId,
+            status: "shortage_client"
+          });
+          await tx.insert(clientMaterialReceipts).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            receiptNumber: `CMR-2026-${String(boCmrSeq++).padStart(3, "0")}`,
+            clientId: mo.clientId,
+            sourceMoId: insertedBo.id,
+            productId: item.componentId,
+            qtyExpected: shortage.toFixed(2),
+            qtyReceived: "0.00",
+            lotNumber: null,
+            expiryDate: null,
+            state: "waiting_client"
+          });
+        } else {
+          boHasPrShortage = true;
+          await tx.insert(moMaterialMoves).values({
+            userId,
+            companyId: shiCompanyId,
+            ownerCompanyId: tradingBuyerId,
+            moId: insertedBo.id,
+            componentId: item.componentId,
+            supplySource: item.supplySource,
+            qtyRequired: item.qtyRequired.toFixed(3),
+            qtyAvailable: totalAvailable.toFixed(3),
+            qtyReserved: reserved.toFixed(3),
+            qtyConsumed: "0.000",
+            lotId: primaryLotId,
+            status: "shortage_pr"
+          });
+          const prNumber = await getNextCompanySequence(tx, shiCompanyId, "PR");
+          await tx.insert(purchaseRequests).values({
+            userId,
+            companyId: shiCompanyId,
+            prNumber,
+            componentId: item.componentId,
+            componentName: comp?.name || `Komponen #${item.componentId}`,
+            uom: comp?.uom || "Kg",
+            requiredQty: item.qtyRequired.toFixed(3),
+            availableQty: totalAvailable.toFixed(3),
+            reservedQty: reserved.toFixed(3),
+            shortageQty: shortage.toFixed(3),
+            tradingOwnerId: tradingBuyerId,
+            buyerCompanyId: tradingBuyerId,
+            physicalCompanyId: shiCompanyId,
+            salesOrderId: mo.salesOrderId,
+            sourceMoId: insertedBo.id,
+            requiredDate: mo.scheduledDate,
+            approvalStatus: "pending_approval",
+            notes: `Kekurangan bahan baku Backorder MO ${backorderMoNumber} (induk ${mo.moNumber})`
+          });
+        }
+      }
+      if (boPickingAllocations.length > 0) {
+        const pickNumber = await getNextCompanySequence(tx, shiCompanyId, "PICK");
+        const [pickingReq] = await tx.insert(componentPickingRequests).values({
+          companyId: shiCompanyId,
+          pickNumber,
+          salesOrderId: mo.salesOrderId,
+          moId: insertedBo.id,
+          ownerCompanyId: tradingBuyerId,
+          status: "waiting_warehouse",
+          notes: `Picking komponen Backorder MO ${backorderMoNumber} (induk ${mo.moNumber})`
+        }).returning();
+        await tx.insert(componentPickingLines).values(
+          boPickingAllocations.map((alloc) => ({
+            pickingRequestId: pickingReq.id,
+            componentId: alloc.componentId,
+            lotId: alloc.lotId,
+            lotNumber: alloc.lotNumber,
+            expiryDate: alloc.expiryDate,
+            fromLocation: alloc.fromLocation,
+            toLocation: "WH-SHI/Production",
+            qtyRequested: alloc.qty.toFixed(3),
+            qtyPickedActual: "0.000",
+            qtyReceivedProduction: "0.000"
+          }))
+        );
+      }
+      let boMaterialStatus = boPickingAllocations.length > 0 ? "waiting_picking" : "ready";
+      if (boHasPrShortage && boHasClientShortage) boMaterialStatus = "waiting_both";
+      else if (boHasPrShortage) boMaterialStatus = "waiting_pr";
+      else if (boHasClientShortage) boMaterialStatus = "waiting_client_material";
+      const [finalBo] = await tx.update(manufacturingOrders).set({ materialStatus: boMaterialStatus }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, insertedBo.id)).returning();
+      backorderMo = finalBo;
+      await writeAuditLog(tx, {
+        companyId: shiCompanyId,
+        userId: ctx.actorUserId ?? userId,
+        action: "create_mo_backorder",
+        entityType: "manufacturing_order",
+        entityId: insertedBo.id,
+        summary: `Membuat Backorder ${backorderMoNumber} (sisa=${remainingForBackorder.toFixed(2)}) dari MO partial ${mo.moNumber}`,
+        afterJson: JSON.stringify({
+          backorderMoNumber,
+          parentMoId: mo.id,
+          parentMoNumber: mo.moNumber,
+          qtyToProduce: remainingForBackorder.toFixed(2),
+          stage: "draft",
+          materialStatus: boMaterialStatus,
+          ownerCompanyId: mo.ownerCompanyId
+        })
+      });
+    }
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
       userId: ctx.actorUserId ?? userId,
       action: "validate_mo_completion",
       entityType: "manufacturing_order",
       entityId: mo.id,
-      summary: `Leader/PPIC menyelesaikan ${mo.moNumber} (hasil=${targetOutput.actualQtyProduced}, FG staging=WH-SHI/FG-Production, FGT=${fgTransfer?.transferNumber || "-"}${shortageItems.length > 0 ? ", dengan konfirmasi shortage" : ""})`,
+      summary: `Leader/PPIC menyelesaikan ${mo.moNumber} (hasil=${targetOutput.actualQtyProduced}, FG staging=WH-SHI/FG-Production, FGT=${fgTransfer?.transferNumber || "-"}${backorderMo ? `, Backorder=${backorderMo.moNumber}` : remainingForBackorder > 1e-3 ? ", partial tanpa backorder" : ""}${shortageItems.length > 0 ? ", dengan konfirmasi shortage" : ""})`,
       afterJson: JSON.stringify({
         moNumber: mo.moNumber,
         outputId: targetOutput.id,
@@ -16969,10 +17233,17 @@ async function validateMoCompletion(userId, moId, input, ctx) {
         yieldPercent: targetOutput.yieldPercent,
         fgTransferNumber: fgTransfer?.transferNumber ?? null,
         ownerCompanyId: mo.ownerCompanyId,
-        shortageConfirmed: shortageItems.length > 0
+        shortageConfirmed: shortageItems.length > 0,
+        backorderMoId: backorderMo?.id ?? null,
+        backorderMoNumber: backorderMo?.moNumber ?? null
       })
     });
-    return { manufacturingOrder: updatedMo, productionOutput: targetOutput, fgTransfer };
+    return {
+      manufacturingOrder: updatedMo,
+      productionOutput: targetOutput,
+      fgTransfer,
+      backorderMo
+    };
   });
 }
 async function receiveFgTransfer(userId, transferId, input, ctx) {
@@ -25031,10 +25302,14 @@ function createApiApp() {
         if (!Number.isInteger(moId) || moId <= 0) {
           return res.status(400).json({ error: "ID MO tidak valid." });
         }
+        const rawBody = req.body && typeof req.body === "object" ? req.body : {};
         const result = await validateMoCompletion(
           req.workspaceUserId,
           moId,
-          req.body || {},
+          {
+            ...rawBody,
+            createBackorder: rawBody.createBackorder === true
+          },
           getMutationCtx(req)
         );
         res.json(result);
