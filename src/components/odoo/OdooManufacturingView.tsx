@@ -73,6 +73,7 @@ interface OdooManufacturingViewProps {
   ) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
   onOpenPurchasePr?: (moId?: number) => void;
+  onOpenInventoryReplenishment?: (moId?: number) => void;
   onOpenInventoryPicking?: (moId?: number) => void;
   onOpenSalesOrder?: (soId: number) => void;
   onCreateBomVersion?: (
@@ -88,7 +89,16 @@ interface OdooManufacturingViewProps {
   onActivateBomVersion?: (bomId: number) => Promise<void>;
   onRecalculateMoMaterials?: (moId: number) => Promise<void>;
   onCreateComponentPicking?: (moId: number) => Promise<void>;
+  onCheckComponentPicking?: (pickingId: number) => Promise<void>;
+  onPickComponent?: (
+    pickingId: number,
+    payload?: {
+      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>;
+      notes?: string;
+    }
+  ) => Promise<void>;
   onConfirmPickingReceipt?: (pickingId: number, notes?: string) => Promise<void>;
+  onCancelComponentPicking?: (pickingId: number, reason?: string) => Promise<void>;
   onCancelMo?: (moId: number, reason?: string) => Promise<void>;
   onReportProductionOutput?: (
     moId: number,
@@ -112,6 +122,7 @@ interface OdooManufacturingViewProps {
       expiryDate?: string;
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+      confirmShortage?: boolean;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -246,13 +257,17 @@ export function OdooManufacturingView({
   onScheduleMo,
   onJumpToApp,
   onOpenPurchasePr,
+  onOpenInventoryReplenishment,
   onOpenInventoryPicking,
   onOpenSalesOrder,
   onCreateBomVersion,
   onActivateBomVersion,
   onRecalculateMoMaterials,
   onCreateComponentPicking,
+  onCheckComponentPicking,
+  onPickComponent,
   onConfirmPickingReceipt,
+  onCancelComponentPicking,
   onCancelMo,
   onReportProductionOutput,
   onValidateMoCompletion,
@@ -801,13 +816,17 @@ export function OdooManufacturingView({
           onJumpToApp={onJumpToApp}
           onChangeSubMenu={onChangeSubMenu}
           onOpenPurchasePr={onOpenPurchasePr}
+          onOpenInventoryReplenishment={onOpenInventoryReplenishment}
           onOpenInventoryPicking={onOpenInventoryPicking}
           onOpenSalesOrder={onOpenSalesOrder}
           onAdvanceStage={onAdvanceStage}
           onScheduleMo={onScheduleMo}
           onRecalculateMoMaterials={onRecalculateMoMaterials}
           onCreateComponentPicking={onCreateComponentPicking}
+          onCheckComponentPicking={onCheckComponentPicking}
+          onPickComponent={onPickComponent}
           onConfirmPickingReceipt={onConfirmPickingReceipt}
+          onCancelComponentPicking={onCancelComponentPicking}
           onCancelMo={onCancelMo}
           onReportProductionOutput={onReportProductionOutput}
           onValidateMoCompletion={onValidateMoCompletion}

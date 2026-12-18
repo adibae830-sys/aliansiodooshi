@@ -2505,6 +2505,17 @@ export default function App() {
                 setLastApp('purchase');
                 setOpenDropdownId(null);
               }}
+              onOpenInventoryReplenishment={(moId) => {
+                if (!canAccessApp('inventory')) {
+                  showToast('err', 'Akses ke modul Inventaris ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpInventoryMoId(moId ?? null);
+                setSubMenuMap((prev) => ({ ...prev, inventory: 'replenishment' }));
+                setActiveApp('inventory');
+                setLastApp('inventory');
+                setOpenDropdownId(null);
+              }}
               onOpenInventoryPicking={(moId) => {
                 if (!canAccessApp('inventory')) {
                   showToast('err', 'Akses ke modul Inventaris ditutup untuk akun Anda.');
@@ -2589,7 +2600,31 @@ export default function App() {
                     apiRequest(`/api/manufacturing-orders/${moId}/create-picking`, getToken, {
                       method: 'POST',
                     }),
-                  'Permintaan Picking Komponen ke Gudang berhasil dibuat.'
+                  'Permintaan Picking Komponen ke Gudang berhasil dibuat.',
+                  ['manufacturing', 'inventory']
+                )
+              }
+              onCheckComponentPicking={(pickingId) =>
+                runAction(
+                  `check-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/check-availability`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Status ketersediaan stok lot FEFO berhasil diperbarui.',
+                  ['manufacturing', 'inventory']
+                )
+              }
+              onPickComponent={(pickingId, payload) =>
+                runAction(
+                  `pick-comp-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/pick`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Komponen berhasil dipicking (FEFO) ke lokasi Produksi.',
+                  ['manufacturing', 'inventory']
                 )
               }
               onConfirmPickingReceipt={(pickingId, notes) =>
@@ -2600,7 +2635,20 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify({ notes }),
                     }),
-                  'Penerimaan bahan di lantai produksi terkonfirmasi.'
+                  'Penerimaan bahan di lantai produksi terkonfirmasi.',
+                  ['manufacturing', 'inventory']
+                )
+              }
+              onCancelComponentPicking={(pickingId, reason) =>
+                runAction(
+                  `cancel-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/cancel`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ reason }),
+                    }),
+                  'Dokumen Internal Transfer Picking dibatalkan & reservasi dilepas.',
+                  ['manufacturing', 'inventory']
                 )
               }
               onCancelMo={(moId, reason) =>
@@ -2611,7 +2659,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify({ reason }),
                     }),
-                  'Manufacturing Order dibatalkan & reservasi bahan dilepas.'
+                  'Manufacturing Order dibatalkan & reservasi bahan dilepas.',
+                  ['manufacturing', 'inventory']
                 )
               }
               onReportProductionOutput={(moId, payload) =>
@@ -2622,7 +2671,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload),
                     }),
-                  'Output produksi aktual berhasil dicatat.'
+                  'Output produksi aktual berhasil dicatat.',
+                  ['manufacturing']
                 )
               }
               onValidateMoCompletion={(moId, payload) =>
@@ -2633,7 +2683,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload || {}),
                     }),
-                  'Validasi selesai MO berhasil & dokumen Transfer Barang Jadi (FG) dibuat untuk Gudang.'
+                  'MO selesai divalidasi: komponen terpotong & FG masuk staging WH-SHI/FG-Production (menunggu serah terima Gudang).',
+                  ['manufacturing', 'inventory', 'sales']
                 )
               }
               onUpdateMoConsumption={(moId, payload) =>
@@ -3057,6 +3108,41 @@ export default function App() {
                   'Penjadwal pengadaan membuat Permintaan Penawaran (RFQ) baru.'
                 )
               }
+              onCheckComponentPicking={(pickingId) =>
+                runAction(
+                  `check-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/check-availability`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Status ketersediaan stok lot FEFO berhasil diperbarui.',
+                  ['inventory', 'manufacturing']
+                )
+              }
+              onCancelComponentPicking={(pickingId, reason) =>
+                runAction(
+                  `cancel-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/cancel`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ reason }),
+                    }),
+                  'Dokumen Internal Transfer Picking dibatalkan & reservasi dilepas.',
+                  ['inventory', 'manufacturing']
+                )
+              }
+              onConfirmPickingReceipt={(pickingId, notes) =>
+                runAction(
+                  `confirm-pick-${pickingId}`,
+                  () =>
+                    apiRequest(`/api/component-pickings/${pickingId}/confirm-receipt`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Penerimaan bahan di lantai produksi terkonfirmasi.',
+                  ['inventory', 'manufacturing']
+                )
+              }
               onPickComponent={(pickingId, payload) =>
                 runAction(
                   `pick-comp-${pickingId}`,
@@ -3065,7 +3151,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload || {}),
                     }),
-                  'Komponen berhasil dipicking (FEFO) ke lokasi Produksi (menunggu konfirmasi Produksi).'
+                  'Komponen berhasil dipicking (FEFO) ke lokasi Produksi (menunggu konfirmasi Produksi).',
+                  ['inventory', 'manufacturing']
                 )
               }
               onReceiveFgTransfer={(transferId, payload) =>
@@ -3076,7 +3163,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload || {}),
                     }),
-                  'Barang Jadi (FG) diterima di WH-SHI/FG dengan kepemilikan tetap milik Trading.'
+                  'Barang Jadi (FG) diterima di WH-SHI/FG dengan kepemilikan tetap milik Trading (siap kirim).',
+                  ['inventory', 'manufacturing', 'sales']
                 )
               }
               onReceiveMaterialReturn={(returnId, notes) =>
@@ -3087,9 +3175,73 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify({ notes }),
                     }),
-                  'Retur material diterima kembali ke gudang & stok lot diperbarui.'
+                  'Retur material diterima kembali ke gudang & stok lot diperbarui.',
+                  ['inventory', 'manufacturing']
                 )
               }
+              onApprovePr={(prId, notes) =>
+                runAction(
+                  `approve-pr-${prId}`,
+                  () =>
+                    apiRequest(`/api/purchase-requests/${prId}/approve`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Purchase Request disetujui (siap dikonversi menjadi PO Trading).',
+                  ['inventory', 'purchase', 'manufacturing']
+                )
+              }
+              onRejectPr={(prId, notes) =>
+                runAction(
+                  `reject-pr-${prId}`,
+                  () =>
+                    apiRequest(`/api/purchase-requests/${prId}/reject`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify({ notes }),
+                    }),
+                  'Purchase Request ditolak.',
+                  ['inventory', 'purchase', 'manufacturing']
+                )
+              }
+              onConvertPrsToPo={async (payload) => {
+                setBusyId('convert-pr-to-po');
+                try {
+                  const created = await apiRequest<{ id: number; poNumber: string }>(
+                    '/api/purchase-requests/convert-to-po',
+                    getToken,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }
+                  );
+                  await refreshAfterMutation(['inventory', 'purchase', 'manufacturing']);
+                  showToast(
+                    'ok',
+                    `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
+                  );
+                  return created?.id;
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error
+                      ? err.message
+                      : 'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                  );
+                  return undefined;
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              onOpenPurchasePo={(poId) => {
+                if (!canAccessApp('purchase')) {
+                  showToast('err', 'Akses ke modul Pembelian ditutup untuk akun Anda.');
+                  return;
+                }
+                setJumpPoId(poId);
+                setSubMenuMap((prev) => ({ ...prev, purchase: 'rfq' }));
+                setActiveApp('purchase');
+                setLastApp('purchase');
+              }}
               onCreateGoodsReceipt={(payload) =>
                 runAction(
                   'create-gr',

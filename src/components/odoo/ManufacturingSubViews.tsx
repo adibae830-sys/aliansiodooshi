@@ -157,7 +157,12 @@ export function formatRelativeScheduleLabel(isoDate?: string | null, todayIso?: 
 
 export function deriveMoNextActivity(mo: ManufacturingOrder, data: ErpWorkspace): string {
   if (mo.stage === 'cancelled') return 'Dibatalkan';
-  if (mo.stage === 'done') return 'Selesai / Siap Kirim FG';
+  if (mo.stage === 'done') {
+    const pendingFgHandover = (data.fgReceiptTransfers || []).some(
+      (f) => f.moId === mo.id && f.status === 'pending_warehouse'
+    );
+    return pendingFgHandover ? 'Serah Terima FG ke Gudang' : 'Selesai / Siap Kirim FG';
+  }
 
   const moves = data.moMaterialMoves.filter((mv) => mv.moId === mo.id);
   const pickings = (data.componentPickingRequests || []).filter(
@@ -1137,8 +1142,9 @@ export function NewManufacturingOrderModal({
                     type="number"
                     min={1}
                     value={qty}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setQty(Math.max(1, Number(e.target.value)))}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono tabular-nums"
+                    className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono tabular-nums"
                   />
                 </div>
                 <div>

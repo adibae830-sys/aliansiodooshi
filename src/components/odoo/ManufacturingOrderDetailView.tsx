@@ -54,6 +54,7 @@ import {
 import { OdooAppKey } from './OdooAppSwitcher';
 import { ManufacturingSubMenu } from './OdooManufacturingView';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
+import { OdooComponentPickingSheet } from './OdooComponentPickingSheet';
 
 interface ChatterMessage {
   id: string;
@@ -89,6 +90,7 @@ export interface ManufacturingOrderDetailViewProps {
   onJumpToApp: (app: OdooAppKey) => void;
   onChangeSubMenu?: (sub: ManufacturingSubMenu) => void;
   onOpenPurchasePr?: (moId?: number) => void;
+  onOpenInventoryReplenishment?: (moId?: number) => void;
   onOpenInventoryPicking?: (moId?: number) => void;
   onOpenSalesOrder?: (soId: number) => void;
   onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
@@ -103,7 +105,16 @@ export interface ManufacturingOrderDetailViewProps {
   ) => Promise<void>;
   onRecalculateMoMaterials?: (moId: number) => Promise<void>;
   onCreateComponentPicking?: (moId: number) => Promise<void>;
+  onCheckComponentPicking?: (pickingId: number) => Promise<void>;
+  onPickComponent?: (
+    pickingId: number,
+    payload?: {
+      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>;
+      notes?: string;
+    }
+  ) => Promise<void>;
   onConfirmPickingReceipt?: (pickingId: number, notes?: string) => Promise<void>;
+  onCancelComponentPicking?: (pickingId: number, reason?: string) => Promise<void>;
   onCancelMo?: (moId: number, reason?: string) => Promise<void>;
   onReportProductionOutput?: (
     moId: number,
@@ -127,6 +138,7 @@ export interface ManufacturingOrderDetailViewProps {
       expiryDate?: string;
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+      confirmShortage?: boolean;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -220,7 +232,13 @@ function hasManufAction(
   if (isTradingCompany) return false;
   if (data.user?.role === 'admin' || data.activeCompany?.role === 'admin') return true;
   const actions = data.activeCompany?.allowedActions?.manufacturing;
-  if (!actions || actions.length === 0) return true;
+  if (!actions || actions.length === 0) {
+    const role = data.activeCompany?.role || data.user?.role;
+    if (keys.includes('validate_mo') || keys.includes('cancel_mo')) {
+      return role === 'production_leader';
+    }
+    return true;
+  }
   return keys.some((k) => actions.includes(k));
 }
 
@@ -373,13 +391,17 @@ export function ManufacturingOrderDetailView({
   onJumpToApp,
   onChangeSubMenu,
   onOpenPurchasePr,
+  onOpenInventoryReplenishment,
   onOpenInventoryPicking,
   onOpenSalesOrder,
   onAdvanceStage,
   onScheduleMo,
   onRecalculateMoMaterials,
   onCreateComponentPicking,
+  onCheckComponentPicking,
+  onPickComponent,
   onConfirmPickingReceipt,
+  onCancelComponentPicking,
   onCancelMo,
   onReportProductionOutput,
   onValidateMoCompletion,
@@ -454,6 +476,18 @@ export function ManufacturingOrderDetailView({
   const schedDateInputRef = useRef<HTMLInputElement | null>(null);
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
   const [inspectProductId, setInspectProductId] = useState<number | null>(null);
+  const [selectedPickingId, setSelectedPickingId] = useState<number | null>(null);
+  const [shortageConfirmOpen, setShortageConfirmOpen] = useState(false);
+  const [pendingValidatePayload, setPendingValidatePayload] = useState<{
+    outputId?: number;
+    actualQtyProduced?: number;
+    rejectQty?: number;
+    wasteQty?: number;
+    batchLotNumber?: string;
+    expiryDate?: string;
+    notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+  } | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -517,6 +551,9 @@ export function ManufacturingOrderDetailView({
   // Sync form state whenever selected MO changes
   useEffect(() => {
     setDetailSubView('mo');
+    setSelectedPickingId(null);
+    setShortageConfirmOpen(false);
+    setPendingValidatePayload(null);
     setExpandedTransferIds({});
     setTransferSearch('');
     setTransferTypeFilter('all');
@@ -1665,12 +1702,68 @@ export function ManufacturingOrderDetailView({
     setEditingScheduleDate(false);
   };
 
+  const shortageOrUnpickedMoves = useMemo(() => {
+    return moMoves
+      .map((mv) => {
+        const comp = productMap.get(mv.componentId);
+        const reqQty = Number(mv.qtyRequired || 0);
+        const pickedQty = Number(mv.qtyPicked || 0);
+        const availQty = Number(mv.qtyAvailable || 0);
+        const isShortageStatus =
+          mv.status === 'shortage_pr' ||
+          mv.status === 'shortage_po' ||
+          mv.status === 'shortage_client';
+        const unpickedShortfall = Number(Math.max(0, reqQty - pickedQty).toFixed(3));
+        const hasIssue =
+          isShortageStatus ||
+          (unpickedShortfall > 0.001 && (moPickings.length === 0 || hasPendingPicking));
+        if (!hasIssue) return null;
+        return {
+          moveId: mv.id,
+          componentId: mv.componentId,
+          componentName: comp
+            ? `${comp.sku ? `[${comp.sku}] ` : ''}${comp.name}`
+            : `Komponen #${mv.componentId}`,
+          uom: comp?.uom || '',
+          qtyRequired: reqQty,
+          qtyPicked: pickedQty,
+          qtyAvailable: availQty,
+          shortageQty: unpickedShortfall,
+          status: mv.status,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [moMoves, productMap, moPickings.length, hasPendingPicking]);
+
+  const executeValidateWithShortageCheck = async (payload: {
+    outputId?: number;
+    actualQtyProduced?: number;
+    rejectQty?: number;
+    wasteQty?: number;
+    batchLotNumber?: string;
+    expiryDate?: string;
+    notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+  }) => {
+    if (!onValidateMoCompletion || !canValidateMo || isTradingCompany) return;
+    if (shortageOrUnpickedMoves.length > 0) {
+      setPendingValidatePayload(payload);
+      setShortageConfirmOpen(true);
+      return;
+    }
+    await onValidateMoCompletion(selectedMo.id, payload);
+    setManualConsumedIds({});
+    setConsumptionDirty(false);
+  };
+
   const handleValidateInProgressClick = async () => {
     if (
       isTradingCompany ||
       !canValidateMo ||
       !onValidateMoCompletion ||
-      (selectedMo.stage !== 'filling_packaging' && selectedMo.stage !== 'qc_passed')
+      selectedMo.stage === 'draft' ||
+      selectedMo.stage === 'done' ||
+      selectedMo.stage === 'cancelled'
     ) {
       return;
     }
@@ -1678,7 +1771,8 @@ export function ManufacturingOrderDetailView({
     const qtyForValidation =
       Math.max(0, Number(moQtyInput) || 0) ||
       Math.max(0, Number(outActual) || 0) ||
-      Math.max(0, Number(selectedMo.qtyProduced || 0));
+      Math.max(0, Number(selectedMo.qtyProduced || 0)) ||
+      Math.max(0, Number(selectedMo.qtyToProduce || 0));
 
     // Persist dirty Quantity / Consumed edits seamlessly before validating completion
     if (consumptionDirty && onUpdateMoConsumption) {
@@ -1690,8 +1784,8 @@ export function ManufacturingOrderDetailView({
       setConsumptionDirty(false);
     }
 
-    if (qtyForValidation > 0 && moPickings.length > 0 && !hasPendingPicking) {
-      await onValidateMoCompletion(selectedMo.id, {
+    if (qtyForValidation > 0) {
+      await executeValidateWithShortageCheck({
         actualQtyProduced: qtyForValidation,
         rejectQty: outReject,
         wasteQty: outWaste,
@@ -1700,8 +1794,6 @@ export function ManufacturingOrderDetailView({
         notes: outNotes || qcInput || undefined,
         consumedMoves: buildConsumedMovesPayload(),
       });
-      setManualConsumedIds({});
-      setConsumptionDirty(false);
       return;
     }
 
@@ -2291,12 +2383,44 @@ export function ManufacturingOrderDetailView({
     );
   }
 
-  // SUB-VIEW: DEDICATED MO-SCOPED TRANSFERS LIST (STAYS INSIDE MANUFACTURING NAVBAR & MO BREADCRUMB)
+  // SUB-VIEW: DEDICATED MO-SCOPED TRANSFERS LIST & INTERNAL TRANSFER FORM (STAYS INSIDE MANUFACTURING NAVBAR)
   if (detailSubView === 'transfers') {
+    const activePicking =
+      selectedPickingId !== null
+        ? moPickings.find((pk) => pk.id === selectedPickingId) ||
+          (data.componentPickingRequests || []).find((pk) => pk.id === selectedPickingId) ||
+          null
+        : null;
+
+    if (activePicking) {
+      return (
+        <div className="w-full min-w-0 p-4 sm:p-6">
+          <OdooComponentPickingSheet
+            data={data}
+            picking={activePicking}
+            busyId={busyId}
+            breadcrumbRootLabel={`Manufacturing Orders / ${selectedMo.moNumber} / Transfers`}
+            onBack={() => setSelectedPickingId(null)}
+            onCheckAvailability={onCheckComponentPicking}
+            onPickComponent={onPickComponent}
+            onConfirmPickingReceipt={onConfirmPickingReceipt}
+            onCancelPicking={onCancelComponentPicking}
+            onOpenMo={() => {
+              setSelectedPickingId(null);
+              setDetailSubView('mo');
+            }}
+          />
+        </div>
+      );
+    }
+
+    const hasReservableMove = moMoves.some(
+      (m) => Number(m.qtyReserved || 0) > 0 || m.status === 'ready'
+    );
     const canCreatePickNow =
       canPlanMo &&
       selectedMo.stage === 'material_check' &&
-      !hasShortage &&
+      hasReservableMove &&
       moPickings.length === 0 &&
       Boolean(onCreateComponentPicking);
 
@@ -2334,14 +2458,18 @@ export function ManufacturingOrderDetailView({
                   <span>Buka Antrean Gudang (Filter MO)</span>
                 </button>
               )}
-              {moPrs.length > 0 && onOpenPurchasePr && (
+              {moPrs.length > 0 && (onOpenInventoryReplenishment || onOpenPurchasePr) && (
                 <button
                   type="button"
-                  onClick={() => onOpenPurchasePr(selectedMo.id)}
-                  className="px-3 py-1.5 text-xs font-medium bg-white border border-amber-300 text-amber-800 hover:bg-amber-50 rounded-md inline-flex items-center gap-1.5"
+                  onClick={() =>
+                    onOpenInventoryReplenishment
+                      ? onOpenInventoryReplenishment(selectedMo.id)
+                      : onOpenPurchasePr?.(selectedMo.id)
+                  }
+                  className="px-3 py-1.5 text-xs font-medium bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100/70 rounded-md inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Kelola PR Shortage ({moPrs.length})</span>
+                  <span>Ada PR Shortage ({moPrs.length}) → Replenishment</span>
                 </button>
               )}
             </div>
@@ -2581,24 +2709,38 @@ export function ManufacturingOrderDetailView({
                                   </td>
                                 )}
                                 <td className="py-2.5 pr-3 pl-2 text-right">
-                                  {row.pickingId &&
-                                    row.pickingStatus === 'picked_by_warehouse' &&
-                                    !isTradingCompany &&
-                                    canProduce &&
-                                    onConfirmPickingReceipt && (
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    {row.pickingId && (
                                       <button
                                         type="button"
-                                        disabled={busyId === `confirm-pick-${row.pickingId}`}
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          onConfirmPickingReceipt(row.pickingId!);
+                                          setSelectedPickingId(row.pickingId!);
                                         }}
-                                        style={{ backgroundColor: accentColor }}
-                                        className="px-2.5 py-1 rounded text-white hover:opacity-95 text-[10px] font-semibold whitespace-nowrap disabled:opacity-60"
+                                        className="px-2.5 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 text-[10px] font-semibold whitespace-nowrap"
                                       >
-                                        Terima di Produksi
+                                        Buka Transfer
                                       </button>
                                     )}
+                                    {row.pickingId &&
+                                      row.pickingStatus === 'picked_by_warehouse' &&
+                                      !isTradingCompany &&
+                                      canProduce &&
+                                      onConfirmPickingReceipt && (
+                                        <button
+                                          type="button"
+                                          disabled={busyId === `confirm-pick-${row.pickingId}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onConfirmPickingReceipt(row.pickingId!);
+                                          }}
+                                          style={{ backgroundColor: accentColor }}
+                                          className="px-2.5 py-1 rounded text-white hover:opacity-95 text-[10px] font-semibold whitespace-nowrap disabled:opacity-60"
+                                        >
+                                          Terima di Produksi
+                                        </button>
+                                      )}
+                                  </div>
                                 </td>
                               </tr>
                               {isExpanded && (
@@ -2610,6 +2752,15 @@ export function ManufacturingOrderDetailView({
                                           Rincian Item {row.reference} ({row.lines.length} baris)
                                         </span>
                                         <div className="flex flex-wrap items-center gap-2">
+                                          {row.pickingId && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setSelectedPickingId(row.pickingId!)}
+                                              className="px-3 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 font-semibold"
+                                            >
+                                              Buka Form Internal Transfer →
+                                            </button>
+                                          )}
                                           {row.pickingId &&
                                             row.pickingStatus === 'picked_by_warehouse' &&
                                             !isTradingCompany &&
@@ -2780,31 +2931,30 @@ export function ManufacturingOrderDetailView({
                   </button>
                 )}
 
-                {hasShortage && (
+                {(hasShortage || moPrs.length > 0) && (
                   <button
                     type="button"
-                    disabled={moPrs.length === 0 && busyId === `recalc-mo-${selectedMo.id}`}
                     onClick={() => {
-                      if (moPrs.length > 0) {
-                        if (onOpenPurchasePr) onOpenPurchasePr(selectedMo.id);
-                        else onJumpToApp('purchase');
-                      } else if (onRecalculateMoMaterials) {
-                        onRecalculateMoMaterials(selectedMo.id);
+                      if (onOpenInventoryReplenishment) {
+                        onOpenInventoryReplenishment(selectedMo.id);
                       } else if (onOpenPurchasePr) {
                         onOpenPurchasePr(selectedMo.id);
                       } else {
-                        onJumpToApp('purchase');
+                        onJumpToApp('inventory');
                       }
                     }}
-                    className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md whitespace-nowrap disabled:opacity-60"
+                    title="Lihat & proses PR Shortage di Inventory → Replenishment"
+                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-md whitespace-nowrap inline-flex items-center gap-1.5"
                   >
-                    PR Shortage{moPrs.length > 0 ? ` (${moPrs.length})` : ''}
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Ada PR Shortage{moPrs.length > 0 ? ` (${moPrs.length})` : ''} → Replenishment
+                    </span>
                   </button>
                 )}
 
-                {!hasShortage &&
-                  canPlanMo &&
-                  moMoves.length > 0 &&
+                {canPlanMo &&
+                  moMoves.some((m) => Number(m.qtyReserved || 0) > 0 || m.status === 'ready') &&
                   moPickings.length === 0 &&
                   onCreateComponentPicking && (
                     <button
@@ -2845,6 +2995,26 @@ export function ManufacturingOrderDetailView({
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
                     <span>Mulai Produksi</span>
+                  </button>
+                )}
+
+                {canValidateMo && onValidateMoCompletion && (
+                  <button
+                    type="button"
+                    disabled={
+                      busyId === `validate-mo-${selectedMo.id}` ||
+                      busyId === `consume-mo-${selectedMo.id}`
+                    }
+                    onClick={handleValidateInProgressClick}
+                    title="Validasi selesai MO oleh Leader/PPIC (tampilkan konfirmasi jika ada komponen shortage)"
+                    style={{ backgroundColor: accentColor }}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {(busyId === `validate-mo-${selectedMo.id}` ||
+                      busyId === `consume-mo-${selectedMo.id}`) && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Validate</span>
                   </button>
                 )}
 
@@ -2926,33 +3096,12 @@ export function ManufacturingOrderDetailView({
                       type="button"
                       disabled={
                         busyId === `validate-mo-${selectedMo.id}` ||
-                        busyId === `consume-mo-${selectedMo.id}` ||
-                        selectedMo.stage === 'weighing_mixing' ||
-                        moPickings.length === 0 ||
-                        hasPendingPicking
+                        busyId === `consume-mo-${selectedMo.id}`
                       }
                       onClick={handleValidateInProgressClick}
-                      title={
-                        selectedMo.stage === 'weighing_mixing'
-                          ? 'Lanjutkan tahap ke Filling & Pengemasan terlebih dahulu sebelum validasi selesai'
-                          : moPickings.length === 0 || hasPendingPicking
-                            ? 'Pastikan picking komponen dari Gudang sudah diterima Produksi'
-                            : 'Validasi hasil produksi & konsumsi aktual MO'
-                      }
-                      style={
-                        selectedMo.stage !== 'weighing_mixing' &&
-                        moPickings.length > 0 &&
-                        !hasPendingPicking
-                          ? { backgroundColor: accentColor }
-                          : undefined
-                      }
-                      className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50 disabled:cursor-not-allowed ${
-                        selectedMo.stage !== 'weighing_mixing' &&
-                        moPickings.length > 0 &&
-                        !hasPendingPicking
-                          ? 'text-white shadow-xs hover:opacity-95'
-                          : 'bg-white border border-slate-300 text-slate-600'
-                      }`}
+                      title="Validasi hasil produksi & konsumsi aktual MO (Leader/PPIC)"
+                      style={{ backgroundColor: accentColor }}
+                      className="px-3.5 py-1.5 text-xs font-semibold rounded-md text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50"
                     >
                       {(busyId === `validate-mo-${selectedMo.id}` ||
                         busyId === `consume-mo-${selectedMo.id}`) && (
@@ -4175,11 +4324,12 @@ export function ManufacturingOrderDetailView({
                                   type="button"
                                   disabled={
                                     busyId === `validate-mo-${selectedMo.id}` ||
-                                    (selectedMo.stage !== 'filling_packaging' &&
-                                      selectedMo.stage !== 'qc_passed')
+                                    selectedMo.stage === 'draft' ||
+                                    selectedMo.stage === 'done' ||
+                                    selectedMo.stage === 'cancelled'
                                   }
                                   onClick={() =>
-                                    onValidateMoCompletion(selectedMo.id, {
+                                    executeValidateWithShortageCheck({
                                       actualQtyProduced: outActual,
                                       rejectQty: outReject,
                                       wasteQty: outWaste,
@@ -4196,7 +4346,7 @@ export function ManufacturingOrderDetailView({
                                   <span>
                                     {busyId === `validate-mo-${selectedMo.id}`
                                       ? 'Memvalidasi...'
-                                      : 'Leader Validasi Selesai MO → Buat Transfer FG'}
+                                      : 'Leader Validasi Selesai MO → FG Staging'}
                                   </span>
                                 </button>
                               )}
@@ -4251,10 +4401,18 @@ export function ManufacturingOrderDetailView({
                     {/* Linked FG Receipt Transfers */}
                     {moFgTransfers.length > 0 && (
                       <div className="border border-emerald-200 rounded-lg p-4 bg-emerald-50/50 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-emerald-900">
-                            Transfer Barang Jadi (FG) ke Gudang (WH-SHI/FG)
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-emerald-900">
+                              Serah Terima Barang Jadi (WH-SHI/FG-Production → WH-SHI/FG)
+                            </span>
+                            {selectedMo.stage === 'done' &&
+                              moFgTransfers.some((f) => f.status === 'pending_warehouse') && (
+                                <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                                  Staging FG Produksi → Menunggu Terima Gudang FG
+                                </span>
+                              )}
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
@@ -5026,6 +5184,117 @@ export function ManufacturingOrderDetailView({
                 className="px-4 py-1.5 rounded-md text-xs font-semibold text-white hover:opacity-95 transition-opacity shrink-0"
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Explicit Shortage Confirmation Modal when Leader/PPIC Validates MO Done */}
+      {shortageConfirmOpen && pendingValidatePayload && onValidateMoCompletion && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Konfirmasi Penyelesaian MO Dengan Shortage"
+            className="w-full max-w-xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-amber-50 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Peringatan Shortage / Komponen Belum Dipick</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShortageConfirmOpen(false);
+                  setPendingValidatePayload(null);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-slate-700 leading-relaxed">
+                Masih terdapat <strong>{shortageOrUnpickedMoves.length} komponen</strong> pada{' '}
+                <span className="font-mono font-semibold">{selectedMo.moNumber}</span> yang berstatus
+                shortage atau belum selesai dipicking dari gudang:
+              </p>
+              <div className="max-h-48 overflow-y-auto border border-slate-200 rounded overflow-hidden">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                      <th className="py-1.5 px-2.5">Komponen</th>
+                      <th className="py-1.5 px-2.5 text-right">Target</th>
+                      <th className="py-1.5 px-2.5 text-right">Dipick</th>
+                      <th className="py-1.5 px-2.5 text-right">Selisih</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {shortageOrUnpickedMoves.map((item) => (
+                      <tr key={item.moveId}>
+                        <td className="py-1.5 px-2.5 font-medium text-slate-900">
+                          {item.componentName}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums">
+                          {formatQty(item.qtyRequired)} {item.uom}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums">
+                          {formatQty(item.qtyPicked)} {item.uom}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums font-bold text-rose-700">
+                          {formatQty(item.shortageQty)} {item.uom}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="p-3 rounded border border-teal-200 bg-teal-50 text-teal-900 text-[11px] leading-relaxed">
+                Jika Anda melanjutkan <strong>Validate (Done)</strong>:
+                <ul className="list-disc pl-4 mt-1 space-y-0.5">
+                  <li>Komponen MO akan dipotong/dikonsumsi &amp; reservasi terbuka akan dilepas.</li>
+                  <li>
+                    Hasil Barang Jadi masuk ke lokasi staging{' '}
+                    <span className="font-mono font-semibold">WH-SHI/FG-Production</span> (milik{' '}
+                    <strong>{ownerCo?.shortName || 'Trading'}</strong>) dan menunggu konfirmasi serah
+                    terima Gudang sebelum tersedia di <span className="font-mono">WH-SHI/FG</span>.
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShortageConfirmOpen(false);
+                  setPendingValidatePayload(null);
+                }}
+                className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyId === `validate-mo-${selectedMo.id}`}
+                onClick={async () => {
+                  const payloadToSend = pendingValidatePayload;
+                  setShortageConfirmOpen(false);
+                  setPendingValidatePayload(null);
+                  await onValidateMoCompletion(selectedMo.id, {
+                    ...payloadToSend,
+                    confirmShortage: true,
+                  });
+                  setManualConsumedIds({});
+                  setConsumptionDirty(false);
+                }}
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1.5"
+              >
+                {busyId === `validate-mo-${selectedMo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Ya, Lanjutkan Validate (Done)</span>
               </button>
             </div>
           </div>

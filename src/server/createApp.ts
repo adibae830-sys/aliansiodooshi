@@ -61,6 +61,7 @@ import {
   addStockLot,
   advanceManufacturingStage,
   approvePurchaseRequest,
+  cancelComponentPicking,
   cancelManufacturingOrder,
   confirmProductionComponentReceipt,
   confirmQcSorting,
@@ -91,6 +92,7 @@ import {
   lockSalesOrder,
   pickComponentRequest,
   recalculateMoMaterials,
+  recheckComponentPickingAvailability,
   receiveClientMaterial,
   receiveFgTransfer,
   receiveMaterialReturn,
@@ -1535,6 +1537,63 @@ export function createApiApp(): express.Express {
   );
 
   app.post(
+    '/api/component-pickings/:id/check-availability',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'pick_component' },
+      { module: 'manufacturing', action: 'create_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const pickingId = Number(req.params.id);
+        if (!Number.isInteger(pickingId) || pickingId <= 0) {
+          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+        }
+        const result = await recheckComponentPickingAvailability(
+          req.workspaceUserId!,
+          pickingId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengecek ketersediaan stok picking komponen.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/component-pickings/:id/cancel',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'pick_component' },
+      { module: 'manufacturing', action: 'cancel_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const pickingId = Number(req.params.id);
+        if (!Number.isInteger(pickingId) || pickingId <= 0) {
+          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+        }
+        const updated = await cancelComponentPicking(
+          req.workspaceUserId!,
+          pickingId,
+          typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membatalkan dokumen picking komponen.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
     '/api/component-pickings/:id/confirm-receipt',
     requireAuth,
     requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
@@ -1622,7 +1681,18 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal memvalidasi selesai MO.';
+        const errWithMeta = error as Error & { code?: string; shortageItems?: unknown };
+        const msg = errWithMeta instanceof Error ? errWithMeta.message : 'Gagal memvalidasi selesai MO.';
+        if (
+          errWithMeta?.code === 'SHORTAGE_CONFIRMATION_REQUIRED' ||
+          msg.startsWith('SHORTAGE_CONFIRMATION_REQUIRED:')
+        ) {
+          return res.status(409).json({
+            code: 'SHORTAGE_CONFIRMATION_REQUIRED',
+            error: msg.replace(/^SHORTAGE_CONFIRMATION_REQUIRED:\s*/, ''),
+            shortageItems: errWithMeta.shortageItems || [],
+          });
+        }
         res.status(400).json({ error: msg });
       }
     })

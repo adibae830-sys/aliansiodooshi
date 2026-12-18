@@ -15,6 +15,7 @@ import {
   Settings,
   Trash2,
   Warehouse,
+  X,
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import {
@@ -24,12 +25,14 @@ import {
   formatQty,
   MATERIAL_RETURN_STATUS_LABEL,
   PICKING_STATUS_LABEL,
+  PR_STATUS_LABEL,
 } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
 import { OdooInventoryMfgOpsView } from './OdooInventoryMfgOpsView';
+import { OdooComponentPickingSheet } from './OdooComponentPickingSheet';
 import {
   CreateGoodsReceiptPayload,
   OdooWarehouseQuarantineRejectView,
@@ -85,6 +88,9 @@ interface OdooInventoryViewProps {
     qty: number;
     unitCost: number;
   }) => Promise<void>;
+  onCheckComponentPicking?: (pickingId: number) => Promise<void>;
+  onCancelComponentPicking?: (pickingId: number, reason?: string) => Promise<void>;
+  onConfirmPickingReceipt?: (pickingId: number, notes?: string) => Promise<void>;
   onPickComponent?: (
     pickingId: number,
     payload?: { lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>; notes?: string }
@@ -94,6 +100,19 @@ interface OdooInventoryViewProps {
     payload?: { actualQtyReceived?: number; rejectQty?: number; notes?: string }
   ) => Promise<void>;
   onReceiveMaterialReturn?: (returnId: number, notes?: string) => Promise<void>;
+  onApprovePr?: (prId: number, notes?: string) => Promise<void>;
+  onRejectPr?: (prId: number, notes?: string) => Promise<void>;
+  onConvertPrsToPo?: (payload: {
+    prIds: number[];
+    supplierId: number;
+    buyerCompanyId?: number | null;
+    expectedDate?: string;
+    deliveryLocationCode?: string;
+    shippingAddress?: string;
+    notes?: string;
+    state?: 'rfq' | 'ordered';
+  }) => Promise<number | void>;
+  onOpenPurchasePo?: (poId: number) => void;
   onCreateGoodsReceipt?: (payload: CreateGoodsReceiptPayload) => Promise<void>;
   onCreateQcFromGr?: (grId: number, notes?: string) => Promise<void>;
   onSubmitWarehouseSorting?: (
@@ -186,9 +205,16 @@ export function OdooInventoryView({
   onReceivePo,
   onDeliverSo,
   onRunReplenishmentPo,
+  onCheckComponentPicking,
+  onCancelComponentPicking,
+  onConfirmPickingReceipt,
   onPickComponent,
   onReceiveFgTransfer,
   onReceiveMaterialReturn,
+  onApprovePr,
+  onRejectPr,
+  onConvertPrsToPo,
+  onOpenPurchasePo,
   onCreateGoodsReceipt,
   onCreateQcFromGr,
   onSubmitWarehouseSorting,
@@ -220,6 +246,21 @@ export function OdooInventoryView({
   const [multiLocations, setMultiLocations] = useState(true);
   const [productFormMode, setProductFormMode] = useState<'list' | 'new' | 'edit'>('list');
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  const [selectedPickingId, setSelectedPickingId] = useState<number | null>(null);
+  const [prStatusFilter, setPrStatusFilter] = useState<
+    'all' | 'pending_approval' | 'approved' | 'converted_to_po' | 'rejected'
+  >('all');
+  const [selectedPrIds, setSelectedPrIds] = useState<number[]>([]);
+  const [convertPrModalOpen, setConvertPrModalOpen] = useState(false);
+  const [convertSupplierId, setConvertSupplierId] = useState<number>(0);
+  const [convertBuyerCompanyId, setConvertBuyerCompanyId] = useState<number>(0);
+  const [convertExpectedDate, setConvertExpectedDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 5);
+    return d.toISOString().slice(0, 10);
+  });
+  const [convertState, setConvertState] = useState<'rfq' | 'ordered'>('rfq');
+  const [convertNotes, setConvertNotes] = useState('');
 
   useEffect(() => {
     setSearch('');
@@ -231,13 +272,47 @@ export function OdooInventoryView({
     setFgReceiveQtyMap({});
     setProductFormMode('list');
     setSelectedProductId(null);
+    setSelectedPickingId(null);
+    setSelectedPrIds([]);
   }, [subMenu]);
+
+  useEffect(() => {
+    setSelectedPrIds([]);
+  }, [filterMoId]);
 
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
   const moMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
+  const poMap = new Map((data.purchaseOrders || []).map((p) => [p.id, p]));
   const lotMap = new Map(data.stockLots.map((l) => [l.id, l]));
-  const companyMap = new Map((data.allCompanies || data.companies || []).map((c) => [c.id, c]));
+  const companyCatalog = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          [...(data.allCompanies || []), ...(data.companies || [])].map((c) => [c.id, c])
+        ).values()
+      ),
+    [data.allCompanies, data.companies]
+  );
+  const companyMap = useMemo(
+    () => new Map(companyCatalog.map((c) => [c.id, c])),
+    [companyCatalog]
+  );
+  const tradingCompanies = useMemo(
+    () => companyCatalog.filter((c) => c.companyRole === 'trading'),
+    [companyCatalog]
+  );
+  const shiCompany = useMemo(
+    () => companyCatalog.find((c) => c.companyRole === 'manufacturer_maklon'),
+    [companyCatalog]
+  );
+  const userNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    if (data.user) map.set(data.user.id, data.user.displayName || data.user.email);
+    (data.registeredUsers || []).forEach((u) => map.set(u.id, u.displayName || u.email));
+    (data.workspaceMembers || []).forEach((m) => map.set(m.userId || m.id, m.fullName || m.email));
+    return map;
+  }, [data.user, data.registeredUsers, data.workspaceMembers]);
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
@@ -598,6 +673,28 @@ export function OdooInventoryView({
 
   if (subMenu === 'manufacturing_ops') {
     return <OdooInventoryMfgOpsView data={data} onJumpToApp={onJumpToApp} />;
+  }
+
+  const activeComponentPicking =
+    subMenu === 'picking_fg' && selectedPickingId !== null
+      ? componentPickings.find((pk) => pk.id === selectedPickingId) || null
+      : null;
+
+  if (activeComponentPicking) {
+    return (
+      <OdooComponentPickingSheet
+        data={data}
+        picking={activeComponentPicking}
+        busyId={busyId}
+        breadcrumbRootLabel="Antrean Picking & Terima FG"
+        onBack={() => setSelectedPickingId(null)}
+        onCheckAvailability={onCheckComponentPicking}
+        onPickComponent={onPickComponent}
+        onConfirmPickingReceipt={onConfirmPickingReceipt}
+        onCancelPicking={onCancelComponentPicking}
+        onOpenMo={onJumpToMo}
+      />
+    );
   }
 
   return (
@@ -1003,11 +1100,24 @@ export function OdooInventoryView({
                         !isTradingCompany &&
                         (pk.status === 'waiting_warehouse' || pk.status === 'partially_picked');
                       return (
-                        <tr key={pk.id} className="hover:bg-slate-50 align-top">
+                        <tr
+                          key={pk.id}
+                          onClick={() => setSelectedPickingId(pk.id)}
+                          className="hover:bg-slate-50 align-top cursor-pointer"
+                        >
                           <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] whitespace-nowrap">
-                            {pk.pickNumber}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPickingId(pk.id);
+                              }}
+                              className="hover:underline"
+                            >
+                              {pk.pickNumber}
+                            </button>
                           </td>
-                          <td className="py-2.5 px-4">
+                          <td className="py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
                             {mo ? (
                               <button
                                 type="button"
@@ -1057,27 +1167,33 @@ export function OdooInventoryView({
                               {st.label}
                             </span>
                           </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            {canPick ? (
+                          <td
+                            className="py-2.5 px-4 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                disabled={busyId === `pick-comp-${pk.id}`}
-                                onClick={() => onPickComponent?.(pk.id)}
-                                className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
-                                style={{ backgroundColor: accentColor }}
+                                onClick={() => setSelectedPickingId(pk.id)}
+                                className="px-2.5 py-1 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded"
                               >
-                                {busyId === `pick-comp-${pk.id}` && (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                )}
-                                Pick Komponen (FEFO)
+                                Buka Transfer
                               </button>
-                            ) : pk.status === 'picked_by_warehouse' ? (
-                              <span className="text-[11px] text-indigo-700 font-medium">
-                                Menunggu Konfirmasi Produksi
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">—</span>
-                            )}
+                              {canPick && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `pick-comp-${pk.id}`}
+                                  onClick={() => onPickComponent?.(pk.id)}
+                                  className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+                                  style={{ backgroundColor: accentColor }}
+                                >
+                                  {busyId === `pick-comp-${pk.id}` && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  Pick (FEFO)
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1101,7 +1217,7 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <PackageCheck className="w-4 h-4 text-emerald-700" />
-                  2. Serah Terima Barang Jadi Produksi → WH-SHI/FG
+                  2. Serah Terima Barang Jadi Produksi (WH-SHI/FG-Production → WH-SHI/FG)
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
                   {visibleFgTransfers.length} Total Transfer FG
@@ -1117,7 +1233,7 @@ export function OdooInventoryView({
                       <th className="py-2.5 px-4">Owner</th>
                       <th className="py-2.5 px-4 text-right">Qty Ekspektasi</th>
                       <th className="py-2.5 px-4 text-right">Qty Diterima Gudang</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">Status &amp; Petugas</th>
                       <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
                     </tr>
                   </thead>
@@ -1132,10 +1248,20 @@ export function OdooInventoryView({
                       };
                       const qtyVal = fgReceiveQtyMap[fgt.id] ?? fgt.qtyExpected;
                       const canReceive = !isTradingCompany && fgt.status === 'pending_warehouse';
+                      const handedOverBy = fgt.createdByUserId
+                        ? userNameMap.get(fgt.createdByUserId) || `User #${fgt.createdByUserId}`
+                        : null;
+                      const receivedBy = fgt.receivedByUserId
+                        ? userNameMap.get(fgt.receivedByUserId) || `User #${fgt.receivedByUserId}`
+                        : null;
                       return (
                         <tr key={fgt.id} className="hover:bg-slate-50">
                           <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
-                            {fgt.transferNumber}
+                            <div>{fgt.transferNumber}</div>
+                            <div className="text-[10px] font-normal text-slate-500">
+                              {fgt.fromLocation || 'WH-SHI/FG-Production'} →{' '}
+                              {fgt.toLocation || 'WH-SHI/FG'}
+                            </div>
                           </td>
                           <td className="py-2.5 px-4">
                             {mo ? (
@@ -1174,13 +1300,19 @@ export function OdooInventoryView({
                                 min={0}
                                 step="0.01"
                                 value={qtyVal}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                                    e.preventDefault();
+                                  }
+                                }}
+                                onWheel={(e) => e.currentTarget.blur()}
                                 onChange={(e) =>
                                   setFgReceiveQtyMap((prev) => ({
                                     ...prev,
                                     [fgt.id]: e.target.value,
                                   }))
                                 }
-                                className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                                className="no-spinner w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
                               />
                             ) : (
                               <span className="font-mono tabular-nums font-semibold text-emerald-700">
@@ -1192,6 +1324,16 @@ export function OdooInventoryView({
                             <span className={`font-semibold text-[11px] ${st.tone}`}>
                               {st.label}
                             </span>
+                            {handedOverBy && (
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                Serah: {handedOverBy}
+                              </div>
+                            )}
+                            {receivedBy && (
+                              <div className="text-[10px] text-emerald-700">
+                                Terima: {receivedBy}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             {canReceive ? (
@@ -1516,81 +1658,560 @@ export function OdooInventoryView({
         )}
 
         {/* 7. REPLENISHMENT & JALANKAN PENJADWAL */}
-        {(subMenu === 'replenishment' || subMenu === 'run_scheduler') && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-800">
-                Pengisian Ulang Bahan Baku Pabrik (Reordering Rules)
-              </span>
-              <span className="text-slate-500">
-                Klik &quot;Pesan Sekarang&quot; untuk membuat RFQ ke vendor otomatis
-              </span>
-            </div>
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4">SKU</th>
-                  <th className="py-2.5 px-4">Produk / Bahan</th>
-                  <th className="py-2.5 px-4 text-right">Di Tangan</th>
-                  <th className="py-2.5 px-4 text-right">Min Stok</th>
-                  <th className="py-2.5 px-4 text-right">Saran Pesan</th>
-                  <th className="py-2.5 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {replenishmentRows.map((row) => (
-                  <tr key={row.product.id}>
-                    <td className="py-2.5 px-4 font-mono text-[#017E84]">{row.product.sku}</td>
-                    <td className="py-2.5 px-4 font-medium">{row.product.name}</td>
-                    <td
-                      className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
-                        row.needOrder ? 'text-rose-700' : 'text-slate-800'
-                      }`}
+        {(subMenu === 'replenishment' || subMenu === 'run_scheduler') && (() => {
+          const allPrs = data.purchaseRequests || [];
+          const scopedPrs = filterMoId
+            ? allPrs.filter((pr) => pr.sourceMoId === filterMoId)
+            : allPrs;
+          const prCounts = {
+            all: scopedPrs.length,
+            pending_approval: scopedPrs.filter((p) => p.approvalStatus === 'pending_approval').length,
+            approved: scopedPrs.filter((p) => p.approvalStatus === 'approved' && !p.convertedPoId).length,
+            converted_to_po: scopedPrs.filter((p) => Boolean(p.convertedPoId) || p.approvalStatus === 'converted_to_po').length,
+            rejected: scopedPrs.filter((p) => p.approvalStatus === 'rejected').length,
+          };
+          const filteredPrs = scopedPrs.filter((pr) => {
+            if (prStatusFilter === 'pending_approval' && pr.approvalStatus !== 'pending_approval') {
+              return false;
+            }
+            if (prStatusFilter === 'approved' && (pr.approvalStatus !== 'approved' || Boolean(pr.convertedPoId))) {
+              return false;
+            }
+            if (prStatusFilter === 'converted_to_po' && !pr.convertedPoId && pr.approvalStatus !== 'converted_to_po') {
+              return false;
+            }
+            if (prStatusFilter === 'rejected' && pr.approvalStatus !== 'rejected') {
+              return false;
+            }
+            if (!search.trim()) return true;
+            const q = search.toLowerCase();
+            const comp = productMap.get(pr.componentId);
+            const moNum = pr.sourceMoId ? moMap.get(pr.sourceMoId)?.moNumber?.toLowerCase() || '' : '';
+            return (
+              pr.prNumber.toLowerCase().includes(q) ||
+              moNum.includes(q) ||
+              (comp?.name || pr.componentName || '').toLowerCase().includes(q) ||
+              (comp?.sku || '').toLowerCase().includes(q)
+            );
+          });
+          const approvedSelectablePrs = filteredPrs.filter(
+            (pr) => pr.approvalStatus === 'approved' && !pr.convertedPoId
+          );
+          const allApprovedSelected =
+            approvedSelectablePrs.length > 0 &&
+            approvedSelectablePrs.every((pr) => selectedPrIds.includes(pr.id));
+          const selectedPrObjects = allPrs.filter((pr) => selectedPrIds.includes(pr.id));
+          const supplierList = data.partners.filter(
+            (p) => p.partnerType === 'supplier' || p.partnerType === 'both'
+          );
+          const supplierChoices = supplierList.length > 0 ? supplierList : data.partners;
+          const activeFilterMo = filterMoId ? moMap.get(filterMoId) || null : null;
+
+          const openConvertPrModal = (prsToConvert: typeof allPrs) => {
+            if (prsToConvert.length === 0) return;
+            setSelectedPrIds(prsToConvert.map((p) => p.id));
+            const firstBuyer =
+              prsToConvert[0]?.buyerCompanyId ??
+              prsToConvert[0]?.tradingOwnerId ??
+              tradingCompanies[0]?.id ??
+              0;
+            setConvertSupplierId((prev) => prev || supplierChoices[0]?.id || 0);
+            setConvertBuyerCompanyId(firstBuyer || tradingCompanies[0]?.id || 0);
+            setConvertNotes(
+              `Konsolidasi PR Shortage: ${prsToConvert.map((p) => p.prNumber).join(', ')}`
+            );
+            setConvertPrModalOpen(true);
+          };
+
+          return (
+          <div className="space-y-5">
+            {filterMoId && (
+              <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-teal-900">
+                  <span className="font-semibold">
+                    Filter Aktif MO:{' '}
+                    <span className="font-mono">
+                      {activeFilterMo?.moNumber || `MO #${filterMoId}`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-teal-800">
+                    Menampilkan hanya antrean PR Shortage milik MO ini.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeFilterMo && onJumpToMo && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToMo(activeFilterMo.id)}
+                      className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
                     >
-                      {formatQty(row.onHand)} {row.product.uom}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                      {formatQty(row.minQty)} {row.product.uom}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                      {formatQty(row.suggestedQty)} {row.product.uom}
-                    </td>
-                    <td className="py-2.5 px-4 text-right">
-                      {!isTradingCompany && defaultSupplier ? (
-                        <button
-                          disabled={busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'}
-                          onClick={() =>
-                            onRunReplenishmentPo({
-                              supplierId: defaultSupplier.id,
-                              productId: row.product.id,
-                              qty: row.suggestedQty,
-                              unitCost: row.product.unitCost,
-                            })
-                          }
-                          className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          {busyId === `replenish-${row.product.id}` || busyId === 'replenish-po' ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Play className="w-3 h-3" />
-                          )}
-                          <span>
-                            {busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'
-                              ? 'Memesan...'
-                              : 'Pesan Sekali'}
-                          </span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">Read-Only</span>
-                      )}
-                    </td>
-                  </tr>
+                      Kembali ke Detail MO
+                    </button>
+                  )}
+                  {onClearFilterMoId && (
+                    <button
+                      type="button"
+                      onClick={onClearFilterMoId}
+                      className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      Tampilkan Semua MO
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 7A. Antrean Utama PR Shortage Produksi */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-amber-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-slate-900">
+                    Antrean Purchase Request Shortage Produksi (PR MO)
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Kekurangan bahan MO dikelola terpusat di Replenishment: setujui PR lalu konversi menjadi PO Trading dengan tujuan kirim fisik ke Gudang PT SHI (WH-SHI/RM).
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedPrIds.length > 0 && onConvertPrsToPo && (
+                    <button
+                      type="button"
+                      onClick={() => openConvertPrModal(selectedPrObjects)}
+                      className="px-3 py-1.5 rounded bg-[#017E84] hover:bg-[#01666b] text-white font-semibold text-[11px]"
+                    >
+                      Konversi {selectedPrIds.length} PR → PO Trading
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Status Tabs */}
+              <div className="px-4 py-2 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center gap-2 text-[11px]">
+                {(
+                  [
+                    { key: 'all', label: `Semua (${prCounts.all})` },
+                    { key: 'pending_approval', label: `Menunggu Persetujuan (${prCounts.pending_approval})` },
+                    { key: 'approved', label: `Disetujui / Siap PO (${prCounts.approved})` },
+                    { key: 'converted_to_po', label: `Sudah Jadi PO (${prCounts.converted_to_po})` },
+                    { key: 'rejected', label: `Ditolak (${prCounts.rejected})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setPrStatusFilter(tab.key)}
+                    className={`px-2.5 py-1 rounded border font-medium ${
+                      prStatusFilter === tab.key
+                        ? 'border-[#714B67] bg-[#714B67]/10 text-[#714B67] font-semibold'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={allApprovedSelected}
+                          disabled={approvedSelectablePrs.length === 0}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedPrIds(approvedSelectablePrs.map((p) => p.id));
+                            } else {
+                              setSelectedPrIds([]);
+                            }
+                          }}
+                          className="rounded border-slate-300"
+                          title="Pilih semua PR yang sudah disetujui"
+                        />
+                      </th>
+                      <th className="py-2.5 px-3">No. PR</th>
+                      <th className="py-2.5 px-3">Ref. MO</th>
+                      <th className="py-2.5 px-3">Komponen / Bahan</th>
+                      <th className="py-2.5 px-3">Pembeli Resmi</th>
+                      <th className="py-2.5 px-3">Ship-To Fisik</th>
+                      <th className="py-2.5 px-3 text-right">Kebutuhan</th>
+                      <th className="py-2.5 px-3 text-right">Stok</th>
+                      <th className="py-2.5 px-3 text-right">Shortage PR</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPrs.length === 0 ? (
+                      <tr>
+                        <td colSpan={11} className="py-8 text-center text-slate-500">
+                          {filterMoId
+                            ? `Tidak ada PR shortage untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
+                            : 'Tidak ada Purchase Request shortage pada filter status ini.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPrs.map((pr) => {
+                        const comp = productMap.get(pr.componentId);
+                        const mo = pr.sourceMoId ? moMap.get(pr.sourceMoId) : null;
+                        const buyerCo = companyMap.get(pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0);
+                        const physicalCo = companyMap.get(pr.physicalCompanyId ?? 0) || shiCompany;
+                        const convertedPo = pr.convertedPoId ? poMap.get(pr.convertedPoId) : null;
+                        const canSelect = pr.approvalStatus === 'approved' && !pr.convertedPoId;
+                        const isChecked = selectedPrIds.includes(pr.id);
+                        const st = PR_STATUS_LABEL[pr.approvalStatus] || {
+                          label: pr.approvalStatus,
+                          tone: 'text-slate-600',
+                        };
+                        return (
+                          <tr key={pr.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="checkbox"
+                                disabled={!canSelect}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPrIds((prev) =>
+                                      prev.includes(pr.id) ? prev : [...prev, pr.id]
+                                    );
+                                  } else {
+                                    setSelectedPrIds((prev) => prev.filter((id) => id !== pr.id));
+                                  }
+                                }}
+                                className="rounded border-slate-300 disabled:opacity-40"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
+                              {pr.prNumber}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono">
+                              {mo ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToMo?.(mo.id)}
+                                  className="text-[#714B67] hover:underline font-semibold"
+                                >
+                                  {mo.moNumber}
+                                </button>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-medium text-slate-900">
+                                {comp?.name || pr.componentName || `Komponen #${pr.componentId}`}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                {comp?.sku || '-'}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-semibold">
+                                {buyerCo?.shortName || buyerCo?.code || 'Trading'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] text-slate-700 font-medium">
+                              Gudang {physicalCo?.shortName || physicalCo?.code || 'PT SHI'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {formatQty(pr.requiredQty)} {comp?.uom || pr.uom || ''}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                              {formatQty(pr.availableQty)} {comp?.uom || pr.uom || ''}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-rose-700">
+                              {formatQty(pr.shortageQty)} {comp?.uom || pr.uom || ''}
+                            </td>
+                            <td className={`py-2.5 px-3 font-semibold ${st.tone}`}>
+                              <div>{st.label}</div>
+                              {convertedPo && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPurchasePo?.(convertedPo.id)}
+                                  className="text-[11px] font-mono text-[#017E84] hover:underline"
+                                >
+                                  {convertedPo.poNumber}
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 justify-end">
+                                {!isTradingCompany &&
+                                  pr.approvalStatus === 'pending_approval' &&
+                                  onApprovePr && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `approve-pr-${pr.id}`}
+                                      onClick={() => onApprovePr(pr.id)}
+                                      className="px-2.5 py-1 rounded bg-[#2E7D32] hover:bg-[#256428] text-white text-[11px] font-semibold disabled:opacity-60"
+                                    >
+                                      {busyId === `approve-pr-${pr.id}` ? 'Memproses...' : 'Setujui PR'}
+                                    </button>
+                                  )}
+                                {!isTradingCompany &&
+                                  pr.approvalStatus === 'pending_approval' &&
+                                  onRejectPr && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `reject-pr-${pr.id}`}
+                                      onClick={() => onRejectPr(pr.id)}
+                                      className="px-2.5 py-1 rounded border border-rose-300 text-rose-700 hover:bg-rose-50 text-[11px] font-medium disabled:opacity-60"
+                                    >
+                                      Tolak
+                                    </button>
+                                  )}
+                                {pr.approvalStatus === 'approved' &&
+                                  !pr.convertedPoId &&
+                                  onConvertPrsToPo && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openConvertPrModal([pr])}
+                                      className="px-2.5 py-1 rounded bg-[#017E84] hover:bg-[#01666b] text-white text-[11px] font-semibold"
+                                    >
+                                      Konversi → PO Trading
+                                    </button>
+                                  )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 7B. Reordering Rules Stok Minimum Pabrik */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-800">
+                  Pengisian Ulang Bahan Baku Pabrik (Reordering Rules)
+                </span>
+                <span className="text-slate-500">
+                  Klik &quot;Pesan Sekali&quot; untuk membuat RFQ ke vendor otomatis
+                </span>
+              </div>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2.5 px-4">SKU</th>
+                    <th className="py-2.5 px-4">Produk / Bahan</th>
+                    <th className="py-2.5 px-4 text-right">Di Tangan</th>
+                    <th className="py-2.5 px-4 text-right">Min Stok</th>
+                    <th className="py-2.5 px-4 text-right">Saran Pesan</th>
+                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {replenishmentRows.map((row) => (
+                    <tr key={row.product.id}>
+                      <td className="py-2.5 px-4 font-mono text-[#017E84]">{row.product.sku}</td>
+                      <td className="py-2.5 px-4 font-medium">{row.product.name}</td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
+                          row.needOrder ? 'text-rose-700' : 'text-slate-800'
+                        }`}
+                      >
+                        {formatQty(row.onHand)} {row.product.uom}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {formatQty(row.minQty)} {row.product.uom}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                        {formatQty(row.suggestedQty)} {row.product.uom}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        {!isTradingCompany && defaultSupplier ? (
+                          <button
+                            disabled={
+                              busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'
+                            }
+                            onClick={() =>
+                              onRunReplenishmentPo({
+                                supplierId: defaultSupplier.id,
+                                productId: row.product.id,
+                                qty: row.suggestedQty,
+                                unitCost: row.product.unitCost,
+                              })
+                            }
+                            className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
+                            style={{ backgroundColor: accentColor }}
+                          >
+                            {busyId === `replenish-${row.product.id}` ||
+                            busyId === 'replenish-po' ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Play className="w-3 h-3" />
+                            )}
+                            <span>
+                              {busyId === `replenish-${row.product.id}` ||
+                              busyId === 'replenish-po'
+                                ? 'Memesan...'
+                                : 'Pesan Sekali'}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Read-Only</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {convertPrModalOpen && onConvertPrsToPo && (
+              <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+                <div className="w-full max-w-lg bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
+                  <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Konversi {selectedPrObjects.length} PR → PO atas nama Trading
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setConvertPrModalOpen(false)}
+                      className="p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-5 space-y-3">
+                    <div className="bg-teal-50 border border-teal-200 rounded p-3 text-[11px] text-teal-900">
+                      PO diterbitkan secara legal atas nama <strong>Trading Company</strong> dan
+                      dikirim langsung ke <strong>Gudang Fisik PT SHI (WH-SHI/RM)</strong>.
+                    </div>
+                    <div className="space-y-1 max-h-32 overflow-y-auto border border-slate-200 rounded p-2.5 bg-slate-50">
+                      {selectedPrObjects.map((pr) => (
+                        <div key={pr.id} className="flex justify-between text-[11px]">
+                          <span className="font-mono font-semibold text-[#017E84]">
+                            {pr.prNumber} — {productMap.get(pr.componentId)?.name || pr.componentName}
+                          </span>
+                          <span className="font-mono font-semibold">
+                            {formatQty(pr.shortageQty)} {productMap.get(pr.componentId)?.uom || pr.uom}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Vendor / Supplier Tujuan
+                        </label>
+                        <select
+                          value={convertSupplierId}
+                          onChange={(e) => setConvertSupplierId(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          {supplierChoices.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Pembeli Resmi (Trading)
+                        </label>
+                        <select
+                          value={convertBuyerCompanyId}
+                          onChange={(e) => setConvertBuyerCompanyId(Number(e.target.value))}
+                          disabled={isTradingCompany}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white disabled:bg-slate-100"
+                        >
+                          {tradingCompanies.map((tc) => (
+                            <option key={tc.id} value={tc.id}>
+                              {tc.legalName} ({tc.shortName})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Deadline Kedatangan
+                        </label>
+                        <input
+                          type="date"
+                          value={convertExpectedDate}
+                          onChange={(e) => setConvertExpectedDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Status Awal PO
+                        </label>
+                        <select
+                          value={convertState}
+                          onChange={(e) => setConvertState(e.target.value as 'rfq' | 'ordered')}
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          <option value="rfq">Draft PPw / RFQ</option>
+                          <option value="ordered">Langsung Konfirmasi PO (Ordered)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Catatan PO
+                      </label>
+                      <input
+                        type="text"
+                        value={convertNotes}
+                        onChange={(e) => setConvertNotes(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConvertPrModalOpen(false)}
+                      className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'convert-pr-to-po' || !convertSupplierId}
+                      onClick={async () => {
+                        const newPoId = await onConvertPrsToPo({
+                          prIds: selectedPrObjects.map((p) => p.id),
+                          supplierId: convertSupplierId,
+                          buyerCompanyId: convertBuyerCompanyId || null,
+                          expectedDate: convertExpectedDate,
+                          deliveryLocationCode: 'WH-SHI/RM',
+                          shippingAddress: shiCompany
+                            ? [shiCompany.legalName, shiCompany.address].filter(Boolean).join(' — ')
+                            : 'Gudang PT Sentra Herbal Internasional',
+                          notes: convertNotes,
+                          state: convertState,
+                        });
+                        if (newPoId) {
+                          setSelectedPrIds([]);
+                          setConvertPrModalOpen(false);
+                          onOpenPurchasePo?.(newPoId);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 text-white font-semibold rounded disabled:opacity-60"
+                      style={{ backgroundColor: '#017E84' }}
+                    >
+                      {busyId === 'convert-pr-to-po'
+                        ? 'Membuat PO Trading...'
+                        : 'Terbitkan PO Trading'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        )}
+          );
+        })()}
 
         {/* 8. NOMOR LOT / REFERENSI */}
         {subMenu === 'lots' && (
@@ -1600,6 +2221,7 @@ export function OdooInventoryView({
                 { key: 'all', label: 'Semua Lokasi' },
                 { key: 'WH-SHI/RM', label: 'WH-SHI/RM' },
                 { key: 'WH-SHI/Production', label: 'WH-SHI/Production' },
+                { key: 'WH-SHI/FG-Production', label: 'WH-SHI/FG-Production' },
                 { key: 'WH-SHI/FG', label: 'WH-SHI/FG' },
                 { key: 'WH-SHI/Quarantine', label: 'WH-SHI/Quarantine' },
                 { key: 'WH-SHI/Scrap', label: 'WH-SHI/Scrap' },
