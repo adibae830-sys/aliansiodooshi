@@ -87,6 +87,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Hide browser number input spinner arrows while keeping numeric input behavior */
+input[type="number"].no-spinner::-webkit-outer-spin-button,
+input[type="number"].no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"].no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 /* ============================================================================
    TABLE DISPLAY DENSITY (Compact vs Comfortable)
    Applied consistently across ERP tables without removing columns or data.

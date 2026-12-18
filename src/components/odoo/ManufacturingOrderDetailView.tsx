@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,10 +11,12 @@ import {
   CloudCheck,
   DollarSign,
   ExternalLink,
+  Layers,
   Loader2,
   Lock,
   MessageSquare,
   NotebookPen,
+  Package,
   PackageCheck,
   Plus,
   RotateCcw,
@@ -27,6 +29,7 @@ import {
   Trash2,
   Truck,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   Bom,
@@ -450,6 +453,7 @@ export function ManufacturingOrderDetailView({
   const returnCardRef = useRef<HTMLDivElement | null>(null);
   const schedDateInputRef = useRef<HTMLInputElement | null>(null);
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
+  const [inspectProductId, setInspectProductId] = useState<number | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -570,6 +574,25 @@ export function ManufacturingOrderDetailView({
       setSchedDate(selectedMo.scheduledDate || '');
     }
   }, [selectedMo.scheduledDate, editingScheduleDate]);
+
+  useEffect(() => {
+    setInspectProductId(null);
+  }, [selectedMo.id]);
+
+  useEffect(() => {
+    if (inspectProductId === null) return;
+    const handleEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectProductId(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [inspectProductId]);
+
+  const handleNumericKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (['e', 'E', '+', '-', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault();
+    }
+  };
 
   // Derived MO relations (strictly scoped to selectedMo.id AND active company scope)
   const scopedCompanyIds = useMemo(() => {
@@ -1314,6 +1337,64 @@ export function ManufacturingOrderDetailView({
     });
     return map;
   }, [data.componentPickingLines, moPickings]);
+
+  const inspectedProductDetail = useMemo(() => {
+    if (inspectProductId === null) return null;
+    const product = productMap.get(inspectProductId);
+    if (!product) return null;
+
+    const lots = (data.stockLots || []).filter(
+      (lot) =>
+        lot.productId === product.id &&
+        matchesCompanyScope(lot.companyId, lot.ownerCompanyId, lot.physicalCompanyId)
+    );
+    const totalOnHand = lots.reduce((sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand || 0)), 0);
+    const totalReserved = lots.reduce(
+      (sum, lot) => sum + Math.max(0, Number(lot.qtyReserved || 0)),
+      0
+    );
+    const totalAvailable = Math.max(0, totalOnHand - totalReserved);
+
+    const ownBoms = (data.boms || []).filter(
+      (b) => b.productId === product.id && (b.isShared || matchesCompanyScope(b.companyId))
+    );
+    const usedInBomLines = (data.bomLines || []).filter((bl) => bl.componentId === product.id);
+    const usedInBoms = Array.from(
+      new Map(
+        usedInBomLines
+          .map((bl) => {
+            const parentBom = bomMap.get(bl.bomId);
+            if (!parentBom) return null;
+            return [parentBom.id, { bom: parentBom, qtyPerBatch: bl.qtyPerBatch }] as const;
+          })
+          .filter((x): x is readonly [number, { bom: Bom; qtyPerBatch: string }] => x !== null)
+      ).values()
+    );
+    const moMove = moMoves.find((mv) => mv.componentId === product.id) || null;
+    const isFinishedProduct = product.id === selectedMo.productId;
+
+    return {
+      product,
+      lots,
+      totalOnHand,
+      totalReserved,
+      totalAvailable,
+      ownBoms,
+      usedInBoms,
+      moMove,
+      isFinishedProduct,
+    };
+  }, [
+    inspectProductId,
+    productMap,
+    data.stockLots,
+    data.boms,
+    data.bomLines,
+    bomMap,
+    moMoves,
+    selectedMo.productId,
+    scopedCompanyIds,
+  ]);
 
   const componentSummaryBadge = useMemo(() => {
     if (selectedMo.stage === 'done') {
@@ -3061,10 +3142,19 @@ export function ManufacturingOrderDetailView({
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
                     <span className="font-semibold text-slate-500">Produk</span>
-                    <span className="font-semibold text-[#017E84] truncate">
-                      {prod?.sku ? `[${prod.sku}] ` : ''}
-                      {prod?.name || '—'}
-                    </span>
+                    {prod ? (
+                      <button
+                        type="button"
+                        onClick={() => setInspectProductId(prod.id)}
+                        title="Lihat ringkasan detail produk di dalam MO"
+                        className="text-left font-semibold text-[#017E84] hover:underline truncate cursor-pointer"
+                      >
+                        {prod.sku ? `[${prod.sku}] ` : ''}
+                        {prod.name}
+                      </button>
+                    ) : (
+                      <span className="font-semibold text-slate-500 truncate">—</span>
+                    )}
                   </div>
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
                     <span className="font-semibold text-slate-500">Bill of Material (BoM)</span>
@@ -3084,12 +3174,15 @@ export function ManufacturingOrderDetailView({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <input
                             type="number"
+                            inputMode="decimal"
                             min={0}
                             step="any"
                             value={moQtyInput}
+                            onKeyDown={handleNumericKeyDown}
+                            onWheel={(e) => e.currentTarget.blur()}
                             onChange={(e) => handleQuantityInputChange(e.target.value)}
                             aria-label="Kuantitas diproses (Quantity)"
-                            className="w-24 px-2 py-0.5 border border-slate-300 rounded font-mono tabular-nums font-semibold text-slate-900 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                            className="no-spinner w-24 px-2 py-0.5 border border-slate-300 rounded font-mono tabular-nums font-semibold text-slate-900 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600"
                           />
                           <span className="font-mono tabular-nums font-semibold text-slate-700">
                             / {formatQty(selectedMo.qtyToProduce)} {prod?.uom || ''}
@@ -3385,10 +3478,19 @@ export function ManufacturingOrderDetailView({
                               return (
                                 <tr key={mv.id} className="hover:bg-slate-50/70">
                                   <td className="py-2.5 pr-3 font-medium text-slate-900">
-                                    <span className="font-mono text-slate-500 mr-1">
-                                      {comp?.sku ? `[${comp.sku}]` : ''}
-                                    </span>
-                                    <span>{comp?.name || `Komponen #${mv.componentId}`}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectProductId(mv.componentId)}
+                                      title="Lihat ringkasan detail komponen di dalam MO"
+                                      className="text-left hover:text-[#017E84] hover:underline transition-colors cursor-pointer"
+                                    >
+                                      <span className="font-mono text-slate-500 mr-1">
+                                        {comp?.sku ? `[${comp.sku}]` : ''}
+                                      </span>
+                                      <span className="font-medium">
+                                        {comp?.name || `Komponen #${mv.componentId}`}
+                                      </span>
+                                    </button>
                                   </td>
                                   <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
                                     {fromLoc}
@@ -3416,14 +3518,17 @@ export function ManufacturingOrderDetailView({
                                         )}
                                         <input
                                           type="number"
+                                          inputMode="decimal"
                                           min={0}
                                           step="any"
                                           value={consumedInputVal}
+                                          onKeyDown={handleNumericKeyDown}
+                                          onWheel={(e) => e.currentTarget.blur()}
                                           onChange={(e) =>
                                             handleManualConsumedChange(mv.id, e.target.value)
                                           }
                                           aria-label={`Terpakai untuk ${comp?.name || mv.componentId}`}
-                                          className={`w-24 px-2 py-0.5 border border-slate-200 hover:border-slate-300 focus:border-emerald-600 rounded font-mono tabular-nums text-right bg-white focus:outline-none ${
+                                          className={`no-spinner w-24 px-2 py-0.5 border border-slate-200 hover:border-slate-300 focus:border-emerald-600 rounded font-mono tabular-nums text-right bg-white focus:outline-none ${
                                             effectiveConsumedNum > 0
                                               ? 'text-emerald-600 font-semibold'
                                               : 'text-slate-700'
@@ -3541,11 +3646,14 @@ export function ManufacturingOrderDetailView({
                                   </label>
                                   <input
                                     type="number"
+                                    inputMode="decimal"
                                     min={0.001}
                                     step="any"
                                     value={addLineQtyRequired}
+                                    onKeyDown={handleNumericKeyDown}
+                                    onWheel={(e) => e.currentTarget.blur()}
                                     onChange={(e) => setAddLineQtyRequired(e.target.value)}
-                                    className="w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                    className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                                   />
                                 </div>
                                 <div className="sm:col-span-2">
@@ -3554,11 +3662,14 @@ export function ManufacturingOrderDetailView({
                                   </label>
                                   <input
                                     type="number"
+                                    inputMode="decimal"
                                     min={0}
                                     step="any"
                                     value={addLineQtyConsumed}
+                                    onKeyDown={handleNumericKeyDown}
+                                    onWheel={(e) => e.currentTarget.blur()}
                                     onChange={(e) => setAddLineQtyConsumed(e.target.value)}
-                                    className="w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                    className="no-spinner w-full px-2 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                                   />
                                 </div>
                                 <div className="sm:col-span-3">
@@ -3652,7 +3763,17 @@ export function ManufacturingOrderDetailView({
                                     {row.workcenter}
                                   </td>
                                   <td className="py-2 px-3 text-slate-700 max-w-[180px] truncate" title={row.productLabel}>
-                                    {row.productLabel}
+                                    {prod ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setInspectProductId(prod.id)}
+                                        className="text-left hover:text-[#017E84] hover:underline truncate max-w-full cursor-pointer"
+                                      >
+                                        {row.productLabel}
+                                      </button>
+                                    ) : (
+                                      row.productLabel
+                                    )}
                                   </td>
                                   <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
                                     {formatQty(row.remainingQty)}
@@ -3945,11 +4066,14 @@ export function ManufacturingOrderDetailView({
                               </label>
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min={0}
                                 step="any"
                                 value={outActual}
+                                onKeyDown={handleNumericKeyDown}
+                                onWheel={(e) => e.currentTarget.blur()}
                                 onChange={(e) => setOutActual(Number(e.target.value))}
-                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                               />
                             </div>
                             <div>
@@ -3958,11 +4082,14 @@ export function ManufacturingOrderDetailView({
                               </label>
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min={0}
                                 step="any"
                                 value={outReject}
+                                onKeyDown={handleNumericKeyDown}
+                                onWheel={(e) => e.currentTarget.blur()}
                                 onChange={(e) => setOutReject(Number(e.target.value))}
-                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                               />
                             </div>
                             <div>
@@ -3971,11 +4098,14 @@ export function ManufacturingOrderDetailView({
                               </label>
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min={0}
                                 step="any"
                                 value={outWaste}
+                                onKeyDown={handleNumericKeyDown}
+                                onWheel={(e) => e.currentTarget.blur()}
                                 onChange={(e) => setOutWaste(Number(e.target.value))}
-                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                               />
                             </div>
                             <div>
@@ -4225,11 +4355,14 @@ export function ManufacturingOrderDetailView({
                             </label>
                             <input
                               type="number"
+                              inputMode="decimal"
                               min={0.01}
                               step="any"
                               value={retQty}
+                              onKeyDown={handleNumericKeyDown}
+                              onWheel={(e) => e.currentTarget.blur()}
                               onChange={(e) => setRetQty(Number(e.target.value))}
-                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                              className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                             />
                           </div>
                           <div>
@@ -4575,6 +4708,329 @@ export function ManufacturingOrderDetailView({
           </aside>
         </div>
       </div>
+
+      {/* In-Context Product Detail Drawer (keeps user on the same MO form without losing state) */}
+      {inspectedProductDetail && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+          onClick={() => setInspectProductId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Detail Produk ${inspectedProductDetail.product.name}`}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col"
+          >
+            {/* Drawer Header */}
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50/70">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-semibold text-slate-700">
+                    {inspectedProductDetail.product.sku || `PRD-${inspectedProductDetail.product.id}`}
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: `${accentColor}1A`,
+                      borderColor: `${accentColor}55`,
+                      color: accentColor,
+                    }}
+                    className="px-2 py-0.5 rounded border font-semibold"
+                  >
+                    {inspectedProductDetail.product.category === 'finished_good'
+                      ? 'Produk Jadi (FG)'
+                      : inspectedProductDetail.product.category === 'raw_material'
+                        ? 'Bahan Baku'
+                        : inspectedProductDetail.product.category === 'packaging'
+                          ? 'Kemasan'
+                          : inspectedProductDetail.product.category}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-medium">
+                    Konteks MO: {selectedMo.moNumber}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 leading-snug break-words">
+                  {inspectedProductDetail.product.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectProductId(null)}
+                title="Tutup detail produk"
+                aria-label="Tutup detail produk"
+                className="p-1.5 rounded-md border border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Drawer Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {/* General Info Grid */}
+              <div className="border border-slate-200 rounded-lg p-4 space-y-2.5 bg-white">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5" />
+                  <span>Informasi Ringkas Produk</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                  <div className="border-b border-slate-100 pb-1.5">
+                    <div className="text-[11px] text-slate-500">Kode / SKU</div>
+                    <div className="font-mono font-semibold text-slate-900">
+                      {inspectedProductDetail.product.sku || '—'}
+                    </div>
+                  </div>
+                  <div className="border-b border-slate-100 pb-1.5">
+                    <div className="text-[11px] text-slate-500">Satuan (UoM)</div>
+                    <div className="font-semibold text-slate-900">
+                      {inspectedProductDetail.product.uom || '—'}
+                    </div>
+                  </div>
+                  <div className="border-b border-slate-100 pb-1.5">
+                    <div className="text-[11px] text-slate-500">Tipe Produk</div>
+                    <div className="font-medium text-slate-900">
+                      {inspectedProductDetail.product.productType === 'service'
+                        ? 'Jasa (Service)'
+                        : inspectedProductDetail.product.productType === 'combo'
+                          ? 'Paket (Combo)'
+                          : 'Barang (Storable Goods)'}
+                    </div>
+                  </div>
+                  <div className="border-b border-slate-100 pb-1.5">
+                    <div className="text-[11px] text-slate-500">Kepemilikan</div>
+                    <div className="font-medium text-slate-900">
+                      {inspectedProductDetail.product.ownership === 'client_consigned'
+                        ? 'Titipan Klien'
+                        : inspectedProductDetail.product.ownership === 'trading_owned'
+                          ? 'Milik Trading'
+                          : 'Stok Pabrik'}
+                    </div>
+                  </div>
+                  {inspectedProductDetail.product.barcode && (
+                    <div className="border-b border-slate-100 pb-1.5">
+                      <div className="text-[11px] text-slate-500">Barcode</div>
+                      <div className="font-mono text-slate-900">
+                        {inspectedProductDetail.product.barcode}
+                      </div>
+                    </div>
+                  )}
+                  <div className="border-b border-slate-100 pb-1.5">
+                    <div className="text-[11px] text-slate-500">Pelacakan Lot</div>
+                    <div className="font-medium text-slate-900">
+                      {inspectedProductDetail.product.requiresLot ? 'Wajib Lot / Batch' : 'Standar'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Active MO Context Summary (if component or FG) */}
+              {inspectedProductDetail.moMove && (
+                <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/70 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                    Pemakaian pada {selectedMo.moNumber}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-white border border-slate-200 rounded p-2.5">
+                      <div className="text-[10px] text-slate-500">Dibutuhkan</div>
+                      <div className="font-mono font-bold text-slate-900 mt-0.5">
+                        {formatQty(inspectedProductDetail.moMove.qtyRequired)}{' '}
+                        {inspectedProductDetail.product.uom}
+                      </div>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded p-2.5">
+                      <div className="text-[10px] text-slate-500">Reserved</div>
+                      <div className="font-mono font-bold text-slate-900 mt-0.5">
+                        {formatQty(
+                          inspectedProductDetail.moMove.qtyReserved ??
+                            inspectedProductDetail.moMove.qtyAvailable
+                        )}{' '}
+                        {inspectedProductDetail.product.uom}
+                      </div>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded p-2.5">
+                      <div className="text-[10px] text-slate-500">Consumed</div>
+                      <div className="font-mono font-bold text-emerald-700 mt-0.5">
+                        {formatQty(
+                          consumedByMoveId[inspectedProductDetail.moMove.id] ??
+                            inspectedProductDetail.moMove.qtyConsumed ??
+                            0
+                        )}{' '}
+                        {inspectedProductDetail.product.uom}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Stock Availability Summary */}
+              <div className="border border-slate-200 rounded-lg p-4 space-y-3 bg-white">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                    <Box className="w-3.5 h-3.5" />
+                    <span>Ketersediaan Stok</span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    Min. Stok: {formatQty(inspectedProductDetail.product.minStock || 0)}{' '}
+                    {inspectedProductDetail.product.uom}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70">
+                    <div className="text-[10px] text-slate-500">On Hand</div>
+                    <div className="font-mono font-bold text-slate-900 mt-0.5">
+                      {formatQty(inspectedProductDetail.totalOnHand)}{' '}
+                      {inspectedProductDetail.product.uom}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70">
+                    <div className="text-[10px] text-slate-500">Reserved</div>
+                    <div className="font-mono font-bold text-amber-700 mt-0.5">
+                      {formatQty(inspectedProductDetail.totalReserved)}{' '}
+                      {inspectedProductDetail.product.uom}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/60">
+                    <div className="text-[10px] text-emerald-700">Tersedia</div>
+                    <div className="font-mono font-bold text-emerald-800 mt-0.5">
+                      {formatQty(inspectedProductDetail.totalAvailable)}{' '}
+                      {inspectedProductDetail.product.uom}
+                    </div>
+                  </div>
+                </div>
+
+                {inspectedProductDetail.lots.length > 0 ? (
+                  <div className="border border-slate-200 rounded overflow-hidden">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                          <th className="py-1.5 px-2.5">Lot</th>
+                          <th className="py-1.5 px-2.5">Lokasi</th>
+                          <th className="py-1.5 px-2.5 text-right">On Hand</th>
+                          <th className="py-1.5 px-2.5 text-right">Reserved</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {inspectedProductDetail.lots.slice(0, 6).map((lot) => (
+                          <tr key={lot.id}>
+                            <td className="py-1.5 px-2.5 font-mono font-medium text-slate-900">
+                              {lot.lotNumber}
+                            </td>
+                            <td className="py-1.5 px-2.5 font-mono text-slate-600">
+                              {lot.warehouseLocation}
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right font-mono tabular-nums text-slate-900">
+                              {formatQty(lot.qtyOnHand)}
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right font-mono tabular-nums text-slate-600">
+                              {formatQty(lot.qtyReserved)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500 italic">
+                    Belum ada lot stok aktif untuk produk ini pada scope perusahaan aktif.
+                  </div>
+                )}
+              </div>
+
+              {/* BoM Summary (if available) */}
+              {(inspectedProductDetail.ownBoms.length > 0 ||
+                inspectedProductDetail.usedInBoms.length > 0) && (
+                <div className="border border-slate-200 rounded-lg p-4 space-y-2.5 bg-white">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>
+                      {inspectedProductDetail.ownBoms.length > 0
+                        ? `Bill of Materials (${inspectedProductDetail.ownBoms.length})`
+                        : `Dipakai pada Bill of Materials (${inspectedProductDetail.usedInBoms.length})`}
+                    </span>
+                  </div>
+
+                  {inspectedProductDetail.ownBoms.length > 0 && (
+                    <div className="space-y-2">
+                      {inspectedProductDetail.ownBoms.map((b) => {
+                        const lineCount = (data.bomLines || []).filter(
+                          (bl) => bl.bomId === b.id
+                        ).length;
+                        const isActiveMoBom = b.id === selectedMo.bomId;
+                        return (
+                          <div
+                            key={b.id}
+                            className={`p-2.5 rounded border flex items-center justify-between gap-2 ${
+                              isActiveMoBom
+                                ? 'border-emerald-300 bg-emerald-50/50'
+                                : 'border-slate-200 bg-slate-50/50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-mono font-semibold text-slate-900">
+                                {b.code} · {b.version || 'v1.0'}
+                                {isActiveMoBom && (
+                                  <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-sans">
+                                    Dipakai MO Ini
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                Basis Batch: {formatQty(b.batchSize)}{' '}
+                                {inspectedProductDetail.product.uom} · {b.dosageForm} · {lineCount}{' '}
+                                Komponen
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {inspectedProductDetail.usedInBoms.length > 0 && (
+                    <div className="space-y-1.5">
+                      {inspectedProductDetail.usedInBoms.slice(0, 6).map(({ bom: parentBom, qtyPerBatch }) => {
+                        const parentProd = productMap.get(parentBom.productId);
+                        return (
+                          <div
+                            key={parentBom.id}
+                            className="p-2 rounded border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-mono font-semibold text-slate-800">
+                                [{parentBom.code}]
+                              </span>{' '}
+                              <span className="text-slate-700">
+                                {parentProd?.name || `BoM #${parentBom.id}`}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] font-semibold text-slate-900 shrink-0">
+                              {formatQty(qtyPerBatch)} {inspectedProductDetail.product.uom} / batch
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Drawer Footer */}
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">
+                Menutup panel mengembalikan ke form {selectedMo.moNumber}.
+              </span>
+              <button
+                type="button"
+                onClick={() => setInspectProductId(null)}
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded-md text-xs font-semibold text-white hover:opacity-95 transition-opacity shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
