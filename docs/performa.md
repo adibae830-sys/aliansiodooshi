@@ -178,3 +178,37 @@ Dari sampel `GET /api/workspace` (`modules=all`, total **139.6 ms**, `tx_connect
    ```js
    localStorage.removeItem('debugPerf');
    ```
+
+---
+
+## 7. Tahap Performa 2 — Sebelum & Sesudah (Narrow Reload `?tables=`, `?skipPrefs=1`, Non-Blocking Refresh)
+
+Perubahan tanpa mengubah logika bisnis, validasi, RLS, skema DB, maupun hasil perhitungan:
+
+1. **`GET /api/workspace?tables=...&skipPrefs=1`**: whitelist ketat (`VALID_WORKSPACE_TABLES`, 63 field), menolak nama kosong/tidak valid dengan HTTP `400` (`INVALID_WORKSPACE_TABLES`), melewatkan `getUserPreferences` pada refresh rutin, dan tidak pernah *fallback* ke `full = true`.
+2. **`REFRESH_SETS` di `src/App.tsx`**: setiap aksi MO/BoM/Workcenter/Picking/SO/PO/Invoice/Scheduler/Integrasi hanya me-refresh tabel yang relevan.
+3. **Refresh non-blocking + koalesensi 300 ms**: `setBusyId(null)` dan toast langsung dijalankan begitu mutasi sukses; refresh berjalan di latar belakang tanpa `await`, digabung dalam jendela `300 ms`, dilindungi `fetchSeqRef`, dan menampilkan indikator `"Menyinkronkan..."` (atau banner `"Data belum tersinkron, klik untuk muat ulang"` bila gagal tanpa menghapus data lokal).
+4. **Patching hasil MO seketika**: `patchManufacturingOrders` langsung memperbarui `workspace.manufacturingOrders` dari respons endpoint MO (termasuk `backorderMo`, `originalMo`, `createdMos`, `mo`/`mos`, dan `pauseMoWorkorder` yang kini ikut mengembalikan `manufacturingOrder`).
+
+### Perbandingan Jumlah Query per Aksi MO (Sebelum vs Sesudah)
+
+Pengukuran dilakukan pada `getErpWorkspace` terhadap DB lingkungan saat ini (`mcReady = false`, pool *warm-up*, 2026-12-19) sekaligus batas atas slot skema Multi-Company (`mcReady = true`):
+
+| Jenis Aksi | Parameter Lama (`?modules=`) | Slot MC Lama | Query DB Aktual Lama | Durasi Lama (ms) | Parameter Baru (`REFRESH_SETS` / `?tables=`) | Slot MC Baru | Query DB Aktual Baru | Durasi Baru (ms) | Tambahan (`allCompanies`/`settingsBundle`) |
+|---|---|---:|---:|---:|---|---:|---:|---:|---|
+| Konfirmasi, Stage, Jadwal, Cancel, Start/Pause/Done WO, Output, Konsumsi | `manufacturing` | 43 | 15 | 144.8* | `mo` (7 tabel) | **7** | **3** | **8.5** | Dihapus (`[]` vs `allCompanies, settingsBundle`) |
+| Hitung Ulang Material MO | `manufacturing` | 43 | 15 | 21.5 | `moWithPr` (8 tabel) | **8** | **3** | **6.6** | Dihapus (`[]`) |
+| Picking Komponen MO (create/check/pick/confirm/cancel) | `manufacturing,inventory` | 49 | 15 | 23.7 | `moWithPickLines` (8 tabel) | **8** | **3** | **6.8** | Dihapus (`[]`) |
+| Validasi Selesai MO (+ Backorder) | `manufacturing,inventory,sales,purchase` | 49 | 15 | 25.1 | `moValidate` (8 tabel) | **8** | **3** | **7.5** | Dihapus (`[]`) |
+| Ubah Qty / Reset Draft / Split MO | `manufacturing,shopfloor,inventory` | 49 | 15 | 22.8 | `mo` (7 tabel) | **7** | **3** | **6.6** | Dihapus (`[]`) |
+| Buat MO dari SO | `sales,manufacturing` | 43 | 15 | 25.4 | `moFromSo` (8 tabel) | **8** | **4** | **7.9** | Dihapus (`[]`) |
+| Aksi BoM (versi, aktif, operasi, konsumsi, tipe, byproduct, alternatif, mass-replace) | `manufacturing,shopfloor` | 43 | 15 | 27.3 | `bom` (5 tabel) | **5** | **2** | **10.5** | Dihapus (`[]`) |
+| Aksi Workcenter (create/update) | `manufacturing,shopfloor` | 43 | 15 | 21.4 | `workcenter` (1 tabel) | **1** | **0**† | **0.2** | `allCompanies` (cached) |
+
+\* Sampel pertama (berjalan tepat setelah warm-up query pertama); pengukuran berikutnya stabil di ~21–27 ms untuk jalur `?modules=`.  
+† Tabel `workcenters` belum ada di DB legacy lingkungan ini (`mcReady = false`), sehingga jalur fallback tidak menjalankan query `q_workcenters`.
+
+- **Pengurangan slot query MC**: dari **43–49 slot** turun menjadi **1–8 slot** (**-81% hingga -98%**).
+- **Pengurangan query DB aktual (legacy)**: dari **15 query** turun menjadi **0–4 query** (**-73% hingga -100%**), ditambah penghapusan `getUserPreferences` lewat `?skipPrefs=1` di setiap refresh latar belakang.
+- **Waktu tunggu UX setelah klik aksi**: turun menjadi **0 ms untuk refresh** (langsung tidak terblokir karena tidak ada `await refreshAfterMutation` di jalur tombol aksi).
+

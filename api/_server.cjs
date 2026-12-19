@@ -12040,75 +12040,153 @@ var VALID_WORKSPACE_MODULES = /* @__PURE__ */ new Set([
   "settings",
   "all"
 ]);
-function resolveWorkspaceDataNeeds(modules) {
+var VALID_WORKSPACE_TABLES = /* @__PURE__ */ new Set([
+  "partners",
+  "products",
+  "stockLots",
+  "boms",
+  "bomLines",
+  "bomOperations",
+  "bomByproducts",
+  "bomChangeLogs",
+  "workcenters",
+  "salesOrders",
+  "salesOrderLines",
+  "manufacturingOrders",
+  "moMaterialMoves",
+  "moWorkorders",
+  "purchaseOrders",
+  "purchaseOrderLines",
+  "clientMaterialReceipts",
+  "invoices",
+  "invoiceLines",
+  "accounts",
+  "registeredUsers",
+  "userCompanyMatrix",
+  "workspaceMembers",
+  "externalIntegrations",
+  "quality",
+  "purchaseRequests",
+  "deliveryInstructions",
+  "deliveryInstructionLines",
+  "internalWarehouseDos",
+  "internalWarehouseDoLines",
+  "customerDeliveryOrders",
+  "customerDeliveryOrderLines",
+  "stockMoves",
+  "stockScraps",
+  "moUnbuilds",
+  "reorderRules",
+  "fgReceiptTransfers",
+  "intercompanyTransactions",
+  "auditLogs",
+  "warehouses",
+  "warehouseLocations",
+  "componentPickingRequests",
+  "componentPickingLines",
+  "productionOutputs",
+  "materialReturns",
+  "materialReturnLines",
+  "goodsReceipts",
+  "goodsReceiptLines",
+  "qcInspections",
+  "qcSortingRecords",
+  "rejectRecords",
+  "vendorReturns",
+  "vendorReturnLines",
+  "journals",
+  "taxConfigurations",
+  "fiscalPeriods",
+  "bankAccounts",
+  "accountingConfig",
+  "journalEntries",
+  "journalItems",
+  "payments",
+  "allCompanies",
+  "appSettings"
+]);
+function resolveWorkspaceDataNeeds(modules, tables) {
+  const hasExplicitTables = Array.isArray(tables);
+  const validTables = hasExplicitTables ? Array.from(
+    new Set(
+      tables.map((t) => t.trim()).filter((t) => VALID_WORKSPACE_TABLES.has(t))
+    )
+  ) : [];
+  const useTables = hasExplicitTables;
+  const tableSet = new Set(validTables);
   const clean = (modules || []).map((m) => m.trim().toLowerCase()).filter((m) => VALID_WORKSPACE_MODULES.has(m));
-  const full = clean.length === 0 || clean.includes("all");
+  const full = !useTables && (clean.length === 0 || clean.includes("all"));
   const modSet = new Set(clean);
-  const has = (...keys) => full || keys.some((k) => modSet.has(k));
+  const has = (...keys) => !useTables && (full || keys.some((k) => modSet.has(k)));
+  const needTable = (name, ...mods) => useTables ? tableSet.has(name) : has(...mods);
   return {
     full,
-    normalizedModules: full ? ["all"] : Array.from(modSet),
-    partners: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing", "contacts"),
-    products: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing"),
-    stockLots: has("purchase", "inventory", "manufacturing", "quality", "invoicing"),
-    boms: has("sales", "inventory", "manufacturing", "quality", "shopfloor"),
-    bomLines: has("sales", "inventory", "manufacturing", "shopfloor"),
-    bomOperations: has("sales", "inventory", "manufacturing", "shopfloor"),
-    bomByproducts: has("sales", "inventory", "manufacturing", "shopfloor"),
-    bomChangeLogs: has("sales", "inventory", "manufacturing", "shopfloor"),
-    workcenters: has("inventory", "manufacturing", "shopfloor"),
-    salesOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
-    salesOrderLines: has("sales", "purchase", "inventory", "manufacturing", "invoicing"),
-    manufacturingOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor"),
-    moMaterialMoves: has("inventory", "manufacturing", "shopfloor"),
-    moWorkorders: has("inventory", "manufacturing", "shopfloor"),
-    purchaseOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
-    purchaseOrderLines: has("sales", "purchase", "inventory", "manufacturing"),
-    clientMaterialReceipts: has("sales", "purchase", "inventory", "manufacturing", "quality"),
-    invoices: has("sales", "purchase", "invoicing", "manufacturing"),
-    invoiceLines: has("sales", "purchase", "invoicing", "manufacturing"),
-    accounts: has("sales", "purchase", "inventory", "manufacturing", "invoicing"),
-    registeredUsers: has("home", "settings", "manufacturing"),
-    userCompanyMatrix: has("settings"),
-    workspaceMembers: has("settings", "manufacturing"),
-    externalIntegrations: has("settings", "quality"),
-    quality: has("quality"),
-    purchaseRequests: has("purchase", "manufacturing"),
-    deliveryInstructions: has("sales", "inventory", "manufacturing"),
-    deliveryInstructionLines: has("sales", "inventory", "manufacturing"),
-    internalWarehouseDos: has("sales", "inventory", "invoicing", "manufacturing"),
-    internalWarehouseDoLines: has("sales", "inventory", "invoicing", "manufacturing"),
-    customerDeliveryOrders: has("sales", "inventory", "invoicing", "manufacturing"),
-    customerDeliveryOrderLines: has("sales", "inventory", "invoicing", "manufacturing"),
-    stockMoves: has("inventory"),
-    stockScraps: has("inventory", "manufacturing"),
-    moUnbuilds: has("inventory", "manufacturing"),
-    reorderRules: has("inventory", "manufacturing", "purchase"),
-    fgReceiptTransfers: has("inventory", "manufacturing"),
-    intercompanyTransactions: has("invoicing"),
-    auditLogs: has("settings", "manufacturing"),
-    warehouses: has("purchase", "inventory", "manufacturing"),
-    warehouseLocations: has("purchase", "inventory", "manufacturing"),
-    componentPickingRequests: has("inventory", "manufacturing", "shopfloor"),
-    componentPickingLines: has("inventory", "manufacturing"),
-    productionOutputs: has("inventory", "manufacturing", "shopfloor"),
-    materialReturns: has("inventory", "manufacturing"),
-    materialReturnLines: has("inventory", "manufacturing"),
-    goodsReceipts: has("purchase", "inventory", "quality", "manufacturing"),
-    goodsReceiptLines: has("inventory", "quality", "manufacturing"),
-    qcInspections: has("inventory", "quality"),
-    qcSortingRecords: has("inventory", "quality"),
-    rejectRecords: has("purchase", "inventory"),
-    vendorReturns: has("purchase", "inventory"),
-    vendorReturnLines: has("purchase", "inventory"),
-    journals: has("invoicing"),
-    taxConfigurations: has("invoicing"),
-    fiscalPeriods: has("invoicing"),
-    bankAccounts: has("invoicing"),
-    accountingConfig: has("invoicing"),
-    journalEntries: has("invoicing"),
-    journalItems: has("invoicing"),
-    payments: has("invoicing")
+    useTables,
+    loadedTables: useTables ? validTables : [],
+    normalizedModules: useTables ? [] : full ? ["all"] : Array.from(modSet),
+    partners: needTable("partners", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing", "contacts"),
+    products: needTable("products", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing"),
+    stockLots: needTable("stockLots", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    boms: needTable("boms", "sales", "inventory", "manufacturing", "quality", "shopfloor"),
+    bomLines: needTable("bomLines", "sales", "inventory", "manufacturing", "shopfloor"),
+    bomOperations: needTable("bomOperations", "sales", "inventory", "manufacturing", "shopfloor"),
+    bomByproducts: needTable("bomByproducts", "sales", "inventory", "manufacturing", "shopfloor"),
+    bomChangeLogs: needTable("bomChangeLogs", "sales", "inventory", "manufacturing", "shopfloor"),
+    workcenters: needTable("workcenters", "inventory", "manufacturing", "shopfloor"),
+    salesOrders: needTable("salesOrders", "sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    salesOrderLines: needTable("salesOrderLines", "sales", "purchase", "inventory", "manufacturing", "invoicing"),
+    manufacturingOrders: needTable("manufacturingOrders", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor"),
+    moMaterialMoves: needTable("moMaterialMoves", "inventory", "manufacturing", "shopfloor"),
+    moWorkorders: needTable("moWorkorders", "inventory", "manufacturing", "shopfloor"),
+    purchaseOrders: needTable("purchaseOrders", "sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
+    purchaseOrderLines: needTable("purchaseOrderLines", "sales", "purchase", "inventory", "manufacturing"),
+    clientMaterialReceipts: needTable("clientMaterialReceipts", "sales", "purchase", "inventory", "manufacturing", "quality"),
+    invoices: needTable("invoices", "sales", "purchase", "invoicing", "manufacturing"),
+    invoiceLines: needTable("invoiceLines", "sales", "purchase", "invoicing", "manufacturing"),
+    accounts: needTable("accounts", "sales", "purchase", "inventory", "manufacturing", "invoicing"),
+    registeredUsers: needTable("registeredUsers", "home", "settings", "manufacturing"),
+    userCompanyMatrix: needTable("userCompanyMatrix", "settings"),
+    workspaceMembers: needTable("workspaceMembers", "settings", "manufacturing"),
+    externalIntegrations: needTable("externalIntegrations", "settings", "quality"),
+    quality: needTable("quality", "quality"),
+    purchaseRequests: needTable("purchaseRequests", "purchase", "manufacturing"),
+    deliveryInstructions: needTable("deliveryInstructions", "sales", "inventory", "manufacturing"),
+    deliveryInstructionLines: needTable("deliveryInstructionLines", "sales", "inventory", "manufacturing"),
+    internalWarehouseDos: needTable("internalWarehouseDos", "sales", "inventory", "invoicing", "manufacturing"),
+    internalWarehouseDoLines: needTable("internalWarehouseDoLines", "sales", "inventory", "invoicing", "manufacturing"),
+    customerDeliveryOrders: needTable("customerDeliveryOrders", "sales", "inventory", "invoicing", "manufacturing"),
+    customerDeliveryOrderLines: needTable("customerDeliveryOrderLines", "sales", "inventory", "invoicing", "manufacturing"),
+    stockMoves: needTable("stockMoves", "inventory"),
+    stockScraps: needTable("stockScraps", "inventory", "manufacturing"),
+    moUnbuilds: needTable("moUnbuilds", "inventory", "manufacturing"),
+    reorderRules: needTable("reorderRules", "inventory", "manufacturing", "purchase"),
+    fgReceiptTransfers: needTable("fgReceiptTransfers", "inventory", "manufacturing"),
+    intercompanyTransactions: needTable("intercompanyTransactions", "invoicing"),
+    auditLogs: needTable("auditLogs", "settings", "manufacturing"),
+    warehouses: needTable("warehouses", "purchase", "inventory", "manufacturing"),
+    warehouseLocations: needTable("warehouseLocations", "purchase", "inventory", "manufacturing"),
+    componentPickingRequests: needTable("componentPickingRequests", "inventory", "manufacturing", "shopfloor"),
+    componentPickingLines: needTable("componentPickingLines", "inventory", "manufacturing"),
+    productionOutputs: needTable("productionOutputs", "inventory", "manufacturing", "shopfloor"),
+    materialReturns: needTable("materialReturns", "inventory", "manufacturing"),
+    materialReturnLines: needTable("materialReturnLines", "inventory", "manufacturing"),
+    goodsReceipts: needTable("goodsReceipts", "purchase", "inventory", "quality", "manufacturing"),
+    goodsReceiptLines: needTable("goodsReceiptLines", "inventory", "quality", "manufacturing"),
+    qcInspections: needTable("qcInspections", "inventory", "quality"),
+    qcSortingRecords: needTable("qcSortingRecords", "inventory", "quality"),
+    rejectRecords: needTable("rejectRecords", "purchase", "inventory"),
+    vendorReturns: needTable("vendorReturns", "purchase", "inventory"),
+    vendorReturnLines: needTable("vendorReturnLines", "purchase", "inventory"),
+    journals: needTable("journals", "invoicing"),
+    taxConfigurations: needTable("taxConfigurations", "invoicing"),
+    fiscalPeriods: needTable("fiscalPeriods", "invoicing"),
+    bankAccounts: needTable("bankAccounts", "invoicing"),
+    accountingConfig: needTable("accountingConfig", "invoicing"),
+    journalEntries: needTable("journalEntries", "invoicing"),
+    journalItems: needTable("journalItems", "invoicing"),
+    payments: needTable("payments", "invoicing"),
+    allCompanies: useTables ? tableSet.has("allCompanies") || tableSet.has("warehouses") || tableSet.has("warehouseLocations") || tableSet.has("workcenters") : true,
+    settingsBundle: useTables ? tableSet.has("appSettings") || tableSet.has("workspaceMembers") || tableSet.has("externalIntegrations") : true
   };
 }
 var VALID_BOM_CONSUMPTION_MODES = /* @__PURE__ */ new Set(["flexible", "warning", "strict"]);
@@ -12591,7 +12669,7 @@ async function saveProductMetaEntry(userId, productId, patch) {
   }
   return nextMap;
 }
-async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCompany, selectedCompanyIds, modules) {
+async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCompany, selectedCompanyIds, modules, tables) {
   return timeAsync("workspace_total", async () => {
     try {
       const mcReady = isMultiCompanySchemaReady();
@@ -12603,7 +12681,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       ) : [];
       const hasScope = targetCompanyIds.length > 0;
       const inScope = (col) => targetCompanyIds.length === 1 ? (0, import_drizzle_orm11.eq)(col, targetCompanyIds[0]) : (0, import_drizzle_orm11.inArray)(col, targetCompanyIds);
-      const need = resolveWorkspaceDataNeeds(modules);
+      const need = resolveWorkspaceDataNeeds(modules, tables);
       const fetchWave1 = () => mcReady ? timeAsync(
         "workspace_wave1",
         () => runDbTasks([
@@ -12757,7 +12835,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
           // 14: registeredUsers
           () => includeRegisteredUsers && need.registeredUsers ? timeAsync("q_registered_users", () => listCompanyUsers(userId)) : Promise.resolve([]),
           // 15: allCompanies (30s cached)
-          () => timeAsync("q_all_companies", () => listWorkspaceCompanies(userId)),
+          () => need.allCompanies ? timeAsync("q_all_companies", () => listWorkspaceCompanies(userId)) : Promise.resolve([]),
           // 16: userCompanyMatrix
           () => includeRegisteredUsers && need.userCompanyMatrix ? timeAsync("q_user_company_matrix", () => listUserCompanyMatrix(userId)) : Promise.resolve([]),
           // 17: salesOrderLines
@@ -13162,7 +13240,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       ] = await timeAsync(
         "workspace_wave2",
         () => runDbTasks([
-          () => timeAsync(
+          () => need.settingsBundle ? timeAsync(
             "q_settings_bundle",
             () => getSettingsBundle(
               userId,
@@ -13172,7 +13250,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
               },
               companyId
             )
-          ),
+          ) : Promise.resolve({}),
           () => need.products && need.externalIntegrations ? timeAsync("q_product_meta_map", () => getProductMeta()) : getProductMeta(),
           () => need.quality ? timeAsync(
             "q_quality_bundle",
@@ -13420,6 +13498,7 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       }));
       return {
         loadedModules: need.normalizedModules,
+        loadedTables: need.loadedTables,
         partners: partnerRows,
         products: enrichedProducts,
         stockLots: lotRows,
@@ -20727,7 +20806,8 @@ async function pauseMoWorkorder(userId, workorderId, ctx) {
       startedAt: null,
       durationRealMin: totalRealMin.toFixed(4)
     }).where((0, import_drizzle_orm11.eq)(moWorkorders.id, wo.id)).returning();
-    await syncMoState(tx, wo.moId);
+    const computedState = await syncMoState(tx, wo.moId);
+    const [latestMo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, wo.moId)).limit(1);
     await writeAuditLog(tx, {
       companyId: ctx.companyId,
       userId: ctx.actorUserId ?? userId,
@@ -20736,7 +20816,10 @@ async function pauseMoWorkorder(userId, workorderId, ctx) {
       entityId: wo.id,
       summary: `Pause Work Order "${wo.name}" (akumulasi ${totalRealMin.toFixed(2)} menit)`
     });
-    return updatedWo;
+    return {
+      ...updatedWo,
+      manufacturingOrder: latestMo ? { ...latestMo, state: computedState } : null
+    };
   });
 }
 async function doneMoWorkorder(userId, workorderId, input, ctx) {
@@ -28101,22 +28184,38 @@ function createApiApp() {
         const isAdmin = req.dbUser.role === "admin";
         const rawModules = typeof req.query.modules === "string" ? req.query.modules : "";
         const requestedModules = rawModules ? rawModules.split(",").map((m) => m.trim()).filter(Boolean) : void 0;
+        const hasTablesParam = typeof req.query.tables === "string";
+        let requestedTables;
+        if (hasTablesParam) {
+          const rawList = String(req.query.tables).split(",").map((t) => t.trim()).filter(Boolean);
+          const invalidTables = rawList.filter((t) => !VALID_WORKSPACE_TABLES.has(t));
+          if (rawList.length === 0 || invalidTables.length > 0) {
+            return res.status(400).json({
+              code: "INVALID_WORKSPACE_TABLES",
+              error: rawList.length === 0 ? "Parameter tables wajib berisi minimal satu nama tabel valid." : `Parameter tables mengandung nama yang tidak diizinkan: ${invalidTables.join(", ")}`,
+              invalidTables
+            });
+          }
+          requestedTables = Array.from(new Set(rawList));
+        }
+        const skipPrefs = req.query.skipPrefs === "1" || req.query.skipPrefs === "true";
         const [data, userPreferences2] = await runDbTasks([
           () => getErpWorkspace(
             req.workspaceUserId,
             isAdmin,
             req.activeCompany,
             req.selectedCompanyIds,
-            requestedModules
+            requestedModules,
+            requestedTables
           ),
-          () => timeAsync("user_preferences", () => getUserPreferences(req.dbUser.id))
+          () => skipPrefs ? Promise.resolve(void 0) : timeAsync("user_preferences", () => getUserPreferences(req.dbUser.id))
         ]);
         res.json({
           user: req.dbUser,
           activeCompany: req.activeCompany ?? null,
           companies: req.allowedCompanies ?? [],
           selectedCompanyIds: req.selectedCompanyIds ?? [],
-          userPreferences: userPreferences2,
+          ...skipPrefs ? {} : { userPreferences: userPreferences2 },
           ...data
         });
       } catch (error) {

@@ -678,15 +678,156 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
   ],
 };
 
+type WorkspaceTableKey = keyof ErpWorkspace;
+
+type RefreshTarget =
+  | OdooAppKey[]
+  | 'all'
+  | { tables: readonly WorkspaceTableKey[]; modules?: never }
+  | { modules: OdooAppKey[]; tables?: never };
+
+const REFRESH_SETS = {
+  mo: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'moWorkorders',
+    'componentPickingRequests',
+    'productionOutputs',
+    'fgReceiptTransfers',
+    'stockLots',
+  ] as readonly WorkspaceTableKey[],
+  moWithPickLines: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'moWorkorders',
+    'componentPickingRequests',
+    'componentPickingLines',
+    'productionOutputs',
+    'fgReceiptTransfers',
+    'stockLots',
+  ] as readonly WorkspaceTableKey[],
+  moWithPr: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'moWorkorders',
+    'componentPickingRequests',
+    'productionOutputs',
+    'fgReceiptTransfers',
+    'stockLots',
+    'purchaseRequests',
+  ] as readonly WorkspaceTableKey[],
+  moValidate: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'moWorkorders',
+    'componentPickingRequests',
+    'productionOutputs',
+    'fgReceiptTransfers',
+    'stockLots',
+    'stockMoves',
+  ] as readonly WorkspaceTableKey[],
+  moReturn: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'materialReturns',
+    'materialReturnLines',
+    'stockLots',
+  ] as readonly WorkspaceTableKey[],
+  moFromSo: [
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'moWorkorders',
+    'componentPickingRequests',
+    'purchaseRequests',
+    'stockLots',
+    'salesOrders',
+    'salesOrderLines',
+  ] as readonly WorkspaceTableKey[],
+  bom: [
+    'boms',
+    'bomLines',
+    'bomOperations',
+    'bomByproducts',
+    'bomChangeLogs',
+  ] as readonly WorkspaceTableKey[],
+  workcenter: ['workcenters'] as readonly WorkspaceTableKey[],
+  sales: ['salesOrders', 'salesOrderLines'] as readonly WorkspaceTableKey[],
+  salesWithPo: [
+    'salesOrders',
+    'salesOrderLines',
+    'purchaseOrders',
+    'purchaseOrderLines',
+  ] as readonly WorkspaceTableKey[],
+  purchaseOrder: [
+    'purchaseOrders',
+    'purchaseOrderLines',
+    'purchaseRequests',
+  ] as readonly WorkspaceTableKey[],
+  purchaseBill: [
+    'purchaseOrders',
+    'purchaseOrderLines',
+    'invoices',
+    'invoiceLines',
+  ] as readonly WorkspaceTableKey[],
+  invoiceDraft: [
+    'invoices',
+    'invoiceLines',
+    'salesOrders',
+    'salesOrderLines',
+  ] as readonly WorkspaceTableKey[],
+  product: ['products', 'stockLots'] as readonly WorkspaceTableKey[],
+  scheduler: [
+    'reorderRules',
+    'manufacturingOrders',
+    'moMaterialMoves',
+    'purchaseRequests',
+    'stockLots',
+  ] as readonly WorkspaceTableKey[],
+  integrations: ['externalIntegrations'] as readonly WorkspaceTableKey[],
+} as const;
+
+const REFRESH_COALESCE_MS = 300;
+
+function extractMoRecordsFromResponse(payload: unknown): ErpWorkspace['manufacturingOrders'] {
+  if (!payload || typeof payload !== 'object') return [];
+  const obj = payload as Record<string, unknown>;
+  const out: ErpWorkspace['manufacturingOrders'] = [];
+  const pushIfMo = (candidate: unknown) => {
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      typeof (candidate as { id?: unknown }).id === 'number' &&
+      typeof (candidate as { moNumber?: unknown }).moNumber === 'string'
+    ) {
+      out.push(candidate as ErpWorkspace['manufacturingOrders'][number]);
+    }
+  };
+  pushIfMo(obj);
+  pushIfMo(obj.mo);
+  pushIfMo(obj.manufacturingOrder);
+  pushIfMo(obj.originalMo);
+  pushIfMo(obj.backorderMo);
+  if (Array.isArray(obj.mos)) {
+    for (const item of obj.mos) pushIfMo(item);
+  }
+  if (Array.isArray(obj.createdMos)) {
+    for (const item of obj.createdMos) pushIfMo(item);
+  }
+  return out;
+}
+
 function mergeWorkspaceSlice(
   prev: ErpWorkspace | null,
   next: ErpWorkspace,
-  requestedModules: OdooAppKey[] | 'all'
+  requestedModules: OdooAppKey[] | 'all',
+  requestedTables?: readonly WorkspaceTableKey[]
 ): ErpWorkspace {
+  const hasLoadedTables = Array.isArray(next.loadedTables) && next.loadedTables.length > 0;
   if (
     !prev ||
-    requestedModules === 'all' ||
-    next.loadedModules?.includes('all')
+    (!hasLoadedTables &&
+      (!requestedTables || requestedTables.length === 0) &&
+      (requestedModules === 'all' || next.loadedModules?.includes('all')))
   ) {
     return next;
   }
@@ -697,13 +838,31 @@ function mergeWorkspaceSlice(
     activeCompany: next.activeCompany,
     companies: next.companies,
     selectedCompanyIds: next.selectedCompanyIds,
-    allCompanies: next.allCompanies ?? prev.allCompanies,
+    allCompanies:
+      next.allCompanies && next.allCompanies.length > 0 ? next.allCompanies : prev.allCompanies,
     appSettings: next.appSettings ?? prev.appSettings,
+    userPreferences: next.userPreferences ?? prev.userPreferences,
     multiCompanySchemaReady: next.multiCompanySchemaReady,
     multiCompanyNotice: next.multiCompanyNotice,
   };
 
-  for (const mod of requestedModules) {
+  if (hasLoadedTables || (requestedTables && requestedTables.length > 0)) {
+    const fields = (hasLoadedTables ? next.loadedTables : requestedTables) || [];
+    for (const rawField of fields) {
+      const field = rawField as keyof ErpWorkspace;
+      if (field === 'allCompanies' && (!next.allCompanies || next.allCompanies.length === 0)) {
+        continue;
+      }
+      if (field === 'appSettings' && !next.appSettings) {
+        continue;
+      }
+      (merged as unknown as Record<string, unknown>)[field] =
+        (next as unknown as Record<string, unknown>)[field];
+    }
+    return merged;
+  }
+
+  for (const mod of requestedModules as OdooAppKey[]) {
     const fields = MODULE_FIELDS[mod] || [];
     for (const field of fields) {
       (merged as unknown as Record<string, unknown>)[field] =
@@ -772,6 +931,8 @@ export default function App() {
   const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
@@ -780,6 +941,21 @@ export default function App() {
   const [previewPreferences, setPreviewPreferences] = useState<UserPreferences | null>(null);
   const navRef = useRef<HTMLDivElement | null>(null);
   const appliedLandingUserIdRef = useRef<number | null>(null);
+  const pendingRefreshRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    all: boolean;
+    modules: Set<OdooAppKey>;
+    tables: Set<WorkspaceTableKey>;
+    lastTarget: RefreshTarget | null;
+    queuedAt: number;
+  }>({
+    timer: null,
+    all: false,
+    modules: new Set(),
+    tables: new Set(),
+    lastTarget: null,
+    queuedAt: 0,
+  });
 
   const activePreferences = previewPreferences ?? preferences;
 
@@ -997,9 +1173,48 @@ export default function App() {
         )
       : '';
 
+  const patchManufacturingOrders = useCallback(
+    (payload: unknown) => {
+      const incoming = extractMoRecordsFromResponse(payload);
+      if (incoming.length === 0) return;
+      const applyPatch = (prev: ErpWorkspace | null): ErpWorkspace | null => {
+        if (!prev) return prev;
+        const map = new Map<number, ErpWorkspace['manufacturingOrders'][number]>();
+        for (const mo of incoming) {
+          map.set(mo.id, mo);
+        }
+        const seen = new Set<number>();
+        const updatedList = (prev.manufacturingOrders || []).map((existing) => {
+          const replacement = map.get(existing.id);
+          if (replacement) {
+            seen.add(existing.id);
+            return { ...existing, ...replacement };
+          }
+          return existing;
+        });
+        const newOnes = incoming.filter((m) => !seen.has(m.id));
+        return {
+          ...prev,
+          manufacturingOrders: [...newOnes, ...updatedList],
+        };
+      };
+      setWorkspace((prev) => {
+        const next = applyPatch(prev);
+        if (next && activeScopeKey) {
+          workspaceCacheRef.current.set(activeScopeKey, next);
+        }
+        return next;
+      });
+    },
+    [activeScopeKey]
+  );
+
   const loadWorkspace = useCallback(
     async (options?: {
       modules?: OdooAppKey[] | 'all';
+      tables?: readonly WorkspaceTableKey[];
+      skipPrefs?: boolean;
+      background?: boolean;
       targetScopeKey?: string;
       silent?: boolean;
       merge?: boolean;
@@ -1014,32 +1229,49 @@ export default function App() {
           authActiveCompany?.id ?? currentCompany?.id ?? null,
           activeSelectedCompanyIds
         );
+      const useTables = Boolean(options?.tables && options.tables.length > 0);
       const mods: OdooAppKey[] | 'all' =
         options?.modules ?? [activeAppRef.current];
       const seq = ++fetchSeqRef.current;
-      const trackedMods =
-        mods === 'all' ? (Object.keys(MODULE_FIELDS) as OdooAppKey[]) : mods;
+      const trackedMods = useTables
+        ? []
+        : mods === 'all'
+          ? (Object.keys(MODULE_FIELDS) as OdooAppKey[])
+          : mods;
       const flightKeys = trackedMods.map((m) => `${scopeKey}:${m}`);
       flightKeys.forEach((k) => inFlightScopeModRef.current.add(k));
 
-      if (!options?.silent) {
-        setLoadingData(true);
+      if (options?.background) {
+        setIsSyncing(true);
+      } else {
+        if (!options?.silent) {
+          setLoadingData(true);
+        }
+        setFetchError(null);
       }
-      setFetchError(null);
       try {
-        const query =
-          mods === 'all' ? '' : `?modules=${encodeURIComponent(mods.join(','))}`;
+        const params = new URLSearchParams();
+        if (useTables && options?.tables) {
+          params.set('tables', options.tables.join(','));
+        } else if (mods !== 'all') {
+          params.set('modules', mods.join(','));
+        }
+        if (options?.skipPrefs) {
+          params.set('skipPrefs', '1');
+        }
+        const qs = params.toString();
+        const query = qs ? `?${qs}` : '';
         const data = await apiRequest<ErpWorkspace>(`/api/workspace${query}`, getToken);
         if (seq !== fetchSeqRef.current) return;
 
-        if (options?.clearOtherScopes) {
+        if (options?.clearOtherScopes && !useTables) {
           const prevEntry = workspaceCacheRef.current.get(scopeKey);
           workspaceCacheRef.current.clear();
           loadedModulesByScopeRef.current.clear();
           if (prevEntry && !options.resetCurrentModules) {
             workspaceCacheRef.current.set(scopeKey, prevEntry);
           }
-        } else if (options?.resetCurrentModules) {
+        } else if (options?.resetCurrentModules && !useTables) {
           loadedModulesByScopeRef.current.delete(scopeKey);
         }
 
@@ -1056,56 +1288,181 @@ export default function App() {
           options?.merge === false
             ? null
             : workspaceCacheRef.current.get(effectiveScopeKey) ?? null;
-        const merged = mergeWorkspaceSlice(prevCached, data, mods);
+        const merged = mergeWorkspaceSlice(prevCached, data, mods, options?.tables);
 
         workspaceCacheRef.current.set(effectiveScopeKey, merged);
-        const modSet =
-          options?.resetCurrentModules || !loadedModulesByScopeRef.current.has(effectiveScopeKey)
-            ? new Set<OdooAppKey>()
-            : new Set(loadedModulesByScopeRef.current.get(effectiveScopeKey));
-        if (mods === 'all') {
-          (Object.keys(MODULE_FIELDS) as OdooAppKey[]).forEach((k) => modSet.add(k));
-        } else {
-          mods.forEach((k) => modSet.add(k));
+        if (!useTables) {
+          const modSet =
+            options?.resetCurrentModules || !loadedModulesByScopeRef.current.has(effectiveScopeKey)
+              ? new Set<OdooAppKey>()
+              : new Set(loadedModulesByScopeRef.current.get(effectiveScopeKey));
+          if (mods === 'all') {
+            (Object.keys(MODULE_FIELDS) as OdooAppKey[]).forEach((k) => modSet.add(k));
+          } else {
+            mods.forEach((k) => modSet.add(k));
+          }
+          loadedModulesByScopeRef.current.set(effectiveScopeKey, modSet);
         }
-        loadedModulesByScopeRef.current.set(effectiveScopeKey, modSet);
 
         setWorkspace(merged);
+        if (options?.background) {
+          setSyncError(null);
+        }
       } catch (err: unknown) {
         if (seq !== fetchSeqRef.current) return;
-        setFetchError(err instanceof Error ? err.message : 'Gagal memuat data ERP.');
+        const msg = err instanceof Error ? err.message : 'Gagal memuat data ERP.';
+        if (options?.background) {
+          setSyncError(msg);
+        } else {
+          setFetchError(msg);
+        }
       } finally {
         flightKeys.forEach((k) => inFlightScopeModRef.current.delete(k));
-        if (seq === fetchSeqRef.current && !options?.silent) {
-          setLoadingData(false);
+        if (seq === fetchSeqRef.current) {
+          if (options?.background) {
+            setIsSyncing(false);
+          } else if (!options?.silent) {
+            setLoadingData(false);
+          }
         }
       }
     },
     [user, isAccountApproved, getToken, authActiveCompany?.id, currentCompany?.id, activeSelectedCompanyIds]
   );
 
-  const refreshAfterMutation = useCallback(
-    async (modulesToRefresh?: OdooAppKey[] | 'all') => {
-      const targetMods: OdooAppKey[] | 'all' =
-        modulesToRefresh && (modulesToRefresh === 'all' || modulesToRefresh.length > 0)
-          ? modulesToRefresh
-          : [activeAppRef.current];
-      const debugPerf = isDebugPerfEnabled();
-      const t0 = debugPerf ? performance.now() : 0;
-      await loadWorkspace({
-        modules: targetMods,
+  const flushPendingRefresh = useCallback(() => {
+    const pending = pendingRefreshRef.current;
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    const useAll = pending.all;
+    const modsArr = Array.from(pending.modules);
+    const tablesArr = Array.from(pending.tables);
+    const debugPerf = isDebugPerfEnabled();
+    const queuedAt = pending.queuedAt;
+    pending.all = false;
+    pending.modules.clear();
+    pending.tables.clear();
+    pending.queuedAt = 0;
+
+    let options: Parameters<typeof loadWorkspace>[0];
+    if (useAll) {
+      options = {
+        modules: 'all',
+        skipPrefs: true,
+        background: true,
         silent: true,
         merge: true,
         clearOtherScopes: true,
         resetCurrentModules: true,
-      });
-      if (debugPerf) {
-        const refreshMs = Math.round((performance.now() - t0) * 10) / 10;
-        logDebugPerf('refreshAfterMutation', { modules: targetMods, refreshMs });
+      };
+    } else if (modsArr.length > 0 && tablesArr.length > 0) {
+      // Combine tables + expanded module fields into one narrow ?tables= request
+      const unionTables = new Set<WorkspaceTableKey>(tablesArr);
+      for (const m of modsArr) {
+        for (const f of MODULE_FIELDS[m] || []) {
+          unionTables.add(f);
+        }
       }
+      options = {
+        tables: Array.from(unionTables),
+        skipPrefs: true,
+        background: true,
+        silent: true,
+        merge: true,
+      };
+    } else if (tablesArr.length > 0) {
+      options = {
+        tables: tablesArr,
+        skipPrefs: true,
+        background: true,
+        silent: true,
+        merge: true,
+      };
+    } else {
+      options = {
+        modules: modsArr.length > 0 ? modsArr : [activeAppRef.current],
+        skipPrefs: true,
+        background: true,
+        silent: true,
+        merge: true,
+        clearOtherScopes: true,
+        resetCurrentModules: true,
+      };
+    }
+
+    const t0 = debugPerf ? performance.now() : 0;
+    void loadWorkspace(options).finally(() => {
+      if (debugPerf) {
+        logDebugPerf('refreshAfterMutation', {
+          tables: options.tables ?? undefined,
+          modules: options.tables ? undefined : options.modules,
+          refreshMs: Math.round((performance.now() - t0) * 10) / 10,
+          waitMs: queuedAt ? Math.round((performance.now() - queuedAt) * 10) / 10 : undefined,
+        });
+      }
+    });
+  }, [loadWorkspace]);
+
+  const refreshAfterMutation = useCallback(
+    (target?: RefreshTarget) => {
+      const pending = pendingRefreshRef.current;
+      pending.lastTarget = target ?? [activeAppRef.current];
+      if (!pending.queuedAt) {
+        pending.queuedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+      if (target === 'all') {
+        pending.all = true;
+      } else if (Array.isArray(target)) {
+        if (target.length > 0) {
+          target.forEach((m) => pending.modules.add(m));
+        } else {
+          pending.modules.add(activeAppRef.current);
+        }
+      } else if (target && 'tables' in target && target.tables) {
+        target.tables.forEach((t) => pending.tables.add(t));
+      } else if (target && 'modules' in target && target.modules) {
+        target.modules.forEach((m) => pending.modules.add(m));
+      } else {
+        pending.modules.add(activeAppRef.current);
+      }
+
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
+      pending.timer = setTimeout(() => {
+        flushPendingRefresh();
+      }, REFRESH_COALESCE_MS);
     },
-    [loadWorkspace]
+    [flushPendingRefresh]
   );
+
+  const retrySync = useCallback(() => {
+    const last = pendingRefreshRef.current.lastTarget;
+    if (last === 'all') {
+      pendingRefreshRef.current.all = true;
+    } else if (Array.isArray(last)) {
+      last.forEach((m) => pendingRefreshRef.current.modules.add(m));
+    } else if (last && 'tables' in last && last.tables) {
+      last.tables.forEach((t) => pendingRefreshRef.current.tables.add(t));
+    } else if (last && 'modules' in last && last.modules) {
+      last.modules.forEach((m) => pendingRefreshRef.current.modules.add(m));
+    } else {
+      pendingRefreshRef.current.modules.add(activeAppRef.current);
+    }
+    flushPendingRefresh();
+  }, [flushPendingRefresh]);
+
+  useEffect(() => {
+    const pending = pendingRefreshRef.current;
+    return () => {
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+        pending.timer = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (user && isAccountApproved) {
@@ -1197,28 +1554,31 @@ export default function App() {
 
   const runAction = async (
     busyKey: string,
-    fn: () => Promise<void>,
+    fn: () => Promise<unknown>,
     successMsg: string,
-    refreshModules?: OdooAppKey[] | 'all'
+    refreshTarget?: RefreshTarget,
+    options?: { onSuccess?: (result: unknown) => void }
   ) => {
     setBusyId(busyKey);
     const debugPerf = isDebugPerfEnabled();
     try {
       const tMut0 = debugPerf ? performance.now() : 0;
-      await fn();
+      const result = await fn();
       const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-      const tRef0 = debugPerf ? performance.now() : 0;
-      await refreshAfterMutation(refreshModules);
+      if (options?.onSuccess) {
+        options.onSuccess(result);
+      }
+      setBusyId(null);
+      showToast('ok', successMsg);
+      refreshAfterMutation(refreshTarget);
       if (debugPerf) {
-        const refreshMs = Math.round((performance.now() - tRef0) * 10) / 10;
         logDebugPerf('action', {
           action: busyKey,
           mutationMs,
-          refreshMs,
-          refreshModules: refreshModules ?? [activeAppRef.current],
+          refreshScheduled: true,
+          refreshTarget: refreshTarget ?? [activeAppRef.current],
         });
       }
-      showToast('ok', successMsg);
     } catch (err: unknown) {
       showToast(
         'err',
@@ -1241,17 +1601,17 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-      const tRef0 = debugPerf ? performance.now() : 0;
-      await refreshAfterMutation();
+      setBusyId(null);
+      showToast('ok', translate(activePreferences.language, 'toast.saveProductOk'));
+      refreshAfterMutation({ tables: REFRESH_SETS.product });
       if (debugPerf) {
         logDebugPerf('action', {
           action: 'save-product',
           mutationMs,
-          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-          refreshModules: [activeAppRef.current],
+          refreshScheduled: true,
+          refreshTables: REFRESH_SETS.product,
         });
       }
-      showToast('ok', translate(activePreferences.language, 'toast.saveProductOk'));
       return created?.id;
     } catch (err: unknown) {
       showToast(
@@ -1289,20 +1649,20 @@ export default function App() {
         }
       );
       const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-      const tRef0 = debugPerf ? performance.now() : 0;
-      await refreshAfterMutation(['invoicing', 'sales']);
-      if (debugPerf) {
-        logDebugPerf('action', {
-          action: busyKey,
-          mutationMs,
-          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-          refreshModules: ['invoicing', 'sales'],
-        });
-      }
+      setBusyId(null);
       showToast(
         'ok',
         `Draft Faktur Penjualan Customer ${res?.invoice?.invoiceNumber || ''} dibuat (siap di-Posting Finance).`
       );
+      refreshAfterMutation({ tables: REFRESH_SETS.invoiceDraft });
+      if (debugPerf) {
+        logDebugPerf('action', {
+          action: busyKey,
+          mutationMs,
+          refreshScheduled: true,
+          refreshTables: REFRESH_SETS.invoiceDraft,
+        });
+      }
       return res?.invoice?.id;
     } catch (err: unknown) {
       showToast(
@@ -1337,20 +1697,20 @@ export default function App() {
         }
       );
       const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-      const tRef0 = debugPerf ? performance.now() : 0;
-      await refreshAfterMutation(['invoicing', 'sales']);
-      if (debugPerf) {
-        logDebugPerf('action', {
-          action: busyKey,
-          mutationMs,
-          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-          refreshModules: ['invoicing', 'sales'],
-        });
-      }
+      setBusyId(null);
       showToast(
         'ok',
         `Draft Invoice Jasa Maklon ${res?.invoice?.invoiceNumber || ''} dibuat ke Trading.`
       );
+      refreshAfterMutation({ tables: REFRESH_SETS.invoiceDraft });
+      if (debugPerf) {
+        logDebugPerf('action', {
+          action: busyKey,
+          mutationMs,
+          refreshScheduled: true,
+          refreshTables: REFRESH_SETS.invoiceDraft,
+        });
+      }
       return res?.invoice?.id;
     } catch (err: unknown) {
       showToast(
@@ -2079,6 +2439,24 @@ export default function App() {
         </div>
       )}
 
+      {syncError && (
+        <button
+          type="button"
+          onClick={retrySync}
+          className="fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium shadow-lg flex items-center gap-2 transition"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>Data belum tersinkron, klik untuk muat ulang</span>
+        </button>
+      )}
+
+      {!syncError && isSyncing && (
+        <div className="fixed bottom-4 right-4 z-40 px-3 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-medium shadow-md flex items-center gap-1.5 pointer-events-none">
+          <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
+          <span>Menyinkronkan...</span>
+        </div>
+      )}
+
       {loadingData && !workspace ? (
         <div className="p-8 text-center text-xs text-slate-500">{tApp('common.loading')}</div>
       ) : workspace ? (
@@ -2218,13 +2596,13 @@ export default function App() {
                           method: 'POST',
                         });
                         const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                        const tRef0 = debugPerf ? performance.now() : 0;
-                        await refreshAfterMutation(['invoicing', 'sales']);
+                        // TODO: persempit daftar tabel untuk integrity-check/repair bila perlu
+                        refreshAfterMutation(['invoicing', 'sales']);
                         if (debugPerf) {
                           logDebugPerf('action', {
                             action: 'integrity-check-repair',
                             mutationMs,
-                            refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                            refreshScheduled: true,
                             refreshModules: ['invoicing', 'sales'],
                           });
                         }
@@ -2259,33 +2637,33 @@ export default function App() {
                       method: 'POST',
                     });
                     const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                    const tRef0 = debugPerf ? performance.now() : 0;
-                    await refreshAfterMutation(['sales']);
-                    if (debugPerf) {
-                      logDebugPerf('action', {
-                        action: 'save-so-confirm',
-                        mutationMs,
-                        refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                        refreshModules: ['sales'],
-                      });
-                    }
+                    setBusyId(null);
                     showToast(
                       'ok',
                       'Penawaran disimpan & dikonfirmasi menjadi Sales Order.'
                     );
+                    refreshAfterMutation({ tables: REFRESH_SETS.sales });
+                    if (debugPerf) {
+                      logDebugPerf('action', {
+                        action: 'save-so-confirm',
+                        mutationMs,
+                        refreshScheduled: true,
+                        refreshTables: REFRESH_SETS.sales,
+                      });
+                    }
                   } else {
                     const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                    const tRef0 = debugPerf ? performance.now() : 0;
-                    await refreshAfterMutation(['sales']);
+                    setBusyId(null);
+                    showToast('ok', 'Penawaran Quotation tersimpan.');
+                    refreshAfterMutation({ tables: REFRESH_SETS.sales });
                     if (debugPerf) {
                       logDebugPerf('action', {
                         action: 'save-so',
                         mutationMs,
-                        refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                        refreshModules: ['sales'],
+                        refreshScheduled: true,
+                        refreshTables: REFRESH_SETS.sales,
                       });
                     }
-                    showToast('ok', 'Penawaran Quotation tersimpan.');
                   }
                   return created?.id;
                 } catch (err: unknown) {
@@ -2496,20 +2874,20 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['sales']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['sales'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.salesWithPo });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.salesWithPo,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -2535,16 +2913,7 @@ export default function App() {
                     { method: 'POST' }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['sales']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['sales'],
-                    });
-                  }
+                  setBusyId(null);
                   if (created?.id) {
                     setJumpSoId(created.id);
                   }
@@ -2552,6 +2921,15 @@ export default function App() {
                     'ok',
                     `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.salesWithPo });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.salesWithPo,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -2581,25 +2959,26 @@ export default function App() {
                     body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
                   });
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['sales']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['sales'],
-                    });
-                  }
+                  patchManufacturingOrders(res);
                   const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
                   const prCount = res?.purchaseRequests?.length || 0;
                   const pickingCount = res?.pickings?.length || 0;
+                  setBusyId(null);
                   showToast(
                     'ok',
                     createdMos.length > 0
                       ? `${createdMos.length} MO (${createdMos.map((m) => m.moNumber).join(', ')}) dibuat${pickingCount ? `, ${pickingCount} Picking` : ''}${prCount ? `, & ${prCount} PR Shortage diterbitkan` : ''}.`
                       : 'Manufacturing Order berhasil dibuat dari Sales Order.'
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.moFromSo });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.moFromSo,
+                    });
+                  }
                   return createdMos[0]?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -2692,7 +3071,9 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify({ nextStage, qcNotes }),
                     }),
-                  'Tahap produksi batch diperbarui.'
+                  'Tahap produksi batch diperbarui.',
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onScheduleMo={(moId, payload) =>
@@ -2705,7 +3086,9 @@ export default function App() {
                     }),
                   payload.confirmSchedule
                     ? 'Jadwal PPIC dikonfirmasi & MO masuk ke tahap Cek Bahan (walau bahan kurang).'
-                    : 'Jadwal produksi PPIC diperbarui.'
+                    : 'Jadwal produksi PPIC diperbarui.',
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onCreateBomVersion={(bomId, payload) =>
@@ -2716,7 +3099,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload),
                     }),
-                  'Versi baru BoM berhasil dibuat.'
+                  'Versi baru BoM berhasil dibuat.',
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onActivateBomVersion={(bomId) =>
@@ -2726,7 +3110,8 @@ export default function App() {
                     apiRequest(`/api/boms/${bomId}/activate`, getToken, {
                       method: 'POST',
                     }),
-                  'Versi BoM diaktifkan sebagai formula standar.'
+                  'Versi BoM diaktifkan sebagai formula standar.',
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onRecalculateMoMaterials={(moId) =>
@@ -2736,7 +3121,9 @@ export default function App() {
                     apiRequest(`/api/manufacturing-orders/${moId}/recalculate-materials`, getToken, {
                       method: 'POST',
                     }),
-                  'Kebutuhan bahan baku MO dihitung ulang & antrean PR/Picking disinkronkan.'
+                  'Kebutuhan bahan baku MO dihitung ulang & antrean PR/Picking disinkronkan.',
+                  { tables: REFRESH_SETS.moWithPr },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onCreateComponentPicking={(moId) =>
@@ -2747,7 +3134,7 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Permintaan Picking Komponen ke Gudang berhasil dibuat.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onCheckComponentPicking={(pickingId) =>
@@ -2758,7 +3145,7 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Status ketersediaan stok lot FEFO berhasil diperbarui.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onPickComponent={(pickingId, payload) =>
@@ -2770,7 +3157,7 @@ export default function App() {
                       body: JSON.stringify(payload || {}),
                     }),
                   'Komponen berhasil dipicking (FEFO) ke lokasi Produksi.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onConfirmPickingReceipt={(pickingId, notes) =>
@@ -2782,7 +3169,7 @@ export default function App() {
                       body: JSON.stringify({ notes }),
                     }),
                   'Penerimaan bahan di lantai produksi terkonfirmasi.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onCancelComponentPicking={(pickingId, reason) =>
@@ -2794,7 +3181,7 @@ export default function App() {
                       body: JSON.stringify({ reason }),
                     }),
                   'Dokumen Internal Transfer Picking dibatalkan & reservasi dilepas.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onCancelMo={(moId, reason) =>
@@ -2806,7 +3193,8 @@ export default function App() {
                       body: JSON.stringify({ reason }),
                     }),
                   'Manufacturing Order dibatalkan & reservasi bahan dilepas.',
-                  ['manufacturing', 'inventory']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onReportProductionOutput={(moId, payload) =>
@@ -2818,7 +3206,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Output produksi aktual berhasil dicatat.',
-                  ['manufacturing']
+                  { tables: REFRESH_SETS.mo }
                 )
               }
               onValidateMoCompletion={async (moId, payload) => {
@@ -2834,16 +3222,8 @@ export default function App() {
                     body: JSON.stringify(payload || {}),
                   });
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['manufacturing', 'inventory', 'sales', 'purchase']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['manufacturing', 'inventory', 'sales', 'purchase'],
-                    });
-                  }
+                  patchManufacturingOrders(res);
+                  setBusyId(null);
                   if (res?.backorderMo) {
                     showToast(
                       'ok',
@@ -2854,6 +3234,15 @@ export default function App() {
                       'ok',
                       'MO selesai divalidasi: komponen terpotong & FG masuk staging WH-SHI/FG-Production (menunggu serah terima Gudang).'
                     );
+                  }
+                  refreshAfterMutation({ tables: REFRESH_SETS.moValidate });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.moValidate,
+                    });
                   }
                 } catch (err: unknown) {
                   showToast(
@@ -2874,7 +3263,8 @@ export default function App() {
                       method: 'PATCH',
                       body: JSON.stringify(payload),
                     }),
-                  'Kuantitas proses & konsumsi bahan MO tersimpan.'
+                  'Kuantitas proses & konsumsi bahan MO tersimpan.',
+                  { tables: REFRESH_SETS.mo }
                 )
               }
               onAddMoComponentLine={(moId, payload) =>
@@ -2885,7 +3275,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload),
                     }),
-                  'Komponen tambahan berhasil ditambahkan ke MO ini (tanpa mengubah BoM).'
+                  'Komponen tambahan berhasil ditambahkan ke MO ini (tanpa mengubah BoM).',
+                  { tables: REFRESH_SETS.mo }
                 )
               }
               onCreateMaterialReturn={(payload) =>
@@ -2896,7 +3287,8 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify(payload),
                     }),
-                  'Permintaan retur sisa material ke Gudang berhasil dibuat.'
+                  'Permintaan retur sisa material ke Gudang berhasil dibuat.',
+                  { tables: REFRESH_SETS.moReturn }
                 )
               }
               onUpdateDraftSo={(soId, payload) =>
@@ -2992,20 +3384,20 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['sales', 'manufacturing']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['sales', 'manufacturing'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.salesWithPo });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.salesWithPo,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -3035,25 +3427,26 @@ export default function App() {
                     body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
                   });
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['sales', 'manufacturing']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['sales', 'manufacturing'],
-                    });
-                  }
+                  patchManufacturingOrders(res);
                   const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
                   const prCount = res?.purchaseRequests?.length || 0;
                   const pickingCount = res?.pickings?.length || 0;
+                  setBusyId(null);
                   showToast(
                     'ok',
                     createdMos.length > 0
                       ? `${createdMos.length} MO (${createdMos.map((m) => m.moNumber).join(', ')}) dibuat${pickingCount ? `, ${pickingCount} Picking` : ''}${prCount ? `, & ${prCount} PR Shortage diterbitkan` : ''}.`
                       : 'Manufacturing Order berhasil dibuat dari Sales Order.'
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.moFromSo });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.moFromSo,
+                    });
+                  }
                   return createdMos[0]?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -3098,7 +3491,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Workcenter baru berhasil ditambahkan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.workcenter }
                 )
               }
               onUpdateWorkcenter={(workcenterId, payload) =>
@@ -3110,7 +3503,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Konfigurasi Workcenter berhasil diperbarui.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.workcenter }
                 )
               }
               onSaveBomOperations={(bomId, operations) =>
@@ -3122,7 +3515,7 @@ export default function App() {
                       body: JSON.stringify({ operations }),
                     }),
                   'Routing operasi BoM berhasil disimpan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onCreateMoWorkorder={(moId, payload) =>
@@ -3134,7 +3527,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Baris Work Order berhasil ditambahkan ke MO.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.mo }
                 )
               }
               onStartMoWorkorder={(workorderId) =>
@@ -3145,7 +3538,8 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Work Order dimulai & timer berjalan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onPauseMoWorkorder={(workorderId) =>
@@ -3156,7 +3550,8 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Work Order di-pause & durasi tersimpan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onDoneMoWorkorder={(workorderId, payload) =>
@@ -3168,7 +3563,8 @@ export default function App() {
                       body: JSON.stringify(payload || {}),
                     }),
                   'Work Order selesai & operasi berikutnya siap dijalankan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onUpdateBomConsumption={(bomId, consumption) =>
@@ -3180,7 +3576,7 @@ export default function App() {
                       body: JSON.stringify({ consumption }),
                     }),
                   'Kebijakan konsumsi BoM diperbarui.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onUpdateMoQtyToProduce={(moId, qtyToProduce) =>
@@ -3192,7 +3588,8 @@ export default function App() {
                       body: JSON.stringify({ qtyToProduce }),
                     }),
                   'Qty produksi MO diperbarui & komponen dihitung ulang.',
-                  ['manufacturing', 'shopfloor', 'inventory']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onResetMoToDraft={(moId) =>
@@ -3203,7 +3600,8 @@ export default function App() {
                       method: 'POST',
                     }),
                   'MO dikembalikan ke status Draft.',
-                  ['manufacturing', 'shopfloor', 'inventory']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onSplitMo={(moId, payload) =>
@@ -3215,7 +3613,8 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   `MO berhasil dipecah menjadi ${payload.lines.length} bagian.`,
-                  ['manufacturing', 'shopfloor', 'inventory']
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
               onUpdateBomType={(bomId, payload) =>
@@ -3227,7 +3626,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Tipe BoM berhasil diperbarui.',
-                  ['manufacturing', 'shopfloor', 'purchase']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onSaveBomByproducts={(bomId, byproducts) =>
@@ -3239,7 +3638,7 @@ export default function App() {
                       body: JSON.stringify({ byproducts }),
                     }),
                   'Byproduct BoM berhasil disimpan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onUpdateBomLineAlternativeGroup={(bomLineId, alternativeGroup) =>
@@ -3251,7 +3650,7 @@ export default function App() {
                       body: JSON.stringify({ alternativeGroup }),
                     }),
                   'Grup alternatif komponen diperbarui.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
               onCreateSubcontractPo={(bomId, payload) =>
@@ -3263,6 +3662,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'PO subkontrak berhasil dibuat dari BoM.',
+                  // TODO: persempit daftar tabel untuk aksi PO subkontrak
                   ['manufacturing', 'purchase', 'inventory']
                 )
               }
@@ -3274,6 +3674,7 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Pengiriman bahan (resupply) ke vendor subkontrak dicatat.',
+                  // TODO: persempit daftar tabel untuk aksi resupply subkontrak
                   ['manufacturing', 'purchase', 'inventory']
                 )
               }
@@ -3286,6 +3687,7 @@ export default function App() {
                       body: JSON.stringify(payload || {}),
                     }),
                   'Penerimaan produk jadi subkontrak berhasil dicatat.',
+                  // TODO: persempit daftar tabel untuk aksi terima subkontrak
                   ['manufacturing', 'purchase', 'inventory']
                 )
               }
@@ -3298,7 +3700,7 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }),
                   'Penggantian komponen massal berhasil dijalankan.',
-                  ['manufacturing', 'shopfloor']
+                  { tables: REFRESH_SETS.bom }
                 )
               }
             />
@@ -3464,7 +3866,9 @@ export default function App() {
                       method: 'POST',
                       body: JSON.stringify({ nextStage, qcNotes }),
                     }),
-                  'Tahap Shop Floor diperbarui.'
+                  'Tahap Shop Floor diperbarui.',
+                  { tables: REFRESH_SETS.mo },
+                  { onSuccess: patchManufacturingOrders }
                 )
               }
             />
@@ -3533,7 +3937,7 @@ export default function App() {
                       method: 'POST',
                     }),
                   'Status ketersediaan stok lot FEFO berhasil diperbarui.',
-                  ['inventory', 'manufacturing']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onCancelComponentPicking={(pickingId, reason) =>
@@ -3545,7 +3949,7 @@ export default function App() {
                       body: JSON.stringify({ reason }),
                     }),
                   'Dokumen Internal Transfer Picking dibatalkan & reservasi dilepas.',
-                  ['inventory', 'manufacturing']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onConfirmPickingReceipt={(pickingId, notes) =>
@@ -3557,7 +3961,7 @@ export default function App() {
                       body: JSON.stringify({ notes }),
                     }),
                   'Penerimaan bahan di lantai produksi terkonfirmasi.',
-                  ['inventory', 'manufacturing']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onPickComponent={(pickingId, payload) =>
@@ -3569,7 +3973,7 @@ export default function App() {
                       body: JSON.stringify(payload || {}),
                     }),
                   'Komponen berhasil dipicking (FEFO) ke lokasi Produksi (menunggu konfirmasi Produksi).',
-                  ['inventory', 'manufacturing']
+                  { tables: REFRESH_SETS.moWithPickLines }
                 )
               }
               onReceiveFgTransfer={(transferId, payload) =>
@@ -3634,20 +4038,20 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['inventory', 'purchase', 'manufacturing']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: 'convert-pr-to-po',
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['inventory', 'purchase', 'manufacturing'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.purchaseOrder });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'convert-pr-to-po',
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.purchaseOrder,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -3879,20 +4283,20 @@ export default function App() {
                     method: 'POST',
                   });
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['inventory', 'manufacturing', 'purchase']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: 'run-scheduler',
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['inventory', 'manufacturing', 'purchase'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `Scheduler selesai: ${res.checkedRules} aturan dicek, ${res.createdMos.length} Draft MO & ${res.createdPrs.length} PR dibuat.`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.scheduler });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'run-scheduler',
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.scheduler,
+                    });
+                  }
                 } catch (err: unknown) {
                   showToast(
                     'err',
@@ -3926,17 +4330,17 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['purchase']);
+                  setBusyId(null);
+                  showToast('ok', 'Permintaan Penawaran / Order Pembelian berhasil dibuat.');
+                  refreshAfterMutation({ tables: REFRESH_SETS.purchaseOrder });
                   if (debugPerf) {
                     logDebugPerf('action', {
                       action: 'save-po',
                       mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['purchase'],
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.purchaseOrder,
                     });
                   }
-                  showToast('ok', 'Permintaan Penawaran / Order Pembelian berhasil dibuat.');
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -4006,23 +4410,25 @@ export default function App() {
                     getToken,
                     { method: 'POST' }
                   );
-                  const refreshMods: OdooAppKey[] =
-                    created?.id && canAccessApp('sales') ? ['purchase', 'sales'] : ['purchase'];
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(refreshMods);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: refreshMods,
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
                   );
+                  const targetTables =
+                    created?.id && canAccessApp('sales')
+                      ? REFRESH_SETS.salesWithPo
+                      : REFRESH_SETS.purchaseOrder;
+                  refreshAfterMutation({ tables: targetTables });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: targetTables,
+                    });
+                  }
                   if (created?.id && canAccessApp('sales')) {
                     setJumpSoId(created.id);
                     setSubMenuMap((prev) => ({ ...prev, sales: 'quotations' }));
@@ -4094,20 +4500,20 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['purchase']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: 'convert-pr-to-po',
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['purchase'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.purchaseOrder });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'convert-pr-to-po',
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.purchaseOrder,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -4136,20 +4542,20 @@ export default function App() {
                     }
                   );
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['purchase']);
-                  if (debugPerf) {
-                    logDebugPerf('action', {
-                      action: busyKey,
-                      mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['purchase'],
-                    });
-                  }
+                  setBusyId(null);
                   showToast(
                     'ok',
                     `Vendor Bill ${created?.invoiceNumber || ''} diterbitkan atas nama Trading (Ship-To Gudang SHI).`
                   );
+                  refreshAfterMutation({ tables: REFRESH_SETS.purchaseBill });
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.purchaseBill,
+                    });
+                  }
                   return created?.id;
                 } catch (err: unknown) {
                   showToast(
@@ -4534,17 +4940,17 @@ export default function App() {
                     method: 'POST',
                   });
                   const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                  const tRef0 = debugPerf ? performance.now() : 0;
-                  await refreshAfterMutation(['settings']);
+                  setBusyId(null);
+                  showToast(res.ok ? 'ok' : 'err', `Hasil Uji API: ${res.statusText}`);
+                  refreshAfterMutation({ tables: REFRESH_SETS.integrations });
                   if (debugPerf) {
                     logDebugPerf('action', {
                       action: busyKey,
                       mutationMs,
-                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
-                      refreshModules: ['settings'],
+                      refreshScheduled: true,
+                      refreshTables: REFRESH_SETS.integrations,
                     });
                   }
-                  showToast(res.ok ? 'ok' : 'err', `Hasil Uji API: ${res.statusText}`);
                   return res;
                 } catch (err: unknown) {
                   const msg = err instanceof Error ? err.message : 'Gagal menguji API.';
@@ -4708,13 +5114,13 @@ export default function App() {
                         method: 'POST',
                       });
                       const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
-                      const tRef0 = debugPerf ? performance.now() : 0;
-                      await refreshAfterMutation(['invoicing', 'sales']);
+                      // TODO: persempit daftar tabel untuk integrity-check/repair bila perlu
+                      refreshAfterMutation(['invoicing', 'sales']);
                       if (debugPerf) {
                         logDebugPerf('action', {
                           action: 'integrity-check-repair',
                           mutationMs,
-                          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                          refreshScheduled: true,
                           refreshModules: ['invoicing', 'sales'],
                         });
                       }

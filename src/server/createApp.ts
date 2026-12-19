@@ -89,6 +89,7 @@ import {
   deleteSalesOrder,
   deliverSalesOrder,
   duplicateSalesOrder,
+  VALID_WORKSPACE_TABLES,
   getErpWorkspace,
   lockSalesOrder,
   pickComponentRequest,
@@ -880,6 +881,27 @@ export function createApiApp(): express.Express {
               .map((m) => m.trim())
               .filter(Boolean)
           : undefined;
+        const hasTablesParam = typeof req.query.tables === 'string';
+        let requestedTables: string[] | undefined;
+        if (hasTablesParam) {
+          const rawList = String(req.query.tables)
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+          const invalidTables = rawList.filter((t) => !VALID_WORKSPACE_TABLES.has(t));
+          if (rawList.length === 0 || invalidTables.length > 0) {
+            return res.status(400).json({
+              code: 'INVALID_WORKSPACE_TABLES',
+              error:
+                rawList.length === 0
+                  ? 'Parameter tables wajib berisi minimal satu nama tabel valid.'
+                  : `Parameter tables mengandung nama yang tidak diizinkan: ${invalidTables.join(', ')}`,
+              invalidTables,
+            });
+          }
+          requestedTables = Array.from(new Set(rawList));
+        }
+        const skipPrefs = req.query.skipPrefs === '1' || req.query.skipPrefs === 'true';
         const [data, userPreferences] = await runDbTasks([
           () =>
             getErpWorkspace(
@@ -887,16 +909,20 @@ export function createApiApp(): express.Express {
               isAdmin,
               req.activeCompany,
               req.selectedCompanyIds,
-              requestedModules
+              requestedModules,
+              requestedTables
             ),
-          () => timeAsync('user_preferences', () => getUserPreferences(req.dbUser!.id)),
+          () =>
+            skipPrefs
+              ? Promise.resolve(undefined)
+              : timeAsync('user_preferences', () => getUserPreferences(req.dbUser!.id)),
         ]);
         res.json({
           user: req.dbUser,
           activeCompany: req.activeCompany ?? null,
           companies: req.allowedCompanies ?? [],
           selectedCompanyIds: req.selectedCompanyIds ?? [],
-          userPreferences,
+          ...(skipPrefs ? {} : { userPreferences }),
           ...data,
         });
       } catch (error: unknown) {

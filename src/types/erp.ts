@@ -1330,6 +1330,7 @@ export interface ErpWorkspace {
   companies?: CompanyAccessInfo[];
   selectedCompanyIds?: number[];
   loadedModules?: string[];
+  loadedTables?: string[];
   allCompanies?: CompanyProfile[];
   userCompanyMatrix?: CompanyMatrixRow[];
   warehouses?: WarehouseInfo[];
