@@ -170,6 +170,30 @@ interface OdooInventoryViewProps {
   onJumpToMo?: (moId: number) => void;
   filterMoId?: number | null;
   onClearFilterMoId?: () => void;
+  onCreateStockScrap?: (payload: {
+    lotId: number;
+    qty: number;
+    moId?: number | null;
+    reason?: string | null;
+    scrapLocation?: string | null;
+  }) => Promise<void>;
+  onCreateMoUnbuild?: (payload: {
+    moId?: number | null;
+    productId: number;
+    bomId?: number | null;
+    lotId?: number | null;
+    qty: number;
+    reason?: string | null;
+  }) => Promise<void>;
+  onUpsertReorderRule?: (payload: {
+    productId: number;
+    minQty: number;
+    maxQty: number;
+    leadTimeDays: number;
+    actionType: 'auto' | 'buy' | 'manufacture';
+    isActive?: boolean;
+  }) => Promise<void>;
+  onRunScheduler?: () => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -239,6 +263,10 @@ export function OdooInventoryView({
   onJumpToMo,
   filterMoId,
   onClearFilterMoId,
+  onCreateStockScrap,
+  onCreateMoUnbuild,
+  onUpsertReorderRule,
+  onRunScheduler,
   onJumpToApp,
 }: OdooInventoryViewProps) {
   useI18n();
@@ -249,6 +277,10 @@ export function OdooInventoryView({
   const [groupBy, setGroupBy] = useState('');
   const [lotEdits, setLotEdits] = useState<Record<number, string>>({});
   const [scrapQtyMap, setScrapQtyMap] = useState<Record<number, string>>({});
+  const [scrapReasonMap, setScrapReasonMap] = useState<Record<number, string>>({});
+  const [reorderDraftMap, setReorderDraftMap] = useState<
+    Record<number, { minQty: string; maxQty: string; leadTimeDays: string; actionType: 'auto' | 'buy' | 'manufacture' }>
+  >({});
   const [fgReceiveQtyMap, setFgReceiveQtyMap] = useState<Record<number, string>>({});
   const [trackLots, setTrackLots] = useState(true);
   const [multiLocations, setMultiLocations] = useState(true);
@@ -680,7 +712,14 @@ export function OdooInventoryView({
   }
 
   if (subMenu === 'manufacturing_ops') {
-    return <OdooInventoryMfgOpsView data={data} onJumpToApp={onJumpToApp} />;
+    return (
+      <OdooInventoryMfgOpsView
+        data={data}
+        busyId={busyId}
+        onCreateMoUnbuild={onCreateMoUnbuild}
+        onJumpToApp={onJumpToApp}
+      />
+    );
   }
 
   const activeComponentPicking =
@@ -1594,74 +1633,156 @@ export function OdooInventoryView({
 
         {/* 6. PEMBUANGAN (SCRAP) */}
         {subMenu === 'scrap' && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 flex items-center gap-2">
-              <Trash2 className="w-4 h-4 text-rose-600" />
-              Catat Pembuangan / Bahan Kedaluwarsa atau Rusak
-            </div>
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4">Lot</th>
-                  <th className="py-2.5 px-4">Produk / Bahan</th>
-                  <th className="py-2.5 px-4 text-right">Stok Tersedia</th>
-                  <th className="py-2.5 px-4 text-right">Qty Dibuang</th>
-                  <th className="py-2.5 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredLots.map((lot) => {
-                  const prod = productMap.get(lot.productId);
-                  const scrapVal = scrapQtyMap[lot.id] ?? '1';
-                  return (
-                    <tr key={lot.id}>
-                      <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
-                      <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatQty(lot.qtyOnHand)} {prod?.uom}
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          max={Number(lot.qtyOnHand)}
-                          value={scrapVal}
-                          onChange={(e) =>
-                            setScrapQtyMap((prev) => ({ ...prev, [lot.id]: e.target.value }))
-                          }
-                          className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
-                        />
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        {isTradingCompany ? (
-                          <span className="text-[11px] text-slate-400">Read-Only</span>
-                        ) : (
-                          <button
-                            disabled={busyId === `adj-lot-${lot.id}` || Number(lot.qtyOnHand) <= 0}
-                            onClick={() => {
-                              const deduct = Math.max(0, Number(scrapVal) || 0);
-                              const next = Math.max(0, Number(lot.qtyOnHand) - deduct);
-                              onAdjustLot(lot.id, {
-                                qtyOnHand: next,
-                                qcStatus: next === 0 ? 'rejected' : lot.qcStatus,
-                              });
-                            }}
-                            className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
-                          >
-                            {busyId === `adj-lot-${lot.id}` && (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            )}
-                            <span>
-                              {busyId === `adj-lot-${lot.id}` ? 'Memproses...' : 'Buang Stok'}
-                            </span>
-                          </button>
-                        )}
-                      </td>
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-600" />
+                Catat Pembuangan / Bahan Kedaluwarsa atau Rusak (stock_scraps &amp; jurnal stok)
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">Lot</th>
+                      <th className="py-2.5 px-4">Produk / Bahan</th>
+                      <th className="py-2.5 px-4">Lokasi</th>
+                      <th className="py-2.5 px-4 text-right">Stok Tersedia</th>
+                      <th className="py-2.5 px-4 text-right">Qty Dibuang</th>
+                      <th className="py-2.5 px-4">Alasan</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredLots.map((lot) => {
+                      const prod = productMap.get(lot.productId);
+                      const scrapVal = scrapQtyMap[lot.id] ?? '1';
+                      const reasonVal = scrapReasonMap[lot.id] ?? '';
+                      const isBusy =
+                        busyId === `scrap-lot-${lot.id}` || busyId === `adj-lot-${lot.id}`;
+                      return (
+                        <tr key={lot.id}>
+                          <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
+                          <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
+                          <td className="py-2.5 px-4 font-mono text-slate-500">{lot.warehouseLocation}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {formatQty(lot.qtyOnHand)} {prod?.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={Number(lot.qtyOnHand)}
+                              value={scrapVal}
+                              onChange={(e) =>
+                                setScrapQtyMap((prev) => ({ ...prev, [lot.id]: e.target.value }))
+                              }
+                              className="w-24 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <input
+                              type="text"
+                              placeholder="Rusak / ED..."
+                              value={reasonVal}
+                              onChange={(e) =>
+                                setScrapReasonMap((prev) => ({ ...prev, [lot.id]: e.target.value }))
+                              }
+                              className="w-40 px-2 py-1 border border-slate-300 rounded text-xs"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            {isTradingCompany ? (
+                              <span className="text-[11px] text-slate-400">Read-Only</span>
+                            ) : (
+                              <button
+                                disabled={isBusy || Number(lot.qtyOnHand) <= 0}
+                                onClick={() => {
+                                  const deduct = Math.max(0, Number(scrapVal) || 0);
+                                  if (deduct <= 0) return;
+                                  if (onCreateStockScrap) {
+                                    void onCreateStockScrap({
+                                      lotId: lot.id,
+                                      qty: deduct,
+                                      reason: reasonVal.trim() || 'Pembuangan stok rusak / kedaluwarsa',
+                                    });
+                                  } else {
+                                    const next = Math.max(0, Number(lot.qtyOnHand) - deduct);
+                                    void onAdjustLot(lot.id, {
+                                      qtyOnHand: next,
+                                      qcStatus: next === 0 ? 'rejected' : lot.qcStatus,
+                                    });
+                                  }
+                                }}
+                                className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
+                              >
+                                {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                                <span>{isBusy ? 'Memproses...' : 'Buang Stok'}</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Riwayat Dokumen Pembuangan (stock_scraps) */}
+            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800">
+                Riwayat Pembuangan / Scrap Orders ({(data.stockScraps || []).length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">No. Scrap</th>
+                      <th className="py-2.5 px-4">Lot</th>
+                      <th className="py-2.5 px-4">Produk</th>
+                      <th className="py-2.5 px-4">Rute Lokasi</th>
+                      <th className="py-2.5 px-4 text-right">Qty</th>
+                      <th className="py-2.5 px-4">Alasan</th>
+                      <th className="py-2.5 px-4">Oleh</th>
+                      <th className="py-2.5 px-4">Tanggal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(data.stockScraps || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
+                          Belum ada riwayat pembuangan stok tercatat.
+                        </td>
+                      </tr>
+                    ) : (
+                      (data.stockScraps || []).map((sc) => {
+                        const prod = productMap.get(sc.productId);
+                        return (
+                          <tr key={sc.id}>
+                            <td className="py-2.5 px-4 font-mono font-semibold text-rose-700">
+                              {sc.scrapNumber}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono">{sc.lotNumber || '-'}</td>
+                            <td className="py-2.5 px-4 font-medium">{prod?.name || `#${sc.productId}`}</td>
+                            <td className="py-2.5 px-4 font-mono text-slate-500">
+                              {sc.sourceLocation} → {sc.scrapLocation}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                              {formatQty(sc.qty)} {prod?.uom || ''}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-600">{sc.reason || '-'}</td>
+                            <td className="py-2.5 px-4 text-slate-600">{sc.createdByName || '-'}</td>
+                            <td className="py-2.5 px-4 font-mono text-slate-500">
+                              {sc.createdAt ? formatDate(sc.createdAt) : '-'}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1994,83 +2115,204 @@ export function OdooInventoryView({
               </div>
             </div>
 
-            {/* 7B. Reordering Rules Stok Minimum Pabrik */}
+            {/* 7B. Reordering Rules Stok Minimum Pabrik & Scheduler */}
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-800">
-                  Pengisian Ulang Bahan Baku Pabrik (Reordering Rules)
-                </span>
-                <span className="text-slate-500">
-                  Klik &quot;Pesan Sekali&quot; untuk membuat RFQ ke vendor otomatis
-                </span>
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-semibold text-slate-800">
+                    Pengisian Ulang &amp; Reordering Rules (Min / Max / Lead Time)
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Produk di bawah Min otomatis dibuatkan Draft MO (jika punya BoM/FG) atau Permintaan Pembelian (PR) saat Scheduler dijalankan.
+                  </p>
+                </div>
+                {!isTradingCompany && onRunScheduler && (
+                  <button
+                    type="button"
+                    disabled={busyId === 'run-scheduler'}
+                    onClick={() => void onRunScheduler()}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    {busyId === 'run-scheduler' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                    <span>{busyId === 'run-scheduler' ? 'Menjalankan...' : 'Jalankan Scheduler'}</span>
+                  </button>
+                )}
               </div>
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                    <th className="py-2.5 px-4">SKU</th>
-                    <th className="py-2.5 px-4">Produk / Bahan</th>
-                    <th className="py-2.5 px-4 text-right">Di Tangan</th>
-                    <th className="py-2.5 px-4 text-right">Min Stok</th>
-                    <th className="py-2.5 px-4 text-right">Saran Pesan</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {replenishmentRows.map((row) => (
-                    <tr key={row.product.id}>
-                      <td className="py-2.5 px-4 font-mono text-[#017E84]">{row.product.sku}</td>
-                      <td className="py-2.5 px-4 font-medium">{row.product.name}</td>
-                      <td
-                        className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
-                          row.needOrder ? 'text-rose-700' : 'text-slate-800'
-                        }`}
-                      >
-                        {formatQty(row.onHand)} {row.product.uom}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatQty(row.minQty)} {row.product.uom}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
-                        {formatQty(row.suggestedQty)} {row.product.uom}
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        {!isTradingCompany && defaultSupplier ? (
-                          <button
-                            disabled={
-                              busyId === `replenish-${row.product.id}` || busyId === 'replenish-po'
-                            }
-                            onClick={() =>
-                              onRunReplenishmentPo({
-                                supplierId: defaultSupplier.id,
-                                productId: row.product.id,
-                                qty: row.suggestedQty,
-                                unitCost: row.product.unitCost,
-                              })
-                            }
-                            className="px-3 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-                            style={{ backgroundColor: accentColor }}
-                          >
-                            {busyId === `replenish-${row.product.id}` ||
-                            busyId === 'replenish-po' ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Play className="w-3 h-3" />
-                            )}
-                            <span>
-                              {busyId === `replenish-${row.product.id}` ||
-                              busyId === 'replenish-po'
-                                ? 'Memesan...'
-                                : 'Pesan Sekali'}
-                            </span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Read-Only</span>
-                        )}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">SKU</th>
+                      <th className="py-2.5 px-4">Produk / Bahan</th>
+                      <th className="py-2.5 px-4 text-right">Di Tangan</th>
+                      <th className="py-2.5 px-4 text-right">Min Qty</th>
+                      <th className="py-2.5 px-4 text-right">Max Qty</th>
+                      <th className="py-2.5 px-4 text-right">Lead (Hari)</th>
+                      <th className="py-2.5 px-4">Aksi Scheduler</th>
+                      <th className="py-2.5 px-4 text-right">Saran</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.products.map((p) => {
+                      const existingRule = (data.reorderRules || []).find((r) => r.productId === p.id);
+                      const onHand = data.stockLots
+                        .filter((l) => l.productId === p.id && l.stockStatus === 'available' && l.qcStatus === 'passed')
+                        .reduce((s, l) => s + Number(l.qtyOnHand || 0), 0);
+                      const draft = reorderDraftMap[p.id] || {
+                        minQty: String(existingRule ? Number(existingRule.minQty) : Number(p.minStock || 0)),
+                        maxQty: String(
+                          existingRule
+                            ? Number(existingRule.maxQty)
+                            : Math.max(Number(p.minStock || 0) * 2, Number(p.minStock || 0) + 10)
+                        ),
+                        leadTimeDays: String(existingRule ? existingRule.leadTimeDays : Number(p.deliveryLeadDays || 7)),
+                        actionType: (existingRule?.actionType ||
+                          (p.category === 'finished_good' ? 'manufacture' : 'buy')) as 'auto' | 'buy' | 'manufacture',
+                      };
+                      const minNum = Math.max(0, Number(draft.minQty) || 0);
+                      const maxNum = Math.max(minNum, Number(draft.maxQty) || 0);
+                      const needOrder = minNum > 0 && onHand < minNum;
+                      const suggestedQty = needOrder ? Math.max(1, Math.ceil(maxNum - onHand)) : 0;
+
+                      if (
+                        search.trim() &&
+                        !`${p.name} ${p.sku}`.toLowerCase().includes(search.toLowerCase())
+                      ) {
+                        return null;
+                      }
+
+                      return (
+                        <tr key={p.id}>
+                          <td className="py-2.5 px-4 font-mono text-[#017E84]">{p.sku}</td>
+                          <td className="py-2.5 px-4 font-medium">{p.name}</td>
+                          <td
+                            className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
+                              needOrder ? 'text-rose-700' : 'text-slate-800'
+                            }`}
+                          >
+                            {formatQty(onHand)} {p.uom}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.minQty}
+                              disabled={isTradingCompany}
+                              onChange={(e) =>
+                                setReorderDraftMap((prev) => ({
+                                  ...prev,
+                                  [p.id]: { ...draft, minQty: e.target.value },
+                                }))
+                              }
+                              className="w-20 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.maxQty}
+                              disabled={isTradingCompany}
+                              onChange={(e) =>
+                                setReorderDraftMap((prev) => ({
+                                  ...prev,
+                                  [p.id]: { ...draft, maxQty: e.target.value },
+                                }))
+                              }
+                              className="w-20 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.leadTimeDays}
+                              disabled={isTradingCompany}
+                              onChange={(e) =>
+                                setReorderDraftMap((prev) => ({
+                                  ...prev,
+                                  [p.id]: { ...draft, leadTimeDays: e.target.value },
+                                }))
+                              }
+                              className="w-16 text-right px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <select
+                              value={draft.actionType}
+                              disabled={isTradingCompany}
+                              onChange={(e) =>
+                                setReorderDraftMap((prev) => ({
+                                  ...prev,
+                                  [p.id]: {
+                                    ...draft,
+                                    actionType: e.target.value as 'auto' | 'buy' | 'manufacture',
+                                  },
+                                }))
+                              }
+                              className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                            >
+                              <option value="auto">Auto (FG→MO / RM→PR)</option>
+                              <option value="buy">Beli (PR)</option>
+                              <option value="manufacture">Produksi (Draft MO)</option>
+                            </select>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                            {needOrder ? `${formatQty(suggestedQty)} ${p.uom}` : '-'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                            {!isTradingCompany && onUpsertReorderRule && (
+                              <button
+                                type="button"
+                                disabled={busyId === `reorder-rule-${p.id}`}
+                                onClick={() =>
+                                  void onUpsertReorderRule({
+                                    productId: p.id,
+                                    minQty: minNum,
+                                    maxQty: maxNum,
+                                    leadTimeDays: Math.max(0, Math.round(Number(draft.leadTimeDays) || 0)),
+                                    actionType: draft.actionType,
+                                    isActive: true,
+                                  })
+                                }
+                                className="px-2.5 py-1 text-xs font-semibold border border-[#017E84] text-[#017E84] hover:bg-teal-50 rounded disabled:opacity-50"
+                              >
+                                {busyId === `reorder-rule-${p.id}` ? '...' : 'Simpan'}
+                              </button>
+                            )}
+                            {!isTradingCompany && defaultSupplier && needOrder && p.category !== 'finished_good' && (
+                              <button
+                                disabled={
+                                  busyId === `replenish-${p.id}` || busyId === 'replenish-po'
+                                }
+                                onClick={() =>
+                                  onRunReplenishmentPo({
+                                    supplierId: defaultSupplier.id,
+                                    productId: p.id,
+                                    qty: suggestedQty,
+                                    unitCost: p.unitCost,
+                                  })
+                                }
+                                className="px-2.5 py-1 text-xs font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
+                                style={{ backgroundColor: accentColor }}
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>Pesan</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {convertPrModalOpen && onConvertPrsToPo && (

@@ -25,6 +25,15 @@ import { useErpActions } from '../../context/ErpActionsContext';
 
 interface OdooInventoryMfgOpsViewProps {
   data: ErpWorkspace;
+  busyId?: string | null;
+  onCreateMoUnbuild?: (payload: {
+    moId?: number | null;
+    productId: number;
+    bomId?: number | null;
+    lotId?: number | null;
+    qty: number;
+    reason?: string | null;
+  }) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -198,6 +207,8 @@ const GHOST_PLACEHOLDER_ROWS = [
 
 export function OdooInventoryMfgOpsView({
   data,
+  busyId,
+  onCreateMoUnbuild,
   onJumpToApp,
 }: OdooInventoryMfgOpsViewProps) {
   const actions = useErpActions();
@@ -208,6 +219,13 @@ export function OdooInventoryMfgOpsView({
   const partnerMap = useMemo(() => new Map(data.partners.map((p) => [p.id, p])), [data.partners]);
   const bomMap = useMemo(() => new Map(data.boms.map((b) => [b.id, b])), [data.boms]);
   const soMap = useMemo(() => new Map(data.salesOrders.map((s) => [s.id, s])), [data.salesOrders]);
+  const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const [unbuildMoId, setUnbuildMoId] = useState<string>('');
+  const [unbuildProductId, setUnbuildProductId] = useState<string>('');
+  const [unbuildLotId, setUnbuildLotId] = useState<string>('');
+  const [unbuildQty, setUnbuildQty] = useState<string>('1');
+  const [unbuildReason, setUnbuildReason] = useState<string>('');
+  const [showUnbuildForm, setShowUnbuildForm] = useState(false);
 
   const [customFields, setCustomFields] = useState<string[]>(() => {
     try {
@@ -1232,7 +1250,204 @@ export function OdooInventoryMfgOpsView({
 
       {/* MAIN BODY */}
       <div className="flex-1 flex flex-col">
-        {viewMode === 'list' && (
+        {activeFilters.includes('unbuild') && (
+          <div className="bg-white border border-slate-200 rounded m-3 overflow-hidden text-xs">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-slate-800 flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#017E84]" />
+                <span>Dibongkar / Unbuild Orders ({(data.moUnbuilds || []).length})</span>
+              </div>
+              {!isTradingCompany && onCreateMoUnbuild && (
+                <button
+                  type="button"
+                  onClick={() => setShowUnbuildForm((v) => !v)}
+                  className="px-3 py-1 rounded text-white text-xs font-semibold inline-flex items-center gap-1"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {showUnbuildForm ? 'Tutup Form' : 'Bongkar Produk (Unbuild)'}
+                </button>
+              )}
+            </div>
+
+            {showUnbuildForm && !isTradingCompany && onCreateMoUnbuild && (
+              <form
+                className="p-4 border-b border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const mo = unbuildMoId
+                    ? data.manufacturingOrders.find((m) => m.id === Number(unbuildMoId))
+                    : undefined;
+                  const pid = mo?.productId ?? Number(unbuildProductId);
+                  const qty = Number(unbuildQty);
+                  if (!pid || !Number.isFinite(qty) || qty <= 0) return;
+                  await onCreateMoUnbuild({
+                    moId: mo ? mo.id : null,
+                    productId: pid,
+                    bomId: mo?.bomId ?? null,
+                    lotId: unbuildLotId ? Number(unbuildLotId) : null,
+                    qty,
+                    reason: unbuildReason.trim() || null,
+                  });
+                  setUnbuildQty('1');
+                  setUnbuildReason('');
+                  setUnbuildLotId('');
+                  setShowUnbuildForm(false);
+                }}
+              >
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    MO Asal (Opsional)
+                  </label>
+                  <select
+                    value={unbuildMoId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUnbuildMoId(val);
+                      const mo = data.manufacturingOrders.find((m) => m.id === Number(val));
+                      if (mo) setUnbuildProductId(String(mo.productId));
+                    }}
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                  >
+                    <option value="">-- Pilih Produk Langsung --</option>
+                    {data.manufacturingOrders
+                      .filter((m) => m.stage === 'done')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.moNumber} ({m.batchLotNumber})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Produk Jadi
+                  </label>
+                  <select
+                    value={unbuildProductId}
+                    onChange={(e) => setUnbuildProductId(e.target.value)}
+                    required={!unbuildMoId}
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                  >
+                    <option value="">-- Pilih Produk --</option>
+                    {data.products
+                      .filter((p) => p.category === 'finished_good' || data.boms.some((b) => b.productId === p.id))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Lot FG (Opsional)
+                  </label>
+                  <select
+                    value={unbuildLotId}
+                    onChange={(e) => setUnbuildLotId(e.target.value)}
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                  >
+                    <option value="">-- Lot Terbesar Otomatis --</option>
+                    {data.stockLots
+                      .filter(
+                        (l) =>
+                          Number(l.qtyOnHand) > 0 &&
+                          (!unbuildProductId || l.productId === Number(unbuildProductId))
+                      )
+                      .map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.lotNumber} ({formatQty(l.qtyOnHand)})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Qty Bongkar
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    required
+                    value={unbuildQty}
+                    onChange={(e) => setUnbuildQty(e.target.value)}
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white font-mono tabular-nums"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Alasan unbuild..."
+                    value={unbuildReason}
+                    onChange={(e) => setUnbuildReason(e.target.value)}
+                    className="flex-1 min-w-0 px-2 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyId === 'create-mo-unbuild'}
+                    className="px-3 py-1.5 rounded bg-[#017E84] text-white font-semibold disabled:opacity-50"
+                  >
+                    {busyId === 'create-mo-unbuild' ? '...' : 'Simpan'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2.5 px-4">No. Unbuild</th>
+                    <th className="py-2.5 px-4">MO Asal</th>
+                    <th className="py-2.5 px-4">Produk</th>
+                    <th className="py-2.5 px-4">Lot FG</th>
+                    <th className="py-2.5 px-4 text-right">Qty</th>
+                    <th className="py-2.5 px-4">Alasan</th>
+                    <th className="py-2.5 px-4">Oleh</th>
+                    <th className="py-2.5 px-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(data.moUnbuilds || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
+                        Belum ada dokumen unbuild (dibongkar). Klik &quot;Bongkar Produk (Unbuild)&quot; untuk mengembalikan produk jadi ke komponen BoM.
+                      </td>
+                    </tr>
+                  ) : (
+                    (data.moUnbuilds || []).map((u) => {
+                      const prod = productMap.get(u.productId);
+                      const mo = u.moId ? data.manufacturingOrders.find((m) => m.id === u.moId) : null;
+                      return (
+                        <tr key={u.id}>
+                          <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                            {u.unbuildNumber}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono">{mo?.moNumber || '-'}</td>
+                          <td className="py-2.5 px-4 font-medium">{prod?.name || `#${u.productId}`}</td>
+                          <td className="py-2.5 px-4 font-mono">{u.lotNumber || '-'}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                            {formatQty(u.qty)} {prod?.uom || ''}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">{u.reason || '-'}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{u.createdByName || '-'}</td>
+                          <td className="py-2.5 px-4">
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[11px]">
+                              {u.status === 'done' ? 'Selesai' : u.status}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {viewMode === 'list' && !activeFilters.includes('unbuild') && (
           <div className="flex-1 flex flex-col relative">
             <div className="overflow-visible bg-white/92">
               <table className="w-full text-left border-collapse text-xs">

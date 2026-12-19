@@ -494,6 +494,7 @@ export function OdooManufacturingView({
   const [bulkRatio, setBulkRatio] = useState<string>('1');
   const [bulkReason, setBulkReason] = useState<string>('');
   const [bulkBomIds, setBulkBomIds] = useState<number[]>([]);
+  const [reportFilter, setReportFilter] = useState<'all' | 'late' | 'material_ready' | 'material_shortage'>('all');
 
   const workcenterMap = useMemo(
     () => new Map<number, Workcenter>((data.workcenters || []).map((w) => [w.id, w])),
@@ -3320,36 +3321,281 @@ export function OdooManufacturingView({
           />
         )}
 
-        {subMenu === 'reporting' && (
-          <div className="space-y-4 w-full">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white border border-slate-200 rounded-lg p-5">
-                <p className="text-xs text-slate-500">Total Manufacturing Orders</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                  {data.manufacturingOrders.length}
-                </p>
+        {subMenu === 'reporting' && (() => {
+          const isMatReady = (s?: string | null) =>
+            s === 'ready' ||
+            s === 'waiting_picking' ||
+            s === 'picked_waiting_production' ||
+            s === 'issued_to_production';
+          const lateMos = data.manufacturingOrders.filter(
+            (m) =>
+              m.stage !== 'done' &&
+              m.stage !== 'cancelled' &&
+              Boolean(m.scheduledDate) &&
+              String(m.scheduledDate).slice(0, 10) < todayIso
+          );
+          const readyMos = data.manufacturingOrders.filter(
+            (m) => m.stage !== 'done' && m.stage !== 'cancelled' && isMatReady(m.materialStatus)
+          );
+          const shortageMos = data.manufacturingOrders.filter(
+            (m) => m.stage !== 'done' && m.stage !== 'cancelled' && !isMatReady(m.materialStatus)
+          );
+          const filteredReportMos =
+            reportFilter === 'late'
+              ? lateMos
+              : reportFilter === 'material_ready'
+                ? readyMos
+                : reportFilter === 'material_shortage'
+                  ? shortageMos
+                  : data.manufacturingOrders;
+
+          const outByMo = new Map<number, { actual: number; reject: number; waste: number }>();
+          (data.productionOutputs || []).forEach((o) => {
+            const prev = outByMo.get(o.moId) || { actual: 0, reject: 0, waste: 0 };
+            prev.actual += Number(o.actualQtyProduced || 0);
+            prev.reject += Number(o.rejectQty || 0);
+            prev.waste += Number(o.wasteQty || 0);
+            outByMo.set(o.moId, prev);
+          });
+          const yieldByBomMap = new Map<
+            number,
+            {
+              bomId: number;
+              bomCode: string;
+              productName: string;
+              moCount: number;
+              doneCount: number;
+              plannedQty: number;
+              producedQty: number;
+              rejectQty: number;
+              wasteQty: number;
+            }
+          >();
+          filteredReportMos.forEach((mo) => {
+            if (!mo.bomId) return;
+            const bom = data.boms.find((b) => b.id === mo.bomId);
+            if (!bom) return;
+            const prod = productMap.get(bom.productId);
+            const curr = yieldByBomMap.get(bom.id) || {
+              bomId: bom.id,
+              bomCode: bom.code,
+              productName: prod?.name || `Produk #${bom.productId}`,
+              moCount: 0,
+              doneCount: 0,
+              plannedQty: 0,
+              producedQty: 0,
+              rejectQty: 0,
+              wasteQty: 0,
+            };
+            curr.moCount += 1;
+            if (mo.stage === 'done') curr.doneCount += 1;
+            const out = outByMo.get(mo.id);
+            curr.plannedQty += Number(mo.qtyToProduce || 0);
+            curr.producedQty += out && out.actual > 0 ? out.actual : Number(mo.qtyProduced || 0);
+            curr.rejectQty += out?.reject || 0;
+            curr.wasteQty += out?.waste || 0;
+            yieldByBomMap.set(bom.id, curr);
+          });
+          const yieldByBomRows = Array.from(yieldByBomMap.values())
+            .map((r) => ({
+              ...r,
+              yieldPct: r.plannedQty > 0 ? Number(((r.producedQty / r.plannedQty) * 100).toFixed(2)) : 0,
+            }))
+            .sort((a, b) => a.bomCode.localeCompare(b.bomCode));
+
+          return (
+            <div className="space-y-4 w-full min-w-0">
+              {/* Filter Bar Laporan MO */}
+              <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-semibold text-slate-800">Filter Laporan MO</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { key: 'all', label: `Semua (${data.manufacturingOrders.length})` },
+                      { key: 'late', label: `Terlambat / Late (${lateMos.length})` },
+                      { key: 'material_ready', label: `Material Tersedia (${readyMos.length})` },
+                      { key: 'material_shortage', label: `Kurang Bahan (${shortageMos.length})` },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setReportFilter(opt.key)}
+                      className={`px-3 py-1 rounded border text-xs font-semibold transition-colors ${
+                        reportFilter === opt.key
+                          ? 'bg-[#017E84] text-white border-[#017E84]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-lg p-5">
-                <p className="text-xs text-slate-500">Batch Selesai Produksi</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                  {data.manufacturingOrders.filter((m) => m.stage === 'done').length}
-                </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-lg p-5">
+                  <p className="text-xs text-slate-500">MO Terfilter</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                    {filteredReportMos.length}
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-lg p-5">
+                  <p className="text-xs text-slate-500">Batch Selesai Produksi</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                    {filteredReportMos.filter((m) => m.stage === 'done').length}
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-lg p-5">
+                  <p className="text-xs text-slate-500">Terlambat (Late)</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-rose-700">
+                    {lateMos.length}
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-lg p-5">
+                  <p className="text-xs text-slate-500">Kurang Bahan</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                    {shortageMos.length}
+                  </p>
+                </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-lg p-5">
-                <p className="text-xs text-slate-500">Menunggu Bahan (PO / Klien)</p>
-                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {
-                    data.manufacturingOrders.filter(
-                      (m) => m.stage !== 'done' && m.materialStatus !== 'ready'
-                    ).length
-                  }
-                </p>
+
+              {/* Tabel Yield per BoM */}
+              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">
+                    Hitungan Yield per BoM
+                  </span>
+                  <span className="text-slate-500">
+                    (Total Aktual / Total Rencana) × 100%
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                        <th className="py-2.5 px-4">Kode BoM</th>
+                        <th className="py-2.5 px-4">Produk</th>
+                        <th className="py-2.5 px-4 text-right">MO (Selesai/Total)</th>
+                        <th className="py-2.5 px-4 text-right">Rencana</th>
+                        <th className="py-2.5 px-4 text-right">Aktual</th>
+                        <th className="py-2.5 px-4 text-right">Reject / Waste</th>
+                        <th className="py-2.5 px-4 text-right">Yield %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {yieldByBomRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
+                            Tidak ada data MO pada filter ini.
+                          </td>
+                        </tr>
+                      ) : (
+                        yieldByBomRows.map((row) => (
+                          <tr key={row.bomId}>
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                              {row.bomCode}
+                            </td>
+                            <td className="py-2.5 px-4 font-medium">{row.productName}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {row.doneCount}/{row.moCount}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQty(row.plannedQty)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                              {formatQty(row.producedQty)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums text-rose-700">
+                              {formatQty(row.rejectQty)} / {formatQty(row.wasteQty)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right">
+                              <span
+                                className={`font-mono font-bold tabular-nums ${
+                                  row.yieldPct >= 95
+                                    ? 'text-emerald-700'
+                                    : row.yieldPct >= 80
+                                      ? 'text-amber-700'
+                                      : 'text-rose-700'
+                                }`}
+                              >
+                                {row.yieldPct.toFixed(2)}%
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+
+              {/* Daftar MO sesuai filter */}
+              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800">
+                  Daftar MO ({filteredReportMos.length})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                        <th className="py-2.5 px-4">No. MO</th>
+                        <th className="py-2.5 px-4">Produk</th>
+                        <th className="py-2.5 px-4">Jadwal</th>
+                        <th className="py-2.5 px-4 text-right">Target</th>
+                        <th className="py-2.5 px-4 text-right">Aktual</th>
+                        <th className="py-2.5 px-4">Status Bahan</th>
+                        <th className="py-2.5 px-4">Tahap</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredReportMos.slice(0, 50).map((m) => {
+                        const prod = productMap.get(m.productId);
+                        const isLate =
+                          m.stage !== 'done' &&
+                          m.stage !== 'cancelled' &&
+                          Boolean(m.scheduledDate) &&
+                          String(m.scheduledDate).slice(0, 10) < todayIso;
+                        return (
+                          <tr
+                            key={m.id}
+                            className="hover:bg-slate-50 cursor-pointer"
+                            onClick={() => {
+                              onChangeSubMenu?.('operations');
+                              openMoForm(m);
+                            }}
+                          >
+                            <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                              {m.moNumber}
+                            </td>
+                            <td className="py-2.5 px-4 font-medium">{prod?.name || `#${m.productId}`}</td>
+                            <td className={`py-2.5 px-4 font-mono ${isLate ? 'text-rose-700 font-semibold' : ''}`}>
+                              {m.scheduledDate ? formatDate(m.scheduledDate) : '-'}
+                              {isLate ? ' (Late)' : ''}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQty(m.qtyToProduce)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQty(m.qtyProduced)}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {MO_MATERIAL_LABEL[m.materialStatus]?.label || m.materialStatus}
+                            </td>
+                            <td className="py-2.5 px-4">{MO_STAGE_LABEL[m.stage]?.label || m.stage}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <ManufacturingGraphView mos={filteredReportMos} productMap={productMap} />
+              <ManufacturingPivotView mos={filteredReportMos} productMap={productMap} />
             </div>
-            <ManufacturingGraphView mos={data.manufacturingOrders} productMap={productMap} />
-            <ManufacturingPivotView mos={data.manufacturingOrders} productMap={productMap} />
-          </div>
-        )}
+          );
+        })()}
 
         {subMenu === 'config' && (
           <ManufacturingConfigView

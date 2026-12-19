@@ -77,6 +77,7 @@ __export(schema_exports, {
   materialReturns: () => materialReturns,
   moMaterialMoves: () => moMaterialMoves,
   moMaterialMovesRelations: () => moMaterialMovesRelations,
+  moUnbuilds: () => moUnbuilds,
   moWorkorders: () => moWorkorders,
   moWorkordersRelations: () => moWorkordersRelations,
   partners: () => partners,
@@ -90,12 +91,14 @@ __export(schema_exports, {
   qcInspections: () => qcInspections,
   qcSortingRecords: () => qcSortingRecords,
   rejectRecords: () => rejectRecords,
+  reorderRules: () => reorderRules,
   salesOrderLines: () => salesOrderLines,
   salesOrderLogs: () => salesOrderLogs,
   salesOrders: () => salesOrders,
   salesOrdersRelations: () => salesOrdersRelations,
   stockLots: () => stockLots,
   stockMoves: () => stockMoves,
+  stockScraps: () => stockScraps,
   taxConfigurations: () => taxConfigurations,
   userCompanies: () => userCompanies,
   userPreferences: () => userPreferences,
@@ -111,7 +114,7 @@ __export(schema_exports, {
   workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -464,6 +467,65 @@ var init_schema = __esm({
       oldValue: (0, import_pg_core.text)("old_value"),
       newValue: (0, import_pg_core.text)("new_value"),
       summary: (0, import_pg_core.text)("summary")
+    });
+    stockScraps = (0, import_pg_core.pgTable)("stock_scraps", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      scrapNumber: (0, import_pg_core.text)("scrap_number").notNull(),
+      productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "restrict" }).notNull(),
+      lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+      lotNumber: (0, import_pg_core.text)("lot_number"),
+      moId: (0, import_pg_core.integer)("mo_id").references(() => manufacturingOrders.id, { onDelete: "set null" }),
+      qty: (0, import_pg_core.numeric)("qty", { precision: 12, scale: 3 }).notNull(),
+      sourceLocation: (0, import_pg_core.text)("source_location").notNull().default("WH-SHI/RM"),
+      scrapLocation: (0, import_pg_core.text)("scrap_location").notNull().default("WH-SHI/Scrap"),
+      reason: (0, import_pg_core.text)("reason"),
+      status: (0, import_pg_core.text)("status").notNull().default("done"),
+      // 'draft' | 'done' | 'cancel'
+      stockMoveId: (0, import_pg_core.integer)("stock_move_id").references(() => stockMoves.id, { onDelete: "set null" }),
+      createdByUserId: (0, import_pg_core.integer)("created_by_user_id").references(() => users.id, {
+        onDelete: "set null"
+      }),
+      createdByName: (0, import_pg_core.text)("created_by_name"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow().notNull(),
+      doneAt: (0, import_pg_core.timestamp)("done_at")
+    });
+    moUnbuilds = (0, import_pg_core.pgTable)("mo_unbuilds", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      unbuildNumber: (0, import_pg_core.text)("unbuild_number").notNull(),
+      moId: (0, import_pg_core.integer)("mo_id").references(() => manufacturingOrders.id, { onDelete: "set null" }),
+      productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "restrict" }).notNull(),
+      bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "set null" }),
+      lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
+      lotNumber: (0, import_pg_core.text)("lot_number"),
+      qty: (0, import_pg_core.numeric)("qty", { precision: 12, scale: 3 }).notNull(),
+      reason: (0, import_pg_core.text)("reason"),
+      status: (0, import_pg_core.text)("status").notNull().default("done"),
+      // 'draft' | 'done' | 'cancel'
+      createdByUserId: (0, import_pg_core.integer)("created_by_user_id").references(() => users.id, {
+        onDelete: "set null"
+      }),
+      createdByName: (0, import_pg_core.text)("created_by_name"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow().notNull(),
+      doneAt: (0, import_pg_core.timestamp)("done_at")
+    });
+    reorderRules = (0, import_pg_core.pgTable)("reorder_rules", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+      minQty: (0, import_pg_core.numeric)("min_qty", { precision: 12, scale: 3 }).notNull().default("0.000"),
+      maxQty: (0, import_pg_core.numeric)("max_qty", { precision: 12, scale: 3 }).notNull().default("0.000"),
+      leadTimeDays: (0, import_pg_core.integer)("lead_time_days").notNull().default(7),
+      actionType: (0, import_pg_core.text)("action_type").notNull().default("auto"),
+      // 'auto' | 'buy' | 'manufacture'
+      isActive: (0, import_pg_core.boolean)("is_active").notNull().default(true),
+      notes: (0, import_pg_core.text)("notes"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow().notNull(),
+      updatedAt: (0, import_pg_core.timestamp)("updated_at").defaultNow().notNull()
     });
     workcenters = (0, import_pg_core.pgTable)(
       "workcenters",
@@ -1882,7 +1944,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingTahap3Workorders = !existingTables.has("workcenters") || !existingTables.has("bom_operations") || !existingTables.has("mo_workorders");
   const hasMissingTahap4StateConsumption = !moCols.has("state") || !bomCols.has("consumption");
   const hasMissingTahap5BomTypes = !bomCols.has("bom_type") || !bomCols.has("subcontract_vendor_id") || !existingTables.has("bom_byproducts") || !existingTables.has("bom_change_log");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes) {
+  const hasMissingTahap6ScrapUnbuildReorder = !existingTables.has("stock_scraps") || !existingTables.has("mo_unbuilds") || !existingTables.has("reorder_rules");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -1998,12 +2061,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlTahap5);
     }
+    if (hasMissingTahap6ScrapUnbuildReorder) {
+      const sqlTahap6 = await readMigrationSqlFile("020_scrap_unbuild_reorder_scheduler.sql");
+      if (!sqlTahap6) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 020_scrap_unbuild_reorder_scheduler.sql belum diterapkan di database. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap6);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -2212,6 +2285,9 @@ async function mergeAndDeleteDuplicateCompany(primaryId, duplicateId) {
       ["bom_operations", "company_id"],
       ["bom_byproducts", "company_id"],
       ["bom_change_log", "company_id"],
+      ["stock_scraps", "company_id"],
+      ["mo_unbuilds", "company_id"],
+      ["reorder_rules", "company_id"],
       ["sales_orders", "company_id"],
       ["sales_orders", "trading_company_id"],
       ["sales_order_lines", "company_id"],
@@ -11811,6 +11887,9 @@ function resolveWorkspaceDataNeeds(modules) {
     customerDeliveryOrders: has("sales", "inventory", "invoicing", "manufacturing"),
     customerDeliveryOrderLines: has("sales", "inventory", "invoicing", "manufacturing"),
     stockMoves: has("inventory"),
+    stockScraps: has("inventory", "manufacturing"),
+    moUnbuilds: has("inventory", "manufacturing"),
+    reorderRules: has("inventory", "manufacturing", "purchase"),
     fgReceiptTransfers: has("inventory", "manufacturing"),
     intercompanyTransactions: has("invoicing"),
     auditLogs: has("settings", "manufacturing"),
@@ -12541,7 +12620,10 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       bomOperationRows,
       bomByproductRows,
       bomChangeLogRows,
-      moWorkorderRows
+      moWorkorderRows,
+      stockScrapRows,
+      moUnbuildRows,
+      reorderRuleRows
     ] = await runDbTasks([
       () => getSettingsBundle(
         userId,
@@ -12585,7 +12667,10 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       () => mcReady && need.bomOperations && visibleBomIds.length > 0 ? db.select().from(bomOperations).where((0, import_drizzle_orm11.inArray)(bomOperations.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id)) : Promise.resolve([]),
       () => mcReady && need.bomByproducts && visibleBomIds.length > 0 ? db.select().from(bomByproducts).where((0, import_drizzle_orm11.inArray)(bomByproducts.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomByproducts.id)) : Promise.resolve([]),
       () => mcReady && need.bomChangeLogs && visibleBomIds.length > 0 ? db.select().from(bomChangeLog).where((0, import_drizzle_orm11.inArray)(bomChangeLog.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.desc)(bomChangeLog.changedAt), (0, import_drizzle_orm11.desc)(bomChangeLog.id)) : Promise.resolve([]),
-      () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)) : Promise.resolve([])
+      () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)) : Promise.resolve([]),
+      () => mcReady && need.stockScraps && hasScope ? db.select().from(stockScraps).where(inScope(stockScraps.companyId)).orderBy((0, import_drizzle_orm11.desc)(stockScraps.createdAt), (0, import_drizzle_orm11.desc)(stockScraps.id)) : Promise.resolve([]),
+      () => mcReady && need.moUnbuilds && hasScope ? db.select().from(moUnbuilds).where(inScope(moUnbuilds.companyId)).orderBy((0, import_drizzle_orm11.desc)(moUnbuilds.createdAt), (0, import_drizzle_orm11.desc)(moUnbuilds.id)) : Promise.resolve([]),
+      () => mcReady && need.reorderRules && hasScope ? db.select().from(reorderRules).where(inScope(reorderRules.companyId)).orderBy((0, import_drizzle_orm11.asc)(reorderRules.productId), (0, import_drizzle_orm11.asc)(reorderRules.id)) : Promise.resolve([])
     ]);
     if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
       warehouseMasterCache.set(
@@ -12757,6 +12842,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       bomByproducts: bomByproductRows,
       bomChangeLogs: bomChangeLogRows,
       moWorkorders: moWorkorderRows,
+      stockScraps: stockScrapRows,
+      moUnbuilds: moUnbuildRows,
+      reorderRules: reorderRuleRows,
       salesOrderLines: enrichedSoLines,
       purchaseOrderLines: poLineRows,
       purchaseRequests: prRows,
@@ -20728,6 +20816,462 @@ async function bulkReplaceBomComponent(userId, input, ctx) {
     return { updatedLines: matchingLines.length, affectedBomIds: bomIdArr };
   });
 }
+function computeReorderSuggestion(params) {
+  const onHand = Math.max(0, Number(params.onHand || 0));
+  const incomingQty = Math.max(0, Number(params.incomingQty || 0));
+  const minQty = Math.max(0, Number(params.minQty || 0));
+  const maxQty = Math.max(minQty, Number(params.maxQty || 0));
+  const projectedQty = Number((onHand + incomingQty).toFixed(3));
+  const needOrder = minQty > 0 && projectedQty < minQty;
+  if (!needOrder) {
+    return { needOrder: false, projectedQty, suggestedQty: 0 };
+  }
+  const rawNeed = maxQty > projectedQty ? maxQty - projectedQty : minQty - projectedQty;
+  return { needOrder: true, projectedQty, suggestedQty: Math.max(1, Math.ceil(rawNeed)) };
+}
+async function createStockScrap(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).");
+  }
+  const lotId = Number(input.lotId);
+  const qty = Number(input.qty);
+  if (!Number.isInteger(lotId) || lotId <= 0) {
+    throw new Error("Lot stok wajib dipilih.");
+  }
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error("Kuantitas scrap harus lebih besar dari 0.");
+  }
+  return db.transaction(async (tx) => {
+    const shiCompanyId = ctx.companyId;
+    const [lot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(stockLots.id, lotId), (0, import_drizzle_orm11.eq)(stockLots.userId, userId))).for("update");
+    if (!lot) {
+      throw new Error("Lot stok tidak ditemukan.");
+    }
+    const onHand = Number(lot.qtyOnHand || 0);
+    if (onHand < qty - 1e-4) {
+      throw new Error(`Stok lot ${lot.lotNumber} (${onHand}) tidak mencukupi untuk scrap ${qty}.`);
+    }
+    const nextOnHand = Math.max(0, Number((onHand - qty).toFixed(2)));
+    const nextReserved = Math.min(nextOnHand, Math.max(0, Number(lot.qtyReserved || 0)));
+    await tx.update(stockLots).set({
+      qtyOnHand: nextOnHand.toFixed(2),
+      qtyReserved: nextReserved.toFixed(2),
+      ...nextOnHand <= 0 ? { qcStatus: "rejected", stockStatus: "rejected" } : {}
+    }).where((0, import_drizzle_orm11.eq)(stockLots.id, lot.id));
+    const scrapNumber = await getNextCompanySequence(tx, shiCompanyId, "SCRAP");
+    const sourceLocation = lot.warehouseLocation || "WH-SHI/RM";
+    const scrapLocation = input.scrapLocation?.trim() || "WH-SHI/Scrap";
+    const actorName = await resolveActorDisplayName(tx, ctx.actorUserId ?? userId);
+    const reasonText = input.reason?.trim() || "Pembuangan stok rusak / kedaluwarsa";
+    const [moveRow] = await tx.insert(stockMoves).values({
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: lot.ownerCompanyId ?? shiCompanyId,
+      productId: lot.productId,
+      lotId: lot.id,
+      fromLocation: sourceLocation,
+      toLocation: scrapLocation,
+      qty: qty.toFixed(3),
+      stockStatus: "rejected",
+      sourceDocType: "scrap",
+      sourceDocId: lot.id,
+      sourceDocNumber: scrapNumber,
+      actorUserId: ctx.actorUserId ?? userId,
+      notes: `Scrap ${scrapNumber} | Lot ${lot.lotNumber} | ${reasonText}`
+    }).returning();
+    const [scrapRow] = await tx.insert(stockScraps).values({
+      userId,
+      companyId: shiCompanyId,
+      scrapNumber,
+      productId: lot.productId,
+      lotId: lot.id,
+      lotNumber: lot.lotNumber,
+      moId: input.moId ? Number(input.moId) : null,
+      qty: qty.toFixed(3),
+      sourceLocation,
+      scrapLocation,
+      reason: reasonText,
+      status: "done",
+      stockMoveId: moveRow.id,
+      createdByUserId: ctx.actorUserId ?? userId,
+      createdByName: actorName,
+      doneAt: /* @__PURE__ */ new Date()
+    }).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_stock_scrap",
+      entityType: "stock_scrap",
+      entityId: scrapRow.id,
+      summary: `Scrap ${scrapNumber}: buang ${qty} dari lot ${lot.lotNumber} (${sourceLocation} -> ${scrapLocation})`
+    });
+    return { scrap: scrapRow, stockMove: moveRow, remainingLotQty: nextOnHand };
+  });
+}
+async function createMoUnbuild(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).");
+  }
+  const qty = Number(input.qty);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error("Kuantitas unbuild harus lebih besar dari 0.");
+  }
+  return db.transaction(async (tx) => {
+    const shiCompanyId = ctx.companyId;
+    let moRow = null;
+    if (input.moId) {
+      const [foundMo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, Number(input.moId)), (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)));
+      if (!foundMo) throw new Error("Manufacturing Order asal tidak ditemukan.");
+      moRow = foundMo;
+    }
+    const productId = Number(moRow?.productId ?? input.productId);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new Error("Produk jadi wajib dipilih untuk unbuild.");
+    }
+    let bomRow = null;
+    const candidateBomId = moRow?.bomId ?? (input.bomId ? Number(input.bomId) : null);
+    if (candidateBomId) {
+      const [foundBom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.id, candidateBomId), (0, import_drizzle_orm11.eq)(boms.userId, userId)));
+      bomRow = foundBom ?? null;
+    }
+    if (!bomRow) {
+      const [activeBom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.userId, userId), (0, import_drizzle_orm11.eq)(boms.productId, productId), (0, import_drizzle_orm11.eq)(boms.isActive, true))).orderBy((0, import_drizzle_orm11.desc)(boms.id)).limit(1);
+      bomRow = activeBom ?? null;
+    }
+    if (!bomRow) {
+      throw new Error("BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.");
+    }
+    let fgLot = null;
+    if (input.lotId) {
+      const [foundLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(stockLots.id, Number(input.lotId)), (0, import_drizzle_orm11.eq)(stockLots.userId, userId))).for("update");
+      if (!foundLot) throw new Error("Lot produk jadi tidak ditemukan.");
+      if (foundLot.productId !== productId) {
+        throw new Error("Lot yang dipilih tidak sesuai dengan produk jadi.");
+      }
+      fgLot = foundLot;
+    } else {
+      const [autoLot] = await tx.select().from(stockLots).where(
+        (0, import_drizzle_orm11.and)(
+          (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
+          (0, import_drizzle_orm11.eq)(stockLots.productId, productId),
+          (0, import_drizzle_orm11.eq)(stockLots.stockStatus, "available")
+        )
+      ).orderBy((0, import_drizzle_orm11.desc)(stockLots.qtyOnHand), (0, import_drizzle_orm11.asc)(stockLots.id)).limit(1).for("update");
+      fgLot = autoLot ?? null;
+    }
+    if (!fgLot) {
+      throw new Error("Stok lot produk jadi tidak ditemukan untuk dibongkar.");
+    }
+    const fgOnHand = Number(fgLot.qtyOnHand || 0);
+    if (fgOnHand < qty - 1e-4) {
+      throw new Error(`Stok lot produk jadi ${fgLot.lotNumber} (${fgOnHand}) tidak mencukupi untuk unbuild ${qty}.`);
+    }
+    const unbuildNumber = await getNextCompanySequence(tx, shiCompanyId, "UNB");
+    const actorName = await resolveActorDisplayName(tx, ctx.actorUserId ?? userId);
+    const reasonText = input.reason?.trim() || "Pembongkaran produk jadi kembali ke komponen";
+    const nextFgOnHand = Math.max(0, Number((fgOnHand - qty).toFixed(2)));
+    await tx.update(stockLots).set({
+      qtyOnHand: nextFgOnHand.toFixed(2),
+      qtyReserved: Math.min(nextFgOnHand, Math.max(0, Number(fgLot.qtyReserved || 0))).toFixed(2)
+    }).where((0, import_drizzle_orm11.eq)(stockLots.id, fgLot.id));
+    await tx.insert(stockMoves).values({
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: fgLot.ownerCompanyId ?? shiCompanyId,
+      productId,
+      lotId: fgLot.id,
+      fromLocation: fgLot.warehouseLocation || "WH-SHI/FG",
+      toLocation: "WH-SHI/Production",
+      qty: qty.toFixed(3),
+      stockStatus: "available",
+      sourceDocType: "unbuild",
+      sourceDocId: moRow?.id ?? fgLot.id,
+      sourceDocNumber: unbuildNumber,
+      actorUserId: ctx.actorUserId ?? userId,
+      notes: `Unbuild ${unbuildNumber} (tarik FG lot ${fgLot.lotNumber}) | ${reasonText}`
+    });
+    const compLines = await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.bomId, bomRow.id));
+    const batchBase = Math.max(1e-6, Number(bomRow.batchSize || 1));
+    const restoredLots = [];
+    for (const bl of compLines) {
+      const returnQty = Number((qty / batchBase * Number(bl.qtyPerBatch || 0)).toFixed(3));
+      if (returnQty <= 0) continue;
+      const returnLotNumber = `${unbuildNumber}-C${bl.componentId}`;
+      const [compLot] = await tx.insert(stockLots).values({
+        userId,
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: fgLot.ownerCompanyId ?? shiCompanyId,
+        ownershipType: bl.supplySource === "client_provided" ? "customer_owned" : bl.supplySource === "trading_owned" ? "trading_owned" : "shi_owned",
+        stockStatus: "available",
+        productId: bl.componentId,
+        lotNumber: returnLotNumber,
+        warehouseLocation: "WH-SHI/RM",
+        qtyOnHand: returnQty.toFixed(2),
+        qtyReserved: "0.00",
+        qcStatus: "passed"
+      }).returning();
+      await tx.insert(stockMoves).values({
+        companyId: shiCompanyId,
+        physicalCompanyId: shiCompanyId,
+        ownerCompanyId: fgLot.ownerCompanyId ?? shiCompanyId,
+        productId: bl.componentId,
+        lotId: compLot.id,
+        fromLocation: "WH-SHI/Production",
+        toLocation: "WH-SHI/RM",
+        qty: returnQty.toFixed(3),
+        stockStatus: "available",
+        sourceDocType: "unbuild",
+        sourceDocId: moRow?.id ?? compLot.id,
+        sourceDocNumber: unbuildNumber,
+        actorUserId: ctx.actorUserId ?? userId,
+        notes: `Unbuild ${unbuildNumber} (kembali komponen dari BoM ${bomRow.code})`
+      });
+      restoredLots.push({ productId: bl.componentId, lotNumber: returnLotNumber, qty: returnQty });
+    }
+    const [unbuildRow] = await tx.insert(moUnbuilds).values({
+      userId,
+      companyId: shiCompanyId,
+      unbuildNumber,
+      moId: moRow?.id ?? null,
+      productId,
+      bomId: bomRow.id,
+      lotId: fgLot.id,
+      lotNumber: fgLot.lotNumber,
+      qty: qty.toFixed(3),
+      reason: reasonText,
+      status: "done",
+      createdByUserId: ctx.actorUserId ?? userId,
+      createdByName: actorName,
+      doneAt: /* @__PURE__ */ new Date()
+    }).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_mo_unbuild",
+      entityType: "mo_unbuild",
+      entityId: unbuildRow.id,
+      summary: `Unbuild ${unbuildNumber}: bongkar ${qty} lot ${fgLot.lotNumber}, kembalikan ${restoredLots.length} komponen ke WH-SHI/RM`
+    });
+    return { unbuild: unbuildRow, restoredLots };
+  });
+}
+async function upsertReorderRule(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengatur reorder rule.");
+  }
+  const productId = Number(input.productId);
+  const minQty = Number(input.minQty);
+  const maxQty = Number(input.maxQty);
+  const leadTimeDays = Math.max(0, Math.round(Number(input.leadTimeDays ?? 7)));
+  const rawAction = String(input.actionType || "auto").toLowerCase();
+  const actionType = ["auto", "buy", "manufacture"].includes(rawAction) ? rawAction : "auto";
+  if (!Number.isInteger(productId) || productId <= 0) {
+    throw new Error("Produk wajib dipilih.");
+  }
+  if (!Number.isFinite(minQty) || minQty < 0) {
+    throw new Error("Min qty tidak boleh negatif.");
+  }
+  if (!Number.isFinite(maxQty) || maxQty < minQty) {
+    throw new Error("Max qty harus lebih besar atau sama dengan Min qty.");
+  }
+  return db.transaction(async (tx) => {
+    const shiCompanyId = ctx.companyId;
+    const [existing] = await tx.select().from(reorderRules).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(reorderRules.companyId, shiCompanyId), (0, import_drizzle_orm11.eq)(reorderRules.productId, productId)));
+    let saved;
+    if (existing) {
+      const [updated] = await tx.update(reorderRules).set({
+        minQty: minQty.toFixed(3),
+        maxQty: maxQty.toFixed(3),
+        leadTimeDays,
+        actionType,
+        isActive: input.isActive !== void 0 ? Boolean(input.isActive) : existing.isActive,
+        notes: input.notes !== void 0 ? input.notes : existing.notes,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where((0, import_drizzle_orm11.eq)(reorderRules.id, existing.id)).returning();
+      saved = updated;
+    } else {
+      const [inserted] = await tx.insert(reorderRules).values({
+        userId,
+        companyId: shiCompanyId,
+        productId,
+        minQty: minQty.toFixed(3),
+        maxQty: maxQty.toFixed(3),
+        leadTimeDays,
+        actionType,
+        isActive: input.isActive !== void 0 ? Boolean(input.isActive) : true,
+        notes: input.notes ?? null
+      }).returning();
+      saved = inserted;
+    }
+    await tx.update(products).set({ minStock: minQty.toFixed(2), deliveryLeadDays: leadTimeDays }).where((0, import_drizzle_orm11.eq)(products.id, productId));
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "upsert_reorder_rule",
+      entityType: "reorder_rule",
+      entityId: saved.id,
+      summary: `Reorder rule produk #${productId}: min=${minQty}, max=${maxQty}, lead=${leadTimeDays}h, aksi=${actionType}`
+    });
+    return saved;
+  });
+}
+async function deleteReorderRule(userId, ruleId, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menghapus reorder rule.");
+  }
+  const [deleted] = await db.delete(reorderRules).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(reorderRules.id, ruleId), (0, import_drizzle_orm11.eq)(reorderRules.companyId, ctx.companyId), (0, import_drizzle_orm11.eq)(reorderRules.userId, userId))).returning();
+  if (!deleted) {
+    throw new Error("Reorder rule tidak ditemukan.");
+  }
+  return deleted;
+}
+async function runReplenishmentScheduler(userId, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menjalankan scheduler pengadaan.");
+  }
+  return db.transaction(async (tx) => {
+    const shiCompanyId = ctx.companyId;
+    const [allRules, allProducts, allLots, allBoms, openMos, openPrs, allCompanies] = await Promise.all([
+      tx.select().from(reorderRules).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(reorderRules.companyId, shiCompanyId), (0, import_drizzle_orm11.eq)(reorderRules.isActive, true))),
+      tx.select().from(products).where((0, import_drizzle_orm11.eq)(products.userId, userId)),
+      tx.select().from(stockLots).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(stockLots.userId, userId), (0, import_drizzle_orm11.eq)(stockLots.stockStatus, "available"))),
+      tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.userId, userId), (0, import_drizzle_orm11.eq)(boms.isActive, true))),
+      tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId)),
+      tx.select().from(purchaseRequests).where((0, import_drizzle_orm11.eq)(purchaseRequests.companyId, shiCompanyId)),
+      tx.select().from(companies)
+    ]);
+    const productMap = new Map(allProducts.map((p) => [p.id, p]));
+    const activeBomByProduct = /* @__PURE__ */ new Map();
+    for (const b of allBoms) {
+      if (!activeBomByProduct.has(b.productId) && normalizeBomType(b.bomType) !== "kit") {
+        activeBomByProduct.set(b.productId, b);
+      }
+    }
+    const tradingCompany = allCompanies.find((c) => c.companyRole === "trading");
+    const tradingBuyerId = tradingCompany?.id ?? shiCompanyId;
+    const defaultClient = await tx.select().from(partners).where((0, import_drizzle_orm11.eq)(partners.userId, userId)).limit(1);
+    const fallbackClientId = defaultClient[0]?.id ?? null;
+    const createdMos = [];
+    const createdPrs = [];
+    const skipped = [];
+    const effectiveRules = allRules.length > 0 ? allRules.map((r) => ({
+      productId: r.productId,
+      minQty: Number(r.minQty || 0),
+      maxQty: Number(r.maxQty || 0),
+      leadTimeDays: Math.max(0, Number(r.leadTimeDays || 7)),
+      actionType: r.actionType || "auto"
+    })) : allProducts.filter((p) => Number(p.minStock || 0) > 0).map((p) => ({
+      productId: p.id,
+      minQty: Number(p.minStock || 0),
+      maxQty: Math.max(Number(p.minStock || 0) * 2, Number(p.minStock || 0) + 10),
+      leadTimeDays: Math.max(0, Number(p.deliveryLeadDays || 7)),
+      actionType: p.category === "finished_good" ? "manufacture" : "buy"
+    }));
+    const today = /* @__PURE__ */ new Date();
+    for (const rule of effectiveRules) {
+      const prod = productMap.get(rule.productId);
+      if (!prod) continue;
+      const onHand = allLots.filter((l) => l.productId === prod.id && l.qcStatus === "passed").reduce((s, l) => s + Number(l.qtyOnHand || 0), 0);
+      const incomingMo = openMos.filter(
+        (m) => m.productId === prod.id && m.stage !== "done" && m.stage !== "cancelled"
+      ).reduce((s, m) => s + Math.max(0, Number(m.qtyToProduce || 0) - Number(m.qtyProduced || 0)), 0);
+      const incomingPr = openPrs.filter(
+        (pr) => pr.componentId === prod.id && (pr.approvalStatus === "pending_approval" || pr.approvalStatus === "approved" && !pr.convertedPoId)
+      ).reduce((s, pr) => s + Number(pr.shortageQty || 0), 0);
+      const calc = computeReorderSuggestion({
+        onHand,
+        incomingQty: incomingMo + incomingPr,
+        minQty: rule.minQty,
+        maxQty: rule.maxQty
+      });
+      if (!calc.needOrder) {
+        skipped.push({ productId: prod.id, reason: "stock_sufficient_or_covered" });
+        continue;
+      }
+      const targetDate = new Date(today);
+      targetDate.setDate(targetDate.getDate() + rule.leadTimeDays);
+      const scheduledDate = targetDate.toISOString().slice(0, 10);
+      const activeBom = activeBomByProduct.get(prod.id) ?? null;
+      const shouldManufacture = rule.actionType === "manufacture" || rule.actionType === "auto" && (prod.category === "finished_good" || Boolean(activeBom));
+      if (shouldManufacture && activeBom && fallbackClientId) {
+        const moNumber = await getNextCompanySequence(tx, shiCompanyId, "MO");
+        const lotNumber = `SCH-${moNumber.replace(/[^A-Z0-9]/gi, "")}-${Date.now().toString().slice(-4)}`;
+        const [moRow] = await tx.insert(manufacturingOrders).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: tradingBuyerId,
+          moNumber,
+          productId: prod.id,
+          bomId: activeBom.id,
+          bomVersionSnapshot: activeBom.version || "v1.0",
+          bomBatchSizeSnapshot: activeBom.batchSize,
+          clientId: activeBom.clientId ?? fallbackClientId,
+          qtyToProduce: calc.suggestedQty.toFixed(2),
+          qtyProduced: "0.00",
+          batchLotNumber: lotNumber,
+          stage: "draft",
+          state: computeMoState("draft", []),
+          materialStatus: "checking",
+          autoCreatedFromSo: false,
+          planningNotes: `Auto Draft MO dari Scheduler (stok ${onHand}, min ${rule.minQty}, max ${rule.maxQty}, lead ${rule.leadTimeDays}h)`,
+          scheduledDate
+        }).returning();
+        createdMos.push({ id: moRow.id, moNumber: moRow.moNumber, productId: prod.id, qty: calc.suggestedQty });
+      } else {
+        const prNumber = await getNextCompanySequence(tx, shiCompanyId, "PR");
+        const [prRow] = await tx.insert(purchaseRequests).values({
+          userId,
+          companyId: shiCompanyId,
+          prNumber,
+          componentId: prod.id,
+          componentName: prod.name,
+          uom: prod.uom,
+          requiredQty: rule.maxQty.toFixed(3),
+          availableQty: onHand.toFixed(3),
+          reservedQty: "0.000",
+          shortageQty: calc.suggestedQty.toFixed(3),
+          tradingOwnerId: tradingBuyerId,
+          buyerCompanyId: tradingBuyerId,
+          physicalCompanyId: shiCompanyId,
+          requiredDate: scheduledDate,
+          approvalStatus: "pending_approval",
+          notes: `Auto PR dari Scheduler (stok ${onHand}, min ${rule.minQty}, max ${rule.maxQty}, lead ${rule.leadTimeDays}h)`
+        }).returning();
+        createdPrs.push({ id: prRow.id, prNumber: prRow.prNumber, componentId: prod.id, qty: calc.suggestedQty });
+      }
+    }
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "run_replenishment_scheduler",
+      entityType: "reorder_rule",
+      entityId: null,
+      summary: `Scheduler dijalankan: ${effectiveRules.length} aturan dicek, ${createdMos.length} Draft MO & ${createdPrs.length} PR dibuat.`
+    });
+    return {
+      checkedRules: effectiveRules.length,
+      createdMos,
+      createdPrs,
+      skipped
+    };
+  });
+}
 
 // src/server/createApp.ts
 init_coa();
@@ -26994,6 +27538,124 @@ function createApiApp() {
         res.json(result);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal menerima produk jadi subkontrak.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/stock-scraps",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "adjust_stock" },
+      { module: "manufacturing", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const result = await createStockScrap(
+          req.workspaceUserId,
+          {
+            lotId: Number(req.body?.lotId),
+            qty: Number(req.body?.qty),
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            reason: req.body?.reason ? String(req.body.reason) : null,
+            scrapLocation: req.body?.scrapLocation ? String(req.body.scrapLocation) : null
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mencatat scrap stok.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/mo-unbuilds",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "produce", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const result = await createMoUnbuild(
+          req.workspaceUserId,
+          {
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            productId: Number(req.body?.productId),
+            bomId: req.body?.bomId ? Number(req.body.bomId) : null,
+            lotId: req.body?.lotId ? Number(req.body.lotId) : null,
+            qty: Number(req.body?.qty),
+            reason: req.body?.reason ? String(req.body.reason) : null
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal melakukan unbuild produk.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.put(
+    "/api/reorder-rules",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("inventory", "adjust_stock", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const saved = await upsertReorderRule(
+          req.workspaceUserId,
+          {
+            productId: Number(req.body?.productId),
+            minQty: Number(req.body?.minQty),
+            maxQty: Number(req.body?.maxQty),
+            leadTimeDays: req.body?.leadTimeDays !== void 0 ? Number(req.body.leadTimeDays) : 7,
+            actionType: req.body?.actionType ? String(req.body.actionType) : "auto",
+            isActive: req.body?.isActive !== void 0 ? Boolean(req.body.isActive) : true,
+            notes: req.body?.notes !== void 0 ? req.body.notes : null
+          },
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyimpan reorder rule.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.delete(
+    "/api/reorder-rules/:id",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("inventory", "adjust_stock", 1),
+    withCompanyContext(async (req, res) => {
+      try {
+        const ruleId = Number(req.params.id);
+        if (!Number.isInteger(ruleId) || ruleId <= 0) {
+          return res.status(400).json({ error: "ID reorder rule tidak valid." });
+        }
+        const deleted = await deleteReorderRule(req.workspaceUserId, ruleId, getMutationCtx(req));
+        res.json(deleted);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menghapus reorder rule.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/replenishment/run-scheduler",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "adjust_stock" },
+      { module: "manufacturing", action: "create_mo" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const result = await runReplenishmentScheduler(req.workspaceUserId, getMutationCtx(req));
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menjalankan scheduler pengadaan.";
         res.status(400).json({ error: msg });
       }
     })

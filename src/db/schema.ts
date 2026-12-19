@@ -436,6 +436,83 @@ export const bomChangeLog = pgTable('bom_change_log', {
   summary: text('summary'),
 });
 
+export const stockScraps = pgTable('stock_scraps', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  scrapNumber: text('scrap_number').notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'restrict' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  moId: integer('mo_id').references(() => manufacturingOrders.id, { onDelete: 'set null' }),
+  qty: numeric('qty', { precision: 12, scale: 3 }).notNull(),
+  sourceLocation: text('source_location').notNull().default('WH-SHI/RM'),
+  scrapLocation: text('scrap_location').notNull().default('WH-SHI/Scrap'),
+  reason: text('reason'),
+  status: text('status').notNull().default('done'), // 'draft' | 'done' | 'cancel'
+  stockMoveId: integer('stock_move_id').references(() => stockMoves.id, { onDelete: 'set null' }),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdByName: text('created_by_name'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  doneAt: timestamp('done_at'),
+});
+
+export const moUnbuilds = pgTable('mo_unbuilds', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  unbuildNumber: text('unbuild_number').notNull(),
+  moId: integer('mo_id').references(() => manufacturingOrders.id, { onDelete: 'set null' }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'restrict' })
+    .notNull(),
+  bomId: integer('bom_id').references(() => boms.id, { onDelete: 'set null' }),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  qty: numeric('qty', { precision: 12, scale: 3 }).notNull(),
+  reason: text('reason'),
+  status: text('status').notNull().default('done'), // 'draft' | 'done' | 'cancel'
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdByName: text('created_by_name'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  doneAt: timestamp('done_at'),
+});
+
+export const reorderRules = pgTable('reorder_rules', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  minQty: numeric('min_qty', { precision: 12, scale: 3 }).notNull().default('0.000'),
+  maxQty: numeric('max_qty', { precision: 12, scale: 3 }).notNull().default('0.000'),
+  leadTimeDays: integer('lead_time_days').notNull().default(7),
+  actionType: text('action_type').notNull().default('auto'), // 'auto' | 'buy' | 'manufacture'
+  isActive: boolean('is_active').notNull().default(true),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const workcenters = pgTable(
   'workcenters',
   {

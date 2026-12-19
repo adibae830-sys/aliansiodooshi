@@ -549,6 +549,9 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'customerDeliveryOrders',
     'customerDeliveryOrderLines',
     'stockMoves',
+    'stockScraps',
+    'moUnbuilds',
+    'reorderRules',
     'fgReceiptTransfers',
     'warehouses',
     'warehouseLocations',
@@ -606,6 +609,9 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'bomByproducts',
     'bomChangeLogs',
     'moWorkorders',
+    'stockScraps',
+    'moUnbuilds',
+    'reorderRules',
   ],
   quality: [
     'partners',
@@ -3631,6 +3637,66 @@ export default function App() {
               }}
               filterMoId={jumpInventoryMoId}
               onClearFilterMoId={() => setJumpInventoryMoId(null)}
+              onCreateStockScrap={(payload) =>
+                runAction(
+                  `scrap-lot-${payload.lotId}`,
+                  () =>
+                    apiRequest('/api/stock-scraps', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Pembuangan stok (Scrap) & jurnal stok berhasil dicatat.',
+                  ['inventory', 'manufacturing']
+                )
+              }
+              onCreateMoUnbuild={(payload) =>
+                runAction(
+                  'create-mo-unbuild',
+                  () =>
+                    apiRequest('/api/mo-unbuilds', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Produk berhasil dibongkar (Unbuild) & komponen dikembalikan ke stok.',
+                  ['inventory', 'manufacturing']
+                )
+              }
+              onUpsertReorderRule={(payload) =>
+                runAction(
+                  `reorder-rule-${payload.productId}`,
+                  () =>
+                    apiRequest('/api/reorder-rules', getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Aturan reorder produk (min/max/lead time) berhasil disimpan.',
+                  ['inventory', 'manufacturing', 'purchase']
+                )
+              }
+              onRunScheduler={async () => {
+                setBusyId('run-scheduler');
+                try {
+                  const res = await apiRequest<{
+                    checkedRules: number;
+                    createdMos: Array<{ moNumber: string }>;
+                    createdPrs: Array<{ prNumber: string }>;
+                  }>('/api/replenishment/run-scheduler', getToken, {
+                    method: 'POST',
+                  });
+                  await refreshAfterMutation(['inventory', 'manufacturing', 'purchase']);
+                  showToast(
+                    'ok',
+                    `Scheduler selesai: ${res.checkedRules} aturan dicek, ${res.createdMos.length} Draft MO & ${res.createdPrs.length} PR dibuat.`
+                  );
+                } catch (err: unknown) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Gagal menjalankan scheduler pengadaan.'
+                  );
+                } finally {
+                  setBusyId(null);
+                }
+              }}
               onJumpToApp={selectApp}
             />
           )}

@@ -1267,6 +1267,61 @@ export interface BomChangeLogEntry {
   summary?: string | null;
 }
 
+export interface StockScrap {
+  id: number;
+  userId: number;
+  companyId: number;
+  scrapNumber: string;
+  productId: number;
+  lotId?: number | null;
+  lotNumber?: string | null;
+  moId?: number | null;
+  qty: string;
+  sourceLocation: string;
+  scrapLocation: string;
+  reason?: string | null;
+  status: 'draft' | 'done' | 'cancel' | string;
+  stockMoveId?: number | null;
+  createdByUserId?: number | null;
+  createdByName?: string | null;
+  createdAt?: string | null;
+  doneAt?: string | null;
+}
+
+export interface MoUnbuild {
+  id: number;
+  userId: number;
+  companyId: number;
+  unbuildNumber: string;
+  moId?: number | null;
+  productId: number;
+  bomId?: number | null;
+  lotId?: number | null;
+  lotNumber?: string | null;
+  qty: string;
+  reason?: string | null;
+  status: 'draft' | 'done' | 'cancel' | string;
+  createdByUserId?: number | null;
+  createdByName?: string | null;
+  createdAt?: string | null;
+  doneAt?: string | null;
+}
+
+export interface ReorderRule {
+  id: number;
+  userId: number;
+  companyId: number;
+  productId: number;
+  minQty: string;
+  maxQty: string;
+  leadTimeDays: number;
+  actionType: 'auto' | 'buy' | 'manufacture' | string;
+  isActive: boolean;
+  notes?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
 export interface ErpWorkspace {
   user: ErpUser;
   activeCompany?: CompanyAccessInfo | null;
@@ -1304,6 +1359,9 @@ export interface ErpWorkspace {
   customerDeliveryOrders?: CustomerDeliveryOrder[];
   customerDeliveryOrderLines?: CustomerDeliveryOrderLine[];
   stockMoves?: StockMove[];
+  stockScraps?: StockScrap[];
+  moUnbuilds?: MoUnbuild[];
+  reorderRules?: ReorderRule[];
   fgReceiptTransfers?: FgReceiptTransfer[];
   intercompanyTransactions?: IntercompanyTransaction[];
   auditLogs?: AuditLogEntry[];

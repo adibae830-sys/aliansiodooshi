@@ -146,6 +146,11 @@ import {
   resupplySubcontractPo,
   receiveSubcontractPo,
   bulkReplaceBomComponent,
+  createStockScrap,
+  createMoUnbuild,
+  upsertReorderRule,
+  deleteReorderRule,
+  runReplenishmentScheduler,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -1390,6 +1395,133 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg =
           error instanceof Error ? error.message : 'Gagal menerima produk jadi subkontrak.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // ============================================================================
+  // TAHAP 4: SCRAP, UNBUILD, REORDER RULES & SCHEDULER
+  // ============================================================================
+
+  app.post(
+    '/api/stock-scraps',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'adjust_stock' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await createStockScrap(
+          req.workspaceUserId!,
+          {
+            lotId: Number(req.body?.lotId),
+            qty: Number(req.body?.qty),
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            reason: req.body?.reason ? String(req.body.reason) : null,
+            scrapLocation: req.body?.scrapLocation ? String(req.body.scrapLocation) : null,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal mencatat scrap stok.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/mo-unbuilds',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'produce', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await createMoUnbuild(
+          req.workspaceUserId!,
+          {
+            moId: req.body?.moId ? Number(req.body.moId) : null,
+            productId: Number(req.body?.productId),
+            bomId: req.body?.bomId ? Number(req.body.bomId) : null,
+            lotId: req.body?.lotId ? Number(req.body.lotId) : null,
+            qty: Number(req.body?.qty),
+            reason: req.body?.reason ? String(req.body.reason) : null,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal melakukan unbuild produk.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.put(
+    '/api/reorder-rules',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'adjust_stock', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const saved = await upsertReorderRule(
+          req.workspaceUserId!,
+          {
+            productId: Number(req.body?.productId),
+            minQty: Number(req.body?.minQty),
+            maxQty: Number(req.body?.maxQty),
+            leadTimeDays: req.body?.leadTimeDays !== undefined ? Number(req.body.leadTimeDays) : 7,
+            actionType: req.body?.actionType ? String(req.body.actionType) : 'auto',
+            isActive: req.body?.isActive !== undefined ? Boolean(req.body.isActive) : true,
+            notes: req.body?.notes !== undefined ? req.body.notes : null,
+          },
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyimpan reorder rule.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.delete(
+    '/api/reorder-rules/:id',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('inventory', 'adjust_stock', 1),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const ruleId = Number(req.params.id);
+        if (!Number.isInteger(ruleId) || ruleId <= 0) {
+          return res.status(400).json({ error: 'ID reorder rule tidak valid.' });
+        }
+        const deleted = await deleteReorderRule(req.workspaceUserId!, ruleId, getMutationCtx(req));
+        res.json(deleted);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menghapus reorder rule.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/replenishment/run-scheduler',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'adjust_stock' },
+      { module: 'manufacturing', action: 'create_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await runReplenishmentScheduler(req.workspaceUserId!, getMutationCtx(req));
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menjalankan scheduler pengadaan.';
         res.status(400).json({ error: msg });
       }
     })
