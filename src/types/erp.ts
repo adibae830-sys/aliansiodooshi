@@ -438,6 +438,7 @@ export interface ManufacturingOrder {
   wasteQty?: string;
   yieldPercent?: string | null;
   batchLotNumber: string;
+  expiryDate?: string | null;
   stage: 'draft' | 'material_check' | 'weighing_mixing' | 'filling_packaging' | 'qc_passed' | 'done' | 'cancelled' | string;
   state?: 'draft' | 'confirmed' | 'progress' | 'to_close' | 'done' | 'cancel' | string;
   materialStatus:

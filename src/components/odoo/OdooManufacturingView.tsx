@@ -70,6 +70,7 @@ interface OdooManufacturingViewProps {
       scheduledDate?: string;
       planningNotes?: string | null;
       batchLotNumber?: string | null;
+      expiryDate?: string | null;
       confirmSchedule?: boolean;
     }
   ) => Promise<void>;

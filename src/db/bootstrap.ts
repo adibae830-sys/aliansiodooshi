@@ -438,6 +438,25 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !existingTables.has('mo_unbuilds') ||
     !existingTables.has('reorder_rules');
 
+  let hasMissingTahap7ManualLotExpiry = !moCols.has('expiry_date');
+  if (!hasMissingTahap7ManualLotExpiry) {
+    try {
+      const idxRes = await pool.query<{ indexdef: string | null }>(
+        `SELECT indexdef FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND tablename = 'manufacturing_orders'
+           AND indexname = 'idx_mo_company_batch_lot_uq'
+         LIMIT 1`
+      );
+      const indexDef = idxRes.rows[0]?.indexdef ?? '';
+      if (!indexDef || !indexDef.toLowerCase().includes('product_id')) {
+        hasMissingTahap7ManualLotExpiry = true;
+      }
+    } catch {
+      // Leave check as column-based if pg_indexes isn't readable
+    }
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -450,7 +469,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap3Workorders &&
     !hasMissingTahap4StateConsumption &&
     !hasMissingTahap5BomTypes &&
-    !hasMissingTahap6ScrapUnbuildReorder
+    !hasMissingTahap6ScrapUnbuildReorder &&
+    !hasMissingTahap7ManualLotExpiry
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -590,6 +610,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap6);
     }
+    if (hasMissingTahap7ManualLotExpiry) {
+      const sqlTahap7 = await readMigrationSqlFile('021_manual_lot_expiry.sql');
+      if (!sqlTahap7) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 021_manual_lot_expiry.sql belum diterapkan di database. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap7);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -617,7 +648,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                           ? 'Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.'
                           : hasMissingTahap5BomTypes
                             ? 'Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.'
-                            : 'Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.';
+                            : hasMissingTahap6ScrapUnbuildReorder
+                              ? 'Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.'
+                              : 'Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

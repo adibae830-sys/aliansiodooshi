@@ -452,32 +452,283 @@ async function syncMoState(tx: DbExecutor, moId: number): Promise<MoOdooState> {
   return nextState;
 }
 
+// ============================================================================
+// TAHAP 7: MANUAL LOT & EXPIRY VALIDATION HELPERS (PURE + DB)
+// ============================================================================
+
+export function normalizeBatchLot(raw?: string | null): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
+const VALID_LOT_FORMAT_RE = /^[A-Z0-9][A-Z0-9\-_/. ]*$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!ISO_DATE_RE.test(dateStr)) return false;
+  const [yStr, mStr, dStr] = dateStr.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function validateBatchLotFormat(
+  raw?: string | null,
+  options?: { required?: boolean; label?: string }
+): string {
+  const normalized = normalizeBatchLot(raw);
+  const label = options?.label || 'Nomor Lot';
+  if (!normalized) {
+    if (options?.required) {
+      throw new Error(`${label} wajib diisi secara manual sebelum melanjutkan.`);
+    }
+    return '';
+  }
+  if (normalized.length > 64) {
+    throw new Error(`${label} "${normalized}" terlalu panjang (maksimal 64 karakter).`);
+  }
+  if (!VALID_LOT_FORMAT_RE.test(normalized)) {
+    throw new Error(
+      `Format ${label} "${normalized}" tidak valid. Gunakan huruf, angka, spasi tunggal, atau simbol - _ / .`
+    );
+  }
+  return normalized;
+}
+
+export function validateExpiryDate(
+  raw: string | null | undefined,
+  lotNumber: string,
+  productionDate?: string | null
+): string {
+  const cleanLot = normalizeBatchLot(lotNumber) || '(tanpa nomor lot)';
+  const cleanExpiry = String(raw ?? '').trim();
+  if (!cleanExpiry) {
+    throw new Error(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanLot}`);
+  }
+  if (!isValidCalendarDate(cleanExpiry)) {
+    throw new Error(
+      `Format tanggal kedaluwarsa tidak valid (${cleanExpiry}) untuk lot ${cleanLot}. Gunakan format YYYY-MM-DD.`
+    );
+  }
+  const cleanProdDate = String(productionDate ?? '').trim().slice(0, 10);
+  if (cleanProdDate && isValidCalendarDate(cleanProdDate) && cleanExpiry <= cleanProdDate) {
+    throw new Error(
+      `Tanggal kedaluwarsa (${cleanExpiry}) untuk lot ${cleanLot} harus lebih besar dari tanggal produksi (${cleanProdDate}).`
+    );
+  }
+  return cleanExpiry;
+}
+
+export function isExpiryWithinMonths(
+  expiryDate?: string | null,
+  months = 6,
+  refDate?: string
+): boolean {
+  const cleanExp = String(expiryDate ?? '').trim().slice(0, 10);
+  if (!isValidCalendarDate(cleanExp)) return false;
+  const baseStr = refDate && isValidCalendarDate(refDate) ? refDate : todayDate();
+  const [by, bm, bd] = baseStr.split('-').map(Number);
+  const threshold = new Date(Date.UTC(by, bm - 1 + months, bd));
+  const thresholdStr = threshold.toISOString().slice(0, 10);
+  return cleanExp < thresholdStr;
+}
+
+export interface LotProductRow {
+  id: number;
+  moNumber: string;
+  productId: number;
+  batchLotNumber: string;
+  productName?: string | null;
+}
+
+export function checkLotProductUniqueness(
+  existingRows: LotProductRow[],
+  candidate: { productId: number; batchLotNumber: string; excludeMoId?: number }
+): { ok: boolean; normalizedLot: string; conflict?: LotProductRow; sameProductMatches: LotProductRow[] } {
+  const normalizedLot = normalizeBatchLot(candidate.batchLotNumber);
+  if (!normalizedLot) {
+    return { ok: true, normalizedLot: '', sameProductMatches: [] };
+  }
+  const sameProductMatches: LotProductRow[] = [];
+  for (const row of existingRows) {
+    if (candidate.excludeMoId && row.id === candidate.excludeMoId) continue;
+    if (normalizeBatchLot(row.batchLotNumber) !== normalizedLot) continue;
+    if (row.productId !== candidate.productId) {
+      return { ok: false, normalizedLot, conflict: row, sameProductMatches };
+    }
+    sameProductMatches.push(row);
+  }
+  return { ok: true, normalizedLot, sameProductMatches };
+}
+
+export interface LotExpiryRecord {
+  source: string;
+  productId: number;
+  lotNumber: string;
+  expiryDate: string | null | undefined;
+}
+
+export function checkLotExpiryConsistency(
+  existingRecords: LotExpiryRecord[],
+  candidate: { productId: number; lotNumber: string; expiryDate: string }
+): { ok: boolean; conflict?: { source: string; expiryDate: string } } {
+  const normalizedLot = normalizeBatchLot(candidate.lotNumber);
+  const cleanExpiry = String(candidate.expiryDate ?? '').trim();
+  if (!normalizedLot || !cleanExpiry) return { ok: true };
+  for (const rec of existingRecords) {
+    if (rec.productId !== candidate.productId) continue;
+    if (normalizeBatchLot(rec.lotNumber) !== normalizedLot) continue;
+    const recExp = String(rec.expiryDate ?? '').trim();
+    if (recExp && recExp !== cleanExpiry) {
+      return { ok: false, conflict: { source: rec.source, expiryDate: recExp } };
+    }
+  }
+  return { ok: true };
+}
+
 async function assertUniqueBatchLot(
   tx: DbExecutor,
   companyId: number,
   batchLotNumber: string,
+  productId: number,
   excludeMoId?: number
 ): Promise<void> {
-  const trimmed = batchLotNumber.trim();
-  if (!trimmed) return;
-  const cond = excludeMoId
-    ? and(
-        eq(manufacturingOrders.companyId, companyId),
-        eq(manufacturingOrders.batchLotNumber, trimmed),
-        sql`${manufacturingOrders.id} <> ${excludeMoId}`
-      )
-    : and(
-        eq(manufacturingOrders.companyId, companyId),
-        eq(manufacturingOrders.batchLotNumber, trimmed)
-      );
-  const [dup] = await tx
-    .select({ id: manufacturingOrders.id, moNumber: manufacturingOrders.moNumber })
+  const normalized = normalizeBatchLot(batchLotNumber);
+  if (!normalized) return;
+  const rows = await tx
+    .select({
+      id: manufacturingOrders.id,
+      moNumber: manufacturingOrders.moNumber,
+      productId: manufacturingOrders.productId,
+      batchLotNumber: manufacturingOrders.batchLotNumber,
+      productName: products.name,
+    })
     .from(manufacturingOrders)
-    .where(cond)
-    .limit(1);
-  if (dup) {
+    .leftJoin(products, eq(products.id, manufacturingOrders.productId))
+    .where(
+      and(
+        eq(manufacturingOrders.companyId, companyId),
+        sql`upper(btrim(${manufacturingOrders.batchLotNumber})) = ${normalized}`
+      )
+    );
+  const check = checkLotProductUniqueness(rows, {
+    productId,
+    batchLotNumber: normalized,
+    excludeMoId,
+  });
+  if (!check.ok && check.conflict) {
+    const prodLabel = check.conflict.productName || `ID #${check.conflict.productId}`;
     throw new Error(
-      `Nomor Lot/Batch "${trimmed}" sudah digunakan oleh ${dup.moNumber} pada perusahaan ini.`
+      `Nomor Lot "${normalized}" sudah digunakan oleh produk berbeda (${prodLabel}) pada ${check.conflict.moNumber}. Satu nomor lot hanya boleh dipakai ulang untuk produk yang sama.`
+    );
+  }
+}
+
+async function assertConsistentLotExpiry(
+  tx: DbExecutor,
+  companyId: number,
+  productId: number,
+  lotNumber: string,
+  expiryDate: string,
+  excludeMoId?: number
+): Promise<void> {
+  const normalizedLot = normalizeBatchLot(lotNumber);
+  const cleanExpiry = String(expiryDate ?? '').trim();
+  if (!normalizedLot || !cleanExpiry) return;
+
+  const [moRows, outRows, lotRows] = await Promise.all([
+    tx
+      .select({
+        id: manufacturingOrders.id,
+        moNumber: manufacturingOrders.moNumber,
+        productId: manufacturingOrders.productId,
+        lotNumber: manufacturingOrders.batchLotNumber,
+        expiryDate: manufacturingOrders.expiryDate,
+      })
+      .from(manufacturingOrders)
+      .where(
+        and(
+          eq(manufacturingOrders.companyId, companyId),
+          eq(manufacturingOrders.productId, productId),
+          sql`upper(btrim(${manufacturingOrders.batchLotNumber})) = ${normalizedLot}`
+        )
+      ),
+    tx
+      .select({
+        id: productionOutputs.id,
+        moNumber: manufacturingOrders.moNumber,
+        productId: manufacturingOrders.productId,
+        lotNumber: productionOutputs.batchLotNumber,
+        expiryDate: productionOutputs.expiryDate,
+      })
+      .from(productionOutputs)
+      .innerJoin(manufacturingOrders, eq(manufacturingOrders.id, productionOutputs.moId))
+      .where(
+        and(
+          eq(productionOutputs.companyId, companyId),
+          eq(manufacturingOrders.productId, productId),
+          sql`upper(btrim(${productionOutputs.batchLotNumber})) = ${normalizedLot}`
+        )
+      ),
+    tx
+      .select({
+        id: stockLots.id,
+        productId: stockLots.productId,
+        lotNumber: stockLots.lotNumber,
+        expiryDate: stockLots.expiryDate,
+        warehouseLocation: stockLots.warehouseLocation,
+      })
+      .from(stockLots)
+      .where(
+        and(
+          eq(stockLots.companyId, companyId),
+          eq(stockLots.productId, productId),
+          sql`upper(btrim(${stockLots.lotNumber})) = ${normalizedLot}`
+        )
+      ),
+  ]);
+
+  const records: LotExpiryRecord[] = [
+    ...moRows
+      .filter((r) => !(excludeMoId && r.id === excludeMoId))
+      .map((r) => ({
+        source: `MO ${r.moNumber}`,
+        productId: r.productId,
+        lotNumber: r.lotNumber,
+        expiryDate: r.expiryDate,
+      })),
+    ...outRows.map((r) => ({
+      source: `Laporan Produksi ${r.moNumber}`,
+      productId: r.productId,
+      lotNumber: r.lotNumber,
+      expiryDate: r.expiryDate,
+    })),
+    ...lotRows.map((r) => ({
+      source: `Stok Lot (${r.warehouseLocation})`,
+      productId: r.productId,
+      lotNumber: r.lotNumber,
+      expiryDate: r.expiryDate,
+    })),
+  ];
+
+  const check = checkLotExpiryConsistency(records, {
+    productId,
+    lotNumber: normalizedLot,
+    expiryDate: cleanExpiry,
+  });
+  if (!check.ok && check.conflict) {
+    throw new Error(
+      `Tanggal kedaluwarsa untuk lot "${normalizedLot}" (${cleanExpiry}) berbeda dengan tanggal yang sudah tercatat (${check.conflict.expiryDate}) pada ${check.conflict.source}.`
     );
   }
 }
@@ -485,32 +736,32 @@ async function assertUniqueBatchLot(
 async function generateUniqueBackorderLot(
   tx: DbExecutor,
   companyId: number,
+  productId: number,
   baseLot: string,
   startSeq: number
 ): Promise<{ batchLotNumber: string; seq: number }> {
+  const normalizedBase = normalizeBatchLot(baseLot);
+  if (!normalizedBase) {
+    return { batchLotNumber: '', seq: Math.max(1, startSeq) };
+  }
   let seq = Math.max(1, startSeq);
   while (seq < startSeq + 500) {
-    const candidate = `${baseLot}-BO${seq}`;
+    const candidate = `${normalizedBase}-BO${seq}`;
     const [dup] = await tx
       .select({ id: manufacturingOrders.id })
       .from(manufacturingOrders)
       .where(
         and(
           eq(manufacturingOrders.companyId, companyId),
-          eq(manufacturingOrders.batchLotNumber, candidate)
+          sql`${manufacturingOrders.productId} <> ${productId}`,
+          sql`upper(btrim(${manufacturingOrders.batchLotNumber})) = ${candidate}`
         )
       )
       .limit(1);
     if (!dup) return { batchLotNumber: candidate, seq };
     seq += 1;
   }
-  return { batchLotNumber: `${baseLot}-BO${Date.now()}`, seq };
-}
-
-function addYearsDate(years: number): string {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() + years);
-  return d.toISOString().slice(0, 10);
+  return { batchLotNumber: `${normalizedBase}-BO${Date.now()}`, seq };
 }
 
 function todayDate(): string {
@@ -2212,14 +2463,18 @@ export async function createProduct(
               }
             : {}),
           productId: product.id,
-          lotNumber:
-            input.initialLotNumber?.trim() ||
-            `LOT-${product.sku.slice(0, 4)}-${Date.now().toString().slice(-4)}`,
+          lotNumber: validateBatchLotFormat(input.initialLotNumber, {
+            required: true,
+            label: 'Nomor Lot Awal',
+          }),
           warehouseLocation: location,
           ownerPartnerId: ownership === 'client_consigned' ? input.ownerPartnerId || null : null,
           qtyOnHand: String(Number(input.initialQty)),
           qtyReserved: '0.00',
-          expiryDate: input.initialExpiryDate || addYearsDate(2),
+          expiryDate: validateExpiryDate(
+            input.initialExpiryDate,
+            input.initialLotNumber || product.sku
+          ),
           qcStatus: 'passed',
         });
       }
@@ -2506,7 +2761,7 @@ export async function addStockLot(
           }
         : {}),
       productId: product.id,
-      lotNumber: input.lotNumber.trim(),
+      lotNumber: validateBatchLotFormat(input.lotNumber, { required: true }),
       warehouseLocation,
       ownerPartnerId:
         product.ownership === 'client_consigned'
@@ -2514,7 +2769,7 @@ export async function addStockLot(
           : null,
       qtyOnHand: String(Math.max(0, input.qtyOnHand)),
       qtyReserved: '0.00',
-      expiryDate: input.expiryDate || addYearsDate(2),
+      expiryDate: validateExpiryDate(input.expiryDate, input.lotNumber),
       qcStatus: input.qcStatus || 'passed',
     };
     const [lot] = mcReady
@@ -4212,12 +4467,8 @@ async function ensureAutoDraftMosForShiSo(
       .where(and(eq(bomLines.bomId, bom.id), eq(bomLines.userId, userId)));
 
     const moNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
-    const skuSlug =
-      (fgProduct?.sku || 'HRB').split('-')[1] || fgProduct?.sku?.slice(0, 4) || 'HRB';
-    const batchLotNumber = `BATCH-${skuSlug}-${new Date()
-      .toISOString()
-      .slice(2, 7)
-      .replace('-', '')}-${String(moSeq).padStart(2, '0')}-D1`;
+    // Tahap 7: Nomor lot draft MO wajib diketik manual (tidak dibuat otomatis).
+    const batchLotNumber = '';
     moSeq += 1;
 
     let insertedMo: typeof manufacturingOrders.$inferSelect | null = null;
@@ -4919,10 +5170,13 @@ export async function createManufacturingOrdersFromSalesOrder(
               ? await getNextCompanySequence(tx, shiCompanyId, 'MO')
               : `MO-2026-${String(moSeq).padStart(3, '0')}`;
 
-          const skuSlug = (fgProduct?.sku || 'HRB').split('-')[1] || fgProduct?.sku?.slice(0, 4) || 'HRB';
-          const batchLotNumber =
-            batch.batchLotNumber?.trim() ||
-            `BATCH-${skuSlug}-${new Date().toISOString().slice(2, 7).replace('-', '')}-${String(moSeq).padStart(2, '0')}-B${splitSeq}`;
+          const batchLotNumber = validateBatchLotFormat(batch.batchLotNumber, {
+            required: false,
+          });
+          if (batchLotNumber && shiCompanyId) {
+            await assertUniqueBatchLot(tx, shiCompanyId, batchLotNumber, targetProductId);
+          }
+          const initialStage = batchLotNumber ? 'material_check' : 'draft';
           moSeq += 1;
 
           const scheduledDate =
@@ -4949,8 +5203,8 @@ export async function createManufacturingOrdersFromSalesOrder(
             qtyToProduce: qtyNum.toFixed(2),
             qtyProduced: '0.00',
             batchLotNumber,
-            stage: 'material_check',
-            ...(mcReady ? { state: computeMoState('material_check', []) } : {}),
+            stage: initialStage,
+            ...(mcReady ? { state: computeMoState(initialStage, []) } : {}),
             materialStatus: 'checking',
             qcNotes: `Formula ${bom.code} (${bom.version || 'v1.0'}) — Owner Trading #${trdCompanyId ?? shiCompanyId ?? '-'}`,
             scheduledDate,
@@ -5665,9 +5919,11 @@ export async function receiveClientMaterial(
       if (!cmr) throw new Error('Penerimaan bahan titipan klien tidak ditemukan.');
       if (cmr.state === 'received') return cmr;
 
-      const lotNumber =
-        input?.lotNumber?.trim() || `CLI-${Date.now().toString().slice(-6)}`;
-      const expiryDate = input?.expiryDate || addYearsDate(2);
+      const lotNumber = validateBatchLotFormat(input?.lotNumber, {
+        required: true,
+        label: 'Nomor Lot Bahan Titipan Klien',
+      });
+      const expiryDate = validateExpiryDate(input?.expiryDate, lotNumber);
 
       const [updatedCmr] = mcReady
         ? await tx
@@ -5744,6 +6000,7 @@ export async function scheduleManufacturingOrder(
     scheduledDate?: string;
     planningNotes?: string | null;
     batchLotNumber?: string | null;
+    expiryDate?: string | null;
     confirmSchedule?: boolean;
   },
   ctx?: ErpMutationContext
@@ -5788,9 +6045,24 @@ export async function scheduleManufacturingOrder(
         throw new Error('Format tanggal jadwal produksi harus YYYY-MM-DD.');
       }
 
-      const nextLot = input.batchLotNumber?.trim();
-      if (nextLot && nextLot !== mo.batchLotNumber) {
-        await assertUniqueBatchLot(tx, shiCompanyId, nextLot, mo.id);
+      const rawLotInput =
+        input.batchLotNumber !== undefined ? input.batchLotNumber : mo.batchLotNumber;
+      const nextLot = validateBatchLotFormat(rawLotInput, {
+        required: nextStage === 'material_check',
+        label: 'Nomor Lot',
+      });
+      if (nextLot) {
+        await assertUniqueBatchLot(tx, shiCompanyId, nextLot, mo.productId, mo.id);
+      }
+
+      const rawExpiryInput =
+        input.expiryDate !== undefined ? input.expiryDate : mo.expiryDate;
+      const nextExpiry =
+        rawExpiryInput && String(rawExpiryInput).trim()
+          ? validateExpiryDate(String(rawExpiryInput).trim(), nextLot || mo.moNumber, nextDate)
+          : null;
+      if (nextLot && nextExpiry) {
+        await assertConsistentLotExpiry(tx, shiCompanyId, mo.productId, nextLot, nextExpiry, mo.id);
       }
 
       const [updated] = await tx
@@ -5800,7 +6072,8 @@ export async function scheduleManufacturingOrder(
           ...(input.planningNotes !== undefined
             ? { planningNotes: input.planningNotes?.trim() || null }
             : {}),
-          ...(nextLot ? { batchLotNumber: nextLot } : {}),
+          batchLotNumber: nextLot,
+          ...(input.expiryDate !== undefined ? { expiryDate: nextExpiry } : {}),
           stage: nextStage,
         })
         .where(eq(manufacturingOrders.id, mo.id))
@@ -5896,6 +6169,11 @@ export async function advanceManufacturingStage(
           ).map(normalizeLegacyMoMove);
 
       if (mcReady && companyId && mo.stage === 'draft' && nextStage === 'material_check') {
+        const validatedLot = validateBatchLotFormat(mo.batchLotNumber, {
+          required: true,
+          label: 'Nomor Lot',
+        });
+        await assertUniqueBatchLot(tx, companyId, validatedLot, mo.productId, mo.id);
         await syncMoWorkordersFromBom(tx, mo, userId, companyId);
       }
 
@@ -9079,8 +9357,14 @@ export async function reportProductionOutput(
     const wasteQty = Math.max(0, Number(input.wasteQty || 0));
     const plannedQty = Math.max(1, Number(mo.qtyToProduce));
     const yieldPct = Number(((actualQty / plannedQty) * 100).toFixed(2));
-    const lotNum = input.batchLotNumber?.trim() || mo.batchLotNumber;
-    const expDate = input.expiryDate?.trim() || addYearsDate(2);
+    const lotNum = validateBatchLotFormat(input.batchLotNumber || mo.batchLotNumber, {
+      required: true,
+      label: 'Nomor Lot',
+    });
+    const productionDate = mo.scheduledDate || todayDate();
+    const expDate = validateExpiryDate(input.expiryDate, lotNum, productionDate);
+    await assertUniqueBatchLot(tx, shiCompanyId, lotNum, mo.productId, mo.id);
+    await assertConsistentLotExpiry(tx, shiCompanyId, mo.productId, lotNum, expDate, mo.id);
 
     const [createdOutput] = await tx
       .insert(productionOutputs)
@@ -9378,11 +9662,30 @@ export async function validateMoCompletion(
       shouldCreateBackorder ? plannedActualNum : originalQtyToProduce
     );
 
+    const prodRefDate = mo.scheduledDate || todayDate();
     if (!targetOutput) {
       const actualNum = plannedActualNum;
       const rejectNum = Math.max(0, Number(input?.rejectQty || 0));
       const wasteNum = Math.max(0, Number(input?.wasteQty || 0));
       const yieldPct = Number(((actualNum / yieldDenom) * 100).toFixed(2));
+      const validatedLot = validateBatchLotFormat(input?.batchLotNumber || mo.batchLotNumber, {
+        required: true,
+        label: 'Nomor Lot',
+      });
+      const validatedExpiry = validateExpiryDate(
+        input?.expiryDate ?? mo.expiryDate,
+        validatedLot,
+        prodRefDate
+      );
+      await assertUniqueBatchLot(tx, shiCompanyId, validatedLot, mo.productId, mo.id);
+      await assertConsistentLotExpiry(
+        tx,
+        shiCompanyId,
+        mo.productId,
+        validatedLot,
+        validatedExpiry,
+        mo.id
+      );
       const [inserted] = await tx
         .insert(productionOutputs)
         .values({
@@ -9394,8 +9697,8 @@ export async function validateMoCompletion(
           rejectQty: rejectNum.toFixed(2),
           wasteQty: wasteNum.toFixed(2),
           yieldPercent: yieldPct.toFixed(2),
-          batchLotNumber: input?.batchLotNumber?.trim() || mo.batchLotNumber,
-          expiryDate: input?.expiryDate?.trim() || addYearsDate(2),
+          batchLotNumber: validatedLot,
+          expiryDate: validatedExpiry,
           status: 'validated',
           notes: input?.notes?.trim() || null,
           reportedAt: new Date(),
@@ -9414,6 +9717,24 @@ export async function validateMoCompletion(
           ? Math.max(0, Number(input.wasteQty))
           : Number(targetOutput.wasteQty || 0);
       const yieldPct = Number(((actualNum / yieldDenom) * 100).toFixed(2));
+      const validatedLot = validateBatchLotFormat(
+        input?.batchLotNumber || targetOutput.batchLotNumber || mo.batchLotNumber,
+        { required: true, label: 'Nomor Lot' }
+      );
+      const validatedExpiry = validateExpiryDate(
+        input?.expiryDate ?? targetOutput.expiryDate ?? mo.expiryDate,
+        validatedLot,
+        prodRefDate
+      );
+      await assertUniqueBatchLot(tx, shiCompanyId, validatedLot, mo.productId, mo.id);
+      await assertConsistentLotExpiry(
+        tx,
+        shiCompanyId,
+        mo.productId,
+        validatedLot,
+        validatedExpiry,
+        mo.id
+      );
 
       const [updatedOutput] = await tx
         .update(productionOutputs)
@@ -9423,8 +9744,8 @@ export async function validateMoCompletion(
           rejectQty: rejectNum.toFixed(2),
           wasteQty: wasteNum.toFixed(2),
           yieldPercent: yieldPct.toFixed(2),
-          batchLotNumber: input?.batchLotNumber?.trim() || targetOutput.batchLotNumber,
-          expiryDate: input?.expiryDate?.trim() || targetOutput.expiryDate || addYearsDate(2),
+          batchLotNumber: validatedLot,
+          expiryDate: validatedExpiry,
           status: 'validated',
           notes: input?.notes !== undefined ? input.notes.trim() || null : targetOutput.notes,
           validatedAt: new Date(),
@@ -9672,7 +9993,11 @@ export async function validateMoCompletion(
             ownerPartnerId: mo.clientId,
             qtyOnHand: actualFgQty.toFixed(2),
             qtyReserved: actualFgQty.toFixed(2),
-            expiryDate: targetOutput.expiryDate || addYearsDate(2),
+            expiryDate: validateExpiryDate(
+              targetOutput.expiryDate,
+              targetOutput.batchLotNumber,
+              prodRefDate
+            ),
             qcStatus: 'passed',
           })
           .returning();
@@ -9706,6 +10031,7 @@ export async function validateMoCompletion(
         wasteQty: targetOutput.wasteQty,
         yieldPercent: targetOutput.yieldPercent,
         batchLotNumber: targetOutput.batchLotNumber,
+        expiryDate: targetOutput.expiryDate,
         stage: 'done',
         state: computeMoState('done', []),
         validatedByUserId: ctx.actorUserId ?? userId,
@@ -9740,7 +10066,7 @@ export async function validateMoCompletion(
           productionOutputId: targetOutput.id,
           productId: mo.productId,
           lotNumber: targetOutput.batchLotNumber,
-          expiryDate: targetOutput.expiryDate || addYearsDate(2),
+          expiryDate: targetOutput.expiryDate,
           fromLocation: 'WH-SHI/FG-Production',
           toLocation: 'WH-SHI/FG',
           qtyExpected: targetOutput.actualQtyProduced,
@@ -9787,7 +10113,7 @@ export async function validateMoCompletion(
               ownerPartnerId: mo.clientId,
               qtyOnHand: bpQty.toFixed(2),
               qtyReserved: '0.00',
-              expiryDate: targetOutput.expiryDate || addYearsDate(2),
+              expiryDate: targetOutput.expiryDate,
               qcStatus: 'passed',
             })
             .returning();
@@ -9816,19 +10142,24 @@ export async function validateMoCompletion(
     let backorderMo: typeof manufacturingOrders.$inferSelect | null = null;
     if (shouldCreateBackorder) {
       const backorderMoNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
-      const baseLot = (mo.batchLotNumber || `BATCH-${mo.id}`).replace(/-BO\d+$/i, '');
-      const requestedBoLot = input?.backorderLotNumber?.trim();
+      const baseLot = normalizeBatchLot(mo.batchLotNumber).replace(/-BO\d+$/i, '');
+      const requestedBoLot = validateBatchLotFormat(input?.backorderLotNumber, {
+        required: false,
+        label: 'Nomor Lot Backorder',
+      });
       let backorderBatchLot: string;
       let nextBackorderSeq: number;
       if (requestedBoLot) {
-        await assertUniqueBatchLot(tx, shiCompanyId, requestedBoLot);
+        await assertUniqueBatchLot(tx, shiCompanyId, requestedBoLot, mo.productId);
         backorderBatchLot = requestedBoLot;
         nextBackorderSeq = Number(mo.backorderSequence || 0) + 1;
       } else {
+        // Tahap 7: Backorder draft tidak mengarang lot; tetap kosong bila user belum mengisi manual.
         const generated = await generateUniqueBackorderLot(
           tx,
           shiCompanyId,
-          baseLot,
+          mo.productId,
+          '',
           Number(mo.backorderSequence || 0) + 1
         );
         backorderBatchLot = generated.batchLotNumber;
@@ -10153,7 +10484,7 @@ export async function validateMoCompletion(
 export async function receiveFgTransfer(
   userId: number,
   transferId: number,
-  input?: { actualQtyReceived?: number; notes?: string },
+  input?: { actualQtyReceived?: number; expiryDate?: string | null; notes?: string },
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
@@ -10186,6 +10517,24 @@ export async function receiveFgTransfer(
       .from(manufacturingOrders)
       .where(eq(manufacturingOrders.id, transfer.moId));
     if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+
+    const normalizedLot = validateBatchLotFormat(transfer.lotNumber, {
+      required: true,
+      label: 'Nomor Lot',
+    });
+    const validatedExpiry = validateExpiryDate(
+      input?.expiryDate ?? transfer.expiryDate ?? mo.expiryDate,
+      normalizedLot,
+      mo.scheduledDate || todayDate()
+    );
+    await assertConsistentLotExpiry(
+      tx,
+      shiCompanyId,
+      transfer.productId,
+      normalizedLot,
+      validatedExpiry,
+      mo.id
+    );
 
     const [fgLoc] = await tx
       .select()
@@ -10267,7 +10616,7 @@ export async function receiveFgTransfer(
           ownerPartnerId: mo.clientId,
           qtyOnHand: qtyReceived.toFixed(2),
           qtyReserved: '0.00',
-          expiryDate: transfer.expiryDate || addYearsDate(2),
+          expiryDate: validatedExpiry,
           qcStatus: 'passed',
         })
         .returning();
@@ -10530,6 +10879,18 @@ export async function receiveMaterialReturn(
       }
 
       if (isGood && !targetLotId) {
+        const retLotNumber = normalizeBatchLot(line.lotNumber) || `RET-${mr.returnNumber}-${line.componentId}`;
+        const [matchedExisting] = await tx
+          .select({ expiryDate: stockLots.expiryDate })
+          .from(stockLots)
+          .where(
+            and(
+              eq(stockLots.companyId, shiCompanyId),
+              eq(stockLots.productId, line.componentId),
+              sql`upper(btrim(${stockLots.lotNumber})) = ${retLotNumber}`
+            )
+          )
+          .limit(1);
         const [newLot] = await tx
           .insert(stockLots)
           .values({
@@ -10542,11 +10903,11 @@ export async function receiveMaterialReturn(
             locationId: rmLoc?.id ?? null,
             stockStatus: 'available',
             productId: line.componentId,
-            lotNumber: line.lotNumber || `RET-${mr.returnNumber}-${line.componentId}`,
+            lotNumber: retLotNumber,
             warehouseLocation: 'WH-SHI/RM',
             qtyOnHand: qtyRet.toFixed(2),
             qtyReserved: '0.00',
-            expiryDate: addYearsDate(2),
+            expiryDate: matchedExisting?.expiryDate || null,
             qcStatus: 'passed',
           })
           .returning();
@@ -11136,10 +11497,11 @@ export async function createGoodsReceipt(
         .where(eq(products.id, line.productId))
         .limit(1);
 
-      const cleanLot =
-        line.lotNumber?.trim() ||
-        `LOT-Q-${(prod?.sku || 'RM').slice(-4)}-${createdGr.id}-${idx + 1}`;
-      const cleanExpiry = line.expiryDate?.trim() || addYearsDate(2);
+      const cleanLot = validateBatchLotFormat(line.lotNumber, {
+        required: true,
+        label: `Nomor Lot (${prod?.name || `Produk #${line.productId}`})`,
+      });
+      const cleanExpiry = validateExpiryDate(line.expiryDate, cleanLot);
 
       // Step 5: Incoming stock ALWAYS enters WH-SHI/Quarantine (NOT available, pending QC)
       // Ownership remains Trading (ownerCompanyId = TRD) while physical location is SHI
@@ -12293,6 +12655,7 @@ export async function createRejectRecordManual(
     lotId?: number | null;
     moId?: number | null;
     qtyRejected: number;
+    expiryDate?: string | null;
     reason?: string;
   },
   ctx?: ErpMutationContext
@@ -12370,6 +12733,10 @@ export async function createRejectRecordManual(
         .returning();
       targetLotId = rejLot.id;
     } else {
+      const manualRejLot = `LOT-REJ-${Date.now().toString().slice(-5)}`;
+      const manualRejExpiry = input.expiryDate?.trim()
+        ? validateExpiryDate(input.expiryDate, manualRejLot)
+        : null;
       const [rejLot] = await tx
         .insert(stockLots)
         .values({
@@ -12383,12 +12750,12 @@ export async function createRejectRecordManual(
           stockStatus: 'rejected',
           rejectSource: input.rejectSource,
           productId: input.productId,
-          lotNumber: `LOT-REJ-${Date.now().toString().slice(-5)}`,
+          lotNumber: manualRejLot,
           warehouseLocation: 'WH-SHI/Reject',
           ownerPartnerId: null,
           qtyOnHand: qtyRej.toFixed(2),
           qtyReserved: '0.00',
-          expiryDate: addYearsDate(1),
+          expiryDate: manualRejExpiry,
           qcStatus: 'rejected',
         })
         .returning();
@@ -14138,9 +14505,11 @@ export async function receiveSubcontractPo(
     if (!po.productId) throw new Error('Produk jadi PO subkontrak tidak valid.');
 
     const qtyReceived = Number(po.qty || 0);
-    const lotNumber =
-      input?.lotNumber?.trim() || `SUB-${po.poNumber.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-4)}`;
-    const expiryDate = input?.expiryDate || addYearsDate(2);
+    const lotNumber = validateBatchLotFormat(input?.lotNumber, {
+      required: true,
+      label: 'Nomor Lot Subkontrak',
+    });
+    const expiryDate = validateExpiryDate(input?.expiryDate, lotNumber);
 
     const [createdLot] = await tx
       .insert(stockLots)
@@ -15003,7 +15372,8 @@ export async function runReplenishmentScheduler(userId: number, ctx?: ErpMutatio
 
       if (shouldManufacture && activeBom && fallbackClientId) {
         const moNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
-        const lotNumber = `SCH-${moNumber.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-4)}`;
+        // Tahap 7: Draft MO dari scheduler tidak mengarang nomor lot; wajib diisi manual.
+        const lotNumber = '';
         const [moRow] = await tx
           .insert(manufacturingOrders)
           .values({

@@ -246,6 +246,8 @@ export function normalizeLegacyMo(
 ): typeof manufacturingOrders.$inferSelect {
   return {
     ...row,
+    batchLotNumber: row.batchLotNumber,
+    expiryDate: null,
     companyId: null,
     ownerCompanyId: null,
     salesOrderLineId: null,

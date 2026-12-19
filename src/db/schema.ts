@@ -845,6 +845,7 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   wasteQty: numeric('waste_qty', { precision: 12, scale: 2 }).notNull().default('0'),
   yieldPercent: numeric('yield_percent', { precision: 6, scale: 2 }),
   batchLotNumber: text('batch_lot_number').notNull(),
+  expiryDate: text('expiry_date'),
   stage: text('stage').notNull().default('material_check'),
   state: text('state').notNull().default('confirmed'), // 'draft' | 'confirmed' | 'progress' | 'to_close' | 'done' | 'cancel' (computed from stage + mo_workorders)
   materialStatus: text('material_status').notNull().default('checking'),

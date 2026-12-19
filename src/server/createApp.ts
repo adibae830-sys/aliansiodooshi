@@ -1867,6 +1867,12 @@ export function createApiApp(): express.Express {
                   ? null
                   : String(req.body.batchLotNumber)
                 : undefined,
+            expiryDate:
+              req.body?.expiryDate !== undefined
+                ? req.body.expiryDate === null
+                  ? null
+                  : String(req.body.expiryDate)
+                : undefined,
             confirmSchedule: Boolean(req.body?.confirmSchedule),
           },
           getMutationCtx(req)

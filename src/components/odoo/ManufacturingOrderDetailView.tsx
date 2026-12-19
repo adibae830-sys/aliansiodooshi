@@ -104,6 +104,7 @@ export interface ManufacturingOrderDetailViewProps {
       scheduledDate?: string;
       planningNotes?: string | null;
       batchLotNumber?: string | null;
+      expiryDate?: string | null;
       confirmSchedule?: boolean;
     }
   ) => Promise<void>;
@@ -437,6 +438,9 @@ export function ManufacturingOrderDetailView({
   const transferColMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
   const [editingScheduleDate, setEditingScheduleDate] = useState(false);
   const [schedDate, setSchedDate] = useState(selectedMo.scheduledDate || '');
+  const [moBatchLot, setMoBatchLot] = useState(selectedMo.batchLotNumber || '');
+  const [moExpiry, setMoExpiry] = useState(selectedMo.expiryDate || '');
+  const [lotExpiryError, setLotExpiryError] = useState<string | null>(null);
   const [qcInput, setQcInput] = useState(selectedMo.qcNotes || '');
 
   // Production output / completion state
@@ -444,7 +448,8 @@ export function ManufacturingOrderDetailView({
   const [outReject, setOutReject] = useState<number>(0);
   const [outWaste, setOutWaste] = useState<number>(0);
   const [outBatchLot, setOutBatchLot] = useState<string>(selectedMo.batchLotNumber || '');
-  const [outExpiry, setOutExpiry] = useState<string>('');
+  const [outExpiry, setOutExpiry] = useState<string>(selectedMo.expiryDate || '');
+  const [outLotError, setOutLotError] = useState<string | null>(null);
   const [outNotes, setOutNotes] = useState<string>('');
 
   // Material return / scrap state
@@ -601,6 +606,9 @@ export function ManufacturingOrderDetailView({
     setTransferTypeFilter('all');
     setEditingScheduleDate(false);
     setSchedDate(selectedMo.scheduledDate || '');
+    setMoBatchLot(selectedMo.batchLotNumber || '');
+    setMoExpiry(selectedMo.expiryDate || '');
+    setLotExpiryError(null);
     setQcInput(selectedMo.qcNotes || '');
     setOutActual(
       Number(selectedMo.qtyProduced || 0) > 0
@@ -610,7 +618,8 @@ export function ManufacturingOrderDetailView({
     setOutReject(Number(selectedMo.rejectQty || 0));
     setOutWaste(Number(selectedMo.wasteQty || 0));
     setOutBatchLot(selectedMo.batchLotNumber || '');
-    setOutExpiry('');
+    setOutExpiry(selectedMo.expiryDate || '');
+    setOutLotError(null);
     setOutNotes('');
     setRetOpen(false);
     setMoQtyInput(String(Number(selectedMo.qtyProduced || 0)));
@@ -1774,11 +1783,104 @@ export function ManufacturingOrderDetailView({
     }, 40);
   };
 
+  const normalizeClientLot = (raw: string): string =>
+    raw.trim().replace(/\s+/g, ' ').toUpperCase();
+
+  const isExpiryWithinSixMonths = (expDateStr: string): boolean => {
+    const clean = expDateStr.trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+    const baseStr = todayIso && /^\d{4}-\d{2}-\d{2}$/.test(todayIso)
+      ? todayIso
+      : new Date().toISOString().slice(0, 10);
+    const [by, bm, bd] = baseStr.split('-').map(Number);
+    const threshold = new Date(Date.UTC(by, bm - 1 + 6, bd)).toISOString().slice(0, 10);
+    return clean < threshold;
+  };
+
+  const normalizedHeaderLot = normalizeClientLot(moBatchLot);
+  const headerSameProductDupMos = useMemo(() => {
+    if (!normalizedHeaderLot) return [];
+    return data.manufacturingOrders.filter(
+      (m) =>
+        m.id !== selectedMo.id &&
+        m.productId === selectedMo.productId &&
+        normalizeClientLot(m.batchLotNumber || '') === normalizedHeaderLot
+    );
+  }, [data.manufacturingOrders, selectedMo.id, selectedMo.productId, normalizedHeaderLot]);
+
+  const headerDiffProductConflictMo = useMemo(() => {
+    if (!normalizedHeaderLot) return null;
+    return (
+      data.manufacturingOrders.find(
+        (m) =>
+          m.id !== selectedMo.id &&
+          m.productId !== selectedMo.productId &&
+          normalizeClientLot(m.batchLotNumber || '') === normalizedHeaderLot
+      ) || null
+    );
+  }, [data.manufacturingOrders, selectedMo.id, selectedMo.productId, normalizedHeaderLot]);
+
+  const headerExpirySoon = isExpiryWithinSixMonths(moExpiry || selectedMo.expiryDate || '');
+  const headerLotDirty =
+    normalizedHeaderLot !== normalizeClientLot(selectedMo.batchLotNumber || '') ||
+    (moExpiry || '') !== (selectedMo.expiryDate || '');
+  const canEditHeaderLotExpiry =
+    !isTradingCompany &&
+    canPlanMo &&
+    Boolean(onScheduleMo) &&
+    (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check');
+
+  const normalizedOutLot = normalizeClientLot(outBatchLot);
+  const outSameProductDupMos = useMemo(() => {
+    if (!normalizedOutLot) return [];
+    return data.manufacturingOrders.filter(
+      (m) =>
+        m.id !== selectedMo.id &&
+        m.productId === selectedMo.productId &&
+        normalizeClientLot(m.batchLotNumber || '') === normalizedOutLot
+    );
+  }, [data.manufacturingOrders, selectedMo.id, selectedMo.productId, normalizedOutLot]);
+  const outExpirySoon = isExpiryWithinSixMonths(outExpiry);
+
+  const handleSaveHeaderLotExpiry = async () => {
+    if (!onScheduleMo) return;
+    setLotExpiryError(null);
+    const cleanedLot = normalizeClientLot(moBatchLot);
+    const cleanedExp = moExpiry.trim();
+    if (selectedMo.stage === 'material_check' && !cleanedLot) {
+      setLotExpiryError('Nomor Lot wajib diisi secara manual.');
+      return;
+    }
+    if (cleanedExp && cleanedLot && !/^\d{4}-\d{2}-\d{2}$/.test(cleanedExp)) {
+      setLotExpiryError('Format tanggal kedaluwarsa harus YYYY-MM-DD.');
+      return;
+    }
+    const prodDate = (schedDate || selectedMo.scheduledDate || '').trim();
+    if (cleanedExp && prodDate && cleanedExp <= prodDate) {
+      setLotExpiryError(
+        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot || selectedMo.moNumber} harus lebih besar dari tanggal produksi (${prodDate}).`
+      );
+      return;
+    }
+    setMoBatchLot(cleanedLot);
+    await onScheduleMo(selectedMo.id, {
+      scheduledDate: schedDate || selectedMo.scheduledDate,
+      batchLotNumber: cleanedLot,
+      expiryDate: cleanedExp || null,
+      planningNotes: selectedMo.planningNotes ?? undefined,
+      confirmSchedule: false,
+    });
+  };
+
   const handleSaveHeaderScheduleDate = async () => {
     if (!onScheduleMo || !schedDate) return;
+    setLotExpiryError(null);
+    const cleanedLot = normalizeClientLot(moBatchLot);
+    const cleanedExp = moExpiry.trim();
     await onScheduleMo(selectedMo.id, {
       scheduledDate: schedDate,
-      batchLotNumber: selectedMo.batchLotNumber,
+      batchLotNumber: cleanedLot,
+      expiryDate: cleanedExp || null,
       planningNotes: selectedMo.planningNotes ?? undefined,
       confirmSchedule: false,
     });
@@ -1787,6 +1889,20 @@ export function ManufacturingOrderDetailView({
 
   const handleConfirmDraftPlan = async () => {
     if (isTradingCompany || selectedMo.stage !== 'draft' || !canPlanMo || !onScheduleMo) return;
+    setLotExpiryError(null);
+    const cleanedLot = normalizeClientLot(moBatchLot);
+    const cleanedExp = moExpiry.trim();
+    if (!cleanedLot) {
+      setLotExpiryError('Nomor Lot wajib diisi secara manual sebelum mengonfirmasi MO.');
+      return;
+    }
+    const prodDate = (schedDate || selectedMo.scheduledDate || '').trim();
+    if (cleanedExp && prodDate && cleanedExp <= prodDate) {
+      setLotExpiryError(
+        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+      );
+      return;
+    }
     if (consumptionDirty && onUpdateMoConsumption) {
       await onUpdateMoConsumption(selectedMo.id, {
         qtyProduced: Math.max(0, Number(moQtyInput) || 0),
@@ -1795,9 +1911,11 @@ export function ManufacturingOrderDetailView({
       setManualConsumedIds({});
       setConsumptionDirty(false);
     }
+    setMoBatchLot(cleanedLot);
     await onScheduleMo(selectedMo.id, {
       scheduledDate: schedDate || selectedMo.scheduledDate,
-      batchLotNumber: selectedMo.batchLotNumber,
+      batchLotNumber: cleanedLot,
+      expiryDate: cleanedExp || null,
       planningNotes: selectedMo.planningNotes ?? undefined,
       confirmSchedule: true,
     });
@@ -1942,9 +2060,7 @@ export function ManufacturingOrderDetailView({
 
     if (targetQty > 0 && actualQty < targetQty - 0.001) {
       const remainingQty = Number(Math.max(0, targetQty - actualQty).toFixed(2));
-      const baseLot = (selectedMo.batchLotNumber || `BATCH-${selectedMo.id}`).replace(/-BO\d+$/i, '');
-      const nextSeq = Number(selectedMo.backorderSequence || 0) + 1;
-      setBackorderLotInput(`${baseLot}-BO${nextSeq}`);
+      setBackorderLotInput('');
       setPendingBackorderPayload({
         ...payload,
         actualQtyProduced: actualQty,
@@ -1992,12 +2108,14 @@ export function ManufacturingOrderDetailView({
     }
 
     if (qtyForValidation > 0) {
+      const cleanedLot = normalizeClientLot(outBatchLot || moBatchLot || selectedMo.batchLotNumber || '');
+      const cleanedExp = (outExpiry || moExpiry || selectedMo.expiryDate || '').trim();
       await executeValidateWithShortageCheck({
         actualQtyProduced: qtyForValidation,
         rejectQty: outReject,
         wasteQty: outWaste,
-        batchLotNumber: outBatchLot || undefined,
-        expiryDate: outExpiry || undefined,
+        batchLotNumber: cleanedLot || undefined,
+        expiryDate: cleanedExp || undefined,
         notes: outNotes || qcInput || undefined,
         consumedMoves: buildConsumedMovesPayload(),
       });
@@ -3509,11 +3627,94 @@ export function ManufacturingOrderDetailView({
                         : '0'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Lot/Serial Number</span>
-                    <span className="font-mono font-semibold text-slate-900">
-                      {selectedMo.batchLotNumber || '—'}
-                    </span>
+                  <div className="border-b border-slate-100 pb-2 space-y-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Nomor Lot <span className="text-rose-600">*</span>
+                        </label>
+                        {canEditHeaderLotExpiry ? (
+                          <input
+                            type="text"
+                            required
+                            value={moBatchLot}
+                            onChange={(e) => {
+                              setMoBatchLot(e.target.value);
+                              setLotExpiryError(null);
+                            }}
+                            onBlur={() => setMoBatchLot((prev) => normalizeClientLot(prev))}
+                            placeholder="Ketik manual nomor lot"
+                            className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono font-semibold bg-white text-slate-900 uppercase"
+                          />
+                        ) : (
+                          <div className="font-mono font-semibold text-slate-900 px-1 py-0.5">
+                            {selectedMo.batchLotNumber || '—'}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Tanggal Kedaluwarsa <span className="text-rose-600">*</span>
+                        </label>
+                        {canEditHeaderLotExpiry ? (
+                          <input
+                            type="date"
+                            required
+                            value={moExpiry}
+                            onChange={(e) => {
+                              setMoExpiry(e.target.value);
+                              setLotExpiryError(null);
+                            }}
+                            className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono bg-white text-slate-900"
+                          />
+                        ) : (
+                          <div className="font-mono text-slate-900 px-1 py-0.5">
+                            {selectedMo.expiryDate ? formatDate(selectedMo.expiryDate) : '—'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {canEditHeaderLotExpiry && headerLotDirty && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={busyId === `schedule-mo-${selectedMo.id}`}
+                          onClick={handleSaveHeaderLotExpiry}
+                          style={{ backgroundColor: accentColor }}
+                          className="px-2.5 py-1 rounded text-white text-[11px] font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1"
+                        >
+                          {busyId === `schedule-mo-${selectedMo.id}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Check className="w-3 h-3" />
+                          )}
+                          <span>Simpan Lot & ED</span>
+                        </button>
+                      </div>
+                    )}
+                    {lotExpiryError && (
+                      <div className="text-[11px] px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700">
+                        {lotExpiryError}
+                      </div>
+                    )}
+                    {headerDiffProductConflictMo && (
+                      <div className="text-[11px] px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700">
+                        Nomor lot <strong>{normalizedHeaderLot}</strong> sudah dipakai produk berbeda pada{' '}
+                        <strong>{headerDiffProductConflictMo.moNumber}</strong>.
+                      </div>
+                    )}
+                    {!headerDiffProductConflictMo && headerSameProductDupMos.length > 0 && (
+                      <div className="text-[11px] px-2 py-1 rounded border border-amber-200 bg-amber-50 text-amber-800">
+                        Peringatan: Lot <strong>{normalizedHeaderLot}</strong> sudah digunakan oleh{' '}
+                        {headerSameProductDupMos.length} MO lain untuk produk yang sama (
+                        {headerSameProductDupMos.map((m) => m.moNumber).join(', ')}).
+                      </div>
+                    )}
+                    {headerExpirySoon && (
+                      <div className="text-[11px] px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800 font-medium">
+                        Peringatan: Tanggal kedaluwarsa kurang dari 6 bulan dari hari ini.
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -4386,27 +4587,53 @@ export function ManufacturingOrderDetailView({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                No. Lot Batch FG
+                                Nomor Lot <span className="text-rose-600">*</span>
                               </label>
                               <input
                                 type="text"
+                                required
                                 value={outBatchLot}
-                                onChange={(e) => setOutBatchLot(e.target.value)}
-                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                                onChange={(e) => {
+                                  setOutBatchLot(e.target.value);
+                                  setOutLotError(null);
+                                }}
+                                onBlur={() => setOutBatchLot((prev) => normalizeClientLot(prev))}
+                                placeholder="Ketik manual nomor lot"
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900 uppercase"
                               />
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Kedaluwarsa
+                                Tanggal Kedaluwarsa <span className="text-rose-600">*</span>
                               </label>
                               <input
                                 type="date"
+                                required
                                 value={outExpiry}
-                                onChange={(e) => setOutExpiry(e.target.value)}
+                                onChange={(e) => {
+                                  setOutExpiry(e.target.value);
+                                  setOutLotError(null);
+                                }}
                                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900"
                               />
                             </div>
                           </div>
+                          {outLotError && (
+                            <div className="text-[11px] px-2.5 py-1.5 rounded border border-rose-200 bg-rose-50 text-rose-700">
+                              {outLotError}
+                            </div>
+                          )}
+                          {outSameProductDupMos.length > 0 && (
+                            <div className="text-[11px] px-2.5 py-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800">
+                              Peringatan: Lot <strong>{normalizedOutLot}</strong> sudah digunakan oleh MO lain untuk produk yang sama (
+                              {outSameProductDupMos.map((m) => m.moNumber).join(', ')}).
+                            </div>
+                          )}
+                          {outExpirySoon && (
+                            <div className="text-[11px] px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-800 font-medium">
+                              Peringatan: Tanggal kedaluwarsa kurang dari 6 bulan dari hari ini.
+                            </div>
+                          )}
                           <input
                             type="text"
                             placeholder="Catatan produksi / deviasi batch..."
@@ -4429,16 +4656,35 @@ export function ManufacturingOrderDetailView({
                                 <button
                                   type="button"
                                   disabled={busyId === `output-mo-${selectedMo.id}` || outActual <= 0}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    const cleanedLot = normalizeClientLot(outBatchLot);
+                                    const cleanedExp = outExpiry.trim();
+                                    if (!cleanedLot) {
+                                      setOutLotError('Nomor Lot wajib diisi secara manual.');
+                                      return;
+                                    }
+                                    if (!cleanedExp) {
+                                      setOutLotError(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanedLot}`);
+                                      return;
+                                    }
+                                    const prodDate = (selectedMo.scheduledDate || todayIso || '').trim();
+                                    if (prodDate && cleanedExp <= prodDate) {
+                                      setOutLotError(
+                                        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+                                      );
+                                      return;
+                                    }
+                                    setOutLotError(null);
+                                    setOutBatchLot(cleanedLot);
                                     onReportProductionOutput(selectedMo.id, {
                                       actualQtyProduced: outActual,
                                       rejectQty: outReject,
                                       wasteQty: outWaste,
-                                      batchLotNumber: outBatchLot || undefined,
-                                      expiryDate: outExpiry || undefined,
+                                      batchLotNumber: cleanedLot,
+                                      expiryDate: cleanedExp,
                                       notes: outNotes || undefined,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded disabled:opacity-60"
                                 >
                                   {busyId === `output-mo-${selectedMo.id}`
@@ -4455,17 +4701,36 @@ export function ManufacturingOrderDetailView({
                                     selectedMo.stage === 'done' ||
                                     selectedMo.stage === 'cancelled'
                                   }
-                                  onClick={() =>
+                                  onClick={() => {
+                                    const cleanedLot = normalizeClientLot(outBatchLot);
+                                    const cleanedExp = outExpiry.trim();
+                                    if (!cleanedLot) {
+                                      setOutLotError('Nomor Lot wajib diisi secara manual.');
+                                      return;
+                                    }
+                                    if (!cleanedExp) {
+                                      setOutLotError(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanedLot}`);
+                                      return;
+                                    }
+                                    const prodDate = (selectedMo.scheduledDate || todayIso || '').trim();
+                                    if (prodDate && cleanedExp <= prodDate) {
+                                      setOutLotError(
+                                        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+                                      );
+                                      return;
+                                    }
+                                    setOutLotError(null);
+                                    setOutBatchLot(cleanedLot);
                                     executeValidateWithShortageCheck({
                                       actualQtyProduced: outActual,
                                       rejectQty: outReject,
                                       wasteQty: outWaste,
-                                      batchLotNumber: outBatchLot || undefined,
-                                      expiryDate: outExpiry || undefined,
+                                      batchLotNumber: cleanedLot,
+                                      expiryDate: cleanedExp,
                                       notes: outNotes || undefined,
                                       consumedMoves: buildConsumedMovesPayload(),
-                                    })
-                                  }
+                                    });
+                                  }}
                                   style={{ backgroundColor: accentColor }}
                                   className="px-3.5 py-1.5 hover:opacity-95 text-white font-semibold rounded disabled:opacity-50 inline-flex items-center gap-1.5 transition-opacity"
                                 >
@@ -5516,14 +5781,14 @@ export function ManufacturingOrderDetailView({
 
               <div className="p-3 rounded border border-slate-200 bg-slate-50 space-y-1.5">
                 <label className="block text-[11px] font-semibold text-slate-700">
-                  Lot Batch Baru untuk MO Backorder (Unik per Perusahaan)
+                  Nomor Lot untuk MO Backorder (Opsional saat Draft, wajib manual sebelum konfirmasi)
                 </label>
                 <input
                   type="text"
                   value={backorderLotInput}
                   onChange={(e) => setBackorderLotInput(e.target.value)}
-                  placeholder="Otomatis jika dikosongkan"
-                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono text-xs text-slate-900"
+                  placeholder="Kosongkan untuk diisi manual nanti pada draft MO"
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono text-xs text-slate-900 uppercase"
                 />
                 <div className="text-[10px] text-slate-500">
                   Split sequence naik otomatis ke #{Number(selectedMo.splitSequence || 1) + 1}.
