@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, runDbTasks } from './index.ts';
+import { timeAsync } from '../server/perfTiming.ts';
 import {
   ensureMultiCompanyBaselineData,
   getMultiCompanySchemaNotice,
@@ -973,6 +974,7 @@ export async function getErpWorkspace(
   selectedCompanyIds?: number[] | null,
   modules?: string[]
 ) {
+  return timeAsync('workspace_total', async () => {
   try {
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady && activeCompany ? activeCompany.id : null;
@@ -995,625 +997,727 @@ export async function getErpWorkspace(
 
     const fetchWave1 = () =>
       mcReady
-        ? runDbTasks([
+        ? timeAsync('workspace_wave1', () =>
+            runDbTasks([
             // 0: partners
             () =>
               need.partners
-                ? db
-                    .select()
-                    .from(partners)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(partners.userId, userId),
-                            or(
-                              inScope(partners.companyId),
-                              eq(partners.isShared, true),
-                              isNull(partners.companyId)
+                ? timeAsync('q_partners', () =>
+                    db
+                      .select()
+                      .from(partners)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(partners.userId, userId),
+                              or(
+                                inScope(partners.companyId),
+                                eq(partners.isShared, true),
+                                isNull(partners.companyId)
+                              )
                             )
-                          )
-                        : eq(partners.userId, userId)
-                    )
-                    .orderBy(desc(partners.id))
+                          : eq(partners.userId, userId)
+                      )
+                      .orderBy(desc(partners.id))
+                  )
                 : Promise.resolve([]),
             // 1: products
             () =>
               need.products
-                ? db
-                    .select()
-                    .from(products)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(products.userId, userId),
-                            or(
-                              inScope(products.companyId),
-                              eq(products.isShared, true),
-                              isNull(products.companyId)
+                ? timeAsync('q_products', () =>
+                    db
+                      .select()
+                      .from(products)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(products.userId, userId),
+                              or(
+                                inScope(products.companyId),
+                                eq(products.isShared, true),
+                                isNull(products.companyId)
+                              )
                             )
-                          )
-                        : eq(products.userId, userId)
-                    )
-                    .orderBy(desc(products.id))
+                          : eq(products.userId, userId)
+                      )
+                      .orderBy(desc(products.id))
+                  )
                 : Promise.resolve([]),
             // 2: stockLots
             () =>
               need.stockLots
-                ? db
-                    .select()
-                    .from(stockLots)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(stockLots.userId, userId),
-                            or(
-                              inScope(stockLots.companyId),
-                              inScope(stockLots.physicalCompanyId),
-                              inScope(stockLots.ownerCompanyId)
+                ? timeAsync('q_stock_lots', () =>
+                    db
+                      .select()
+                      .from(stockLots)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(stockLots.userId, userId),
+                              or(
+                                inScope(stockLots.companyId),
+                                inScope(stockLots.physicalCompanyId),
+                                inScope(stockLots.ownerCompanyId)
+                              )
                             )
-                          )
-                        : eq(stockLots.userId, userId)
-                    )
-                    .orderBy(desc(stockLots.id))
+                          : eq(stockLots.userId, userId)
+                      )
+                      .orderBy(desc(stockLots.id))
+                  )
                 : Promise.resolve([]),
             // 3: boms
             () =>
               need.boms
-                ? db
-                    .select()
-                    .from(boms)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(boms.userId, userId),
-                            or(
-                              inScope(boms.companyId),
-                              eq(boms.isShared, true),
-                              isNull(boms.companyId)
+                ? timeAsync('q_boms', () =>
+                    db
+                      .select()
+                      .from(boms)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(boms.userId, userId),
+                              or(
+                                inScope(boms.companyId),
+                                eq(boms.isShared, true),
+                                isNull(boms.companyId)
+                              )
                             )
-                          )
-                        : eq(boms.userId, userId)
-                    )
-                    .orderBy(desc(boms.id))
+                          : eq(boms.userId, userId)
+                      )
+                      .orderBy(desc(boms.id))
+                  )
                 : Promise.resolve([]),
             // 4: salesOrders
             () =>
               need.salesOrders
-                ? db
-                    .select()
-                    .from(salesOrders)
-                    .where(
-                      hasScope
-                        ? and(eq(salesOrders.userId, userId), inScope(salesOrders.companyId))
-                        : eq(salesOrders.userId, userId)
-                    )
-                    .orderBy(desc(salesOrders.id))
+                ? timeAsync('q_sales_orders', () =>
+                    db
+                      .select()
+                      .from(salesOrders)
+                      .where(
+                        hasScope
+                          ? and(eq(salesOrders.userId, userId), inScope(salesOrders.companyId))
+                          : eq(salesOrders.userId, userId)
+                      )
+                      .orderBy(desc(salesOrders.id))
+                  )
                 : Promise.resolve([]),
             // 5: manufacturingOrders
             () =>
               need.manufacturingOrders
-                ? db
-                    .select()
-                    .from(manufacturingOrders)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(manufacturingOrders.userId, userId),
-                            or(
-                              inScope(manufacturingOrders.companyId),
-                              inScope(manufacturingOrders.ownerCompanyId)
+                ? timeAsync('q_manufacturing_orders', () =>
+                    db
+                      .select()
+                      .from(manufacturingOrders)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(manufacturingOrders.userId, userId),
+                              or(
+                                inScope(manufacturingOrders.companyId),
+                                inScope(manufacturingOrders.ownerCompanyId)
+                              )
                             )
-                          )
-                        : eq(manufacturingOrders.userId, userId)
-                    )
-                    .orderBy(desc(manufacturingOrders.id))
+                          : eq(manufacturingOrders.userId, userId)
+                      )
+                      .orderBy(desc(manufacturingOrders.id))
+                  )
                 : Promise.resolve([]),
             // 6: moMaterialMoves
             () =>
               need.moMaterialMoves
-                ? db
-                    .select()
-                    .from(moMaterialMoves)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(moMaterialMoves.userId, userId),
-                            or(
-                              inScope(moMaterialMoves.companyId),
-                              inScope(moMaterialMoves.ownerCompanyId)
+                ? timeAsync('q_mo_material_moves', () =>
+                    db
+                      .select()
+                      .from(moMaterialMoves)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(moMaterialMoves.userId, userId),
+                              or(
+                                inScope(moMaterialMoves.companyId),
+                                inScope(moMaterialMoves.ownerCompanyId)
+                              )
                             )
-                          )
-                        : eq(moMaterialMoves.userId, userId)
-                    )
+                          : eq(moMaterialMoves.userId, userId)
+                      )
+                  )
                 : Promise.resolve([]),
             // 7: purchaseOrders
             () =>
               need.purchaseOrders
-                ? db
-                    .select()
-                    .from(purchaseOrders)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(purchaseOrders.userId, userId),
-                            or(
-                              inScope(purchaseOrders.companyId),
-                              inScope(purchaseOrders.buyerCompanyId),
-                              inScope(purchaseOrders.physicalCompanyId),
-                              inScope(purchaseOrders.createdByCompanyId),
-                              inScope(purchaseOrders.intercompanyTargetCompanyId)
+                ? timeAsync('q_purchase_orders', () =>
+                    db
+                      .select()
+                      .from(purchaseOrders)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(purchaseOrders.userId, userId),
+                              or(
+                                inScope(purchaseOrders.companyId),
+                                inScope(purchaseOrders.buyerCompanyId),
+                                inScope(purchaseOrders.physicalCompanyId),
+                                inScope(purchaseOrders.createdByCompanyId),
+                                inScope(purchaseOrders.intercompanyTargetCompanyId)
+                              )
                             )
-                          )
-                        : eq(purchaseOrders.userId, userId)
-                    )
-                    .orderBy(desc(purchaseOrders.id))
+                          : eq(purchaseOrders.userId, userId)
+                      )
+                      .orderBy(desc(purchaseOrders.id))
+                  )
                 : Promise.resolve([]),
             // 8: clientMaterialReceipts
             () =>
               need.clientMaterialReceipts
-                ? db
-                    .select()
-                    .from(clientMaterialReceipts)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(clientMaterialReceipts.userId, userId),
-                            or(
-                              inScope(clientMaterialReceipts.companyId),
-                              inScope(clientMaterialReceipts.ownerCompanyId)
+                ? timeAsync('q_client_material_receipts', () =>
+                    db
+                      .select()
+                      .from(clientMaterialReceipts)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(clientMaterialReceipts.userId, userId),
+                              or(
+                                inScope(clientMaterialReceipts.companyId),
+                                inScope(clientMaterialReceipts.ownerCompanyId)
+                              )
                             )
-                          )
-                        : eq(clientMaterialReceipts.userId, userId)
-                    )
-                    .orderBy(desc(clientMaterialReceipts.id))
+                          : eq(clientMaterialReceipts.userId, userId)
+                      )
+                      .orderBy(desc(clientMaterialReceipts.id))
+                  )
                 : Promise.resolve([]),
             // 9: invoices
             () =>
               need.invoices
-                ? db
-                    .select()
-                    .from(invoices)
-                    .where(
-                      hasScope
-                        ? and(eq(invoices.userId, userId), inScope(invoices.companyId))
-                        : eq(invoices.userId, userId)
-                    )
-                    .orderBy(desc(invoices.id))
+                ? timeAsync('q_invoices', () =>
+                    db
+                      .select()
+                      .from(invoices)
+                      .where(
+                        hasScope
+                          ? and(eq(invoices.userId, userId), inScope(invoices.companyId))
+                          : eq(invoices.userId, userId)
+                      )
+                      .orderBy(desc(invoices.id))
+                  )
                 : Promise.resolve([]),
             // 10: workspaceMembers
             () =>
               need.workspaceMembers
-                ? db
-                    .select()
-                    .from(workspaceMembers)
-                    .where(
-                      hasScope
-                        ? and(
-                            eq(workspaceMembers.userId, userId),
-                            inScope(workspaceMembers.companyId)
-                          )
-                        : eq(workspaceMembers.userId, userId)
-                    )
-                    .orderBy(desc(workspaceMembers.id))
+                ? timeAsync('q_workspace_members', () =>
+                    db
+                      .select()
+                      .from(workspaceMembers)
+                      .where(
+                        hasScope
+                          ? and(
+                              eq(workspaceMembers.userId, userId),
+                              inScope(workspaceMembers.companyId)
+                            )
+                          : eq(workspaceMembers.userId, userId)
+                      )
+                      .orderBy(desc(workspaceMembers.id))
+                  )
                 : Promise.resolve([]),
             // 11: externalIntegrations
             () =>
               need.externalIntegrations
-                ? db
-                    .select()
-                    .from(externalIntegrations)
-                    .where(eq(externalIntegrations.userId, userId))
-                    .orderBy(desc(externalIntegrations.id))
+                ? timeAsync('q_external_integrations', () =>
+                    db
+                      .select()
+                      .from(externalIntegrations)
+                      .where(eq(externalIntegrations.userId, userId))
+                      .orderBy(desc(externalIntegrations.id))
+                  )
                 : Promise.resolve([]),
             // 12: productMetaMap (fast single-row query when products requested without all externalIntegrations)
             () =>
               need.products && !need.externalIntegrations
-                ? readProductMetaMap(userId)
+                ? timeAsync('q_product_meta_map', () => readProductMetaMap(userId))
                 : Promise.resolve({ rowId: null, map: {} }),
             // 13: accounts
             () =>
               need.accounts
-                ? listChartOfAccounts(userId, hasScope ? targetCompanyIds : null)
+                ? timeAsync('q_accounts', () =>
+                    listChartOfAccounts(userId, hasScope ? targetCompanyIds : null)
+                  )
                 : Promise.resolve([]),
             // 14: registeredUsers
             () =>
               includeRegisteredUsers && need.registeredUsers
-                ? listCompanyUsers(userId)
+                ? timeAsync('q_registered_users', () => listCompanyUsers(userId))
                 : Promise.resolve([]),
             // 15: allCompanies (30s cached)
-            () => listWorkspaceCompanies(userId),
+            () => timeAsync('q_all_companies', () => listWorkspaceCompanies(userId)),
             // 16: userCompanyMatrix
             () =>
               includeRegisteredUsers && need.userCompanyMatrix
-                ? listUserCompanyMatrix(userId)
+                ? timeAsync('q_user_company_matrix', () => listUserCompanyMatrix(userId))
                 : Promise.resolve([]),
             // 17: salesOrderLines
             () =>
               need.salesOrderLines && hasScope
-                ? db
-                    .select()
-                    .from(salesOrderLines)
-                    .where(and(eq(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId)))
-                    .orderBy(asc(salesOrderLines.lineOrder), asc(salesOrderLines.id))
+                ? timeAsync('q_sales_order_lines', () =>
+                    db
+                      .select()
+                      .from(salesOrderLines)
+                      .where(and(eq(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId)))
+                      .orderBy(asc(salesOrderLines.lineOrder), asc(salesOrderLines.id))
+                  )
                 : Promise.resolve([]),
             // 18: purchaseRequests
             () =>
               need.purchaseRequests && hasScope
-                ? db
-                    .select()
-                    .from(purchaseRequests)
-                    .where(
-                      and(
-                        eq(purchaseRequests.userId, userId),
-                        or(
-                          inScope(purchaseRequests.companyId),
-                          inScope(purchaseRequests.tradingOwnerId),
-                          inScope(purchaseRequests.buyerCompanyId),
-                          inScope(purchaseRequests.physicalCompanyId)
+                ? timeAsync('q_purchase_requests', () =>
+                    db
+                      .select()
+                      .from(purchaseRequests)
+                      .where(
+                        and(
+                          eq(purchaseRequests.userId, userId),
+                          or(
+                            inScope(purchaseRequests.companyId),
+                            inScope(purchaseRequests.tradingOwnerId),
+                            inScope(purchaseRequests.buyerCompanyId),
+                            inScope(purchaseRequests.physicalCompanyId)
+                          )
                         )
                       )
-                    )
-                    .orderBy(desc(purchaseRequests.id))
+                      .orderBy(desc(purchaseRequests.id))
+                  )
                 : Promise.resolve([]),
             // 19: deliveryInstructions
             () =>
               need.deliveryInstructions && hasScope
-                ? db
-                    .select()
-                    .from(deliveryInstructions)
-                    .where(
-                      or(
-                        inScope(deliveryInstructions.companyId),
-                        inScope(deliveryInstructions.tradingCompanyId)
+                ? timeAsync('q_delivery_instructions', () =>
+                    db
+                      .select()
+                      .from(deliveryInstructions)
+                      .where(
+                        or(
+                          inScope(deliveryInstructions.companyId),
+                          inScope(deliveryInstructions.tradingCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(deliveryInstructions.id))
+                      .orderBy(desc(deliveryInstructions.id))
+                  )
                 : Promise.resolve([]),
             // 20: internalWarehouseDos
             () =>
               need.internalWarehouseDos && hasScope
-                ? db
-                    .select()
-                    .from(internalWarehouseDos)
-                    .where(
-                      or(
-                        inScope(internalWarehouseDos.companyId),
-                        inScope(internalWarehouseDos.ownerCompanyId)
+                ? timeAsync('q_internal_warehouse_dos', () =>
+                    db
+                      .select()
+                      .from(internalWarehouseDos)
+                      .where(
+                        or(
+                          inScope(internalWarehouseDos.companyId),
+                          inScope(internalWarehouseDos.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(internalWarehouseDos.id))
+                      .orderBy(desc(internalWarehouseDos.id))
+                  )
                 : Promise.resolve([]),
             // 21: customerDeliveryOrders
             () =>
               need.customerDeliveryOrders && hasScope
-                ? db
-                    .select()
-                    .from(customerDeliveryOrders)
-                    .where(inScope(customerDeliveryOrders.companyId))
-                    .orderBy(desc(customerDeliveryOrders.id))
+                ? timeAsync('q_customer_delivery_orders', () =>
+                    db
+                      .select()
+                      .from(customerDeliveryOrders)
+                      .where(inScope(customerDeliveryOrders.companyId))
+                      .orderBy(desc(customerDeliveryOrders.id))
+                  )
                 : Promise.resolve([]),
             // 22: stockMoves
             () =>
               need.stockMoves && hasScope
-                ? db
-                    .select()
-                    .from(stockMoves)
-                    .where(
-                      or(
-                        inScope(stockMoves.companyId),
-                        inScope(stockMoves.physicalCompanyId),
-                        inScope(stockMoves.ownerCompanyId)
+                ? timeAsync('q_stock_moves', () =>
+                    db
+                      .select()
+                      .from(stockMoves)
+                      .where(
+                        or(
+                          inScope(stockMoves.companyId),
+                          inScope(stockMoves.physicalCompanyId),
+                          inScope(stockMoves.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(stockMoves.id))
-                    .limit(200)
+                      .orderBy(desc(stockMoves.id))
+                      .limit(200)
+                  )
                 : Promise.resolve([]),
             // 23: fgReceiptTransfers
             () =>
               need.fgReceiptTransfers && hasScope
-                ? db
-                    .select()
-                    .from(fgReceiptTransfers)
-                    .where(
-                      or(
-                        inScope(fgReceiptTransfers.companyId),
-                        inScope(fgReceiptTransfers.ownerCompanyId)
+                ? timeAsync('q_fg_receipt_transfers', () =>
+                    db
+                      .select()
+                      .from(fgReceiptTransfers)
+                      .where(
+                        or(
+                          inScope(fgReceiptTransfers.companyId),
+                          inScope(fgReceiptTransfers.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(fgReceiptTransfers.id))
+                      .orderBy(desc(fgReceiptTransfers.id))
+                  )
                 : Promise.resolve([]),
             // 24: intercompanyTransactions
             () =>
               need.intercompanyTransactions && hasScope
-                ? db
-                    .select()
-                    .from(intercompanyTransactions)
-                    .where(
-                      or(
-                        inScope(intercompanyTransactions.sourceCompanyId),
-                        inScope(intercompanyTransactions.targetCompanyId)
+                ? timeAsync('q_intercompany_transactions', () =>
+                    db
+                      .select()
+                      .from(intercompanyTransactions)
+                      .where(
+                        or(
+                          inScope(intercompanyTransactions.sourceCompanyId),
+                          inScope(intercompanyTransactions.targetCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(intercompanyTransactions.id))
+                      .orderBy(desc(intercompanyTransactions.id))
+                  )
                 : Promise.resolve([]),
             // 25: auditLogs
             () =>
               need.auditLogs && hasScope
-                ? db
-                    .select()
-                    .from(auditLogs)
-                    .where(inScope(auditLogs.companyId))
-                    .orderBy(desc(auditLogs.id))
-                    .limit(100)
+                ? timeAsync('q_audit_logs', () =>
+                    db
+                      .select()
+                      .from(auditLogs)
+                      .where(inScope(auditLogs.companyId))
+                      .orderBy(desc(auditLogs.id))
+                      .limit(100)
+                  )
                 : Promise.resolve([]),
             // 26: componentPickingRequests
             () =>
               need.componentPickingRequests && hasScope
-                ? db
-                    .select()
-                    .from(componentPickingRequests)
-                    .where(
-                      or(
-                        inScope(componentPickingRequests.companyId),
-                        inScope(componentPickingRequests.ownerCompanyId)
+                ? timeAsync('q_component_picking_requests', () =>
+                    db
+                      .select()
+                      .from(componentPickingRequests)
+                      .where(
+                        or(
+                          inScope(componentPickingRequests.companyId),
+                          inScope(componentPickingRequests.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(componentPickingRequests.id))
+                      .orderBy(desc(componentPickingRequests.id))
+                  )
                 : Promise.resolve([]),
             // 27: materialReturns
             () =>
               need.materialReturns && hasScope
-                ? db
-                    .select()
-                    .from(materialReturns)
-                    .where(
-                      or(
-                        inScope(materialReturns.companyId),
-                        inScope(materialReturns.ownerCompanyId)
+                ? timeAsync('q_material_returns', () =>
+                    db
+                      .select()
+                      .from(materialReturns)
+                      .where(
+                        or(
+                          inScope(materialReturns.companyId),
+                          inScope(materialReturns.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(materialReturns.id))
+                      .orderBy(desc(materialReturns.id))
+                  )
                 : Promise.resolve([]),
             // 28: goodsReceipts
             () =>
               need.goodsReceipts && hasScope
-                ? db
-                    .select()
-                    .from(goodsReceipts)
-                    .where(
-                      or(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
-                    )
-                    .orderBy(desc(goodsReceipts.id))
+                ? timeAsync('q_goods_receipts', () =>
+                    db
+                      .select()
+                      .from(goodsReceipts)
+                      .where(
+                        or(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
+                      )
+                      .orderBy(desc(goodsReceipts.id))
+                  )
                 : Promise.resolve([]),
             // 29: qcInspections
             () =>
               need.qcInspections && hasScope
-                ? db
-                    .select()
-                    .from(qcInspections)
-                    .where(
-                      or(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
-                    )
-                    .orderBy(desc(qcInspections.id))
+                ? timeAsync('q_qc_inspections', () =>
+                    db
+                      .select()
+                      .from(qcInspections)
+                      .where(
+                        or(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
+                      )
+                      .orderBy(desc(qcInspections.id))
+                  )
                 : Promise.resolve([]),
             // 30: qcSortingRecords
             () =>
               need.qcSortingRecords && hasScope
-                ? db
-                    .select()
-                    .from(qcSortingRecords)
-                    .where(
-                      or(
-                        inScope(qcSortingRecords.companyId),
-                        inScope(qcSortingRecords.ownerCompanyId)
+                ? timeAsync('q_qc_sorting_records', () =>
+                    db
+                      .select()
+                      .from(qcSortingRecords)
+                      .where(
+                        or(
+                          inScope(qcSortingRecords.companyId),
+                          inScope(qcSortingRecords.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(qcSortingRecords.id))
+                      .orderBy(desc(qcSortingRecords.id))
+                  )
                 : Promise.resolve([]),
             // 31: rejectRecords
             () =>
               need.rejectRecords && hasScope
-                ? db
-                    .select()
-                    .from(rejectRecords)
-                    .where(
-                      or(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
-                    )
-                    .orderBy(desc(rejectRecords.id))
+                ? timeAsync('q_reject_records', () =>
+                    db
+                      .select()
+                      .from(rejectRecords)
+                      .where(
+                        or(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
+                      )
+                      .orderBy(desc(rejectRecords.id))
+                  )
                 : Promise.resolve([]),
             // 32: vendorReturns
             () =>
               need.vendorReturns && hasScope
-                ? db
-                    .select()
-                    .from(vendorReturns)
-                    .where(
-                      or(
-                        inScope(vendorReturns.companyId),
-                        inScope(vendorReturns.buyerCompanyId),
-                        inScope(vendorReturns.ownerCompanyId)
+                ? timeAsync('q_vendor_returns', () =>
+                    db
+                      .select()
+                      .from(vendorReturns)
+                      .where(
+                        or(
+                          inScope(vendorReturns.companyId),
+                          inScope(vendorReturns.buyerCompanyId),
+                          inScope(vendorReturns.ownerCompanyId)
+                        )
                       )
-                    )
-                    .orderBy(desc(vendorReturns.id))
+                      .orderBy(desc(vendorReturns.id))
+                  )
                 : Promise.resolve([]),
             // 33: journals
             () =>
               need.journals && hasScope
-                ? db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id))
+                ? timeAsync('q_journals', () =>
+                    db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id))
+                  )
                 : Promise.resolve([]),
             // 34: taxConfigurations
             () =>
               need.taxConfigurations && hasScope
-                ? db
-                    .select()
-                    .from(taxConfigurations)
-                    .where(inScope(taxConfigurations.companyId))
-                    .orderBy(asc(taxConfigurations.id))
+                ? timeAsync('q_tax_configurations', () =>
+                    db
+                      .select()
+                      .from(taxConfigurations)
+                      .where(inScope(taxConfigurations.companyId))
+                      .orderBy(asc(taxConfigurations.id))
+                  )
                 : Promise.resolve([]),
             // 35: fiscalPeriods
             () =>
               need.fiscalPeriods && hasScope
-                ? db
-                    .select()
-                    .from(fiscalPeriods)
-                    .where(inScope(fiscalPeriods.companyId))
-                    .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month))
+                ? timeAsync('q_fiscal_periods', () =>
+                    db
+                      .select()
+                      .from(fiscalPeriods)
+                      .where(inScope(fiscalPeriods.companyId))
+                      .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month))
+                  )
                 : Promise.resolve([]),
             // 36: bankAccounts
             () =>
               need.bankAccounts && hasScope
-                ? db
-                    .select()
-                    .from(bankAccounts)
-                    .where(inScope(bankAccounts.companyId))
-                    .orderBy(asc(bankAccounts.id))
+                ? timeAsync('q_bank_accounts', () =>
+                    db
+                      .select()
+                      .from(bankAccounts)
+                      .where(inScope(bankAccounts.companyId))
+                      .orderBy(asc(bankAccounts.id))
+                  )
                 : Promise.resolve([]),
             // 37: accountingConfigs
             () =>
               need.accountingConfig && hasScope
-                ? db
-                    .select()
-                    .from(companyAccountingConfigs)
-                    .where(inScope(companyAccountingConfigs.companyId))
+                ? timeAsync('q_accounting_config', () =>
+                    db
+                      .select()
+                      .from(companyAccountingConfigs)
+                      .where(inScope(companyAccountingConfigs.companyId))
+                  )
                 : Promise.resolve([]),
             // 38: journalEntries
             () =>
               need.journalEntries && hasScope
-                ? db
-                    .select()
-                    .from(journalEntries)
-                    .where(inScope(journalEntries.companyId))
-                    .orderBy(desc(journalEntries.entryDate), desc(journalEntries.id))
-                    .limit(300)
+                ? timeAsync('q_journal_entries', () =>
+                    db
+                      .select()
+                      .from(journalEntries)
+                      .where(inScope(journalEntries.companyId))
+                      .orderBy(desc(journalEntries.entryDate), desc(journalEntries.id))
+                      .limit(300)
+                  )
                 : Promise.resolve([]),
             // 39: payments
             () =>
               need.payments && hasScope
-                ? db
-                    .select()
-                    .from(payments)
-                    .where(inScope(payments.companyId))
-                    .orderBy(desc(payments.paymentDate), desc(payments.id))
-                    .limit(300)
+                ? timeAsync('q_payments', () =>
+                    db
+                      .select()
+                      .from(payments)
+                      .where(inScope(payments.companyId))
+                      .orderBy(desc(payments.paymentDate), desc(payments.id))
+                      .limit(300)
+                  )
                 : Promise.resolve([]),
           ])
-        : runDbTasks([
+          )
+        : timeAsync('workspace_wave1_legacy', () =>
+            runDbTasks([
             // Legacy single-company schema fallback
             () =>
               need.partners
-                ? db
-                    .select(LEGACY_PARTNER_COLS)
-                    .from(partners)
-                    .where(eq(partners.userId, userId))
-                    .orderBy(desc(partners.id))
-                    .then((rows) => rows.map(normalizeLegacyPartner))
+                ? timeAsync('q_partners_legacy', () =>
+                    db
+                      .select(LEGACY_PARTNER_COLS)
+                      .from(partners)
+                      .where(eq(partners.userId, userId))
+                      .orderBy(desc(partners.id))
+                      .then((rows) => rows.map(normalizeLegacyPartner))
+                  )
                 : Promise.resolve([]),
             () =>
               need.products
-                ? db
-                    .select(LEGACY_PRODUCT_COLS)
-                    .from(products)
-                    .where(eq(products.userId, userId))
-                    .orderBy(desc(products.id))
-                    .then((rows) => rows.map(normalizeLegacyProduct))
+                ? timeAsync('q_products_legacy', () =>
+                    db
+                      .select(LEGACY_PRODUCT_COLS)
+                      .from(products)
+                      .where(eq(products.userId, userId))
+                      .orderBy(desc(products.id))
+                      .then((rows) => rows.map(normalizeLegacyProduct))
+                  )
                 : Promise.resolve([]),
             () =>
               need.stockLots
-                ? db
-                    .select(LEGACY_STOCK_LOT_COLS)
-                    .from(stockLots)
-                    .where(eq(stockLots.userId, userId))
-                    .orderBy(desc(stockLots.id))
-                    .then((rows) => rows.map(normalizeLegacyStockLot))
+                ? timeAsync('q_stock_lots_legacy', () =>
+                    db
+                      .select(LEGACY_STOCK_LOT_COLS)
+                      .from(stockLots)
+                      .where(eq(stockLots.userId, userId))
+                      .orderBy(desc(stockLots.id))
+                      .then((rows) => rows.map(normalizeLegacyStockLot))
+                  )
                 : Promise.resolve([]),
             () =>
               need.boms
-                ? db
-                    .select(LEGACY_BOM_COLS)
-                    .from(boms)
-                    .where(eq(boms.userId, userId))
-                    .orderBy(desc(boms.id))
-                    .then((rows) => rows.map(normalizeLegacyBom))
+                ? timeAsync('q_boms_legacy', () =>
+                    db
+                      .select(LEGACY_BOM_COLS)
+                      .from(boms)
+                      .where(eq(boms.userId, userId))
+                      .orderBy(desc(boms.id))
+                      .then((rows) => rows.map(normalizeLegacyBom))
+                  )
                 : Promise.resolve([]),
             () =>
               need.salesOrders
-                ? db
-                    .select(LEGACY_SALES_ORDER_COLS)
-                    .from(salesOrders)
-                    .where(eq(salesOrders.userId, userId))
-                    .orderBy(desc(salesOrders.id))
-                    .then((rows) => rows.map(normalizeLegacySalesOrder))
+                ? timeAsync('q_sales_orders_legacy', () =>
+                    db
+                      .select(LEGACY_SALES_ORDER_COLS)
+                      .from(salesOrders)
+                      .where(eq(salesOrders.userId, userId))
+                      .orderBy(desc(salesOrders.id))
+                      .then((rows) => rows.map(normalizeLegacySalesOrder))
+                  )
                 : Promise.resolve([]),
             () =>
               need.manufacturingOrders
-                ? db
-                    .select(LEGACY_MO_COLS)
-                    .from(manufacturingOrders)
-                    .where(eq(manufacturingOrders.userId, userId))
-                    .orderBy(desc(manufacturingOrders.id))
-                    .then((rows) => rows.map(normalizeLegacyMo))
+                ? timeAsync('q_manufacturing_orders_legacy', () =>
+                    db
+                      .select(LEGACY_MO_COLS)
+                      .from(manufacturingOrders)
+                      .where(eq(manufacturingOrders.userId, userId))
+                      .orderBy(desc(manufacturingOrders.id))
+                      .then((rows) => rows.map(normalizeLegacyMo))
+                  )
                 : Promise.resolve([]),
             () =>
               need.moMaterialMoves
-                ? db
-                    .select(LEGACY_MO_MOVE_COLS)
-                    .from(moMaterialMoves)
-                    .where(eq(moMaterialMoves.userId, userId))
-                    .then((rows) => rows.map(normalizeLegacyMoMove))
+                ? timeAsync('q_mo_material_moves_legacy', () =>
+                    db
+                      .select(LEGACY_MO_MOVE_COLS)
+                      .from(moMaterialMoves)
+                      .where(eq(moMaterialMoves.userId, userId))
+                      .then((rows) => rows.map(normalizeLegacyMoMove))
+                  )
                 : Promise.resolve([]),
             () =>
               need.purchaseOrders
-                ? db
-                    .select(LEGACY_PO_COLS)
-                    .from(purchaseOrders)
-                    .where(eq(purchaseOrders.userId, userId))
-                    .orderBy(desc(purchaseOrders.id))
-                    .then((rows) => rows.map(normalizeLegacyPo))
+                ? timeAsync('q_purchase_orders_legacy', () =>
+                    db
+                      .select(LEGACY_PO_COLS)
+                      .from(purchaseOrders)
+                      .where(eq(purchaseOrders.userId, userId))
+                      .orderBy(desc(purchaseOrders.id))
+                      .then((rows) => rows.map(normalizeLegacyPo))
+                  )
                 : Promise.resolve([]),
             () =>
               need.clientMaterialReceipts
-                ? db
-                    .select(LEGACY_CMR_COLS)
-                    .from(clientMaterialReceipts)
-                    .where(eq(clientMaterialReceipts.userId, userId))
-                    .orderBy(desc(clientMaterialReceipts.id))
-                    .then((rows) => rows.map(normalizeLegacyCmr))
+                ? timeAsync('q_client_material_receipts_legacy', () =>
+                    db
+                      .select(LEGACY_CMR_COLS)
+                      .from(clientMaterialReceipts)
+                      .where(eq(clientMaterialReceipts.userId, userId))
+                      .orderBy(desc(clientMaterialReceipts.id))
+                      .then((rows) => rows.map(normalizeLegacyCmr))
+                  )
                 : Promise.resolve([]),
             () =>
               need.invoices
-                ? db
-                    .select(LEGACY_INVOICE_COLS)
-                    .from(invoices)
-                    .where(eq(invoices.userId, userId))
-                    .orderBy(desc(invoices.id))
-                    .then((rows) => rows.map(normalizeLegacyInvoice))
+                ? timeAsync('q_invoices_legacy', () =>
+                    db
+                      .select(LEGACY_INVOICE_COLS)
+                      .from(invoices)
+                      .where(eq(invoices.userId, userId))
+                      .orderBy(desc(invoices.id))
+                      .then((rows) => rows.map(normalizeLegacyInvoice))
+                  )
                 : Promise.resolve([]),
             () =>
               need.workspaceMembers
-                ? db
-                    .select(LEGACY_WORKSPACE_MEMBER_COLS)
-                    .from(workspaceMembers)
-                    .where(eq(workspaceMembers.userId, userId))
-                    .orderBy(desc(workspaceMembers.id))
-                    .then((rows) => rows.map(normalizeLegacyWorkspaceMember))
+                ? timeAsync('q_workspace_members_legacy', () =>
+                    db
+                      .select(LEGACY_WORKSPACE_MEMBER_COLS)
+                      .from(workspaceMembers)
+                      .where(eq(workspaceMembers.userId, userId))
+                      .orderBy(desc(workspaceMembers.id))
+                      .then((rows) => rows.map(normalizeLegacyWorkspaceMember))
+                  )
                 : Promise.resolve([]),
             () =>
               need.externalIntegrations
-                ? db
-                    .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
-                    .from(externalIntegrations)
-                    .where(eq(externalIntegrations.userId, userId))
-                    .orderBy(desc(externalIntegrations.id))
-                    .then((rows) => rows.map(normalizeLegacyExternalIntegration))
+                ? timeAsync('q_external_integrations_legacy', () =>
+                    db
+                      .select(LEGACY_EXTERNAL_INTEGRATION_COLS)
+                      .from(externalIntegrations)
+                      .where(eq(externalIntegrations.userId, userId))
+                      .orderBy(desc(externalIntegrations.id))
+                      .then((rows) => rows.map(normalizeLegacyExternalIntegration))
+                  )
                 : Promise.resolve([]),
             () =>
               need.products && !need.externalIntegrations
-                ? readProductMetaMap(userId)
+                ? timeAsync('q_product_meta_map_legacy', () => readProductMetaMap(userId))
                 : Promise.resolve({ rowId: null, map: {} }),
-            () => (need.accounts ? listChartOfAccounts(userId, companyId) : Promise.resolve([])),
+            () =>
+              need.accounts
+                ? timeAsync('q_accounts_legacy', () => listChartOfAccounts(userId, companyId))
+                : Promise.resolve([]),
             () =>
               includeRegisteredUsers && need.registeredUsers
-                ? listCompanyUsers(userId)
+                ? timeAsync('q_registered_users_legacy', () => listCompanyUsers(userId))
                 : Promise.resolve([]),
             () => Promise.resolve([]),
             () => Promise.resolve([]),
@@ -1640,18 +1744,21 @@ export async function getErpWorkspace(
             () => Promise.resolve([]),
             () => Promise.resolve([]),
             () => Promise.resolve([]),
-          ]);
+          ])
+          );
 
     let wave1 = await fetchWave1();
     if (need.partners && wave1[0].length === 0) {
-      const totalPartners = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(partners)
-        .where(eq(partners.userId, userId));
+      const totalPartners = await timeAsync('q_partners_count_check', () =>
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(partners)
+          .where(eq(partners.userId, userId))
+      );
       if ((totalPartners[0]?.count || 0) === 0) {
-        await ensureStarterData(userId);
+        await timeAsync('q_ensure_starter_data', () => ensureStarterData(userId));
         if (mcReady) {
-          await ensureMultiCompanyBaselineData(userId);
+          await timeAsync('q_ensure_mc_baseline', () => ensureMultiCompanyBaselineData(userId));
         }
         wave1 = await fetchWave1();
       }
@@ -1712,39 +1819,52 @@ export async function getErpWorkspace(
       need.journals &&
       (journalRows.length === 0 || accountingConfigRows.length === 0)
     ) {
-      await ensureCompanyAccountingDefaults(
-        db,
-        userId,
-        companyId,
-        activeCompany?.code || 'CO',
-        activeCompany?.companyRole || 'trading'
+      await timeAsync('q_ensure_accounting_defaults', () =>
+        ensureCompanyAccountingDefaults(
+          db,
+          userId,
+          companyId,
+          activeCompany?.code || 'CO',
+          activeCompany?.companyRole || 'trading'
+        )
       );
       [journalRows, taxConfigRows, fiscalPeriodRows, bankAccountRows, accountingConfigRows] =
         await runDbTasks([
-          () => db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id)),
           () =>
-            db
-              .select()
-              .from(taxConfigurations)
-              .where(inScope(taxConfigurations.companyId))
-              .orderBy(asc(taxConfigurations.id)),
+            timeAsync('q_journals_reload', () =>
+              db.select().from(journals).where(inScope(journals.companyId)).orderBy(asc(journals.id))
+            ),
           () =>
-            db
-              .select()
-              .from(fiscalPeriods)
-              .where(inScope(fiscalPeriods.companyId))
-              .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month)),
+            timeAsync('q_tax_configurations_reload', () =>
+              db
+                .select()
+                .from(taxConfigurations)
+                .where(inScope(taxConfigurations.companyId))
+                .orderBy(asc(taxConfigurations.id))
+            ),
           () =>
-            db
-              .select()
-              .from(bankAccounts)
-              .where(inScope(bankAccounts.companyId))
-              .orderBy(asc(bankAccounts.id)),
+            timeAsync('q_fiscal_periods_reload', () =>
+              db
+                .select()
+                .from(fiscalPeriods)
+                .where(inScope(fiscalPeriods.companyId))
+                .orderBy(asc(fiscalPeriods.year), asc(fiscalPeriods.month))
+            ),
           () =>
-            db
-              .select()
-              .from(companyAccountingConfigs)
-              .where(inScope(companyAccountingConfigs.companyId)),
+            timeAsync('q_bank_accounts_reload', () =>
+              db
+                .select()
+                .from(bankAccounts)
+                .where(inScope(bankAccounts.companyId))
+                .orderBy(asc(bankAccounts.id))
+            ),
+          () =>
+            timeAsync('q_accounting_config_reload', () =>
+              db
+                .select()
+                .from(companyAccountingConfigs)
+                .where(inScope(companyAccountingConfigs.companyId))
+            ),
         ]);
     }
 
@@ -1804,96 +1924,120 @@ export async function getErpWorkspace(
       stockScrapRows,
       moUnbuildRows,
       reorderRuleRows,
-    ] = await runDbTasks([
+    ] = await timeAsync('workspace_wave2', () =>
+      runDbTasks([
       () =>
-        getSettingsBundle(
-          userId,
-          {
-            members: need.workspaceMembers ? memberRows : [],
-            integrations: need.externalIntegrations ? companyScopedIntegrations : [],
-          },
-          companyId
+        timeAsync('q_settings_bundle', () =>
+          getSettingsBundle(
+            userId,
+            {
+              members: need.workspaceMembers ? memberRows : [],
+              integrations: need.externalIntegrations ? companyScopedIntegrations : [],
+            },
+            companyId
+          )
         ),
-      () => getProductMeta(),
+      () =>
+        need.products && need.externalIntegrations
+          ? timeAsync('q_product_meta_map', () => getProductMeta())
+          : getProductMeta(),
       () =>
         need.quality
-          ? getQualityBundle(
-              userId,
-              {
-                products: productRows,
-                stockLots: lotRows,
-                manufacturingOrders: moRows,
-                purchaseOrders: poRows,
-                salesOrders: soRows.map((so) => enrichSalesOrder(so)),
-                clientMaterialReceipts: cmrRows,
-              },
-              integrationRows,
-              companyId
+          ? timeAsync('q_quality_bundle', () =>
+              getQualityBundle(
+                userId,
+                {
+                  products: productRows,
+                  stockLots: lotRows,
+                  manufacturingOrders: moRows,
+                  purchaseOrders: poRows,
+                  salesOrders: soRows.map((so) => enrichSalesOrder(so)),
+                  clientMaterialReceipts: cmrRows,
+                },
+                integrationRows,
+                companyId
+              )
             )
           : Promise.resolve(undefined),
       () =>
         need.bomLines && visibleBomIds.length > 0
-          ? mcReady
-            ? db.select().from(bomLines).where(inArray(bomLines.bomId, visibleBomIds))
-            : db
-                .select(LEGACY_BOM_LINE_COLS)
-                .from(bomLines)
-                .where(inArray(bomLines.bomId, visibleBomIds))
-                .then((rows) => rows.map(normalizeLegacyBomLine))
+          ? timeAsync('q_bom_lines', () =>
+              mcReady
+                ? db.select().from(bomLines).where(inArray(bomLines.bomId, visibleBomIds))
+                : db
+                    .select(LEGACY_BOM_LINE_COLS)
+                    .from(bomLines)
+                    .where(inArray(bomLines.bomId, visibleBomIds))
+                    .then((rows) => rows.map(normalizeLegacyBomLine))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.purchaseOrderLines && visiblePoIds.length > 0
-          ? db
-              .select()
-              .from(purchaseOrderLines)
-              .where(inArray(purchaseOrderLines.purchaseOrderId, visiblePoIds))
-              .orderBy(asc(purchaseOrderLines.lineOrder), asc(purchaseOrderLines.id))
+          ? timeAsync('q_purchase_order_lines', () =>
+              db
+                .select()
+                .from(purchaseOrderLines)
+                .where(inArray(purchaseOrderLines.purchaseOrderId, visiblePoIds))
+                .orderBy(asc(purchaseOrderLines.lineOrder), asc(purchaseOrderLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.productionOutputs && hasScope && visibleMoIds.length > 0
-          ? db
-              .select()
-              .from(productionOutputs)
-              .where(inArray(productionOutputs.moId, visibleMoIds))
-              .orderBy(desc(productionOutputs.id))
+          ? timeAsync('q_production_outputs', () =>
+              db
+                .select()
+                .from(productionOutputs)
+                .where(inArray(productionOutputs.moId, visibleMoIds))
+                .orderBy(desc(productionOutputs.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.componentPickingLines && visiblePickingIds.length > 0
-          ? db
-              .select()
-              .from(componentPickingLines)
-              .where(inArray(componentPickingLines.pickingRequestId, visiblePickingIds))
-              .orderBy(asc(componentPickingLines.id))
+          ? timeAsync('q_component_picking_lines', () =>
+              db
+                .select()
+                .from(componentPickingLines)
+                .where(inArray(componentPickingLines.pickingRequestId, visiblePickingIds))
+                .orderBy(asc(componentPickingLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.materialReturnLines && visibleReturnIds.length > 0
-          ? db
-              .select()
-              .from(materialReturnLines)
-              .where(inArray(materialReturnLines.materialReturnId, visibleReturnIds))
-              .orderBy(asc(materialReturnLines.id))
+          ? timeAsync('q_material_return_lines', () =>
+              db
+                .select()
+                .from(materialReturnLines)
+                .where(inArray(materialReturnLines.materialReturnId, visibleReturnIds))
+                .orderBy(asc(materialReturnLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.goodsReceiptLines && visibleGrIds.length > 0
-          ? db
-              .select()
-              .from(goodsReceiptLines)
-              .where(inArray(goodsReceiptLines.goodsReceiptId, visibleGrIds))
-              .orderBy(asc(goodsReceiptLines.id))
+          ? timeAsync('q_goods_receipt_lines', () =>
+              db
+                .select()
+                .from(goodsReceiptLines)
+                .where(inArray(goodsReceiptLines.goodsReceiptId, visibleGrIds))
+                .orderBy(asc(goodsReceiptLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.vendorReturnLines && visibleVendorReturnIds.length > 0
-          ? db
-              .select()
-              .from(vendorReturnLines)
-              .where(inArray(vendorReturnLines.vendorReturnId, visibleVendorReturnIds))
-              .orderBy(asc(vendorReturnLines.id))
+          ? timeAsync('q_vendor_return_lines', () =>
+              db
+                .select()
+                .from(vendorReturnLines)
+                .where(inArray(vendorReturnLines.vendorReturnId, visibleVendorReturnIds))
+                .orderBy(asc(vendorReturnLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.warehouses && allCompanyIds.length > 0
           ? cachedWarehouses
             ? Promise.resolve(cachedWarehouses.warehouses as Array<typeof warehouses.$inferSelect>)
-            : db.select().from(warehouses).where(inArray(warehouses.companyId, allCompanyIds))
+            : timeAsync('q_warehouses', () =>
+                db.select().from(warehouses).where(inArray(warehouses.companyId, allCompanyIds))
+              )
           : Promise.resolve([]),
       () =>
         mcReady && need.warehouseLocations && allCompanyIds.length > 0
@@ -1901,116 +2045,145 @@ export async function getErpWorkspace(
             ? Promise.resolve(
                 cachedWarehouses.warehouseLocations as Array<typeof warehouseLocations.$inferSelect>
               )
-            : db
-                .select()
-                .from(warehouseLocations)
-                .where(inArray(warehouseLocations.companyId, allCompanyIds))
+            : timeAsync('q_warehouse_locations', () =>
+                db
+                  .select()
+                  .from(warehouseLocations)
+                  .where(inArray(warehouseLocations.companyId, allCompanyIds))
+              )
           : Promise.resolve([]),
       () =>
         mcReady && need.deliveryInstructionLines && visibleDiIds.length > 0
-          ? db
-              .select()
-              .from(deliveryInstructionLines)
-              .where(inArray(deliveryInstructionLines.deliveryInstructionId, visibleDiIds))
-              .orderBy(asc(deliveryInstructionLines.id))
+          ? timeAsync('q_delivery_instruction_lines', () =>
+              db
+                .select()
+                .from(deliveryInstructionLines)
+                .where(inArray(deliveryInstructionLines.deliveryInstructionId, visibleDiIds))
+                .orderBy(asc(deliveryInstructionLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.internalWarehouseDoLines && visibleIntDoIds.length > 0
-          ? db
-              .select()
-              .from(internalWarehouseDoLines)
-              .where(inArray(internalWarehouseDoLines.internalDoId, visibleIntDoIds))
-              .orderBy(asc(internalWarehouseDoLines.id))
+          ? timeAsync('q_internal_warehouse_do_lines', () =>
+              db
+                .select()
+                .from(internalWarehouseDoLines)
+                .where(inArray(internalWarehouseDoLines.internalDoId, visibleIntDoIds))
+                .orderBy(asc(internalWarehouseDoLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.customerDeliveryOrderLines && visibleCustDoIds.length > 0
-          ? db
-              .select()
-              .from(customerDeliveryOrderLines)
-              .where(inArray(customerDeliveryOrderLines.customerDoId, visibleCustDoIds))
-              .orderBy(asc(customerDeliveryOrderLines.id))
+          ? timeAsync('q_customer_delivery_order_lines', () =>
+              db
+                .select()
+                .from(customerDeliveryOrderLines)
+                .where(inArray(customerDeliveryOrderLines.customerDoId, visibleCustDoIds))
+                .orderBy(asc(customerDeliveryOrderLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.invoiceLines && visibleInvoiceIds.length > 0
-          ? db
-              .select()
-              .from(invoiceLines)
-              .where(inArray(invoiceLines.invoiceId, visibleInvoiceIds))
-              .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id))
+          ? timeAsync('q_invoice_lines', () =>
+              db
+                .select()
+                .from(invoiceLines)
+                .where(inArray(invoiceLines.invoiceId, visibleInvoiceIds))
+                .orderBy(asc(invoiceLines.lineOrder), asc(invoiceLines.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.journalItems && visibleJournalEntryIds.length > 0
-          ? db
-              .select()
-              .from(journalItems)
-              .where(inArray(journalItems.journalEntryId, visibleJournalEntryIds))
-              .orderBy(asc(journalItems.id))
+          ? timeAsync('q_journal_items', () =>
+              db
+                .select()
+                .from(journalItems)
+                .where(inArray(journalItems.journalEntryId, visibleJournalEntryIds))
+                .orderBy(asc(journalItems.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.workcenters && allCompanyIds.length > 0
-          ? db
-              .select()
-              .from(workcenters)
-              .where(inArray(workcenters.companyId, allCompanyIds))
-              .orderBy(asc(workcenters.code), asc(workcenters.id))
+          ? timeAsync('q_workcenters', () =>
+              db
+                .select()
+                .from(workcenters)
+                .where(inArray(workcenters.companyId, allCompanyIds))
+                .orderBy(asc(workcenters.code), asc(workcenters.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.bomOperations && visibleBomIds.length > 0
-          ? db
-              .select()
-              .from(bomOperations)
-              .where(inArray(bomOperations.bomId, visibleBomIds))
-              .orderBy(asc(bomOperations.sequence), asc(bomOperations.id))
+          ? timeAsync('q_bom_operations', () =>
+              db
+                .select()
+                .from(bomOperations)
+                .where(inArray(bomOperations.bomId, visibleBomIds))
+                .orderBy(asc(bomOperations.sequence), asc(bomOperations.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.bomByproducts && visibleBomIds.length > 0
-          ? db
-              .select()
-              .from(bomByproducts)
-              .where(inArray(bomByproducts.bomId, visibleBomIds))
-              .orderBy(asc(bomByproducts.id))
+          ? timeAsync('q_bom_byproducts', () =>
+              db
+                .select()
+                .from(bomByproducts)
+                .where(inArray(bomByproducts.bomId, visibleBomIds))
+                .orderBy(asc(bomByproducts.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.bomChangeLogs && visibleBomIds.length > 0
-          ? db
-              .select()
-              .from(bomChangeLog)
-              .where(inArray(bomChangeLog.bomId, visibleBomIds))
-              .orderBy(desc(bomChangeLog.changedAt), desc(bomChangeLog.id))
+          ? timeAsync('q_bom_change_log', () =>
+              db
+                .select()
+                .from(bomChangeLog)
+                .where(inArray(bomChangeLog.bomId, visibleBomIds))
+                .orderBy(desc(bomChangeLog.changedAt), desc(bomChangeLog.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.moWorkorders && visibleMoIds.length > 0
-          ? db
-              .select()
-              .from(moWorkorders)
-              .where(inArray(moWorkorders.moId, visibleMoIds))
-              .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id))
+          ? timeAsync('q_mo_workorders', () =>
+              db
+                .select()
+                .from(moWorkorders)
+                .where(inArray(moWorkorders.moId, visibleMoIds))
+                .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.stockScraps && hasScope
-          ? db
-              .select()
-              .from(stockScraps)
-              .where(inScope(stockScraps.companyId))
-              .orderBy(desc(stockScraps.createdAt), desc(stockScraps.id))
+          ? timeAsync('q_stock_scraps', () =>
+              db
+                .select()
+                .from(stockScraps)
+                .where(inScope(stockScraps.companyId))
+                .orderBy(desc(stockScraps.createdAt), desc(stockScraps.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.moUnbuilds && hasScope
-          ? db
-              .select()
-              .from(moUnbuilds)
-              .where(inScope(moUnbuilds.companyId))
-              .orderBy(desc(moUnbuilds.createdAt), desc(moUnbuilds.id))
+          ? timeAsync('q_mo_unbuilds', () =>
+              db
+                .select()
+                .from(moUnbuilds)
+                .where(inScope(moUnbuilds.companyId))
+                .orderBy(desc(moUnbuilds.createdAt), desc(moUnbuilds.id))
+            )
           : Promise.resolve([]),
       () =>
         mcReady && need.reorderRules && hasScope
-          ? db
-              .select()
-              .from(reorderRules)
-              .where(inScope(reorderRules.companyId))
-              .orderBy(asc(reorderRules.productId), asc(reorderRules.id))
+          ? timeAsync('q_reorder_rules', () =>
+              db
+                .select()
+                .from(reorderRules)
+                .where(inScope(reorderRules.companyId))
+                .orderBy(asc(reorderRules.productId), asc(reorderRules.id))
+            )
           : Promise.resolve([]),
-    ]);
+    ])
+    );
 
     if (
       mcReady &&
@@ -2277,6 +2450,7 @@ export async function getErpWorkspace(
       { cause: error }
     );
   }
+  });
 }
 
 export async function createPartner(

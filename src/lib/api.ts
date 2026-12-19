@@ -24,6 +24,19 @@ export function getSelectedCompanyHeaderIds(): number[] {
   return selectedCompanyHeaderIds;
 }
 
+export function isDebugPerfEnabled(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('debugPerf') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function logDebugPerf(label: string, payload: Record<string, unknown>): void {
+  if (!isDebugPerfEnabled()) return;
+  console.log(`[perf] ${label}`, payload);
+}
+
 export async function apiRequest<T>(
   path: string,
   getToken: () => Promise<string | null>,
@@ -44,6 +57,8 @@ export async function apiRequest<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
+  const debugPerf = isDebugPerfEnabled();
+  const t0 = debugPerf ? performance.now() : 0;
   const res = await fetch(path, {
     ...options,
     credentials: 'include',
@@ -51,6 +66,15 @@ export async function apiRequest<T>(
   });
 
   const data = await res.json().catch(() => ({}));
+  if (debugPerf) {
+    const durMs = Math.round((performance.now() - t0) * 10) / 10;
+    const serverTiming = res.headers.get('Server-Timing');
+    console.log(`[perf] api ${options?.method || 'GET'} ${path}`, {
+      status: res.status,
+      durMs,
+      ...(serverTiming ? { serverTiming } : {}),
+    });
+  }
   if (!res.ok) {
     throw new Error(data?.error || `Permintaan gagal (${res.status})`);
   }

@@ -13,7 +13,7 @@ import {
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
-import { apiRequest, apiUploadBinary } from './lib/api';
+import { apiRequest, apiUploadBinary, isDebugPerfEnabled, logDebugPerf } from './lib/api';
 import { applyPreferencesToDocument } from './lib/preferencesTheme';
 import { I18nProvider, translate, translateMenuText } from './lib/i18n';
 import {
@@ -1090,6 +1090,8 @@ export default function App() {
         modulesToRefresh && (modulesToRefresh === 'all' || modulesToRefresh.length > 0)
           ? modulesToRefresh
           : [activeAppRef.current];
+      const debugPerf = isDebugPerfEnabled();
+      const t0 = debugPerf ? performance.now() : 0;
       await loadWorkspace({
         modules: targetMods,
         silent: true,
@@ -1097,6 +1099,10 @@ export default function App() {
         clearOtherScopes: true,
         resetCurrentModules: true,
       });
+      if (debugPerf) {
+        const refreshMs = Math.round((performance.now() - t0) * 10) / 10;
+        logDebugPerf('refreshAfterMutation', { modules: targetMods, refreshMs });
+      }
     },
     [loadWorkspace]
   );
@@ -1196,9 +1202,22 @@ export default function App() {
     refreshModules?: OdooAppKey[] | 'all'
   ) => {
     setBusyId(busyKey);
+    const debugPerf = isDebugPerfEnabled();
     try {
+      const tMut0 = debugPerf ? performance.now() : 0;
       await fn();
+      const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+      const tRef0 = debugPerf ? performance.now() : 0;
       await refreshAfterMutation(refreshModules);
+      if (debugPerf) {
+        const refreshMs = Math.round((performance.now() - tRef0) * 10) / 10;
+        logDebugPerf('action', {
+          action: busyKey,
+          mutationMs,
+          refreshMs,
+          refreshModules: refreshModules ?? [activeAppRef.current],
+        });
+      }
       showToast('ok', successMsg);
     } catch (err: unknown) {
       showToast(
@@ -1214,12 +1233,24 @@ export default function App() {
 
   const handleCreateProduct = async (payload: ProductFormPayload): Promise<number | void> => {
     setBusyId('save-product');
+    const debugPerf = isDebugPerfEnabled();
     try {
+      const tMut0 = debugPerf ? performance.now() : 0;
       const created = await apiRequest<{ id: number }>('/api/products', getToken, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+      const tRef0 = debugPerf ? performance.now() : 0;
       await refreshAfterMutation();
+      if (debugPerf) {
+        logDebugPerf('action', {
+          action: 'save-product',
+          mutationMs,
+          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+          refreshModules: [activeAppRef.current],
+        });
+      }
       showToast('ok', translate(activePreferences.language, 'toast.saveProductOk'));
       return created?.id;
     } catch (err: unknown) {
@@ -1244,8 +1275,11 @@ export default function App() {
     notes?: string;
   }): Promise<number | void> => {
     const keyId = payload.customerDoId || payload.internalWarehouseDoId || payload.salesOrderId || 'new';
-    setBusyId(`draft-trd-inv-${keyId}`);
+    const busyKey = `draft-trd-inv-${keyId}`;
+    setBusyId(busyKey);
+    const debugPerf = isDebugPerfEnabled();
     try {
+      const tMut0 = debugPerf ? performance.now() : 0;
       const res = await apiRequest<{ invoice?: { id: number; invoiceNumber: string } }>(
         '/api/invoices/trading-sales',
         getToken,
@@ -1254,7 +1288,17 @@ export default function App() {
           body: JSON.stringify(payload),
         }
       );
+      const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+      const tRef0 = debugPerf ? performance.now() : 0;
       await refreshAfterMutation(['invoicing', 'sales']);
+      if (debugPerf) {
+        logDebugPerf('action', {
+          action: busyKey,
+          mutationMs,
+          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+          refreshModules: ['invoicing', 'sales'],
+        });
+      }
       showToast(
         'ok',
         `Draft Faktur Penjualan Customer ${res?.invoice?.invoiceNumber || ''} dibuat (siap di-Posting Finance).`
@@ -1279,8 +1323,11 @@ export default function App() {
     notes?: string;
   }): Promise<number | void> => {
     const keyId = payload.internalWarehouseDoId || payload.salesOrderId || 'new';
-    setBusyId(`draft-shi-inv-${keyId}`);
+    const busyKey = `draft-shi-inv-${keyId}`;
+    setBusyId(busyKey);
+    const debugPerf = isDebugPerfEnabled();
     try {
+      const tMut0 = debugPerf ? performance.now() : 0;
       const res = await apiRequest<{ invoice?: { id: number; invoiceNumber: string } }>(
         '/api/invoices/shi-service',
         getToken,
@@ -1289,7 +1336,17 @@ export default function App() {
           body: JSON.stringify(payload),
         }
       );
+      const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+      const tRef0 = debugPerf ? performance.now() : 0;
       await refreshAfterMutation(['invoicing', 'sales']);
+      if (debugPerf) {
+        logDebugPerf('action', {
+          action: busyKey,
+          mutationMs,
+          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+          refreshModules: ['invoicing', 'sales'],
+        });
+      }
       showToast(
         'ok',
         `Draft Invoice Jasa Maklon ${res?.invoice?.invoiceNumber || ''} dibuat ke Trading.`
@@ -2147,6 +2204,8 @@ export default function App() {
                 onRepairIntegrityCheck={
                   isAdminUser
                     ? async () => {
+                        const debugPerf = isDebugPerfEnabled();
+                        const tMut0 = debugPerf ? performance.now() : 0;
                         const res = await apiRequest<{
                           repaired: {
                             residualsRepaired: number;
@@ -2158,7 +2217,17 @@ export default function App() {
                         }>('/api/admin/integrity-check/repair', getToken, {
                           method: 'POST',
                         });
+                        const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                        const tRef0 = debugPerf ? performance.now() : 0;
                         await refreshAfterMutation(['invoicing', 'sales']);
+                        if (debugPerf) {
+                          logDebugPerf('action', {
+                            action: 'integrity-check-repair',
+                            mutationMs,
+                            refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                            refreshModules: ['invoicing', 'sales'],
+                          });
+                        }
                         return res;
                       }
                     : undefined
@@ -2174,7 +2243,9 @@ export default function App() {
               busyId={busyId}
               onCreateSo={async (payload, confirmAfter) => {
                 setBusyId('save-so');
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number }>(
                     '/api/sales-orders',
                     getToken,
@@ -2187,13 +2258,33 @@ export default function App() {
                     await apiRequest(`/api/sales-orders/${created.id}/confirm`, getToken, {
                       method: 'POST',
                     });
+                    const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                    const tRef0 = debugPerf ? performance.now() : 0;
                     await refreshAfterMutation(['sales']);
+                    if (debugPerf) {
+                      logDebugPerf('action', {
+                        action: 'save-so-confirm',
+                        mutationMs,
+                        refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                        refreshModules: ['sales'],
+                      });
+                    }
                     showToast(
                       'ok',
                       'Penawaran disimpan & dikonfirmasi menjadi Sales Order.'
                     );
                   } else {
+                    const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                    const tRef0 = debugPerf ? performance.now() : 0;
                     await refreshAfterMutation(['sales']);
+                    if (debugPerf) {
+                      logDebugPerf('action', {
+                        action: 'save-so',
+                        mutationMs,
+                        refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                        refreshModules: ['sales'],
+                      });
+                    }
                     showToast('ok', 'Penawaran Quotation tersimpan.');
                   }
                   return created?.id;
@@ -2391,8 +2482,11 @@ export default function App() {
               jumpSoId={jumpSoId}
               onConsumeJumpSoId={() => setJumpSoId(null)}
               onCreateMaklonPoFromSo={async (soId, payload) => {
-                setBusyId(`maklon-po-${soId}`);
+                const busyKey = `maklon-po-${soId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; poNumber: string }>(
                     `/api/trading/sales-orders/${soId}/create-maklon-po`,
                     getToken,
@@ -2401,7 +2495,17 @@ export default function App() {
                       body: JSON.stringify(payload || { autoSend: true }),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['sales']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['sales'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
@@ -2420,14 +2524,27 @@ export default function App() {
                 }
               }}
               onCreateShiSoFromPo={async (poId) => {
-                setBusyId(`shi-so-from-po-${poId}`);
+                const busyKey = `shi-so-from-po-${poId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; orderNumber: string }>(
                     `/api/shi/intercompany-pos/${poId}/create-sales-order`,
                     getToken,
                     { method: 'POST' }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['sales']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['sales'],
+                    });
+                  }
                   if (created?.id) {
                     setJumpSoId(created.id);
                   }
@@ -2449,8 +2566,11 @@ export default function App() {
                 }
               }}
               onCreateMoFromSo={async (soId, payload) => {
-                setBusyId(`create-mo-so-${soId}`);
+                const busyKey = `create-mo-so-${soId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const res = await apiRequest<{
                     mos?: Array<{ id: number; moNumber: string }>;
                     mo?: { id: number; moNumber: string };
@@ -2460,7 +2580,17 @@ export default function App() {
                     method: 'POST',
                     body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
                   });
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['sales']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['sales'],
+                    });
+                  }
                   const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
                   const prCount = res?.purchaseRequests?.length || 0;
                   const pickingCount = res?.pickings?.length || 0;
@@ -2692,15 +2822,28 @@ export default function App() {
                 )
               }
               onValidateMoCompletion={async (moId, payload) => {
-                setBusyId(`validate-mo-${moId}`);
+                const busyKey = `validate-mo-${moId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const res = await apiRequest<{
                     backorderMo?: { moNumber: string; qtyToProduce: string } | null;
                   }>(`/api/manufacturing-orders/${moId}/validate-completion`, getToken, {
                     method: 'POST',
                     body: JSON.stringify(payload || {}),
                   });
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['manufacturing', 'inventory', 'sales', 'purchase']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['manufacturing', 'inventory', 'sales', 'purchase'],
+                    });
+                  }
                   if (res?.backorderMo) {
                     showToast(
                       'ok',
@@ -2835,8 +2978,11 @@ export default function App() {
                 )
               }
               onCreateMaklonPoFromSo={async (soId, payload) => {
-                setBusyId(`maklon-po-${soId}`);
+                const busyKey = `maklon-po-${soId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; poNumber: string }>(
                     `/api/trading/sales-orders/${soId}/create-maklon-po`,
                     getToken,
@@ -2845,7 +2991,17 @@ export default function App() {
                       body: JSON.stringify(payload || { autoSend: true }),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['sales', 'manufacturing']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['sales', 'manufacturing'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `PO Jasa Maklon ${created?.poNumber || ''} ke PT SHI berhasil diterbitkan.`
@@ -2864,8 +3020,11 @@ export default function App() {
                 }
               }}
               onCreateMoFromSo={async (soId, payload) => {
-                setBusyId(`create-mo-so-${soId}`);
+                const busyKey = `create-mo-so-${soId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const res = await apiRequest<{
                     mos?: Array<{ id: number; moNumber: string }>;
                     mo?: { id: number; moNumber: string };
@@ -2875,7 +3034,17 @@ export default function App() {
                     method: 'POST',
                     body: JSON.stringify({ salesOrderId: soId, ...(payload || {}) }),
                   });
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['sales', 'manufacturing']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['sales', 'manufacturing'],
+                    });
+                  }
                   const createdMos = res?.mos || (res?.mo ? [res.mo] : []);
                   const prCount = res?.purchaseRequests?.length || 0;
                   const pickingCount = res?.pickings?.length || 0;
@@ -3453,7 +3622,9 @@ export default function App() {
               }
               onConvertPrsToPo={async (payload) => {
                 setBusyId('convert-pr-to-po');
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; poNumber: string }>(
                     '/api/purchase-requests/convert-to-po',
                     getToken,
@@ -3462,7 +3633,17 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['inventory', 'purchase', 'manufacturing']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'convert-pr-to-po',
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['inventory', 'purchase', 'manufacturing'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
@@ -3687,7 +3868,9 @@ export default function App() {
               }
               onRunScheduler={async () => {
                 setBusyId('run-scheduler');
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const res = await apiRequest<{
                     checkedRules: number;
                     createdMos: Array<{ moNumber: string }>;
@@ -3695,7 +3878,17 @@ export default function App() {
                   }>('/api/replenishment/run-scheduler', getToken, {
                     method: 'POST',
                   });
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['inventory', 'manufacturing', 'purchase']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'run-scheduler',
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['inventory', 'manufacturing', 'purchase'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `Scheduler selesai: ${res.checkedRules} aturan dicek, ${res.createdMos.length} Draft MO & ${res.createdPrs.length} PR dibuat.`
@@ -3721,7 +3914,9 @@ export default function App() {
               onChangeSubMenu={(sub) => setAppSubMenu('purchase', sub)}
               onCreatePo={async (payload) => {
                 setBusyId('save-po');
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number }>(
                     '/api/purchase-orders',
                     getToken,
@@ -3730,7 +3925,17 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['purchase']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'save-po',
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['purchase'],
+                    });
+                  }
                   showToast('ok', 'Permintaan Penawaran / Order Pembelian berhasil dibuat.');
                   return created?.id;
                 } catch (err: unknown) {
@@ -3791,16 +3996,29 @@ export default function App() {
               filterMoId={jumpPurchaseMoId}
               onClearFilterMoId={() => setJumpPurchaseMoId(null)}
               onCreateShiSoFromPo={async (poId) => {
-                setBusyId(`shi-so-from-po-${poId}`);
+                const busyKey = `shi-so-from-po-${poId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; orderNumber: string }>(
                     `/api/shi/intercompany-pos/${poId}/create-sales-order`,
                     getToken,
                     { method: 'POST' }
                   );
-                  await refreshAfterMutation(
-                    created?.id && canAccessApp('sales') ? ['purchase', 'sales'] : ['purchase']
-                  );
+                  const refreshMods: OdooAppKey[] =
+                    created?.id && canAccessApp('sales') ? ['purchase', 'sales'] : ['purchase'];
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
+                  await refreshAfterMutation(refreshMods);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: refreshMods,
+                    });
+                  }
                   showToast(
                     'ok',
                     `Draft Sales Order Jasa Maklon ${created?.orderNumber || ''} berhasil dibuat di PT SHI.`
@@ -3864,7 +4082,9 @@ export default function App() {
               }}
               onConvertPrsToPo={async (payload) => {
                 setBusyId('convert-pr-to-po');
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; poNumber: string }>(
                     '/api/purchase-requests/convert-to-po',
                     getToken,
@@ -3873,7 +4093,17 @@ export default function App() {
                       body: JSON.stringify(payload),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['purchase']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: 'convert-pr-to-po',
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['purchase'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `PO Trading ${created?.poNumber || ''} berhasil diterbitkan (Ship-To Gudang PT SHI).`
@@ -3892,8 +4122,11 @@ export default function App() {
                 }
               }}
               onCreateVendorBillFromPo={async (poId, state) => {
-                setBusyId(`create-bill-po-${poId}`);
+                const busyKey = `create-bill-po-${poId}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const created = await apiRequest<{ id: number; invoiceNumber: string }>(
                     `/api/purchase-orders/${poId}/create-bill`,
                     getToken,
@@ -3902,7 +4135,17 @@ export default function App() {
                       body: JSON.stringify({ state: state || 'draft' }),
                     }
                   );
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['purchase']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['purchase'],
+                    });
+                  }
                   showToast(
                     'ok',
                     `Vendor Bill ${created?.invoiceNumber || ''} diterbitkan atas nama Trading (Ship-To Gudang SHI).`
@@ -4278,8 +4521,11 @@ export default function App() {
                 )
               }
               onTestIntegration={async (id) => {
-                setBusyId(`test-api-${id}`);
+                const busyKey = `test-api-${id}`;
+                setBusyId(busyKey);
+                const debugPerf = isDebugPerfEnabled();
                 try {
+                  const tMut0 = debugPerf ? performance.now() : 0;
                   const res = await apiRequest<{
                     ok: boolean;
                     statusCode: number;
@@ -4287,7 +4533,17 @@ export default function App() {
                   }>(`/api/settings/integrations/${id}/test`, getToken, {
                     method: 'POST',
                   });
+                  const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                  const tRef0 = debugPerf ? performance.now() : 0;
                   await refreshAfterMutation(['settings']);
+                  if (debugPerf) {
+                    logDebugPerf('action', {
+                      action: busyKey,
+                      mutationMs,
+                      refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                      refreshModules: ['settings'],
+                    });
+                  }
                   showToast(res.ok ? 'ok' : 'err', `Hasil Uji API: ${res.statusText}`);
                   return res;
                 } catch (err: unknown) {
@@ -4438,6 +4694,8 @@ export default function App() {
               onRepairIntegrityCheck={
                 isAdminUser
                   ? async () => {
+                      const debugPerf = isDebugPerfEnabled();
+                      const tMut0 = debugPerf ? performance.now() : 0;
                       const res = await apiRequest<{
                         repaired: {
                           residualsRepaired: number;
@@ -4449,7 +4707,17 @@ export default function App() {
                       }>('/api/admin/integrity-check/repair', getToken, {
                         method: 'POST',
                       });
+                      const mutationMs = debugPerf ? Math.round((performance.now() - tMut0) * 10) / 10 : 0;
+                      const tRef0 = debugPerf ? performance.now() : 0;
                       await refreshAfterMutation(['invoicing', 'sales']);
+                      if (debugPerf) {
+                        logDebugPerf('action', {
+                          action: 'integrity-check-repair',
+                          mutationMs,
+                          refreshMs: Math.round((performance.now() - tRef0) * 10) / 10,
+                          refreshModules: ['invoicing', 'sales'],
+                        });
+                      }
                       return res;
                     }
                   : undefined

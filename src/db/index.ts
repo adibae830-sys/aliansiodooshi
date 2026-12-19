@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
+import { getCurrentPerfTracker, recordTiming } from '../server/perfTiming.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -176,16 +177,79 @@ export async function runWithCompanyDbContext<T>(
     .filter((id) => Number.isInteger(id) && id > 0)
     .join(',');
 
-  return rawDb.transaction(async (tx) => {
-    await tx.execute(sql`
-      SELECT
-        set_config('app.current_user_id', ${String(ctx.userId)}, true),
-        set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
-        set_config('app.allowed_company_ids', ${allowedCsv}, true),
-        set_config('app.selected_company_ids', ${selectedCsv}, true)
-    `);
-    return dbContextStorage.run(tx as unknown as AppDb, fn);
-  });
+  const tracker = getCurrentPerfTracker();
+  if (!tracker) {
+    return rawDb.transaction(async (tx) => {
+      await tx.execute(sql`
+        SELECT
+          set_config('app.current_user_id', ${String(ctx.userId)}, true),
+          set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
+          set_config('app.allowed_company_ids', ${allowedCsv}, true),
+          set_config('app.selected_company_ids', ${selectedCsv}, true)
+      `);
+      return dbContextStorage.run(tx as unknown as AppDb, fn);
+    });
+  }
+
+  const connectStart = performance.now();
+  const client = await pool.connect();
+  recordTiming('tx_connect', performance.now() - connectStart);
+
+  const origQuery = client.query.bind(client);
+  const patchedQuery = ((...args: unknown[]) => {
+    const first = args[0];
+    const text =
+      typeof first === 'string'
+        ? first
+        : first && typeof first === 'object' && 'text' in first && typeof (first as { text?: unknown }).text === 'string'
+          ? (first as { text: string }).text
+          : '';
+    const trimmed = text.trim().toLowerCase();
+    const lastArg = args[args.length - 1];
+    const hasCallback = typeof lastArg === 'function';
+    if (!hasCallback && (trimmed === 'begin' || trimmed === 'commit' || trimmed === 'rollback')) {
+      const t0 = performance.now();
+      const result = (origQuery as (...a: unknown[]) => unknown)(...args);
+      if (result && typeof (result as Promise<unknown>).finally === 'function') {
+        return (result as Promise<unknown>).finally(() => {
+          recordTiming(`tx_${trimmed}`, performance.now() - t0);
+        });
+      }
+      recordTiming(`tx_${trimmed}`, performance.now() - t0);
+      return result;
+    }
+    return (origQuery as (...a: unknown[]) => unknown)(...args);
+  }) as typeof client.query;
+
+  client.query = patchedQuery;
+  let releaseError: Error | undefined;
+  try {
+    const clientDb = drizzle(client, { schema });
+    return await clientDb.transaction(async (tx) => {
+      const setCfgStart = performance.now();
+      await tx.execute(sql`
+        SELECT
+          set_config('app.current_user_id', ${String(ctx.userId)}, true),
+          set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
+          set_config('app.allowed_company_ids', ${allowedCsv}, true),
+          set_config('app.selected_company_ids', ${selectedCsv}, true)
+      `);
+      recordTiming('tx_set_config', performance.now() - setCfgStart);
+
+      const queryStart = performance.now();
+      try {
+        return await dbContextStorage.run(tx as unknown as AppDb, fn);
+      } finally {
+        recordTiming('tx_query', performance.now() - queryStart);
+      }
+    });
+  } catch (err) {
+    if (err instanceof Error) releaseError = err;
+    throw err;
+  } finally {
+    client.query = origQuery;
+    client.release(releaseError && /connection|terminated|closed/i.test(releaseError.message) ? releaseError : undefined);
+  }
 }
 
 /**

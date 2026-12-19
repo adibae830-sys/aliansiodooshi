@@ -1784,6 +1784,78 @@ var init_schema = __esm({
   }
 });
 
+// src/server/perfTiming.ts
+function sanitizeTimingName(raw) {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+  return cleaned || "metric";
+}
+function createPerfTracker() {
+  const entries = [];
+  return {
+    entries,
+    startedAt: performance.now(),
+    record(name, durMs, desc7) {
+      if (!Number.isFinite(durMs) || durMs < 0) return;
+      entries.push({
+        name: sanitizeTimingName(name),
+        durMs: Math.round(durMs * 10) / 10,
+        ...desc7 ? { desc: desc7.replace(/"/g, "'") } : {}
+      });
+    }
+  };
+}
+function getCurrentPerfTracker() {
+  return perfStorage.getStore();
+}
+async function runWithPerfTracker(fn, existing) {
+  const tracker = existing ?? createPerfTracker();
+  const result = await perfStorage.run(tracker, () => fn(tracker));
+  return { result, tracker };
+}
+function recordTiming(name, durMs, desc7) {
+  const tracker = perfStorage.getStore();
+  if (!tracker) return;
+  tracker.record(name, durMs, desc7);
+}
+async function timeAsync(name, fn, desc7) {
+  const tracker = perfStorage.getStore();
+  if (!tracker) {
+    return await fn();
+  }
+  const t0 = performance.now();
+  try {
+    return await fn();
+  } finally {
+    tracker.record(name, performance.now() - t0, desc7);
+  }
+}
+function formatServerTimingHeader(entries) {
+  return entries.map((entry) => {
+    const base = `${sanitizeTimingName(entry.name)};dur=${entry.durMs.toFixed(1)}`;
+    return entry.desc ? `${base};desc="${entry.desc.replace(/"/g, "'")}"` : base;
+  }).join(", ");
+}
+function appendServerTimingHeader(res, entries) {
+  if (!entries.length || res.headersSent) return;
+  const formatted = formatServerTimingHeader(entries);
+  if (!formatted) return;
+  const existing = res.getHeader("Server-Timing");
+  if (typeof existing === "string" && existing.trim()) {
+    res.setHeader("Server-Timing", `${existing}, ${formatted}`);
+  } else if (Array.isArray(existing) && existing.length > 0) {
+    res.setHeader("Server-Timing", `${existing.join(", ")}, ${formatted}`);
+  } else {
+    res.setHeader("Server-Timing", formatted);
+  }
+}
+var import_node_async_hooks, perfStorage;
+var init_perfTiming = __esm({
+  "src/server/perfTiming.ts"() {
+    import_node_async_hooks = require("node:async_hooks");
+    perfStorage = new import_node_async_hooks.AsyncLocalStorage();
+  }
+});
+
 // src/db/index.ts
 function cleanEnvUrl(raw) {
   if (!raw) return void 0;
@@ -1833,25 +1905,80 @@ async function runWithCompanyDbContext(ctx, fn) {
   const allowedCsv = Array.from(new Set(ctx.allowedCompanyIds)).filter((id) => Number.isInteger(id) && id > 0).join(",");
   const selectedIds = ctx.selectedCompanyIds && ctx.selectedCompanyIds.length > 0 ? ctx.selectedCompanyIds : [ctx.activeCompanyId];
   const selectedCsv = Array.from(new Set(selectedIds)).filter((id) => Number.isInteger(id) && id > 0).join(",");
-  return rawDb.transaction(async (tx) => {
-    await tx.execute(import_drizzle_orm2.sql`
-      SELECT
-        set_config('app.current_user_id', ${String(ctx.userId)}, true),
-        set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
-        set_config('app.allowed_company_ids', ${allowedCsv}, true),
-        set_config('app.selected_company_ids', ${selectedCsv}, true)
-    `);
-    return dbContextStorage.run(tx, fn);
+  const tracker = getCurrentPerfTracker();
+  if (!tracker) {
+    return rawDb.transaction(async (tx) => {
+      await tx.execute(import_drizzle_orm2.sql`
+        SELECT
+          set_config('app.current_user_id', ${String(ctx.userId)}, true),
+          set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
+          set_config('app.allowed_company_ids', ${allowedCsv}, true),
+          set_config('app.selected_company_ids', ${selectedCsv}, true)
+      `);
+      return dbContextStorage.run(tx, fn);
+    });
+  }
+  const connectStart = performance.now();
+  const client = await pool.connect();
+  recordTiming("tx_connect", performance.now() - connectStart);
+  const origQuery = client.query.bind(client);
+  const patchedQuery = ((...args) => {
+    const first = args[0];
+    const text2 = typeof first === "string" ? first : first && typeof first === "object" && "text" in first && typeof first.text === "string" ? first.text : "";
+    const trimmed = text2.trim().toLowerCase();
+    const lastArg = args[args.length - 1];
+    const hasCallback = typeof lastArg === "function";
+    if (!hasCallback && (trimmed === "begin" || trimmed === "commit" || trimmed === "rollback")) {
+      const t0 = performance.now();
+      const result = origQuery(...args);
+      if (result && typeof result.finally === "function") {
+        return result.finally(() => {
+          recordTiming(`tx_${trimmed}`, performance.now() - t0);
+        });
+      }
+      recordTiming(`tx_${trimmed}`, performance.now() - t0);
+      return result;
+    }
+    return origQuery(...args);
   });
+  client.query = patchedQuery;
+  let releaseError;
+  try {
+    const clientDb = (0, import_node_postgres.drizzle)(client, { schema: schema_exports });
+    return await clientDb.transaction(async (tx) => {
+      const setCfgStart = performance.now();
+      await tx.execute(import_drizzle_orm2.sql`
+        SELECT
+          set_config('app.current_user_id', ${String(ctx.userId)}, true),
+          set_config('app.active_company_id', ${String(ctx.activeCompanyId)}, true),
+          set_config('app.allowed_company_ids', ${allowedCsv}, true),
+          set_config('app.selected_company_ids', ${selectedCsv}, true)
+      `);
+      recordTiming("tx_set_config", performance.now() - setCfgStart);
+      const queryStart = performance.now();
+      try {
+        return await dbContextStorage.run(tx, fn);
+      } finally {
+        recordTiming("tx_query", performance.now() - queryStart);
+      }
+    });
+  } catch (err) {
+    if (err instanceof Error) releaseError = err;
+    throw err;
+  } finally {
+    client.query = origQuery;
+    client.release(releaseError && /connection|terminated|closed/i.test(releaseError.message) ? releaseError : void 0);
+  }
 }
-var import_node_async_hooks, import_drizzle_orm2, import_node_postgres, import_pg, createPool, pool, rawDb, dbContextStorage, db;
+var import_node_async_hooks2, import_drizzle_orm2, import_node_postgres, import_pg, createPool, pool, rawDb, dbContextStorage, db;
 var init_db = __esm({
   "src/db/index.ts"() {
-    import_node_async_hooks = require("node:async_hooks");
+    import_node_async_hooks2 = require("node:async_hooks");
     import_drizzle_orm2 = require("drizzle-orm");
     import_node_postgres = require("drizzle-orm/node-postgres");
     import_pg = require("pg");
     init_schema();
+    init_perfTiming();
     createPool = () => {
       if (!global._postgresPool) {
         const isServerless = Boolean(
@@ -1897,7 +2024,7 @@ var init_db = __esm({
     };
     pool = createPool();
     rawDb = (0, import_node_postgres.drizzle)(pool, { schema: schema_exports });
-    dbContextStorage = new import_node_async_hooks.AsyncLocalStorage();
+    dbContextStorage = new import_node_async_hooks2.AsyncLocalStorage();
     db = new Proxy(rawDb, {
       get(target, prop) {
         const active = dbContextStorage.getStore() ?? target;
@@ -9421,6 +9548,7 @@ var import_express = __toESM(require("express"), 1);
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_drizzle_orm16 = require("drizzle-orm");
 init_db();
+init_perfTiming();
 init_schema();
 init_bootstrap();
 init_companies();
@@ -9570,6 +9698,7 @@ async function uploadCompanyLogoToSupabase(companyId, fileBuffer, declaredMime) 
 init_users();
 init_companies();
 init_db();
+init_perfTiming();
 var SESSION_COOKIE_NAME = "shi_session";
 function extractAuthToken(req) {
   const authHeader = req.headers.authorization;
@@ -9940,26 +10069,47 @@ function withCompanyContext(handler2) {
       deferredSend = { hasPayload: true, payload: body };
       return bufferedRes;
     });
+    const requestStart = performance.now();
+    let trackerEntries = [];
     try {
-      await runWithCompanyDbContext(
-        {
-          userId: user.id,
-          activeCompanyId,
-          allowedCompanyIds: req.allowedCompanyIds ?? [activeCompanyId],
-          selectedCompanyIds: req.selectedCompanyIds ?? [activeCompanyId]
-        },
-        async () => {
-          await handler2(req, bufferedRes);
-        }
-      );
+      const { tracker } = await runWithPerfTracker(async () => {
+        await runWithCompanyDbContext(
+          {
+            userId: user.id,
+            activeCompanyId,
+            allowedCompanyIds: req.allowedCompanyIds ?? [activeCompanyId],
+            selectedCompanyIds: req.selectedCompanyIds ?? [activeCompanyId]
+          },
+          async () => {
+            await handler2(req, bufferedRes);
+          }
+        );
+      });
+      const totalMs = Math.round((performance.now() - requestStart) * 10) / 10;
+      tracker.record("total", totalMs);
+      trackerEntries = tracker.entries;
+      const isWorkspaceGet = req.method === "GET" && (req.path === "/api/workspace" || (req.originalUrl || "").startsWith("/api/workspace"));
+      if (isWorkspaceGet && totalMs > 800) {
+        const modulesParam = typeof req.query?.modules === "string" && req.query.modules.trim() ? req.query.modules.trim() : "all";
+        const slowest = [...trackerEntries].filter(
+          (e) => e.name !== "total" && e.name !== "tx_query" && e.name !== "workspace_total" && e.name !== "workspace_wave1" && e.name !== "workspace_wave2"
+        ).sort((a, b) => b.durMs - a.durMs).slice(0, 5).map((e) => `${e.name}=${e.durMs.toFixed(1)}ms`).join(", ");
+        console.warn(
+          `[perf] GET /api/workspace modules=${modulesParam} total=${totalMs.toFixed(1)}ms queries=${trackerEntries.length} top=[${slowest}]`
+        );
+      }
     } catch (error) {
+      const totalMs = Math.round((performance.now() - requestStart) * 10) / 10;
+      trackerEntries = [...trackerEntries, { name: "total", durMs: totalMs }];
       const msg = error instanceof Error ? error.message : "Terjadi kesalahan server.";
       if (!res.headersSent) {
+        appendServerTimingHeader(res, trackerEntries);
         return origStatus(pendingStatus >= 400 ? pendingStatus : 500).json({ error: msg });
       }
       return;
     }
     if (res.headersSent) return;
+    appendServerTimingHeader(res, trackerEntries);
     if (deferredJson.hasPayload) {
       return origStatus(pendingStatus).json(deferredJson.payload);
     }
@@ -10089,6 +10239,7 @@ async function verifyFirebaseIdToken(token) {
 // src/db/erp.ts
 var import_drizzle_orm11 = require("drizzle-orm");
 init_db();
+init_perfTiming();
 init_bootstrap();
 init_legacyColumns();
 init_companies();
@@ -12441,673 +12592,921 @@ async function saveProductMetaEntry(userId, productId, patch) {
   return nextMap;
 }
 async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCompany, selectedCompanyIds, modules) {
-  try {
-    const mcReady = isMultiCompanySchemaReady();
-    const companyId = mcReady && activeCompany ? activeCompany.id : null;
-    const targetCompanyIds = mcReady ? Array.from(
-      new Set(
-        (selectedCompanyIds && selectedCompanyIds.length > 0 ? selectedCompanyIds : companyId ? [companyId] : []).filter((id) => Number.isInteger(id) && id > 0)
-      )
-    ) : [];
-    const hasScope = targetCompanyIds.length > 0;
-    const inScope = (col) => targetCompanyIds.length === 1 ? (0, import_drizzle_orm11.eq)(col, targetCompanyIds[0]) : (0, import_drizzle_orm11.inArray)(col, targetCompanyIds);
-    const need = resolveWorkspaceDataNeeds(modules);
-    const fetchWave1 = () => mcReady ? runDbTasks([
-      // 0: partners
-      () => need.partners ? db.select().from(partners).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(partners.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(partners.companyId),
-            (0, import_drizzle_orm11.eq)(partners.isShared, true),
-            (0, import_drizzle_orm11.isNull)(partners.companyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(partners.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(partners.id)) : Promise.resolve([]),
-      // 1: products
-      () => need.products ? db.select().from(products).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(products.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(products.companyId),
-            (0, import_drizzle_orm11.eq)(products.isShared, true),
-            (0, import_drizzle_orm11.isNull)(products.companyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(products.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(products.id)) : Promise.resolve([]),
-      // 2: stockLots
-      () => need.stockLots ? db.select().from(stockLots).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(stockLots.companyId),
-            inScope(stockLots.physicalCompanyId),
-            inScope(stockLots.ownerCompanyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(stockLots.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(stockLots.id)) : Promise.resolve([]),
-      // 3: boms
-      () => need.boms ? db.select().from(boms).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(boms.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(boms.companyId),
-            (0, import_drizzle_orm11.eq)(boms.isShared, true),
-            (0, import_drizzle_orm11.isNull)(boms.companyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(boms.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(boms.id)) : Promise.resolve([]),
-      // 4: salesOrders
-      () => need.salesOrders ? db.select().from(salesOrders).where(
-        hasScope ? (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(salesOrders.userId, userId), inScope(salesOrders.companyId)) : (0, import_drizzle_orm11.eq)(salesOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(salesOrders.id)) : Promise.resolve([]),
-      // 5: manufacturingOrders
-      () => need.manufacturingOrders ? db.select().from(manufacturingOrders).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(manufacturingOrders.companyId),
-            inScope(manufacturingOrders.ownerCompanyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(manufacturingOrders.id)) : Promise.resolve([]),
-      // 6: moMaterialMoves
-      () => need.moMaterialMoves ? db.select().from(moMaterialMoves).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(moMaterialMoves.companyId),
-            inScope(moMaterialMoves.ownerCompanyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId)
-      ) : Promise.resolve([]),
-      // 7: purchaseOrders
-      () => need.purchaseOrders ? db.select().from(purchaseOrders).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(purchaseOrders.companyId),
-            inScope(purchaseOrders.buyerCompanyId),
-            inScope(purchaseOrders.physicalCompanyId),
-            inScope(purchaseOrders.createdByCompanyId),
-            inScope(purchaseOrders.intercompanyTargetCompanyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(purchaseOrders.id)) : Promise.resolve([]),
-      // 8: clientMaterialReceipts
-      () => need.clientMaterialReceipts ? db.select().from(clientMaterialReceipts).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(clientMaterialReceipts.companyId),
-            inScope(clientMaterialReceipts.ownerCompanyId)
-          )
-        ) : (0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(clientMaterialReceipts.id)) : Promise.resolve([]),
-      // 9: invoices
-      () => need.invoices ? db.select().from(invoices).where(
-        hasScope ? (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(invoices.userId, userId), inScope(invoices.companyId)) : (0, import_drizzle_orm11.eq)(invoices.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(invoices.id)) : Promise.resolve([]),
-      // 10: workspaceMembers
-      () => need.workspaceMembers ? db.select().from(workspaceMembers).where(
-        hasScope ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId),
-          inScope(workspaceMembers.companyId)
-        ) : (0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId)
-      ).orderBy((0, import_drizzle_orm11.desc)(workspaceMembers.id)) : Promise.resolve([]),
-      // 11: externalIntegrations
-      () => need.externalIntegrations ? db.select().from(externalIntegrations).where((0, import_drizzle_orm11.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(externalIntegrations.id)) : Promise.resolve([]),
-      // 12: productMetaMap (fast single-row query when products requested without all externalIntegrations)
-      () => need.products && !need.externalIntegrations ? readProductMetaMap(userId) : Promise.resolve({ rowId: null, map: {} }),
-      // 13: accounts
-      () => need.accounts ? listChartOfAccounts(userId, hasScope ? targetCompanyIds : null) : Promise.resolve([]),
-      // 14: registeredUsers
-      () => includeRegisteredUsers && need.registeredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
-      // 15: allCompanies (30s cached)
-      () => listWorkspaceCompanies(userId),
-      // 16: userCompanyMatrix
-      () => includeRegisteredUsers && need.userCompanyMatrix ? listUserCompanyMatrix(userId) : Promise.resolve([]),
-      // 17: salesOrderLines
-      () => need.salesOrderLines && hasScope ? db.select().from(salesOrderLines).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId))).orderBy((0, import_drizzle_orm11.asc)(salesOrderLines.lineOrder), (0, import_drizzle_orm11.asc)(salesOrderLines.id)) : Promise.resolve([]),
-      // 18: purchaseRequests
-      () => need.purchaseRequests && hasScope ? db.select().from(purchaseRequests).where(
-        (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(purchaseRequests.userId, userId),
-          (0, import_drizzle_orm11.or)(
-            inScope(purchaseRequests.companyId),
-            inScope(purchaseRequests.tradingOwnerId),
-            inScope(purchaseRequests.buyerCompanyId),
-            inScope(purchaseRequests.physicalCompanyId)
-          )
+  return timeAsync("workspace_total", async () => {
+    try {
+      const mcReady = isMultiCompanySchemaReady();
+      const companyId = mcReady && activeCompany ? activeCompany.id : null;
+      const targetCompanyIds = mcReady ? Array.from(
+        new Set(
+          (selectedCompanyIds && selectedCompanyIds.length > 0 ? selectedCompanyIds : companyId ? [companyId] : []).filter((id) => Number.isInteger(id) && id > 0)
         )
-      ).orderBy((0, import_drizzle_orm11.desc)(purchaseRequests.id)) : Promise.resolve([]),
-      // 19: deliveryInstructions
-      () => need.deliveryInstructions && hasScope ? db.select().from(deliveryInstructions).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(deliveryInstructions.companyId),
-          inScope(deliveryInstructions.tradingCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(deliveryInstructions.id)) : Promise.resolve([]),
-      // 20: internalWarehouseDos
-      () => need.internalWarehouseDos && hasScope ? db.select().from(internalWarehouseDos).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(internalWarehouseDos.companyId),
-          inScope(internalWarehouseDos.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(internalWarehouseDos.id)) : Promise.resolve([]),
-      // 21: customerDeliveryOrders
-      () => need.customerDeliveryOrders && hasScope ? db.select().from(customerDeliveryOrders).where(inScope(customerDeliveryOrders.companyId)).orderBy((0, import_drizzle_orm11.desc)(customerDeliveryOrders.id)) : Promise.resolve([]),
-      // 22: stockMoves
-      () => need.stockMoves && hasScope ? db.select().from(stockMoves).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(stockMoves.companyId),
-          inScope(stockMoves.physicalCompanyId),
-          inScope(stockMoves.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(stockMoves.id)).limit(200) : Promise.resolve([]),
-      // 23: fgReceiptTransfers
-      () => need.fgReceiptTransfers && hasScope ? db.select().from(fgReceiptTransfers).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(fgReceiptTransfers.companyId),
-          inScope(fgReceiptTransfers.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(fgReceiptTransfers.id)) : Promise.resolve([]),
-      // 24: intercompanyTransactions
-      () => need.intercompanyTransactions && hasScope ? db.select().from(intercompanyTransactions).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(intercompanyTransactions.sourceCompanyId),
-          inScope(intercompanyTransactions.targetCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(intercompanyTransactions.id)) : Promise.resolve([]),
-      // 25: auditLogs
-      () => need.auditLogs && hasScope ? db.select().from(auditLogs).where(inScope(auditLogs.companyId)).orderBy((0, import_drizzle_orm11.desc)(auditLogs.id)).limit(100) : Promise.resolve([]),
-      // 26: componentPickingRequests
-      () => need.componentPickingRequests && hasScope ? db.select().from(componentPickingRequests).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(componentPickingRequests.companyId),
-          inScope(componentPickingRequests.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(componentPickingRequests.id)) : Promise.resolve([]),
-      // 27: materialReturns
-      () => need.materialReturns && hasScope ? db.select().from(materialReturns).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(materialReturns.companyId),
-          inScope(materialReturns.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(materialReturns.id)) : Promise.resolve([]),
-      // 28: goodsReceipts
-      () => need.goodsReceipts && hasScope ? db.select().from(goodsReceipts).where(
-        (0, import_drizzle_orm11.or)(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm11.desc)(goodsReceipts.id)) : Promise.resolve([]),
-      // 29: qcInspections
-      () => need.qcInspections && hasScope ? db.select().from(qcInspections).where(
-        (0, import_drizzle_orm11.or)(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm11.desc)(qcInspections.id)) : Promise.resolve([]),
-      // 30: qcSortingRecords
-      () => need.qcSortingRecords && hasScope ? db.select().from(qcSortingRecords).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(qcSortingRecords.companyId),
-          inScope(qcSortingRecords.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(qcSortingRecords.id)) : Promise.resolve([]),
-      // 31: rejectRecords
-      () => need.rejectRecords && hasScope ? db.select().from(rejectRecords).where(
-        (0, import_drizzle_orm11.or)(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
-      ).orderBy((0, import_drizzle_orm11.desc)(rejectRecords.id)) : Promise.resolve([]),
-      // 32: vendorReturns
-      () => need.vendorReturns && hasScope ? db.select().from(vendorReturns).where(
-        (0, import_drizzle_orm11.or)(
-          inScope(vendorReturns.companyId),
-          inScope(vendorReturns.buyerCompanyId),
-          inScope(vendorReturns.ownerCompanyId)
-        )
-      ).orderBy((0, import_drizzle_orm11.desc)(vendorReturns.id)) : Promise.resolve([]),
-      // 33: journals
-      () => need.journals && hasScope ? db.select().from(journals).where(inScope(journals.companyId)).orderBy((0, import_drizzle_orm11.asc)(journals.id)) : Promise.resolve([]),
-      // 34: taxConfigurations
-      () => need.taxConfigurations && hasScope ? db.select().from(taxConfigurations).where(inScope(taxConfigurations.companyId)).orderBy((0, import_drizzle_orm11.asc)(taxConfigurations.id)) : Promise.resolve([]),
-      // 35: fiscalPeriods
-      () => need.fiscalPeriods && hasScope ? db.select().from(fiscalPeriods).where(inScope(fiscalPeriods.companyId)).orderBy((0, import_drizzle_orm11.asc)(fiscalPeriods.year), (0, import_drizzle_orm11.asc)(fiscalPeriods.month)) : Promise.resolve([]),
-      // 36: bankAccounts
-      () => need.bankAccounts && hasScope ? db.select().from(bankAccounts).where(inScope(bankAccounts.companyId)).orderBy((0, import_drizzle_orm11.asc)(bankAccounts.id)) : Promise.resolve([]),
-      // 37: accountingConfigs
-      () => need.accountingConfig && hasScope ? db.select().from(companyAccountingConfigs).where(inScope(companyAccountingConfigs.companyId)) : Promise.resolve([]),
-      // 38: journalEntries
-      () => need.journalEntries && hasScope ? db.select().from(journalEntries).where(inScope(journalEntries.companyId)).orderBy((0, import_drizzle_orm11.desc)(journalEntries.entryDate), (0, import_drizzle_orm11.desc)(journalEntries.id)).limit(300) : Promise.resolve([]),
-      // 39: payments
-      () => need.payments && hasScope ? db.select().from(payments).where(inScope(payments.companyId)).orderBy((0, import_drizzle_orm11.desc)(payments.paymentDate), (0, import_drizzle_orm11.desc)(payments.id)).limit(300) : Promise.resolve([])
-    ]) : runDbTasks([
-      // Legacy single-company schema fallback
-      () => need.partners ? db.select(LEGACY_PARTNER_COLS).from(partners).where((0, import_drizzle_orm11.eq)(partners.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(partners.id)).then((rows) => rows.map(normalizeLegacyPartner)) : Promise.resolve([]),
-      () => need.products ? db.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm11.eq)(products.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(products.id)).then((rows) => rows.map(normalizeLegacyProduct)) : Promise.resolve([]),
-      () => need.stockLots ? db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(stockLots.id)).then((rows) => rows.map(normalizeLegacyStockLot)) : Promise.resolve([]),
-      () => need.boms ? db.select(LEGACY_BOM_COLS).from(boms).where((0, import_drizzle_orm11.eq)(boms.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(boms.id)).then((rows) => rows.map(normalizeLegacyBom)) : Promise.resolve([]),
-      () => need.salesOrders ? db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where((0, import_drizzle_orm11.eq)(salesOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(salesOrders.id)).then((rows) => rows.map(normalizeLegacySalesOrder)) : Promise.resolve([]),
-      () => need.manufacturingOrders ? db.select(LEGACY_MO_COLS).from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(manufacturingOrders.id)).then((rows) => rows.map(normalizeLegacyMo)) : Promise.resolve([]),
-      () => need.moMaterialMoves ? db.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId)).then((rows) => rows.map(normalizeLegacyMoMove)) : Promise.resolve([]),
-      () => need.purchaseOrders ? db.select(LEGACY_PO_COLS).from(purchaseOrders).where((0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(purchaseOrders.id)).then((rows) => rows.map(normalizeLegacyPo)) : Promise.resolve([]),
-      () => need.clientMaterialReceipts ? db.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where((0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(clientMaterialReceipts.id)).then((rows) => rows.map(normalizeLegacyCmr)) : Promise.resolve([]),
-      () => need.invoices ? db.select(LEGACY_INVOICE_COLS).from(invoices).where((0, import_drizzle_orm11.eq)(invoices.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(invoices.id)).then((rows) => rows.map(normalizeLegacyInvoice)) : Promise.resolve([]),
-      () => need.workspaceMembers ? db.select(LEGACY_WORKSPACE_MEMBER_COLS).from(workspaceMembers).where((0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(workspaceMembers.id)).then((rows) => rows.map(normalizeLegacyWorkspaceMember)) : Promise.resolve([]),
-      () => need.externalIntegrations ? db.select(LEGACY_EXTERNAL_INTEGRATION_COLS).from(externalIntegrations).where((0, import_drizzle_orm11.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(externalIntegrations.id)).then((rows) => rows.map(normalizeLegacyExternalIntegration)) : Promise.resolve([]),
-      () => need.products && !need.externalIntegrations ? readProductMetaMap(userId) : Promise.resolve({ rowId: null, map: {} }),
-      () => need.accounts ? listChartOfAccounts(userId, companyId) : Promise.resolve([]),
-      () => includeRegisteredUsers && need.registeredUsers ? listCompanyUsers(userId) : Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([]),
-      () => Promise.resolve([])
-    ]);
-    let wave1 = await fetchWave1();
-    if (need.partners && wave1[0].length === 0) {
-      const totalPartners = await db.select({ count: import_drizzle_orm11.sql`count(*)::int` }).from(partners).where((0, import_drizzle_orm11.eq)(partners.userId, userId));
-      if ((totalPartners[0]?.count || 0) === 0) {
-        await ensureStarterData(userId);
-        if (mcReady) {
-          await ensureMultiCompanyBaselineData(userId);
-        }
-        wave1 = await fetchWave1();
-      }
-    }
-    const [
-      partnerRows,
-      productRows,
-      lotRows,
-      bomRows,
-      soRows,
-      moRows,
-      moMoveRows,
-      poRows,
-      cmrRows,
-      invoiceRows,
-      memberRows,
-      integrationRows,
-      directProductMeta,
-      accountRows,
-      registeredUsers,
-      allCompanies,
-      userCompanyMatrix,
-      soLineRows,
-      prRows,
-      diRows,
-      intDoRows,
-      custDoRows,
-      stockMoveRows,
-      fgTransferRows,
-      icTxRows,
-      auditLogRows,
-      pickingReqRows,
-      materialReturnRows,
-      goodsReceiptRows,
-      qcInspectionRows,
-      qcSortingRows,
-      rejectRecordRows,
-      vendorReturnRows,
-      journalRowsRaw,
-      taxConfigRowsRaw,
-      fiscalPeriodRowsRaw,
-      bankAccountRowsRaw,
-      accountingConfigRowsRaw,
-      journalEntryRows,
-      paymentRows
-    ] = wave1;
-    let journalRows = journalRowsRaw;
-    let taxConfigRows = taxConfigRowsRaw;
-    let fiscalPeriodRows = fiscalPeriodRowsRaw;
-    let bankAccountRows = bankAccountRowsRaw;
-    let accountingConfigRows = accountingConfigRowsRaw;
-    if (mcReady && companyId && need.journals && (journalRows.length === 0 || accountingConfigRows.length === 0)) {
-      await ensureCompanyAccountingDefaults(
-        db,
-        userId,
-        companyId,
-        activeCompany?.code || "CO",
-        activeCompany?.companyRole || "trading"
+      ) : [];
+      const hasScope = targetCompanyIds.length > 0;
+      const inScope = (col) => targetCompanyIds.length === 1 ? (0, import_drizzle_orm11.eq)(col, targetCompanyIds[0]) : (0, import_drizzle_orm11.inArray)(col, targetCompanyIds);
+      const need = resolveWorkspaceDataNeeds(modules);
+      const fetchWave1 = () => mcReady ? timeAsync(
+        "workspace_wave1",
+        () => runDbTasks([
+          // 0: partners
+          () => need.partners ? timeAsync(
+            "q_partners",
+            () => db.select().from(partners).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(partners.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(partners.companyId),
+                  (0, import_drizzle_orm11.eq)(partners.isShared, true),
+                  (0, import_drizzle_orm11.isNull)(partners.companyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(partners.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(partners.id))
+          ) : Promise.resolve([]),
+          // 1: products
+          () => need.products ? timeAsync(
+            "q_products",
+            () => db.select().from(products).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(products.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(products.companyId),
+                  (0, import_drizzle_orm11.eq)(products.isShared, true),
+                  (0, import_drizzle_orm11.isNull)(products.companyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(products.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(products.id))
+          ) : Promise.resolve([]),
+          // 2: stockLots
+          () => need.stockLots ? timeAsync(
+            "q_stock_lots",
+            () => db.select().from(stockLots).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(stockLots.companyId),
+                  inScope(stockLots.physicalCompanyId),
+                  inScope(stockLots.ownerCompanyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(stockLots.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(stockLots.id))
+          ) : Promise.resolve([]),
+          // 3: boms
+          () => need.boms ? timeAsync(
+            "q_boms",
+            () => db.select().from(boms).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(boms.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(boms.companyId),
+                  (0, import_drizzle_orm11.eq)(boms.isShared, true),
+                  (0, import_drizzle_orm11.isNull)(boms.companyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(boms.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(boms.id))
+          ) : Promise.resolve([]),
+          // 4: salesOrders
+          () => need.salesOrders ? timeAsync(
+            "q_sales_orders",
+            () => db.select().from(salesOrders).where(
+              hasScope ? (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(salesOrders.userId, userId), inScope(salesOrders.companyId)) : (0, import_drizzle_orm11.eq)(salesOrders.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(salesOrders.id))
+          ) : Promise.resolve([]),
+          // 5: manufacturingOrders
+          () => need.manufacturingOrders ? timeAsync(
+            "q_manufacturing_orders",
+            () => db.select().from(manufacturingOrders).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(manufacturingOrders.companyId),
+                  inScope(manufacturingOrders.ownerCompanyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(manufacturingOrders.id))
+          ) : Promise.resolve([]),
+          // 6: moMaterialMoves
+          () => need.moMaterialMoves ? timeAsync(
+            "q_mo_material_moves",
+            () => db.select().from(moMaterialMoves).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(moMaterialMoves.companyId),
+                  inScope(moMaterialMoves.ownerCompanyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId)
+            )
+          ) : Promise.resolve([]),
+          // 7: purchaseOrders
+          () => need.purchaseOrders ? timeAsync(
+            "q_purchase_orders",
+            () => db.select().from(purchaseOrders).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(purchaseOrders.companyId),
+                  inScope(purchaseOrders.buyerCompanyId),
+                  inScope(purchaseOrders.physicalCompanyId),
+                  inScope(purchaseOrders.createdByCompanyId),
+                  inScope(purchaseOrders.intercompanyTargetCompanyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(purchaseOrders.id))
+          ) : Promise.resolve([]),
+          // 8: clientMaterialReceipts
+          () => need.clientMaterialReceipts ? timeAsync(
+            "q_client_material_receipts",
+            () => db.select().from(clientMaterialReceipts).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(clientMaterialReceipts.companyId),
+                  inScope(clientMaterialReceipts.ownerCompanyId)
+                )
+              ) : (0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(clientMaterialReceipts.id))
+          ) : Promise.resolve([]),
+          // 9: invoices
+          () => need.invoices ? timeAsync(
+            "q_invoices",
+            () => db.select().from(invoices).where(
+              hasScope ? (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(invoices.userId, userId), inScope(invoices.companyId)) : (0, import_drizzle_orm11.eq)(invoices.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(invoices.id))
+          ) : Promise.resolve([]),
+          // 10: workspaceMembers
+          () => need.workspaceMembers ? timeAsync(
+            "q_workspace_members",
+            () => db.select().from(workspaceMembers).where(
+              hasScope ? (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId),
+                inScope(workspaceMembers.companyId)
+              ) : (0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId)
+            ).orderBy((0, import_drizzle_orm11.desc)(workspaceMembers.id))
+          ) : Promise.resolve([]),
+          // 11: externalIntegrations
+          () => need.externalIntegrations ? timeAsync(
+            "q_external_integrations",
+            () => db.select().from(externalIntegrations).where((0, import_drizzle_orm11.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(externalIntegrations.id))
+          ) : Promise.resolve([]),
+          // 12: productMetaMap (fast single-row query when products requested without all externalIntegrations)
+          () => need.products && !need.externalIntegrations ? timeAsync("q_product_meta_map", () => readProductMetaMap(userId)) : Promise.resolve({ rowId: null, map: {} }),
+          // 13: accounts
+          () => need.accounts ? timeAsync(
+            "q_accounts",
+            () => listChartOfAccounts(userId, hasScope ? targetCompanyIds : null)
+          ) : Promise.resolve([]),
+          // 14: registeredUsers
+          () => includeRegisteredUsers && need.registeredUsers ? timeAsync("q_registered_users", () => listCompanyUsers(userId)) : Promise.resolve([]),
+          // 15: allCompanies (30s cached)
+          () => timeAsync("q_all_companies", () => listWorkspaceCompanies(userId)),
+          // 16: userCompanyMatrix
+          () => includeRegisteredUsers && need.userCompanyMatrix ? timeAsync("q_user_company_matrix", () => listUserCompanyMatrix(userId)) : Promise.resolve([]),
+          // 17: salesOrderLines
+          () => need.salesOrderLines && hasScope ? timeAsync(
+            "q_sales_order_lines",
+            () => db.select().from(salesOrderLines).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(salesOrderLines.userId, userId), inScope(salesOrderLines.companyId))).orderBy((0, import_drizzle_orm11.asc)(salesOrderLines.lineOrder), (0, import_drizzle_orm11.asc)(salesOrderLines.id))
+          ) : Promise.resolve([]),
+          // 18: purchaseRequests
+          () => need.purchaseRequests && hasScope ? timeAsync(
+            "q_purchase_requests",
+            () => db.select().from(purchaseRequests).where(
+              (0, import_drizzle_orm11.and)(
+                (0, import_drizzle_orm11.eq)(purchaseRequests.userId, userId),
+                (0, import_drizzle_orm11.or)(
+                  inScope(purchaseRequests.companyId),
+                  inScope(purchaseRequests.tradingOwnerId),
+                  inScope(purchaseRequests.buyerCompanyId),
+                  inScope(purchaseRequests.physicalCompanyId)
+                )
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(purchaseRequests.id))
+          ) : Promise.resolve([]),
+          // 19: deliveryInstructions
+          () => need.deliveryInstructions && hasScope ? timeAsync(
+            "q_delivery_instructions",
+            () => db.select().from(deliveryInstructions).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(deliveryInstructions.companyId),
+                inScope(deliveryInstructions.tradingCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(deliveryInstructions.id))
+          ) : Promise.resolve([]),
+          // 20: internalWarehouseDos
+          () => need.internalWarehouseDos && hasScope ? timeAsync(
+            "q_internal_warehouse_dos",
+            () => db.select().from(internalWarehouseDos).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(internalWarehouseDos.companyId),
+                inScope(internalWarehouseDos.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(internalWarehouseDos.id))
+          ) : Promise.resolve([]),
+          // 21: customerDeliveryOrders
+          () => need.customerDeliveryOrders && hasScope ? timeAsync(
+            "q_customer_delivery_orders",
+            () => db.select().from(customerDeliveryOrders).where(inScope(customerDeliveryOrders.companyId)).orderBy((0, import_drizzle_orm11.desc)(customerDeliveryOrders.id))
+          ) : Promise.resolve([]),
+          // 22: stockMoves
+          () => need.stockMoves && hasScope ? timeAsync(
+            "q_stock_moves",
+            () => db.select().from(stockMoves).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(stockMoves.companyId),
+                inScope(stockMoves.physicalCompanyId),
+                inScope(stockMoves.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(stockMoves.id)).limit(200)
+          ) : Promise.resolve([]),
+          // 23: fgReceiptTransfers
+          () => need.fgReceiptTransfers && hasScope ? timeAsync(
+            "q_fg_receipt_transfers",
+            () => db.select().from(fgReceiptTransfers).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(fgReceiptTransfers.companyId),
+                inScope(fgReceiptTransfers.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(fgReceiptTransfers.id))
+          ) : Promise.resolve([]),
+          // 24: intercompanyTransactions
+          () => need.intercompanyTransactions && hasScope ? timeAsync(
+            "q_intercompany_transactions",
+            () => db.select().from(intercompanyTransactions).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(intercompanyTransactions.sourceCompanyId),
+                inScope(intercompanyTransactions.targetCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(intercompanyTransactions.id))
+          ) : Promise.resolve([]),
+          // 25: auditLogs
+          () => need.auditLogs && hasScope ? timeAsync(
+            "q_audit_logs",
+            () => db.select().from(auditLogs).where(inScope(auditLogs.companyId)).orderBy((0, import_drizzle_orm11.desc)(auditLogs.id)).limit(100)
+          ) : Promise.resolve([]),
+          // 26: componentPickingRequests
+          () => need.componentPickingRequests && hasScope ? timeAsync(
+            "q_component_picking_requests",
+            () => db.select().from(componentPickingRequests).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(componentPickingRequests.companyId),
+                inScope(componentPickingRequests.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(componentPickingRequests.id))
+          ) : Promise.resolve([]),
+          // 27: materialReturns
+          () => need.materialReturns && hasScope ? timeAsync(
+            "q_material_returns",
+            () => db.select().from(materialReturns).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(materialReturns.companyId),
+                inScope(materialReturns.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(materialReturns.id))
+          ) : Promise.resolve([]),
+          // 28: goodsReceipts
+          () => need.goodsReceipts && hasScope ? timeAsync(
+            "q_goods_receipts",
+            () => db.select().from(goodsReceipts).where(
+              (0, import_drizzle_orm11.or)(inScope(goodsReceipts.companyId), inScope(goodsReceipts.ownerCompanyId))
+            ).orderBy((0, import_drizzle_orm11.desc)(goodsReceipts.id))
+          ) : Promise.resolve([]),
+          // 29: qcInspections
+          () => need.qcInspections && hasScope ? timeAsync(
+            "q_qc_inspections",
+            () => db.select().from(qcInspections).where(
+              (0, import_drizzle_orm11.or)(inScope(qcInspections.companyId), inScope(qcInspections.ownerCompanyId))
+            ).orderBy((0, import_drizzle_orm11.desc)(qcInspections.id))
+          ) : Promise.resolve([]),
+          // 30: qcSortingRecords
+          () => need.qcSortingRecords && hasScope ? timeAsync(
+            "q_qc_sorting_records",
+            () => db.select().from(qcSortingRecords).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(qcSortingRecords.companyId),
+                inScope(qcSortingRecords.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(qcSortingRecords.id))
+          ) : Promise.resolve([]),
+          // 31: rejectRecords
+          () => need.rejectRecords && hasScope ? timeAsync(
+            "q_reject_records",
+            () => db.select().from(rejectRecords).where(
+              (0, import_drizzle_orm11.or)(inScope(rejectRecords.companyId), inScope(rejectRecords.ownerCompanyId))
+            ).orderBy((0, import_drizzle_orm11.desc)(rejectRecords.id))
+          ) : Promise.resolve([]),
+          // 32: vendorReturns
+          () => need.vendorReturns && hasScope ? timeAsync(
+            "q_vendor_returns",
+            () => db.select().from(vendorReturns).where(
+              (0, import_drizzle_orm11.or)(
+                inScope(vendorReturns.companyId),
+                inScope(vendorReturns.buyerCompanyId),
+                inScope(vendorReturns.ownerCompanyId)
+              )
+            ).orderBy((0, import_drizzle_orm11.desc)(vendorReturns.id))
+          ) : Promise.resolve([]),
+          // 33: journals
+          () => need.journals && hasScope ? timeAsync(
+            "q_journals",
+            () => db.select().from(journals).where(inScope(journals.companyId)).orderBy((0, import_drizzle_orm11.asc)(journals.id))
+          ) : Promise.resolve([]),
+          // 34: taxConfigurations
+          () => need.taxConfigurations && hasScope ? timeAsync(
+            "q_tax_configurations",
+            () => db.select().from(taxConfigurations).where(inScope(taxConfigurations.companyId)).orderBy((0, import_drizzle_orm11.asc)(taxConfigurations.id))
+          ) : Promise.resolve([]),
+          // 35: fiscalPeriods
+          () => need.fiscalPeriods && hasScope ? timeAsync(
+            "q_fiscal_periods",
+            () => db.select().from(fiscalPeriods).where(inScope(fiscalPeriods.companyId)).orderBy((0, import_drizzle_orm11.asc)(fiscalPeriods.year), (0, import_drizzle_orm11.asc)(fiscalPeriods.month))
+          ) : Promise.resolve([]),
+          // 36: bankAccounts
+          () => need.bankAccounts && hasScope ? timeAsync(
+            "q_bank_accounts",
+            () => db.select().from(bankAccounts).where(inScope(bankAccounts.companyId)).orderBy((0, import_drizzle_orm11.asc)(bankAccounts.id))
+          ) : Promise.resolve([]),
+          // 37: accountingConfigs
+          () => need.accountingConfig && hasScope ? timeAsync(
+            "q_accounting_config",
+            () => db.select().from(companyAccountingConfigs).where(inScope(companyAccountingConfigs.companyId))
+          ) : Promise.resolve([]),
+          // 38: journalEntries
+          () => need.journalEntries && hasScope ? timeAsync(
+            "q_journal_entries",
+            () => db.select().from(journalEntries).where(inScope(journalEntries.companyId)).orderBy((0, import_drizzle_orm11.desc)(journalEntries.entryDate), (0, import_drizzle_orm11.desc)(journalEntries.id)).limit(300)
+          ) : Promise.resolve([]),
+          // 39: payments
+          () => need.payments && hasScope ? timeAsync(
+            "q_payments",
+            () => db.select().from(payments).where(inScope(payments.companyId)).orderBy((0, import_drizzle_orm11.desc)(payments.paymentDate), (0, import_drizzle_orm11.desc)(payments.id)).limit(300)
+          ) : Promise.resolve([])
+        ])
+      ) : timeAsync(
+        "workspace_wave1_legacy",
+        () => runDbTasks([
+          // Legacy single-company schema fallback
+          () => need.partners ? timeAsync(
+            "q_partners_legacy",
+            () => db.select(LEGACY_PARTNER_COLS).from(partners).where((0, import_drizzle_orm11.eq)(partners.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(partners.id)).then((rows) => rows.map(normalizeLegacyPartner))
+          ) : Promise.resolve([]),
+          () => need.products ? timeAsync(
+            "q_products_legacy",
+            () => db.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm11.eq)(products.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(products.id)).then((rows) => rows.map(normalizeLegacyProduct))
+          ) : Promise.resolve([]),
+          () => need.stockLots ? timeAsync(
+            "q_stock_lots_legacy",
+            () => db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(stockLots.id)).then((rows) => rows.map(normalizeLegacyStockLot))
+          ) : Promise.resolve([]),
+          () => need.boms ? timeAsync(
+            "q_boms_legacy",
+            () => db.select(LEGACY_BOM_COLS).from(boms).where((0, import_drizzle_orm11.eq)(boms.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(boms.id)).then((rows) => rows.map(normalizeLegacyBom))
+          ) : Promise.resolve([]),
+          () => need.salesOrders ? timeAsync(
+            "q_sales_orders_legacy",
+            () => db.select(LEGACY_SALES_ORDER_COLS).from(salesOrders).where((0, import_drizzle_orm11.eq)(salesOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(salesOrders.id)).then((rows) => rows.map(normalizeLegacySalesOrder))
+          ) : Promise.resolve([]),
+          () => need.manufacturingOrders ? timeAsync(
+            "q_manufacturing_orders_legacy",
+            () => db.select(LEGACY_MO_COLS).from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(manufacturingOrders.id)).then((rows) => rows.map(normalizeLegacyMo))
+          ) : Promise.resolve([]),
+          () => need.moMaterialMoves ? timeAsync(
+            "q_mo_material_moves_legacy",
+            () => db.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.userId, userId)).then((rows) => rows.map(normalizeLegacyMoMove))
+          ) : Promise.resolve([]),
+          () => need.purchaseOrders ? timeAsync(
+            "q_purchase_orders_legacy",
+            () => db.select(LEGACY_PO_COLS).from(purchaseOrders).where((0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(purchaseOrders.id)).then((rows) => rows.map(normalizeLegacyPo))
+          ) : Promise.resolve([]),
+          () => need.clientMaterialReceipts ? timeAsync(
+            "q_client_material_receipts_legacy",
+            () => db.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where((0, import_drizzle_orm11.eq)(clientMaterialReceipts.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(clientMaterialReceipts.id)).then((rows) => rows.map(normalizeLegacyCmr))
+          ) : Promise.resolve([]),
+          () => need.invoices ? timeAsync(
+            "q_invoices_legacy",
+            () => db.select(LEGACY_INVOICE_COLS).from(invoices).where((0, import_drizzle_orm11.eq)(invoices.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(invoices.id)).then((rows) => rows.map(normalizeLegacyInvoice))
+          ) : Promise.resolve([]),
+          () => need.workspaceMembers ? timeAsync(
+            "q_workspace_members_legacy",
+            () => db.select(LEGACY_WORKSPACE_MEMBER_COLS).from(workspaceMembers).where((0, import_drizzle_orm11.eq)(workspaceMembers.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(workspaceMembers.id)).then((rows) => rows.map(normalizeLegacyWorkspaceMember))
+          ) : Promise.resolve([]),
+          () => need.externalIntegrations ? timeAsync(
+            "q_external_integrations_legacy",
+            () => db.select(LEGACY_EXTERNAL_INTEGRATION_COLS).from(externalIntegrations).where((0, import_drizzle_orm11.eq)(externalIntegrations.userId, userId)).orderBy((0, import_drizzle_orm11.desc)(externalIntegrations.id)).then((rows) => rows.map(normalizeLegacyExternalIntegration))
+          ) : Promise.resolve([]),
+          () => need.products && !need.externalIntegrations ? timeAsync("q_product_meta_map_legacy", () => readProductMetaMap(userId)) : Promise.resolve({ rowId: null, map: {} }),
+          () => need.accounts ? timeAsync("q_accounts_legacy", () => listChartOfAccounts(userId, companyId)) : Promise.resolve([]),
+          () => includeRegisteredUsers && need.registeredUsers ? timeAsync("q_registered_users_legacy", () => listCompanyUsers(userId)) : Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([]),
+          () => Promise.resolve([])
+        ])
       );
-      [journalRows, taxConfigRows, fiscalPeriodRows, bankAccountRows, accountingConfigRows] = await runDbTasks([
-        () => db.select().from(journals).where(inScope(journals.companyId)).orderBy((0, import_drizzle_orm11.asc)(journals.id)),
-        () => db.select().from(taxConfigurations).where(inScope(taxConfigurations.companyId)).orderBy((0, import_drizzle_orm11.asc)(taxConfigurations.id)),
-        () => db.select().from(fiscalPeriods).where(inScope(fiscalPeriods.companyId)).orderBy((0, import_drizzle_orm11.asc)(fiscalPeriods.year), (0, import_drizzle_orm11.asc)(fiscalPeriods.month)),
-        () => db.select().from(bankAccounts).where(inScope(bankAccounts.companyId)).orderBy((0, import_drizzle_orm11.asc)(bankAccounts.id)),
-        () => db.select().from(companyAccountingConfigs).where(inScope(companyAccountingConfigs.companyId))
-      ]);
-    }
-    const companyScopedIntegrations = companyId ? integrationRows.filter((r) => r.companyId === companyId) : integrationRows;
-    const visibleBomIds = bomRows.map((b) => b.id);
-    const visiblePoIds = poRows.map((p) => p.id);
-    const visibleMoIds = moRows.map((m) => m.id);
-    const visiblePickingIds = pickingReqRows.map((p) => p.id);
-    const visibleReturnIds = materialReturnRows.map((r) => r.id);
-    const visibleGrIds = goodsReceiptRows.map((g) => g.id);
-    const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
-    const visibleDiIds = diRows.map((d) => d.id);
-    const visibleIntDoIds = intDoRows.map((d) => d.id);
-    const visibleCustDoIds = custDoRows.map((d) => d.id);
-    const visibleInvoiceIds = invoiceRows.map((i) => i.id);
-    const visibleJournalEntryIds = journalEntryRows.map((j) => j.id);
-    const allCompanyIds = allCompanies.map((c) => c.id);
-    const warehouseCacheKey = allCompanyIds.slice().sort((a, b) => a - b).join(",");
-    const cachedWarehouses = mcReady && (need.warehouses || need.warehouseLocations) && warehouseCacheKey ? warehouseMasterCache.get(warehouseCacheKey) : void 0;
-    const getProductMeta = () => !need.products ? Promise.resolve({ rowId: null, map: {} }) : need.externalIntegrations ? readProductMetaMap(userId, integrationRows) : Promise.resolve(directProductMeta);
-    const [
-      settingsBundle,
-      productMetaStore,
-      qualityBundle,
-      filteredBomLines,
-      poLineRows,
-      productionOutputRows,
-      pickingLineRows,
-      materialReturnLineRows,
-      goodsReceiptLineRows,
-      vendorReturnLineRows,
-      warehouseRows,
-      locationRows,
-      diLineRows,
-      intDoLineRows,
-      custDoLineRows,
-      invoiceLineRows,
-      journalItemRows,
-      workcenterRows,
-      bomOperationRows,
-      bomByproductRows,
-      bomChangeLogRows,
-      moWorkorderRows,
-      stockScrapRows,
-      moUnbuildRows,
-      reorderRuleRows
-    ] = await runDbTasks([
-      () => getSettingsBundle(
-        userId,
-        {
-          members: need.workspaceMembers ? memberRows : [],
-          integrations: need.externalIntegrations ? companyScopedIntegrations : []
-        },
-        companyId
-      ),
-      () => getProductMeta(),
-      () => need.quality ? getQualityBundle(
-        userId,
-        {
-          products: productRows,
-          stockLots: lotRows,
-          manufacturingOrders: moRows,
-          purchaseOrders: poRows,
-          salesOrders: soRows.map((so) => enrichSalesOrder(so)),
-          clientMaterialReceipts: cmrRows
-        },
+      let wave1 = await fetchWave1();
+      if (need.partners && wave1[0].length === 0) {
+        const totalPartners = await timeAsync(
+          "q_partners_count_check",
+          () => db.select({ count: import_drizzle_orm11.sql`count(*)::int` }).from(partners).where((0, import_drizzle_orm11.eq)(partners.userId, userId))
+        );
+        if ((totalPartners[0]?.count || 0) === 0) {
+          await timeAsync("q_ensure_starter_data", () => ensureStarterData(userId));
+          if (mcReady) {
+            await timeAsync("q_ensure_mc_baseline", () => ensureMultiCompanyBaselineData(userId));
+          }
+          wave1 = await fetchWave1();
+        }
+      }
+      const [
+        partnerRows,
+        productRows,
+        lotRows,
+        bomRows,
+        soRows,
+        moRows,
+        moMoveRows,
+        poRows,
+        cmrRows,
+        invoiceRows,
+        memberRows,
         integrationRows,
-        companyId
-      ) : Promise.resolve(void 0),
-      () => need.bomLines && visibleBomIds.length > 0 ? mcReady ? db.select().from(bomLines).where((0, import_drizzle_orm11.inArray)(bomLines.bomId, visibleBomIds)) : db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm11.inArray)(bomLines.bomId, visibleBomIds)).then((rows) => rows.map(normalizeLegacyBomLine)) : Promise.resolve([]),
-      () => mcReady && need.purchaseOrderLines && visiblePoIds.length > 0 ? db.select().from(purchaseOrderLines).where((0, import_drizzle_orm11.inArray)(purchaseOrderLines.purchaseOrderId, visiblePoIds)).orderBy((0, import_drizzle_orm11.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm11.asc)(purchaseOrderLines.id)) : Promise.resolve([]),
-      () => mcReady && need.productionOutputs && hasScope && visibleMoIds.length > 0 ? db.select().from(productionOutputs).where((0, import_drizzle_orm11.inArray)(productionOutputs.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.desc)(productionOutputs.id)) : Promise.resolve([]),
-      () => mcReady && need.componentPickingLines && visiblePickingIds.length > 0 ? db.select().from(componentPickingLines).where((0, import_drizzle_orm11.inArray)(componentPickingLines.pickingRequestId, visiblePickingIds)).orderBy((0, import_drizzle_orm11.asc)(componentPickingLines.id)) : Promise.resolve([]),
-      () => mcReady && need.materialReturnLines && visibleReturnIds.length > 0 ? db.select().from(materialReturnLines).where((0, import_drizzle_orm11.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm11.asc)(materialReturnLines.id)) : Promise.resolve([]),
-      () => mcReady && need.goodsReceiptLines && visibleGrIds.length > 0 ? db.select().from(goodsReceiptLines).where((0, import_drizzle_orm11.inArray)(goodsReceiptLines.goodsReceiptId, visibleGrIds)).orderBy((0, import_drizzle_orm11.asc)(goodsReceiptLines.id)) : Promise.resolve([]),
-      () => mcReady && need.vendorReturnLines && visibleVendorReturnIds.length > 0 ? db.select().from(vendorReturnLines).where((0, import_drizzle_orm11.inArray)(vendorReturnLines.vendorReturnId, visibleVendorReturnIds)).orderBy((0, import_drizzle_orm11.asc)(vendorReturnLines.id)) : Promise.resolve([]),
-      () => mcReady && need.warehouses && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(cachedWarehouses.warehouses) : db.select().from(warehouses).where((0, import_drizzle_orm11.inArray)(warehouses.companyId, allCompanyIds)) : Promise.resolve([]),
-      () => mcReady && need.warehouseLocations && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(
-        cachedWarehouses.warehouseLocations
-      ) : db.select().from(warehouseLocations).where((0, import_drizzle_orm11.inArray)(warehouseLocations.companyId, allCompanyIds)) : Promise.resolve([]),
-      () => mcReady && need.deliveryInstructionLines && visibleDiIds.length > 0 ? db.select().from(deliveryInstructionLines).where((0, import_drizzle_orm11.inArray)(deliveryInstructionLines.deliveryInstructionId, visibleDiIds)).orderBy((0, import_drizzle_orm11.asc)(deliveryInstructionLines.id)) : Promise.resolve([]),
-      () => mcReady && need.internalWarehouseDoLines && visibleIntDoIds.length > 0 ? db.select().from(internalWarehouseDoLines).where((0, import_drizzle_orm11.inArray)(internalWarehouseDoLines.internalDoId, visibleIntDoIds)).orderBy((0, import_drizzle_orm11.asc)(internalWarehouseDoLines.id)) : Promise.resolve([]),
-      () => mcReady && need.customerDeliveryOrderLines && visibleCustDoIds.length > 0 ? db.select().from(customerDeliveryOrderLines).where((0, import_drizzle_orm11.inArray)(customerDeliveryOrderLines.customerDoId, visibleCustDoIds)).orderBy((0, import_drizzle_orm11.asc)(customerDeliveryOrderLines.id)) : Promise.resolve([]),
-      () => mcReady && need.invoiceLines && visibleInvoiceIds.length > 0 ? db.select().from(invoiceLines).where((0, import_drizzle_orm11.inArray)(invoiceLines.invoiceId, visibleInvoiceIds)).orderBy((0, import_drizzle_orm11.asc)(invoiceLines.lineOrder), (0, import_drizzle_orm11.asc)(invoiceLines.id)) : Promise.resolve([]),
-      () => mcReady && need.journalItems && visibleJournalEntryIds.length > 0 ? db.select().from(journalItems).where((0, import_drizzle_orm11.inArray)(journalItems.journalEntryId, visibleJournalEntryIds)).orderBy((0, import_drizzle_orm11.asc)(journalItems.id)) : Promise.resolve([]),
-      () => mcReady && need.workcenters && allCompanyIds.length > 0 ? db.select().from(workcenters).where((0, import_drizzle_orm11.inArray)(workcenters.companyId, allCompanyIds)).orderBy((0, import_drizzle_orm11.asc)(workcenters.code), (0, import_drizzle_orm11.asc)(workcenters.id)) : Promise.resolve([]),
-      () => mcReady && need.bomOperations && visibleBomIds.length > 0 ? db.select().from(bomOperations).where((0, import_drizzle_orm11.inArray)(bomOperations.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id)) : Promise.resolve([]),
-      () => mcReady && need.bomByproducts && visibleBomIds.length > 0 ? db.select().from(bomByproducts).where((0, import_drizzle_orm11.inArray)(bomByproducts.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomByproducts.id)) : Promise.resolve([]),
-      () => mcReady && need.bomChangeLogs && visibleBomIds.length > 0 ? db.select().from(bomChangeLog).where((0, import_drizzle_orm11.inArray)(bomChangeLog.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.desc)(bomChangeLog.changedAt), (0, import_drizzle_orm11.desc)(bomChangeLog.id)) : Promise.resolve([]),
-      () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)) : Promise.resolve([]),
-      () => mcReady && need.stockScraps && hasScope ? db.select().from(stockScraps).where(inScope(stockScraps.companyId)).orderBy((0, import_drizzle_orm11.desc)(stockScraps.createdAt), (0, import_drizzle_orm11.desc)(stockScraps.id)) : Promise.resolve([]),
-      () => mcReady && need.moUnbuilds && hasScope ? db.select().from(moUnbuilds).where(inScope(moUnbuilds.companyId)).orderBy((0, import_drizzle_orm11.desc)(moUnbuilds.createdAt), (0, import_drizzle_orm11.desc)(moUnbuilds.id)) : Promise.resolve([]),
-      () => mcReady && need.reorderRules && hasScope ? db.select().from(reorderRules).where(inScope(reorderRules.companyId)).orderBy((0, import_drizzle_orm11.asc)(reorderRules.productId), (0, import_drizzle_orm11.asc)(reorderRules.id)) : Promise.resolve([])
-    ]);
-    if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
-      warehouseMasterCache.set(
-        warehouseCacheKey,
-        {
-          warehouses: warehouseRows,
-          warehouseLocations: locationRows
-        },
-        6e4
-      );
-    }
-    const enrichedProducts = need.products ? productRows.map((p) => attachProductMeta(p, productMetaStore.map)) : [];
-    const validatedIntDoById = /* @__PURE__ */ new Map();
-    for (const d of intDoRows) {
-      if (d.status === "done" && d.stockDeducted) {
-        validatedIntDoById.set(d.id, d);
-      }
-    }
-    const doQtyBySoLineId = /* @__PURE__ */ new Map();
-    const doQtyBySoAndProduct = /* @__PURE__ */ new Map();
-    const doQtyTotalBySoId = /* @__PURE__ */ new Map();
-    for (const dl of intDoLineRows) {
-      const parentDo = validatedIntDoById.get(dl.internalDoId);
-      if (!parentDo) continue;
-      const q = Number(dl.qtyIssuedActual || 0) > 0 ? Number(dl.qtyIssuedActual) : Number(dl.qtyPlanned || 0);
-      if (q <= 0) continue;
-      if (dl.soLineId) {
-        doQtyBySoLineId.set(dl.soLineId, (doQtyBySoLineId.get(dl.soLineId) || 0) + q);
-      }
-      for (const targetSoId of [parentDo.salesOrderId, parentDo.tradingSalesOrderId]) {
-        if (!targetSoId) continue;
-        doQtyTotalBySoId.set(targetSoId, (doQtyTotalBySoId.get(targetSoId) || 0) + q);
-        const prodKey = `${targetSoId}:${dl.productId}`;
-        doQtyBySoAndProduct.set(prodKey, (doQtyBySoAndProduct.get(prodKey) || 0) + q);
-      }
-    }
-    const postedInvById = /* @__PURE__ */ new Map();
-    const postedInvFallbackBySoId = /* @__PURE__ */ new Map();
-    for (const inv of invoiceRows) {
-      if (inv.moveType !== "out_invoice") continue;
-      if (inv.state !== "posted" && inv.state !== "paid") continue;
-      postedInvById.set(inv.id, inv);
-    }
-    const invIdsWithLines = /* @__PURE__ */ new Set();
-    const invQtyBySoLineId = /* @__PURE__ */ new Map();
-    const invQtyBySoAndProduct = /* @__PURE__ */ new Map();
-    const invQtyTotalBySoId = /* @__PURE__ */ new Map();
-    for (const il of invoiceLineRows) {
-      const parentInv = postedInvById.get(il.invoiceId);
-      if (!parentInv) continue;
-      invIdsWithLines.add(il.invoiceId);
-      const q = Number(il.qty || 0);
-      if (q <= 0) continue;
-      if (il.soLineId) {
-        invQtyBySoLineId.set(il.soLineId, (invQtyBySoLineId.get(il.soLineId) || 0) + q);
-      }
-      if (parentInv.salesOrderId) {
-        invQtyTotalBySoId.set(
-          parentInv.salesOrderId,
-          (invQtyTotalBySoId.get(parentInv.salesOrderId) || 0) + q
+        directProductMeta,
+        accountRows,
+        registeredUsers,
+        allCompanies,
+        userCompanyMatrix,
+        soLineRows,
+        prRows,
+        diRows,
+        intDoRows,
+        custDoRows,
+        stockMoveRows,
+        fgTransferRows,
+        icTxRows,
+        auditLogRows,
+        pickingReqRows,
+        materialReturnRows,
+        goodsReceiptRows,
+        qcInspectionRows,
+        qcSortingRows,
+        rejectRecordRows,
+        vendorReturnRows,
+        journalRowsRaw,
+        taxConfigRowsRaw,
+        fiscalPeriodRowsRaw,
+        bankAccountRowsRaw,
+        accountingConfigRowsRaw,
+        journalEntryRows,
+        paymentRows
+      ] = wave1;
+      let journalRows = journalRowsRaw;
+      let taxConfigRows = taxConfigRowsRaw;
+      let fiscalPeriodRows = fiscalPeriodRowsRaw;
+      let bankAccountRows = bankAccountRowsRaw;
+      let accountingConfigRows = accountingConfigRowsRaw;
+      if (mcReady && companyId && need.journals && (journalRows.length === 0 || accountingConfigRows.length === 0)) {
+        await timeAsync(
+          "q_ensure_accounting_defaults",
+          () => ensureCompanyAccountingDefaults(
+            db,
+            userId,
+            companyId,
+            activeCompany?.code || "CO",
+            activeCompany?.companyRole || "trading"
+          )
         );
-        if (il.productId) {
-          const prodKey = `${parentInv.salesOrderId}:${il.productId}`;
-          invQtyBySoAndProduct.set(prodKey, (invQtyBySoAndProduct.get(prodKey) || 0) + q);
+        [journalRows, taxConfigRows, fiscalPeriodRows, bankAccountRows, accountingConfigRows] = await runDbTasks([
+          () => timeAsync(
+            "q_journals_reload",
+            () => db.select().from(journals).where(inScope(journals.companyId)).orderBy((0, import_drizzle_orm11.asc)(journals.id))
+          ),
+          () => timeAsync(
+            "q_tax_configurations_reload",
+            () => db.select().from(taxConfigurations).where(inScope(taxConfigurations.companyId)).orderBy((0, import_drizzle_orm11.asc)(taxConfigurations.id))
+          ),
+          () => timeAsync(
+            "q_fiscal_periods_reload",
+            () => db.select().from(fiscalPeriods).where(inScope(fiscalPeriods.companyId)).orderBy((0, import_drizzle_orm11.asc)(fiscalPeriods.year), (0, import_drizzle_orm11.asc)(fiscalPeriods.month))
+          ),
+          () => timeAsync(
+            "q_bank_accounts_reload",
+            () => db.select().from(bankAccounts).where(inScope(bankAccounts.companyId)).orderBy((0, import_drizzle_orm11.asc)(bankAccounts.id))
+          ),
+          () => timeAsync(
+            "q_accounting_config_reload",
+            () => db.select().from(companyAccountingConfigs).where(inScope(companyAccountingConfigs.companyId))
+          )
+        ]);
+      }
+      const companyScopedIntegrations = companyId ? integrationRows.filter((r) => r.companyId === companyId) : integrationRows;
+      const visibleBomIds = bomRows.map((b) => b.id);
+      const visiblePoIds = poRows.map((p) => p.id);
+      const visibleMoIds = moRows.map((m) => m.id);
+      const visiblePickingIds = pickingReqRows.map((p) => p.id);
+      const visibleReturnIds = materialReturnRows.map((r) => r.id);
+      const visibleGrIds = goodsReceiptRows.map((g) => g.id);
+      const visibleVendorReturnIds = vendorReturnRows.map((v) => v.id);
+      const visibleDiIds = diRows.map((d) => d.id);
+      const visibleIntDoIds = intDoRows.map((d) => d.id);
+      const visibleCustDoIds = custDoRows.map((d) => d.id);
+      const visibleInvoiceIds = invoiceRows.map((i) => i.id);
+      const visibleJournalEntryIds = journalEntryRows.map((j) => j.id);
+      const allCompanyIds = allCompanies.map((c) => c.id);
+      const warehouseCacheKey = allCompanyIds.slice().sort((a, b) => a - b).join(",");
+      const cachedWarehouses = mcReady && (need.warehouses || need.warehouseLocations) && warehouseCacheKey ? warehouseMasterCache.get(warehouseCacheKey) : void 0;
+      const getProductMeta = () => !need.products ? Promise.resolve({ rowId: null, map: {} }) : need.externalIntegrations ? readProductMetaMap(userId, integrationRows) : Promise.resolve(directProductMeta);
+      const [
+        settingsBundle,
+        productMetaStore,
+        qualityBundle,
+        filteredBomLines,
+        poLineRows,
+        productionOutputRows,
+        pickingLineRows,
+        materialReturnLineRows,
+        goodsReceiptLineRows,
+        vendorReturnLineRows,
+        warehouseRows,
+        locationRows,
+        diLineRows,
+        intDoLineRows,
+        custDoLineRows,
+        invoiceLineRows,
+        journalItemRows,
+        workcenterRows,
+        bomOperationRows,
+        bomByproductRows,
+        bomChangeLogRows,
+        moWorkorderRows,
+        stockScrapRows,
+        moUnbuildRows,
+        reorderRuleRows
+      ] = await timeAsync(
+        "workspace_wave2",
+        () => runDbTasks([
+          () => timeAsync(
+            "q_settings_bundle",
+            () => getSettingsBundle(
+              userId,
+              {
+                members: need.workspaceMembers ? memberRows : [],
+                integrations: need.externalIntegrations ? companyScopedIntegrations : []
+              },
+              companyId
+            )
+          ),
+          () => need.products && need.externalIntegrations ? timeAsync("q_product_meta_map", () => getProductMeta()) : getProductMeta(),
+          () => need.quality ? timeAsync(
+            "q_quality_bundle",
+            () => getQualityBundle(
+              userId,
+              {
+                products: productRows,
+                stockLots: lotRows,
+                manufacturingOrders: moRows,
+                purchaseOrders: poRows,
+                salesOrders: soRows.map((so) => enrichSalesOrder(so)),
+                clientMaterialReceipts: cmrRows
+              },
+              integrationRows,
+              companyId
+            )
+          ) : Promise.resolve(void 0),
+          () => need.bomLines && visibleBomIds.length > 0 ? timeAsync(
+            "q_bom_lines",
+            () => mcReady ? db.select().from(bomLines).where((0, import_drizzle_orm11.inArray)(bomLines.bomId, visibleBomIds)) : db.select(LEGACY_BOM_LINE_COLS).from(bomLines).where((0, import_drizzle_orm11.inArray)(bomLines.bomId, visibleBomIds)).then((rows) => rows.map(normalizeLegacyBomLine))
+          ) : Promise.resolve([]),
+          () => mcReady && need.purchaseOrderLines && visiblePoIds.length > 0 ? timeAsync(
+            "q_purchase_order_lines",
+            () => db.select().from(purchaseOrderLines).where((0, import_drizzle_orm11.inArray)(purchaseOrderLines.purchaseOrderId, visiblePoIds)).orderBy((0, import_drizzle_orm11.asc)(purchaseOrderLines.lineOrder), (0, import_drizzle_orm11.asc)(purchaseOrderLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.productionOutputs && hasScope && visibleMoIds.length > 0 ? timeAsync(
+            "q_production_outputs",
+            () => db.select().from(productionOutputs).where((0, import_drizzle_orm11.inArray)(productionOutputs.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.desc)(productionOutputs.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.componentPickingLines && visiblePickingIds.length > 0 ? timeAsync(
+            "q_component_picking_lines",
+            () => db.select().from(componentPickingLines).where((0, import_drizzle_orm11.inArray)(componentPickingLines.pickingRequestId, visiblePickingIds)).orderBy((0, import_drizzle_orm11.asc)(componentPickingLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.materialReturnLines && visibleReturnIds.length > 0 ? timeAsync(
+            "q_material_return_lines",
+            () => db.select().from(materialReturnLines).where((0, import_drizzle_orm11.inArray)(materialReturnLines.materialReturnId, visibleReturnIds)).orderBy((0, import_drizzle_orm11.asc)(materialReturnLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.goodsReceiptLines && visibleGrIds.length > 0 ? timeAsync(
+            "q_goods_receipt_lines",
+            () => db.select().from(goodsReceiptLines).where((0, import_drizzle_orm11.inArray)(goodsReceiptLines.goodsReceiptId, visibleGrIds)).orderBy((0, import_drizzle_orm11.asc)(goodsReceiptLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.vendorReturnLines && visibleVendorReturnIds.length > 0 ? timeAsync(
+            "q_vendor_return_lines",
+            () => db.select().from(vendorReturnLines).where((0, import_drizzle_orm11.inArray)(vendorReturnLines.vendorReturnId, visibleVendorReturnIds)).orderBy((0, import_drizzle_orm11.asc)(vendorReturnLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.warehouses && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(cachedWarehouses.warehouses) : timeAsync(
+            "q_warehouses",
+            () => db.select().from(warehouses).where((0, import_drizzle_orm11.inArray)(warehouses.companyId, allCompanyIds))
+          ) : Promise.resolve([]),
+          () => mcReady && need.warehouseLocations && allCompanyIds.length > 0 ? cachedWarehouses ? Promise.resolve(
+            cachedWarehouses.warehouseLocations
+          ) : timeAsync(
+            "q_warehouse_locations",
+            () => db.select().from(warehouseLocations).where((0, import_drizzle_orm11.inArray)(warehouseLocations.companyId, allCompanyIds))
+          ) : Promise.resolve([]),
+          () => mcReady && need.deliveryInstructionLines && visibleDiIds.length > 0 ? timeAsync(
+            "q_delivery_instruction_lines",
+            () => db.select().from(deliveryInstructionLines).where((0, import_drizzle_orm11.inArray)(deliveryInstructionLines.deliveryInstructionId, visibleDiIds)).orderBy((0, import_drizzle_orm11.asc)(deliveryInstructionLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.internalWarehouseDoLines && visibleIntDoIds.length > 0 ? timeAsync(
+            "q_internal_warehouse_do_lines",
+            () => db.select().from(internalWarehouseDoLines).where((0, import_drizzle_orm11.inArray)(internalWarehouseDoLines.internalDoId, visibleIntDoIds)).orderBy((0, import_drizzle_orm11.asc)(internalWarehouseDoLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.customerDeliveryOrderLines && visibleCustDoIds.length > 0 ? timeAsync(
+            "q_customer_delivery_order_lines",
+            () => db.select().from(customerDeliveryOrderLines).where((0, import_drizzle_orm11.inArray)(customerDeliveryOrderLines.customerDoId, visibleCustDoIds)).orderBy((0, import_drizzle_orm11.asc)(customerDeliveryOrderLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.invoiceLines && visibleInvoiceIds.length > 0 ? timeAsync(
+            "q_invoice_lines",
+            () => db.select().from(invoiceLines).where((0, import_drizzle_orm11.inArray)(invoiceLines.invoiceId, visibleInvoiceIds)).orderBy((0, import_drizzle_orm11.asc)(invoiceLines.lineOrder), (0, import_drizzle_orm11.asc)(invoiceLines.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.journalItems && visibleJournalEntryIds.length > 0 ? timeAsync(
+            "q_journal_items",
+            () => db.select().from(journalItems).where((0, import_drizzle_orm11.inArray)(journalItems.journalEntryId, visibleJournalEntryIds)).orderBy((0, import_drizzle_orm11.asc)(journalItems.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.workcenters && allCompanyIds.length > 0 ? timeAsync(
+            "q_workcenters",
+            () => db.select().from(workcenters).where((0, import_drizzle_orm11.inArray)(workcenters.companyId, allCompanyIds)).orderBy((0, import_drizzle_orm11.asc)(workcenters.code), (0, import_drizzle_orm11.asc)(workcenters.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.bomOperations && visibleBomIds.length > 0 ? timeAsync(
+            "q_bom_operations",
+            () => db.select().from(bomOperations).where((0, import_drizzle_orm11.inArray)(bomOperations.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.bomByproducts && visibleBomIds.length > 0 ? timeAsync(
+            "q_bom_byproducts",
+            () => db.select().from(bomByproducts).where((0, import_drizzle_orm11.inArray)(bomByproducts.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomByproducts.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.bomChangeLogs && visibleBomIds.length > 0 ? timeAsync(
+            "q_bom_change_log",
+            () => db.select().from(bomChangeLog).where((0, import_drizzle_orm11.inArray)(bomChangeLog.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.desc)(bomChangeLog.changedAt), (0, import_drizzle_orm11.desc)(bomChangeLog.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? timeAsync(
+            "q_mo_workorders",
+            () => db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.stockScraps && hasScope ? timeAsync(
+            "q_stock_scraps",
+            () => db.select().from(stockScraps).where(inScope(stockScraps.companyId)).orderBy((0, import_drizzle_orm11.desc)(stockScraps.createdAt), (0, import_drizzle_orm11.desc)(stockScraps.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.moUnbuilds && hasScope ? timeAsync(
+            "q_mo_unbuilds",
+            () => db.select().from(moUnbuilds).where(inScope(moUnbuilds.companyId)).orderBy((0, import_drizzle_orm11.desc)(moUnbuilds.createdAt), (0, import_drizzle_orm11.desc)(moUnbuilds.id))
+          ) : Promise.resolve([]),
+          () => mcReady && need.reorderRules && hasScope ? timeAsync(
+            "q_reorder_rules",
+            () => db.select().from(reorderRules).where(inScope(reorderRules.companyId)).orderBy((0, import_drizzle_orm11.asc)(reorderRules.productId), (0, import_drizzle_orm11.asc)(reorderRules.id))
+          ) : Promise.resolve([])
+        ])
+      );
+      if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
+        warehouseMasterCache.set(
+          warehouseCacheKey,
+          {
+            warehouses: warehouseRows,
+            warehouseLocations: locationRows
+          },
+          6e4
+        );
+      }
+      const enrichedProducts = need.products ? productRows.map((p) => attachProductMeta(p, productMetaStore.map)) : [];
+      const validatedIntDoById = /* @__PURE__ */ new Map();
+      for (const d of intDoRows) {
+        if (d.status === "done" && d.stockDeducted) {
+          validatedIntDoById.set(d.id, d);
         }
       }
-    }
-    const soRowMap = new Map(soRows.map((s) => [s.id, s]));
-    for (const inv of postedInvById.values()) {
-      if (!inv.salesOrderId || invIdsWithLines.has(inv.id)) continue;
-      const soObj = soRowMap.get(inv.salesOrderId);
-      if (soObj && soObj.unitPrice > 0) {
-        const estQty = Math.min(
-          Number(soObj.qtyOrdered || 0),
-          Math.round(inv.amount / soObj.unitPrice * 100) / 100
+      const doQtyBySoLineId = /* @__PURE__ */ new Map();
+      const doQtyBySoAndProduct = /* @__PURE__ */ new Map();
+      const doQtyTotalBySoId = /* @__PURE__ */ new Map();
+      for (const dl of intDoLineRows) {
+        const parentDo = validatedIntDoById.get(dl.internalDoId);
+        if (!parentDo) continue;
+        const q = Number(dl.qtyIssuedActual || 0) > 0 ? Number(dl.qtyIssuedActual) : Number(dl.qtyPlanned || 0);
+        if (q <= 0) continue;
+        if (dl.soLineId) {
+          doQtyBySoLineId.set(dl.soLineId, (doQtyBySoLineId.get(dl.soLineId) || 0) + q);
+        }
+        for (const targetSoId of [parentDo.salesOrderId, parentDo.tradingSalesOrderId]) {
+          if (!targetSoId) continue;
+          doQtyTotalBySoId.set(targetSoId, (doQtyTotalBySoId.get(targetSoId) || 0) + q);
+          const prodKey = `${targetSoId}:${dl.productId}`;
+          doQtyBySoAndProduct.set(prodKey, (doQtyBySoAndProduct.get(prodKey) || 0) + q);
+        }
+      }
+      const postedInvById = /* @__PURE__ */ new Map();
+      const postedInvFallbackBySoId = /* @__PURE__ */ new Map();
+      for (const inv of invoiceRows) {
+        if (inv.moveType !== "out_invoice") continue;
+        if (inv.state !== "posted" && inv.state !== "paid") continue;
+        postedInvById.set(inv.id, inv);
+      }
+      const invIdsWithLines = /* @__PURE__ */ new Set();
+      const invQtyBySoLineId = /* @__PURE__ */ new Map();
+      const invQtyBySoAndProduct = /* @__PURE__ */ new Map();
+      const invQtyTotalBySoId = /* @__PURE__ */ new Map();
+      for (const il of invoiceLineRows) {
+        const parentInv = postedInvById.get(il.invoiceId);
+        if (!parentInv) continue;
+        invIdsWithLines.add(il.invoiceId);
+        const q = Number(il.qty || 0);
+        if (q <= 0) continue;
+        if (il.soLineId) {
+          invQtyBySoLineId.set(il.soLineId, (invQtyBySoLineId.get(il.soLineId) || 0) + q);
+        }
+        if (parentInv.salesOrderId) {
+          invQtyTotalBySoId.set(
+            parentInv.salesOrderId,
+            (invQtyTotalBySoId.get(parentInv.salesOrderId) || 0) + q
+          );
+          if (il.productId) {
+            const prodKey = `${parentInv.salesOrderId}:${il.productId}`;
+            invQtyBySoAndProduct.set(prodKey, (invQtyBySoAndProduct.get(prodKey) || 0) + q);
+          }
+        }
+      }
+      const soRowMap = new Map(soRows.map((s) => [s.id, s]));
+      for (const inv of postedInvById.values()) {
+        if (!inv.salesOrderId || invIdsWithLines.has(inv.id)) continue;
+        const soObj = soRowMap.get(inv.salesOrderId);
+        if (soObj && soObj.unitPrice > 0) {
+          const estQty = Math.min(
+            Number(soObj.qtyOrdered || 0),
+            Math.round(inv.amount / soObj.unitPrice * 100) / 100
+          );
+          postedInvFallbackBySoId.set(
+            inv.salesOrderId,
+            (postedInvFallbackBySoId.get(inv.salesOrderId) || 0) + estQty
+          );
+        }
+      }
+      const soProductLinesBySo = /* @__PURE__ */ new Map();
+      for (const sl of soLineRows) {
+        if (sl.lineType !== "product") continue;
+        const arr = soProductLinesBySo.get(sl.salesOrderId) || [];
+        arr.push(sl);
+        soProductLinesBySo.set(sl.salesOrderId, arr);
+      }
+      const enrichedSoLines = soLineRows.map((sl) => {
+        if (sl.lineType !== "product") return sl;
+        const siblings = soProductLinesBySo.get(sl.salesOrderId) || [sl];
+        const sameProdCount = siblings.filter((x) => x.productId === sl.productId).length;
+        const persistedDelivered = Number(sl.qtyDelivered || 0);
+        const doDirect = doQtyBySoLineId.get(sl.id) || 0;
+        const doByProd = sl.productId && sameProdCount <= 1 ? doQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0 : siblings.length === 1 ? doQtyTotalBySoId.get(sl.salesOrderId) || 0 : 0;
+        const effDelivered = Math.max(persistedDelivered, doDirect, doByProd);
+        const persistedInvoiced = Number(sl.qtyInvoiced || 0);
+        const invDirect = invQtyBySoLineId.get(sl.id) || 0;
+        const invByProd = sl.productId && sameProdCount <= 1 ? invQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0 : siblings.length === 1 ? (invQtyTotalBySoId.get(sl.salesOrderId) || 0) + (postedInvFallbackBySoId.get(sl.salesOrderId) || 0) : 0;
+        const effInvoiced = Math.max(persistedInvoiced, invDirect, invByProd);
+        return {
+          ...sl,
+          qtyDelivered: effDelivered.toFixed(2),
+          qtyInvoiced: effInvoiced.toFixed(2)
+        };
+      });
+      const soLineAggMap = /* @__PURE__ */ new Map();
+      for (const sl of enrichedSoLines) {
+        if (sl.lineType !== "product") continue;
+        const cur = soLineAggMap.get(sl.salesOrderId) || { qtyDelivered: 0, qtyInvoiced: 0 };
+        cur.qtyDelivered += Number(sl.qtyDelivered || 0);
+        cur.qtyInvoiced += Number(sl.qtyInvoiced || 0);
+        soLineAggMap.set(sl.salesOrderId, cur);
+      }
+      const enrichedSos = soRows.map((so) => {
+        const lineAgg = soLineAggMap.get(so.id);
+        const qtyDelivered = Math.max(
+          lineAgg?.qtyDelivered || 0,
+          doQtyTotalBySoId.get(so.id) || 0
         );
-        postedInvFallbackBySoId.set(
-          inv.salesOrderId,
-          (postedInvFallbackBySoId.get(inv.salesOrderId) || 0) + estQty
+        const qtyInvoiced = Math.max(
+          lineAgg?.qtyInvoiced || 0,
+          (invQtyTotalBySoId.get(so.id) || 0) + (postedInvFallbackBySoId.get(so.id) || 0)
+        );
+        return enrichSalesOrder(so, { qtyDelivered, qtyInvoiced });
+      });
+      const wosByMoId = /* @__PURE__ */ new Map();
+      for (const wo of moWorkorderRows) {
+        const list = wosByMoId.get(wo.moId) || [];
+        list.push({ state: wo.state });
+        wosByMoId.set(wo.moId, list);
+      }
+      const hydratedMoRows = moRows.map((mo) => ({
+        ...mo,
+        state: computeMoState(mo.stage, wosByMoId.get(mo.id))
+      }));
+      return {
+        loadedModules: need.normalizedModules,
+        partners: partnerRows,
+        products: enrichedProducts,
+        stockLots: lotRows,
+        boms: bomRows,
+        bomLines: filteredBomLines,
+        salesOrders: enrichedSos,
+        manufacturingOrders: hydratedMoRows,
+        moMaterialMoves: moMoveRows,
+        purchaseOrders: poRows,
+        clientMaterialReceipts: cmrRows,
+        invoices: invoiceRows,
+        invoiceLines: invoiceLineRows,
+        accounts: accountRows,
+        journals: journalRows,
+        taxConfigurations: taxConfigRows,
+        fiscalPeriods: fiscalPeriodRows,
+        bankAccounts: bankAccountRows,
+        accountingConfig: accountingConfigRows.find((c) => c.companyId === companyId) ?? accountingConfigRows[0] ?? null,
+        journalEntries: journalEntryRows,
+        journalItems: journalItemRows,
+        payments: paymentRows,
+        registeredUsers,
+        quality: qualityBundle,
+        allCompanies,
+        userCompanyMatrix,
+        warehouses: warehouseRows,
+        warehouseLocations: locationRows,
+        workcenters: workcenterRows,
+        bomOperations: bomOperationRows,
+        bomByproducts: bomByproductRows,
+        bomChangeLogs: bomChangeLogRows,
+        moWorkorders: moWorkorderRows,
+        stockScraps: stockScrapRows,
+        moUnbuilds: moUnbuildRows,
+        reorderRules: reorderRuleRows,
+        salesOrderLines: enrichedSoLines,
+        purchaseOrderLines: poLineRows,
+        purchaseRequests: prRows,
+        componentPickingRequests: pickingReqRows,
+        componentPickingLines: pickingLineRows,
+        productionOutputs: productionOutputRows,
+        materialReturns: materialReturnRows,
+        materialReturnLines: materialReturnLineRows,
+        goodsReceipts: goodsReceiptRows,
+        goodsReceiptLines: goodsReceiptLineRows,
+        qcInspections: qcInspectionRows,
+        qcSortingRecords: qcSortingRows,
+        rejectRecords: rejectRecordRows,
+        vendorReturns: vendorReturnRows,
+        vendorReturnLines: vendorReturnLineRows,
+        deliveryInstructions: diRows,
+        deliveryInstructionLines: diLineRows,
+        internalWarehouseDos: intDoRows,
+        internalWarehouseDoLines: intDoLineRows,
+        customerDeliveryOrders: custDoRows,
+        customerDeliveryOrderLines: custDoLineRows,
+        stockMoves: stockMoveRows,
+        fgReceiptTransfers: fgTransferRows,
+        intercompanyTransactions: icTxRows,
+        auditLogs: auditLogRows,
+        multiCompanySchemaReady: mcReady,
+        multiCompanyNotice: getMultiCompanySchemaNotice(),
+        ...settingsBundle
+      };
+    } catch (error) {
+      console.error("Database query failed in getErpWorkspace:", error);
+      const errObj = error;
+      const code = errObj?.code || errObj?.cause?.code;
+      const causeMsg = errObj?.cause?.message || errObj?.message || "";
+      if (code === "42P01") {
+        throw new Error(
+          `Tabel database belum lengkap (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
+          { cause: error }
         );
       }
-    }
-    const soProductLinesBySo = /* @__PURE__ */ new Map();
-    for (const sl of soLineRows) {
-      if (sl.lineType !== "product") continue;
-      const arr = soProductLinesBySo.get(sl.salesOrderId) || [];
-      arr.push(sl);
-      soProductLinesBySo.set(sl.salesOrderId, arr);
-    }
-    const enrichedSoLines = soLineRows.map((sl) => {
-      if (sl.lineType !== "product") return sl;
-      const siblings = soProductLinesBySo.get(sl.salesOrderId) || [sl];
-      const sameProdCount = siblings.filter((x) => x.productId === sl.productId).length;
-      const persistedDelivered = Number(sl.qtyDelivered || 0);
-      const doDirect = doQtyBySoLineId.get(sl.id) || 0;
-      const doByProd = sl.productId && sameProdCount <= 1 ? doQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0 : siblings.length === 1 ? doQtyTotalBySoId.get(sl.salesOrderId) || 0 : 0;
-      const effDelivered = Math.max(persistedDelivered, doDirect, doByProd);
-      const persistedInvoiced = Number(sl.qtyInvoiced || 0);
-      const invDirect = invQtyBySoLineId.get(sl.id) || 0;
-      const invByProd = sl.productId && sameProdCount <= 1 ? invQtyBySoAndProduct.get(`${sl.salesOrderId}:${sl.productId}`) || 0 : siblings.length === 1 ? (invQtyTotalBySoId.get(sl.salesOrderId) || 0) + (postedInvFallbackBySoId.get(sl.salesOrderId) || 0) : 0;
-      const effInvoiced = Math.max(persistedInvoiced, invDirect, invByProd);
-      return {
-        ...sl,
-        qtyDelivered: effDelivered.toFixed(2),
-        qtyInvoiced: effInvoiced.toFixed(2)
-      };
-    });
-    const soLineAggMap = /* @__PURE__ */ new Map();
-    for (const sl of enrichedSoLines) {
-      if (sl.lineType !== "product") continue;
-      const cur = soLineAggMap.get(sl.salesOrderId) || { qtyDelivered: 0, qtyInvoiced: 0 };
-      cur.qtyDelivered += Number(sl.qtyDelivered || 0);
-      cur.qtyInvoiced += Number(sl.qtyInvoiced || 0);
-      soLineAggMap.set(sl.salesOrderId, cur);
-    }
-    const enrichedSos = soRows.map((so) => {
-      const lineAgg = soLineAggMap.get(so.id);
-      const qtyDelivered = Math.max(
-        lineAgg?.qtyDelivered || 0,
-        doQtyTotalBySoId.get(so.id) || 0
-      );
-      const qtyInvoiced = Math.max(
-        lineAgg?.qtyInvoiced || 0,
-        (invQtyTotalBySoId.get(so.id) || 0) + (postedInvFallbackBySoId.get(so.id) || 0)
-      );
-      return enrichSalesOrder(so, { qtyDelivered, qtyInvoiced });
-    });
-    const wosByMoId = /* @__PURE__ */ new Map();
-    for (const wo of moWorkorderRows) {
-      const list = wosByMoId.get(wo.moId) || [];
-      list.push({ state: wo.state });
-      wosByMoId.set(wo.moId, list);
-    }
-    const hydratedMoRows = moRows.map((mo) => ({
-      ...mo,
-      state: computeMoState(mo.stage, wosByMoId.get(mo.id))
-    }));
-    return {
-      loadedModules: need.normalizedModules,
-      partners: partnerRows,
-      products: enrichedProducts,
-      stockLots: lotRows,
-      boms: bomRows,
-      bomLines: filteredBomLines,
-      salesOrders: enrichedSos,
-      manufacturingOrders: hydratedMoRows,
-      moMaterialMoves: moMoveRows,
-      purchaseOrders: poRows,
-      clientMaterialReceipts: cmrRows,
-      invoices: invoiceRows,
-      invoiceLines: invoiceLineRows,
-      accounts: accountRows,
-      journals: journalRows,
-      taxConfigurations: taxConfigRows,
-      fiscalPeriods: fiscalPeriodRows,
-      bankAccounts: bankAccountRows,
-      accountingConfig: accountingConfigRows.find((c) => c.companyId === companyId) ?? accountingConfigRows[0] ?? null,
-      journalEntries: journalEntryRows,
-      journalItems: journalItemRows,
-      payments: paymentRows,
-      registeredUsers,
-      quality: qualityBundle,
-      allCompanies,
-      userCompanyMatrix,
-      warehouses: warehouseRows,
-      warehouseLocations: locationRows,
-      workcenters: workcenterRows,
-      bomOperations: bomOperationRows,
-      bomByproducts: bomByproductRows,
-      bomChangeLogs: bomChangeLogRows,
-      moWorkorders: moWorkorderRows,
-      stockScraps: stockScrapRows,
-      moUnbuilds: moUnbuildRows,
-      reorderRules: reorderRuleRows,
-      salesOrderLines: enrichedSoLines,
-      purchaseOrderLines: poLineRows,
-      purchaseRequests: prRows,
-      componentPickingRequests: pickingReqRows,
-      componentPickingLines: pickingLineRows,
-      productionOutputs: productionOutputRows,
-      materialReturns: materialReturnRows,
-      materialReturnLines: materialReturnLineRows,
-      goodsReceipts: goodsReceiptRows,
-      goodsReceiptLines: goodsReceiptLineRows,
-      qcInspections: qcInspectionRows,
-      qcSortingRecords: qcSortingRows,
-      rejectRecords: rejectRecordRows,
-      vendorReturns: vendorReturnRows,
-      vendorReturnLines: vendorReturnLineRows,
-      deliveryInstructions: diRows,
-      deliveryInstructionLines: diLineRows,
-      internalWarehouseDos: intDoRows,
-      internalWarehouseDoLines: intDoLineRows,
-      customerDeliveryOrders: custDoRows,
-      customerDeliveryOrderLines: custDoLineRows,
-      stockMoves: stockMoveRows,
-      fgReceiptTransfers: fgTransferRows,
-      intercompanyTransactions: icTxRows,
-      auditLogs: auditLogRows,
-      multiCompanySchemaReady: mcReady,
-      multiCompanyNotice: getMultiCompanySchemaNotice(),
-      ...settingsBundle
-    };
-  } catch (error) {
-    console.error("Database query failed in getErpWorkspace:", error);
-    const errObj = error;
-    const code = errObj?.code || errObj?.cause?.code;
-    const causeMsg = errObj?.cause?.message || errObj?.message || "";
-    if (code === "42P01") {
+      if (code === "42703") {
+        throw new Error(
+          `Skema kolom database belum diperbarui (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
+          { cause: error }
+        );
+      }
       throw new Error(
-        `Tabel database belum lengkap (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
+        causeMsg ? `Gagal memuat data workspace ERP: ${causeMsg}` : "Gagal memuat data workspace ERP.",
         { cause: error }
       );
     }
-    if (code === "42703") {
-      throw new Error(
-        `Skema kolom database belum diperbarui (${causeMsg}). Jalankan npx drizzle-kit push --config=src/db/drizzle.config.ts.`,
-        { cause: error }
-      );
-    }
-    throw new Error(
-      causeMsg ? `Gagal memuat data workspace ERP: ${causeMsg}` : "Gagal memuat data workspace ERP.",
-      { cause: error }
-    );
-  }
+  });
 }
 async function createPartner(userId, input, ctx) {
   try {
@@ -27710,7 +28109,7 @@ function createApiApp() {
             req.selectedCompanyIds,
             requestedModules
           ),
-          () => getUserPreferences(req.dbUser.id)
+          () => timeAsync("user_preferences", () => getUserPreferences(req.dbUser.id))
         ]);
         res.json({
           user: req.dbUser,

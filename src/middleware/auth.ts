@@ -6,6 +6,10 @@ import {
   writeAuditLog,
 } from '../db/companies.ts';
 import { rawDb, runWithCompanyDbContext } from '../db/index.ts';
+import {
+  appendServerTimingHeader,
+  runWithPerfTracker,
+} from '../server/perfTiming.ts';
 
 export const SESSION_COOKIE_NAME = 'shi_session';
 
@@ -553,27 +557,65 @@ export function withCompanyContext(
       return bufferedRes;
     }) as Response['send'];
 
+    const requestStart = performance.now();
+    let trackerEntries: Array<{ name: string; durMs: number; desc?: string }> = [];
+
     try {
-      await runWithCompanyDbContext(
-        {
-          userId: user.id,
-          activeCompanyId,
-          allowedCompanyIds: req.allowedCompanyIds ?? [activeCompanyId],
-          selectedCompanyIds: req.selectedCompanyIds ?? [activeCompanyId],
-        },
-        async () => {
-          await handler(req, bufferedRes);
-        }
-      );
+      const { tracker } = await runWithPerfTracker(async () => {
+        await runWithCompanyDbContext(
+          {
+            userId: user.id,
+            activeCompanyId,
+            allowedCompanyIds: req.allowedCompanyIds ?? [activeCompanyId],
+            selectedCompanyIds: req.selectedCompanyIds ?? [activeCompanyId],
+          },
+          async () => {
+            await handler(req, bufferedRes);
+          }
+        );
+      });
+      const totalMs = Math.round((performance.now() - requestStart) * 10) / 10;
+      tracker.record('total', totalMs);
+      trackerEntries = tracker.entries;
+
+      const isWorkspaceGet =
+        req.method === 'GET' &&
+        (req.path === '/api/workspace' || (req.originalUrl || '').startsWith('/api/workspace'));
+      if (isWorkspaceGet && totalMs > 800) {
+        const modulesParam =
+          typeof req.query?.modules === 'string' && req.query.modules.trim()
+            ? req.query.modules.trim()
+            : 'all';
+        const slowest = [...trackerEntries]
+          .filter(
+            (e) =>
+              e.name !== 'total' &&
+              e.name !== 'tx_query' &&
+              e.name !== 'workspace_total' &&
+              e.name !== 'workspace_wave1' &&
+              e.name !== 'workspace_wave2'
+          )
+          .sort((a, b) => b.durMs - a.durMs)
+          .slice(0, 5)
+          .map((e) => `${e.name}=${e.durMs.toFixed(1)}ms`)
+          .join(', ');
+        console.warn(
+          `[perf] GET /api/workspace modules=${modulesParam} total=${totalMs.toFixed(1)}ms queries=${trackerEntries.length} top=[${slowest}]`
+        );
+      }
     } catch (error) {
+      const totalMs = Math.round((performance.now() - requestStart) * 10) / 10;
+      trackerEntries = [...trackerEntries, { name: 'total', durMs: totalMs }];
       const msg = error instanceof Error ? error.message : 'Terjadi kesalahan server.';
       if (!res.headersSent) {
+        appendServerTimingHeader(res, trackerEntries);
         return origStatus(pendingStatus >= 400 ? pendingStatus : 500).json({ error: msg });
       }
       return;
     }
 
     if (res.headersSent) return;
+    appendServerTimingHeader(res, trackerEntries);
     if (deferredJson.hasPayload) {
       return origStatus(pendingStatus).json(deferredJson.payload);
     }

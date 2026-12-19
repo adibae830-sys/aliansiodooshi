@@ -2,6 +2,7 @@ import express from 'express';
 import dotenv from 'dotenv';
 import { desc, inArray, isNull, or } from 'drizzle-orm';
 import { db, pool, rawDb, runDbTasks } from '../db/index.ts';
+import { timeAsync } from './perfTiming.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   ensureDatabaseTables,
@@ -888,7 +889,7 @@ export function createApiApp(): express.Express {
               req.selectedCompanyIds,
               requestedModules
             ),
-          () => getUserPreferences(req.dbUser!.id),
+          () => timeAsync('user_preferences', () => getUserPreferences(req.dbUser!.id)),
         ]);
         res.json({
           user: req.dbUser,
