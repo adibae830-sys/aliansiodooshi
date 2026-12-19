@@ -10,12 +10,14 @@ import {
   MoreVertical,
   Plus,
   Settings,
+  SquarePen,
   Star,
   Table2,
+  Trash2,
   TrendingUp,
   Calendar as CalendarIcon,
 } from 'lucide-react';
-import { Bom, ErpWorkspace, ManufacturingOrder, Product } from '../../types/erp';
+import { Bom, ErpWorkspace, ManufacturingOrder, Product, Workcenter } from '../../types/erp';
 import {
   formatDate,
   formatIDR,
@@ -199,6 +201,54 @@ interface OdooManufacturingViewProps {
   }) => Promise<number | void>;
   onOpenNewPartner?: () => void;
   onOpenDelivery?: () => void;
+  onCreateWorkcenter?: (payload: {
+    code: string;
+    name: string;
+    capacityPerHour?: number;
+    costPerHour?: number;
+    workingState?: 'normal' | 'blocked' | 'done';
+    standard?: string | null;
+    isActive?: boolean;
+  }) => Promise<void>;
+  onUpdateWorkcenter?: (
+    workcenterId: number,
+    payload: {
+      code?: string;
+      name?: string;
+      capacityPerHour?: number;
+      costPerHour?: number;
+      workingState?: 'normal' | 'blocked' | 'done';
+      standard?: string | null;
+      isActive?: boolean;
+    }
+  ) => Promise<void>;
+  onSaveBomOperations?: (
+    bomId: number,
+    operations: Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
+      notes?: string | null;
+    }>
+  ) => Promise<void>;
+  onCreateMoWorkorder?: (
+    moId: number,
+    payload: {
+      sequence?: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin?: number;
+      scheduledStart?: string | null;
+      notes?: string | null;
+    }
+  ) => Promise<void>;
+  onStartMoWorkorder?: (workorderId: number) => Promise<void>;
+  onPauseMoWorkorder?: (workorderId: number) => Promise<void>;
+  onDoneMoWorkorder?: (
+    workorderId: number,
+    payload?: { durationRealMin?: number; notes?: string }
+  ) => Promise<void>;
 }
 
 const MO_STAGES = [
@@ -289,6 +339,13 @@ export function OdooManufacturingView({
   onCreateShiServiceInvoiceDraft,
   onOpenNewPartner,
   onOpenDelivery,
+  onCreateWorkcenter,
+  onUpdateWorkcenter,
+  onSaveBomOperations,
+  onCreateMoWorkorder,
+  onStartMoWorkorder,
+  onPauseMoWorkorder,
+  onDoneMoWorkorder,
 }: OdooManufacturingViewProps) {
   useI18n();
   const [viewMode, setViewMode] = useState<
@@ -361,6 +418,33 @@ export function OdooManufacturingView({
   const [bomVerFee, setBomVerFee] = useState<number>(0);
   const [bomVerActivate, setBomVerActivate] = useState<boolean>(true);
   const [bomVerNotes, setBomVerNotes] = useState('');
+
+  // BOM Routing Operations inline editor state
+  const [bomRoutingEditing, setBomRoutingEditing] = useState(false);
+  const [bomRoutingDraft, setBomRoutingDraft] = useState<
+    Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
+      notes: string;
+    }>
+  >([]);
+
+  const workcenterMap = useMemo(
+    () => new Map<number, Workcenter>((data.workcenters || []).map((w) => [w.id, w])),
+    [data.workcenters]
+  );
+
+  const activeWorkcenters = useMemo(
+    () => (data.workcenters || []).filter((w) => w.isActive !== false),
+    [data.workcenters]
+  );
+
+  useEffect(() => {
+    setBomRoutingEditing(false);
+    setBomRoutingDraft([]);
+  }, [selectedBomId]);
 
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const canCreateMo = useMemo(() => {
@@ -852,6 +936,10 @@ export function OdooManufacturingView({
           onCreateShiServiceInvoiceDraft={onCreateShiServiceInvoiceDraft}
           onOpenNewPartner={onOpenNewPartner}
           onOpenDelivery={onOpenDelivery}
+          onCreateMoWorkorder={onCreateMoWorkorder}
+          onStartMoWorkorder={onStartMoWorkorder}
+          onPauseMoWorkorder={onPauseMoWorkorder}
+          onDoneMoWorkorder={onDoneMoWorkorder}
         />
         <NewManufacturingOrderModal
           open={newMoModalOpen}
@@ -2083,6 +2171,341 @@ export function OdooManufacturingView({
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Operasi Routing (Workcenter & Durasi Ekspektasi) */}
+                  <div className="mt-8">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[#714B67]">
+                          Operasi Routing (Workcenter &amp; Durasi Work Order)
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Otomatis menjadi daftar Work Order saat MO dikonfirmasi (urut sesuai sequence).
+                        </div>
+                      </div>
+                      {!isTradingCompany && onSaveBomOperations && (
+                        <div className="flex items-center gap-2">
+                          {!bomRoutingEditing ? (
+                            <>
+                              {(data.bomOperations || []).filter((o) => o.bomId === selectedBom.id)
+                                .length === 0 &&
+                                activeWorkcenters.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const wcTimbang =
+                                        activeWorkcenters.find((w) => w.code === 'WC-TIMBANG-01') ||
+                                        activeWorkcenters[0];
+                                      const wcFilling =
+                                        activeWorkcenters.find((w) => w.code === 'WC-FILLING-02') ||
+                                        activeWorkcenters[1] ||
+                                        activeWorkcenters[0];
+                                      const wcQc =
+                                        activeWorkcenters.find((w) => w.code === 'WC-QC-LAB') ||
+                                        activeWorkcenters[2] ||
+                                        activeWorkcenters[0];
+                                      setBomRoutingDraft([
+                                        {
+                                          sequence: 10,
+                                          name: 'Penimbangan & Ekstraksi Herbal',
+                                          workcenterId: wcTimbang.id,
+                                          durationExpectedMin: 45,
+                                          notes: 'Sesuai CPOBAB Ruang Kelas E',
+                                        },
+                                        {
+                                          sequence: 20,
+                                          name: 'Filling & Kemas Primer',
+                                          workcenterId: wcFilling.id,
+                                          durationExpectedMin: 60,
+                                          notes: 'In-process check berat/segel',
+                                        },
+                                        {
+                                          sequence: 30,
+                                          name: 'Release Uji Lab QC & COA',
+                                          workcenterId: wcQc.id,
+                                          durationExpectedMin: 30,
+                                          notes: 'Uji mikrobiologi & kadar air',
+                                        },
+                                      ]);
+                                      setBomRoutingEditing(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-[11px] font-semibold"
+                                  >
+                                    + Isi Routing Standar CPOBAB
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const existingOps = (data.bomOperations || [])
+                                    .filter((o) => o.bomId === selectedBom.id)
+                                    .sort((a, b) => a.sequence - b.sequence || a.id - b.id);
+                                  setBomRoutingDraft(
+                                    existingOps.length > 0
+                                      ? existingOps.map((o) => ({
+                                          sequence: o.sequence,
+                                          name: o.name,
+                                          workcenterId: o.workcenterId,
+                                          durationExpectedMin: Number(o.durationExpectedMin || 30),
+                                          notes: o.notes || '',
+                                        }))
+                                      : [
+                                          {
+                                            sequence: 10,
+                                            name: 'Mixing & Ekstraksi',
+                                            workcenterId: activeWorkcenters[0]?.id || 0,
+                                            durationExpectedMin: 30,
+                                            notes: '',
+                                          },
+                                        ]
+                                  );
+                                  setBomRoutingEditing(true);
+                                }}
+                                className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <SquarePen className="w-3 h-3" />
+                                <span>Edit Routing</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setBomRoutingEditing(false)}
+                                className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  busyId === `bom-ops-${selectedBom.id}` ||
+                                  bomRoutingDraft.some(
+                                    (r) => !r.name.trim() || !r.workcenterId || r.durationExpectedMin <= 0
+                                  )
+                                }
+                                onClick={async () => {
+                                  await onSaveBomOperations(
+                                    selectedBom.id,
+                                    bomRoutingDraft.map((r) => ({
+                                      sequence: Number(r.sequence) || 10,
+                                      name: r.name.trim(),
+                                      workcenterId: Number(r.workcenterId),
+                                      durationExpectedMin: Number(r.durationExpectedMin) || 30,
+                                      notes: r.notes.trim() || null,
+                                    }))
+                                  );
+                                  setBomRoutingEditing(false);
+                                }}
+                                style={{ backgroundColor: accentColor }}
+                                className="px-3 py-1 rounded text-white text-[11px] font-semibold hover:opacity-95 disabled:opacity-50"
+                              >
+                                {busyId === `bom-ops-${selectedBom.id}`
+                                  ? 'Menyimpan...'
+                                  : 'Simpan Routing BoM'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {!bomRoutingEditing ? (
+                      (() => {
+                        const ops = (data.bomOperations || [])
+                          .filter((o) => o.bomId === selectedBom.id)
+                          .sort((a, b) => a.sequence - b.sequence || a.id - b.id);
+                        const totalMin = ops.reduce(
+                          (s, o) => s + Number(o.durationExpectedMin || 0),
+                          0
+                        );
+                        return (
+                          <table className="w-full text-left border-collapse text-xs mt-3">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                                <th className="py-2 pr-3 w-16">Seq</th>
+                                <th className="py-2 px-3">Operasi</th>
+                                <th className="py-2 px-3">Workcenter</th>
+                                <th className="py-2 px-3 text-right">Durasi Ekspektasi</th>
+                                <th className="py-2 pl-3">Catatan</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {ops.map((op) => {
+                                const wc = workcenterMap.get(op.workcenterId);
+                                return (
+                                  <tr key={op.id}>
+                                    <td className="py-2.5 pr-3 font-mono text-slate-600 tabular-nums">
+                                      {op.sequence}
+                                    </td>
+                                    <td className="py-2.5 px-3 font-medium text-slate-900">
+                                      {op.name}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-700">
+                                      {wc ? (
+                                        <span>
+                                          <span className="font-mono text-[11px] font-semibold text-[#2E7D32] mr-1.5">
+                                            {wc.code}
+                                          </span>
+                                          {wc.name}
+                                        </span>
+                                      ) : (
+                                        `WC #${op.workcenterId}`
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
+                                      {Number(op.durationExpectedMin || 0).toFixed(0)} menit
+                                    </td>
+                                    <td className="py-2.5 pl-3 text-slate-500">
+                                      {op.notes || '—'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              {ops.length === 0 && (
+                                <tr>
+                                  <td colSpan={5} className="py-4 text-center text-slate-500">
+                                    Belum ada operasi routing pada BoM ini. Klik &quot;Edit Routing&quot; atau &quot;Isi Routing Standar CPOBAB&quot;.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                            {ops.length > 0 && (
+                              <tfoot>
+                                <tr className="border-t border-slate-200 bg-slate-50/70 font-semibold text-slate-800">
+                                  <td colSpan={3} className="py-2 px-3 text-right">
+                                    Total Durasi Routing
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                    {totalMin.toFixed(0)} menit
+                                  </td>
+                                  <td />
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        );
+                      })()
+                    ) : (
+                      <div className="mt-3 space-y-2 text-xs">
+                        {bomRoutingDraft.map((row, idx) => (
+                          <div
+                            key={idx}
+                            className="grid grid-cols-12 gap-2 items-center bg-slate-50/70 p-2 rounded border border-slate-200"
+                          >
+                            <div className="col-span-2 sm:col-span-1">
+                              <input
+                                type="number"
+                                min={1}
+                                value={row.sequence}
+                                onChange={(e) => {
+                                  const next = [...bomRoutingDraft];
+                                  next[idx].sequence = Number(e.target.value);
+                                  setBomRoutingDraft(next);
+                                }}
+                                title="Urutan"
+                                className="no-spinner w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-right"
+                              />
+                            </div>
+                            <div className="col-span-10 sm:col-span-4">
+                              <input
+                                type="text"
+                                value={row.name}
+                                placeholder="Nama operasi..."
+                                onChange={(e) => {
+                                  const next = [...bomRoutingDraft];
+                                  next[idx].name = e.target.value;
+                                  setBomRoutingDraft(next);
+                                }}
+                                className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                              />
+                            </div>
+                            <div className="col-span-6 sm:col-span-3">
+                              <select
+                                value={row.workcenterId}
+                                onChange={(e) => {
+                                  const next = [...bomRoutingDraft];
+                                  next[idx].workcenterId = Number(e.target.value);
+                                  setBomRoutingDraft(next);
+                                }}
+                                className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                              >
+                                <option value={0}>Pilih Workcenter...</option>
+                                {activeWorkcenters.map((wc) => (
+                                  <option key={wc.id} value={wc.id}>
+                                    {wc.code} — {wc.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="col-span-4 sm:col-span-2">
+                              <input
+                                type="number"
+                                min={1}
+                                step="any"
+                                value={row.durationExpectedMin}
+                                onChange={(e) => {
+                                  const next = [...bomRoutingDraft];
+                                  next[idx].durationExpectedMin = Number(e.target.value);
+                                  setBomRoutingDraft(next);
+                                }}
+                                placeholder="Menit"
+                                title="Durasi ekspektasi (menit)"
+                                className="no-spinner w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-right"
+                              />
+                            </div>
+                            <div className="col-span-2 sm:col-span-2 flex items-center justify-end gap-1">
+                              <input
+                                type="text"
+                                value={row.notes}
+                                placeholder="Catatan"
+                                onChange={(e) => {
+                                  const next = [...bomRoutingDraft];
+                                  next[idx].notes = e.target.value;
+                                  setBomRoutingDraft(next);
+                                }}
+                                className="hidden lg:block w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBomRoutingDraft(bomRoutingDraft.filter((_, i) => i !== idx))
+                                }
+                                title="Hapus operasi"
+                                className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const maxSeq = bomRoutingDraft.reduce(
+                              (mx, r) => Math.max(mx, Number(r.sequence) || 0),
+                              0
+                            );
+                            setBomRoutingDraft([
+                              ...bomRoutingDraft,
+                              {
+                                sequence: maxSeq + 10,
+                                name: '',
+                                workcenterId: activeWorkcenters[0]?.id || 0,
+                                durationExpectedMin: 30,
+                                notes: '',
+                              },
+                            ]);
+                          }}
+                          style={{ color: accentColor }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold hover:underline pt-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Tambah Operasi Routing</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -2194,6 +2617,9 @@ export function OdooManufacturingView({
         {subMenu === 'config' && (
           <ManufacturingConfigView
             data={data}
+            busyId={busyId}
+            onCreateWorkcenter={onCreateWorkcenter}
+            onUpdateWorkcenter={onUpdateWorkcenter}
             onSwitchSubMenu={onChangeSubMenu}
             onJumpToApp={onJumpToApp}
           />

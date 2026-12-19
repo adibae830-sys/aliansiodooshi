@@ -18,6 +18,8 @@ import {
   NotebookPen,
   Package,
   PackageCheck,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   Search,
@@ -37,9 +39,11 @@ import {
   CompanyProfile,
   ErpWorkspace,
   ManufacturingOrder,
+  MoWorkorder,
   Partner,
   Product,
   SalesOrder,
+  Workcenter,
 } from '../../types/erp';
 import {
   FG_TRANSFER_STATUS_LABEL,
@@ -216,6 +220,23 @@ export interface ManufacturingOrderDetailViewProps {
   }) => Promise<number | void>;
   onOpenNewPartner?: () => void;
   onOpenDelivery?: () => void;
+  onCreateMoWorkorder?: (
+    moId: number,
+    payload: {
+      sequence?: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin?: number;
+      scheduledStart?: string | null;
+      notes?: string | null;
+    }
+  ) => Promise<void>;
+  onStartMoWorkorder?: (workorderId: number) => Promise<void>;
+  onPauseMoWorkorder?: (workorderId: number) => Promise<void>;
+  onDoneMoWorkorder?: (
+    workorderId: number,
+    payload?: { durationRealMin?: number; notes?: string }
+  ) => Promise<void>;
 }
 
 const PIPELINE_STAGES = [
@@ -327,54 +348,6 @@ function formatMmSs(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function parseMmSs(raw: string): number {
-  const trimmed = raw.trim();
-  if (!trimmed) return 0;
-  if (trimmed.includes(':')) {
-    const [mPart, sPart] = trimmed.split(':');
-    const mins = Math.max(0, Number(mPart) || 0);
-    const secs = Math.max(0, Math.min(59, Number(sPart) || 0));
-    return Math.round(mins * 60 + secs);
-  }
-  const numMins = Math.max(0, Number(trimmed) || 0);
-  return Math.round(numMins * 60);
-}
-
-interface CustomWorkOrderItem {
-  id: string;
-  operation: string;
-  workcenter: string;
-  expectedSec: number;
-  scheduledDate?: string;
-  notes?: string;
-}
-
-interface WoRowEdit {
-  operation?: string;
-  workcenter?: string;
-  expectedSec?: number;
-  scheduledDate?: string;
-  notes?: string;
-}
-
-interface WoLocalState {
-  customRows: CustomWorkOrderItem[];
-  blockedIds: Record<string, boolean>;
-  realSecondsById: Record<string, number>;
-  activeStartTsById: Record<string, number>;
-  completedCustomIds: Record<string, boolean>;
-  editsById: Record<string, WoRowEdit>;
-}
-
-const EMPTY_WO_STATE: WoLocalState = {
-  customRows: [],
-  blockedIds: {},
-  realSecondsById: {},
-  activeStartTsById: {},
-  completedCustomIds: {},
-  editsById: {},
-};
-
 export function ManufacturingOrderDetailView({
   data,
   selectedMo,
@@ -424,6 +397,10 @@ export function ManufacturingOrderDetailView({
   onCreateShiServiceInvoiceDraft,
   onOpenNewPartner,
   onOpenDelivery,
+  onCreateMoWorkorder,
+  onStartMoWorkorder,
+  onPauseMoWorkorder,
+  onDoneMoWorkorder,
 }: ManufacturingOrderDetailViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale' | 'backorders'>('mo');
@@ -530,39 +507,42 @@ export function ManufacturingOrderDetailView({
     'factory_stock' | 'client_provided' | 'trading_owned'
   >('factory_stock');
 
-  // Work Orders interactive state (Start / Block / Edit / Delete custom / Add a line + Live duration)
-  const woStorageKey = `herbamaklon_mo_wo_state_v1_${selectedMo.id}`;
-  const [woState, setWoState] = useState<WoLocalState>(EMPTY_WO_STATE);
+  // Real PostgreSQL Work Orders state (live timer + Add-a-line form)
+  const activeWorkcenters = useMemo(
+    () => (data.workcenters || []).filter((w) => w.isActive !== false),
+    [data.workcenters]
+  );
+  const workcenterMap = useMemo(
+    () => new Map<number, Workcenter>((data.workcenters || []).map((w) => [w.id, w])),
+    [data.workcenters]
+  );
+  const moWorkordersList = useMemo<MoWorkorder[]>(
+    () =>
+      (data.moWorkorders || [])
+        .filter((w) => w.moId === selectedMo.id)
+        .sort((a, b) => a.sequence - b.sequence || a.id - b.id),
+    [data.moWorkorders, selectedMo.id]
+  );
+
   const [woNowMs, setWoNowMs] = useState<number>(() => Date.now());
   const [woAddOpen, setWoAddOpen] = useState<boolean>(false);
   const [woAddOp, setWoAddOp] = useState<string>('');
-  const [woAddWc, setWoAddWc] = useState<string>('Ruang Produksi');
-  const [woAddDur, setWoAddDur] = useState<string>('30:00');
+  const [woAddWcId, setWoAddWcId] = useState<number>(() => activeWorkcenters[0]?.id || 0);
+  const [woAddDurMin, setWoAddDurMin] = useState<number>(30);
   const [woAddDate, setWoAddDate] = useState<string>(selectedMo.scheduledDate || '');
-  const [woEditId, setWoEditId] = useState<string | null>(null);
-  const [woEditOp, setWoEditOp] = useState<string>('');
-  const [woEditWc, setWoEditWc] = useState<string>('');
-  const [woEditDur, setWoEditDur] = useState<string>('');
-  const [woEditDate, setWoEditDate] = useState<string>('');
-  const [woEditNotes, setWoEditNotes] = useState<string>('');
-
-  const persistWoState = (next: WoLocalState) => {
-    setWoState(next);
-    try {
-      localStorage.setItem(woStorageKey, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
-  };
+  const [woAddNotes, setWoAddNotes] = useState<string>('');
 
   useEffect(() => {
-    const hasActiveRunner = Object.keys(woState.activeStartTsById).length > 0;
+    const hasActiveRunner = moWorkordersList.some(
+      (w) => w.state === 'progress' && Boolean(w.startedAt)
+    );
     if (!hasActiveRunner || selectedMo.stage === 'done' || selectedMo.stage === 'cancelled') {
       return;
     }
+    setWoNowMs(Date.now());
     const timer = window.setInterval(() => setWoNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [woState.activeStartTsById, selectedMo.stage]);
+  }, [moWorkordersList, selectedMo.stage]);
 
   // Sync form state whenever selected MO changes
   useEffect(() => {
@@ -606,16 +586,10 @@ export function ManufacturingOrderDetailView({
     setAddLineSupplySource('factory_stock');
     setWoAddOpen(false);
     setWoAddOp('');
-    setWoAddWc('Ruang Produksi');
-    setWoAddDur('30:00');
+    setWoAddWcId(activeWorkcenters[0]?.id || 0);
+    setWoAddDurMin(30);
     setWoAddDate(selectedMo.scheduledDate || '');
-    setWoEditId(null);
-    try {
-      const rawWo = localStorage.getItem(`herbamaklon_mo_wo_state_v1_${selectedMo.id}`);
-      setWoState(rawWo ? { ...EMPTY_WO_STATE, ...(JSON.parse(rawWo) as Partial<WoLocalState>) } : EMPTY_WO_STATE);
-    } catch {
-      setWoState(EMPTY_WO_STATE);
-    }
+    setWoAddNotes('');
     try {
       const raw = localStorage.getItem(`herbamaklon_mo_chatter_v1_${selectedMo.id}`);
       setLocalChatter(raw ? (JSON.parse(raw) as ChatterMessage[]) : []);
@@ -1883,11 +1857,10 @@ export function ManufacturingOrderDetailView({
     }, 60);
   };
 
-  // Odoo-style Work Order rows synced with Step 1–8 MO stage + local Start/Block/Timer/Edit/Add-a-line
+  // Real mo_workorders rows synced from PostgreSQL + live duration timer
   interface WorkOrderRowView {
-    id: string;
-    stepIdx: number;
-    isCustom: boolean;
+    id: number;
+    sequence: number;
     operation: string;
     workcenter: string;
     productLabel: string;
@@ -1899,228 +1872,95 @@ export function ManufacturingOrderDetailView({
     customerReference: string;
     expectedSec: number;
     realSec: number;
-    isRunning: boolean;
-    isBlocked: boolean;
-    isDone: boolean;
-    isReady: boolean;
+    state: 'pending' | 'ready' | 'progress' | 'done' | 'cancel' | string;
+    blockerName: string | null;
     statusLabel: string;
     statusTone: string;
-    notes?: string;
+    notes?: string | null;
   }
 
   const workOrderRows = useMemo<WorkOrderRowView[]>(() => {
-    const order = ['draft', 'material_check', 'weighing_mixing', 'filling_packaging', 'qc_passed', 'done'];
-    const currentIdx = order.indexOf(selectedMo.stage);
     const totalMoQty = Number(selectedMo.qtyToProduce || 0);
     const remainingBatchQty = Math.max(0, totalMoQty - effectiveProcessedQty);
-    const batchHoursFactor = Math.max(1, Math.round(totalMoQty / 1000));
     const productLabel = `${prod?.sku ? `[${prod.sku}] ` : ''}${prod?.name || '—'}`;
     const saleOrderNumber = sourceSo?.orderNumber || '—';
     const customerName = client?.name || ownerCo?.legalName || '—';
     const commitmentDate = sourceSo?.commitmentDate || '';
     const customerReference = sourceSo?.customerOrderRef || sourceSo?.tradingPoRef || '—';
+    const woById = new Map(moWorkordersList.map((w) => [w.id, w]));
 
-    const baseSteps = [
-      {
-        id: 'WO-01',
-        stepIdx: 0,
-        operation: 'Perencanaan & Jadwal PPIC',
-        workcenter: 'PPIC Planner',
-        defaultExpectedSec: 15 * 60,
-        scheduledDate: selectedMo.scheduledDate,
-      },
-      {
-        id: 'WO-02',
-        stepIdx: 1,
-        operation: 'Alokasi & Picking Bahan Baku',
-        workcenter: `Ruang Gudang RM (${activeCompanyCode})`,
-        defaultExpectedSec: 20 * 60,
-        scheduledDate: selectedMo.scheduledDate,
-      },
-      {
-        id: 'WO-03',
-        stepIdx: 2,
-        operation: 'Mixing & Ekstraksi Herbal',
-        workcenter: 'Ruang Mixing',
-        defaultExpectedSec: Math.min(240, 25 + batchHoursFactor * 10) * 60,
-        scheduledDate: selectedMo.scheduledDate,
-      },
-      {
-        id: 'WO-04',
-        stepIdx: 3,
-        operation: 'Filling & Pengemasan',
-        workcenter: 'Ruang Filling & Pengemasan',
-        defaultExpectedSec: Math.min(360, 30 + batchHoursFactor * 15) * 60,
-        scheduledDate: selectedMo.scheduledDate,
-      },
-      {
-        id: 'WO-05',
-        stepIdx: 4,
-        operation: 'Validasi Output & QC CPOBAB',
-        workcenter: 'Ruang QC / Leader',
-        defaultExpectedSec: 20 * 60,
-        scheduledDate: estCompletionDate || selectedMo.scheduledDate,
-      },
-      {
-        id: 'WO-06',
-        stepIdx: 5,
-        operation: 'Serah Terima FG ke Gudang',
-        workcenter: `Gudang FG (${activeCompanyCode})`,
-        defaultExpectedSec: 15 * 60,
-        scheduledDate: estCompletionDate || selectedMo.scheduledDate,
-      },
-    ];
+    return moWorkordersList.map((wo) => {
+      const wc = wo.workcenterId ? workcenterMap.get(wo.workcenterId) : undefined;
+      const blocker =
+        wo.blockedByWorkorderId && woById.get(wo.blockedByWorkorderId)
+          ? woById.get(wo.blockedByWorkorderId)!.name
+          : moWorkordersList.find(
+              (other) =>
+                other.id !== wo.id &&
+                other.state !== 'cancel' &&
+                other.sequence < wo.sequence &&
+                other.state !== 'done'
+            )?.name || null;
 
-    const resolveRowState = (
-      rowId: string,
-      stepIdx: number,
-      isCustom: boolean
-    ): {
-      isRunning: boolean;
-      isBlocked: boolean;
-      isDone: boolean;
-      isReady: boolean;
-      statusLabel: string;
-      statusTone: string;
-    } => {
-      const startTs = woState.activeStartTsById[rowId];
-      const isBlocked = Boolean(woState.blockedIds[rowId]);
-      const isRunning = Boolean(startTs) && !isBlocked && selectedMo.stage !== 'done' && selectedMo.stage !== 'cancelled';
-
-      if (selectedMo.stage === 'cancelled') {
-        return {
-          isRunning: false,
-          isBlocked: false,
-          isDone: false,
-          isReady: false,
-          statusLabel: 'Dibatalkan',
-          statusTone: 'bg-rose-50 border-rose-200 text-rose-700',
-        };
-      }
-      const stepDone = isCustom
-        ? selectedMo.stage === 'done' || Boolean(woState.completedCustomIds[rowId])
-        : selectedMo.stage === 'done' || currentIdx > stepIdx;
-      if (stepDone) {
-        return {
-          isRunning: false,
-          isBlocked: false,
-          isDone: true,
-          isReady: false,
-          statusLabel: 'Selesai',
-          statusTone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-        };
-      }
-      if (isBlocked) {
-        return {
-          isRunning: false,
-          isBlocked: true,
-          isDone: false,
-          isReady: false,
-          statusLabel: 'Diblokir',
-          statusTone: 'bg-rose-50 border-rose-200 text-rose-700',
-        };
-      }
-      if (isRunning || (!isCustom && currentIdx === stepIdx)) {
-        return {
-          isRunning: isRunning || (!isCustom && currentIdx === stepIdx && stepIdx >= 2),
-          isBlocked: false,
-          isDone: false,
-          isReady: false,
-          statusLabel:
-            !isCustom && stepIdx === 1 && hasShortage
-              ? 'Waiting Components'
-              : !isCustom && currentIdx === stepIdx && stepIdx === 0
-                ? 'Ready'
-                : 'In Progress',
-          statusTone:
-            !isCustom && stepIdx === 1 && hasShortage
-              ? 'bg-amber-50 border-amber-200 text-amber-800'
-              : 'bg-teal-50 border-teal-200 text-teal-800',
-        };
-      }
-      if (!isCustom && stepIdx === currentIdx + 1) {
-        return {
-          isRunning: false,
-          isBlocked: false,
-          isDone: false,
-          isReady: true,
-          statusLabel: 'Ready',
-          statusTone: 'bg-sky-50 border-sky-200 text-sky-800',
-        };
-      }
-      return {
-        isRunning: false,
-        isBlocked: false,
-        isDone: false,
-        isReady: false,
-        statusLabel: 'Waiting for another WO',
-        statusTone: 'bg-cyan-50 border-cyan-200 text-cyan-800',
-      };
-    };
-
-    const builtRows: WorkOrderRowView[] = baseSteps.map((step) => {
-      const edit = woState.editsById[step.id];
-      const st = resolveRowState(step.id, step.stepIdx, false);
-      const baseReal = Number(woState.realSecondsById[step.id] || 0);
-      const startTs = woState.activeStartTsById[step.id];
-      const liveExtra =
-        startTs && !st.isBlocked && !st.isDone && selectedMo.stage !== 'cancelled'
-          ? Math.max(0, Math.floor((woNowMs - startTs) / 1000))
+      const baseRealSec = Math.round(Number(wo.durationRealMin || 0) * 60);
+      const liveExtraSec =
+        wo.state === 'progress' &&
+        wo.startedAt &&
+        selectedMo.stage !== 'done' &&
+        selectedMo.stage !== 'cancelled'
+          ? Math.max(0, Math.floor((woNowMs - new Date(wo.startedAt).getTime()) / 1000))
           : 0;
+
+      let statusLabel = 'Siap';
+      let statusTone = 'bg-sky-50 border-sky-200 text-sky-800';
+      if (wo.state === 'done') {
+        statusLabel = 'Selesai';
+        statusTone = 'bg-emerald-50 border-emerald-200 text-emerald-700';
+      } else if (wo.state === 'cancel') {
+        statusLabel = 'Dibatalkan';
+        statusTone = 'bg-rose-50 border-rose-200 text-rose-700';
+      } else if (wo.state === 'progress') {
+        statusLabel = 'Berjalan';
+        statusTone = 'bg-teal-50 border-teal-200 text-teal-800';
+      } else if (wo.state === 'pending') {
+        statusLabel = blocker ? `Menunggu: ${blocker}` : 'Menunggu WO Sebelumnya';
+        statusTone = 'bg-amber-50 border-amber-200 text-amber-800';
+      } else if (wo.state === 'ready') {
+        statusLabel = 'Ready';
+        statusTone = 'bg-sky-50 border-sky-200 text-sky-800';
+      }
+
       return {
-        id: step.id,
-        stepIdx: step.stepIdx,
-        isCustom: false,
-        operation: edit?.operation || step.operation,
-        workcenter: edit?.workcenter || step.workcenter,
+        id: wo.id,
+        sequence: wo.sequence,
+        operation: wo.name,
+        workcenter: wc
+          ? `${wc.code} — ${wc.name}`
+          : wo.workcenterId
+            ? `WC #${wo.workcenterId}`
+            : '—',
         productLabel,
-        remainingQty: st.isDone ? 0 : remainingBatchQty,
-        scheduledDate: edit?.scheduledDate ?? step.scheduledDate,
+        remainingQty: wo.state === 'done' || wo.state === 'cancel' ? 0 : remainingBatchQty,
+        scheduledDate: wo.scheduledStart || selectedMo.scheduledDate,
         saleOrderNumber,
         customerName,
         commitmentDate,
         customerReference,
-        expectedSec: edit?.expectedSec ?? step.defaultExpectedSec,
-        realSec: baseReal + liveExtra,
-        notes: edit?.notes,
-        ...st,
+        expectedSec: Math.round(Number(wo.durationExpectedMin || 0) * 60),
+        realSec: baseRealSec + liveExtraSec,
+        state: wo.state,
+        blockerName: blocker,
+        statusLabel,
+        statusTone,
+        notes: wo.notes,
       };
     });
-
-    const customBuilt: WorkOrderRowView[] = (woState.customRows || []).map((c, idx) => {
-      const edit = woState.editsById[c.id];
-      const st = resolveRowState(c.id, 10 + idx, true);
-      const baseReal = Number(woState.realSecondsById[c.id] || 0);
-      const startTs = woState.activeStartTsById[c.id];
-      const liveExtra =
-        startTs && !st.isBlocked && !st.isDone && selectedMo.stage !== 'cancelled'
-          ? Math.max(0, Math.floor((woNowMs - startTs) / 1000))
-          : 0;
-      return {
-        id: c.id,
-        stepIdx: 10 + idx,
-        isCustom: true,
-        operation: edit?.operation || c.operation,
-        workcenter: edit?.workcenter || c.workcenter,
-        productLabel,
-        remainingQty: st.isDone ? 0 : remainingBatchQty,
-        scheduledDate: edit?.scheduledDate ?? c.scheduledDate ?? selectedMo.scheduledDate,
-        saleOrderNumber,
-        customerName,
-        commitmentDate,
-        customerReference,
-        expectedSec: edit?.expectedSec ?? c.expectedSec,
-        realSec: baseReal + liveExtra,
-        notes: edit?.notes ?? c.notes,
-        ...st,
-      };
-    });
-
-    return [...builtRows, ...customBuilt];
   }, [
-    selectedMo.stage,
+    moWorkordersList,
+    workcenterMap,
     selectedMo.qtyToProduce,
     selectedMo.scheduledDate,
+    selectedMo.stage,
     effectiveProcessedQty,
     prod?.sku,
     prod?.name,
@@ -2130,11 +1970,7 @@ export function ManufacturingOrderDetailView({
     sourceSo?.tradingPoRef,
     client?.name,
     ownerCo?.legalName,
-    activeCompanyCode,
-    estCompletionDate,
-    woState,
     woNowMs,
-    hasShortage,
   ]);
 
   const woTotalExpectedSec = useMemo(
@@ -2146,158 +1982,25 @@ export function ManufacturingOrderDetailView({
     [workOrderRows]
   );
 
-  const handleStartWorkOrder = async (row: WorkOrderRowView) => {
-    if (isTradingCompany || selectedMo.stage === 'done' || selectedMo.stage === 'cancelled') return;
+  const activeMoWorkorders = useMemo(
+    () => moWorkordersList.filter((w) => w.state !== 'cancel'),
+    [moWorkordersList]
+  );
+  const allWorkordersDone =
+    activeMoWorkorders.length > 0 && activeMoWorkorders.every((w) => w.state === 'done');
 
-    const nextBlocked = { ...woState.blockedIds };
-    delete nextBlocked[row.id];
-    const nextRunners = { ...woState.activeStartTsById };
-    if (!nextRunners[row.id]) {
-      nextRunners[row.id] = Date.now();
-    }
-    persistWoState({
-      ...woState,
-      blockedIds: nextBlocked,
-      activeStartTsById: nextRunners,
-    });
-
-    // Sync with actual Step 1–8 MO stage workflow handlers
-    if (!row.isCustom) {
-      if (row.id === 'WO-01' && selectedMo.stage === 'draft' && canPlanMo && onScheduleMo) {
-        await onScheduleMo(selectedMo.id, {
-          scheduledDate: schedDate || selectedMo.scheduledDate,
-          batchLotNumber: selectedMo.batchLotNumber,
-          planningNotes: selectedMo.planningNotes ?? undefined,
-          confirmSchedule: true,
-        });
-      } else if (row.id === 'WO-02' && selectedMo.stage === 'material_check') {
-        if (!hasShortage && moPickings.length === 0 && canPlanMo && onCreateComponentPicking) {
-          await onCreateComponentPicking(selectedMo.id);
-        } else if (hasShortage && onRecalculateMoMaterials) {
-          await onRecalculateMoMaterials(selectedMo.id);
-        }
-      } else if (
-        row.id === 'WO-03' &&
-        selectedMo.stage === 'material_check' &&
-        !nextWorkflowStep?.blocked &&
-        canProduce &&
-        onAdvanceStage
-      ) {
-        await onAdvanceStage(selectedMo.id, 'weighing_mixing', qcInput || selectedMo.qcNotes || undefined);
-      } else if (
-        row.id === 'WO-04' &&
-        selectedMo.stage === 'weighing_mixing' &&
-        canProduce &&
-        onAdvanceStage
-      ) {
-        await onAdvanceStage(selectedMo.id, 'filling_packaging', qcInput || selectedMo.qcNotes || undefined);
-      } else if (
-        row.id === 'WO-05' &&
-        (selectedMo.stage === 'filling_packaging' || selectedMo.stage === 'qc_passed') &&
-        canValidateMo &&
-        onValidateMoCompletion
-      ) {
-        const qtyVal = Math.max(0, Number(moQtyInput) || 0) || outActual;
-        if (qtyVal > 0 && moPickings.length > 0 && !hasPendingPicking) {
-          await executeValidateWithShortageCheck({
-            actualQtyProduced: qtyVal,
-            rejectQty: outReject,
-            wasteQty: outWaste,
-            batchLotNumber: outBatchLot || undefined,
-            expiryDate: outExpiry || undefined,
-            notes: outNotes || qcInput || undefined,
-            consumedMoves: buildConsumedMovesPayload(),
-          });
-        } else {
-          outputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }
-    }
-  };
-
-  const handleBlockWorkOrder = (row: WorkOrderRowView) => {
-    if (isTradingCompany || selectedMo.stage === 'done' || selectedMo.stage === 'cancelled') return;
-    const isCurrentlyBlocked = Boolean(woState.blockedIds[row.id]);
-    const nextReal = { ...woState.realSecondsById };
-    const nextRunners = { ...woState.activeStartTsById };
-    if (nextRunners[row.id]) {
-      const elapsed = Math.max(0, Math.floor((Date.now() - nextRunners[row.id]) / 1000));
-      nextReal[row.id] = (nextReal[row.id] || 0) + elapsed;
-      delete nextRunners[row.id];
-    }
-    const nextBlocked = { ...woState.blockedIds };
-    if (isCurrentlyBlocked) {
-      delete nextBlocked[row.id];
-    } else {
-      nextBlocked[row.id] = true;
-    }
-    persistWoState({
-      ...woState,
-      realSecondsById: nextReal,
-      activeStartTsById: nextRunners,
-      blockedIds: nextBlocked,
-    });
-  };
-
-  const handleOpenEditWo = (row: WorkOrderRowView) => {
-    setWoEditId(row.id);
-    setWoEditOp(row.operation);
-    setWoEditWc(row.workcenter);
-    setWoEditDur(formatMmSs(row.expectedSec));
-    setWoEditDate(row.scheduledDate || '');
-    setWoEditNotes(row.notes || '');
-  };
-
-  const handleSaveEditWo = () => {
-    if (!woEditId) return;
-    persistWoState({
-      ...woState,
-      editsById: {
-        ...woState.editsById,
-        [woEditId]: {
-          operation: woEditOp.trim() || undefined,
-          workcenter: woEditWc.trim() || undefined,
-          expectedSec: parseMmSs(woEditDur),
-          scheduledDate: woEditDate,
-          notes: woEditNotes.trim() || undefined,
-        },
-      },
-    });
-    setWoEditId(null);
-  };
-
-  const handleDeleteCustomWo = (rowId: string) => {
-    const nextRunners = { ...woState.activeStartTsById };
-    delete nextRunners[rowId];
-    const nextBlocked = { ...woState.blockedIds };
-    delete nextBlocked[rowId];
-    const nextEdits = { ...woState.editsById };
-    delete nextEdits[rowId];
-    persistWoState({
-      ...woState,
-      customRows: woState.customRows.filter((c) => c.id !== rowId),
-      activeStartTsById: nextRunners,
-      blockedIds: nextBlocked,
-      editsById: nextEdits,
-    });
-    if (woEditId === rowId) setWoEditId(null);
-  };
-
-  const handleAddCustomWo = () => {
-    if (!woAddOp.trim()) return;
-    const newItem: CustomWorkOrderItem = {
-      id: `WO-CUSTOM-${Date.now().toString(36)}`,
-      operation: woAddOp.trim(),
-      workcenter: woAddWc.trim() || 'Ruang Produksi',
-      expectedSec: parseMmSs(woAddDur) || 30 * 60,
-      scheduledDate: woAddDate || selectedMo.scheduledDate,
-    };
-    persistWoState({
-      ...woState,
-      customRows: [...woState.customRows, newItem],
+  const handleAddManualWo = async () => {
+    if (!onCreateMoWorkorder || !woAddOp.trim() || !woAddWcId) return;
+    await onCreateMoWorkorder(selectedMo.id, {
+      name: woAddOp.trim(),
+      workcenterId: woAddWcId,
+      durationExpectedMin: Math.max(1, Number(woAddDurMin) || 30),
+      scheduledStart: woAddDate || selectedMo.scheduledDate,
+      notes: woAddNotes.trim() || null,
     });
     setWoAddOp('');
-    setWoAddDur('30:00');
+    setWoAddDurMin(30);
+    setWoAddNotes('');
     setWoAddOpen(false);
   };
 
@@ -4093,24 +3796,53 @@ export function ManufacturingOrderDetailView({
 
                 {/* Stacked Component Picking Request, PR Shortage, and Transfers tab removed — accessible via Smart Buttons & Action Bar */}
 
-                {/* TAB 2: WORK ORDERS (Odoo-style columns + Start/Block/Edit/Delete/Add-a-line + Duration totals), OUTPUT, FG TRANSFER & RETUR */}
+                {/* TAB 2: REAL WORK ORDERS (PostgreSQL mo_workorders + Start/Pause/Done + Sequential Blocking), OUTPUT, FG TRANSFER & RETUR */}
                 {activeTab === 'work_orders' && (
                   <div className="mt-4 space-y-5 text-xs">
-                    {/* Odoo-style Work Orders Table */}
+                    {!isTradingCompany &&
+                      allWorkordersDone &&
+                      (selectedMo.stage === 'weighing_mixing' ||
+                        selectedMo.stage === 'filling_packaging') &&
+                      canProduce &&
+                      onAdvanceStage && (
+                        <div className="border border-emerald-200 bg-emerald-50/70 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="text-xs text-emerald-950">
+                            <span className="font-semibold">Seluruh Work Order Selesai.</span>{' '}
+                            Lanjutkan batch ke tahap Lolos QC sebelum Leader memvalidasi selesai MO.
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyId === `advance-mo-${selectedMo.id}`}
+                            onClick={() =>
+                              onAdvanceStage(
+                                selectedMo.id,
+                                'qc_passed',
+                                qcInput || selectedMo.qcNotes || undefined
+                              )
+                            }
+                            style={{ backgroundColor: accentColor }}
+                            className="px-3.5 py-1.5 rounded text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Lolos QC (Siap Validasi)</span>
+                          </button>
+                        </div>
+                      )}
+
+                    {/* Odoo-style Real Work Orders Table */}
                     <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] text-slate-600 font-semibold whitespace-nowrap">
+                              <th className="py-2.5 px-3">Seq</th>
                               <th className="py-2.5 px-3">Operation</th>
                               <th className="py-2.5 px-3">Work Center</th>
                               <th className="py-2.5 px-3">Product</th>
                               <th className="py-2.5 px-3 text-right">Remaining Quantity</th>
-                              <th className="py-2.5 px-3">Scheduled Date</th>
+                              <th className="py-2.5 px-3">Scheduled Start</th>
                               <th className="py-2.5 px-3">Sale order</th>
                               <th className="py-2.5 px-3">Customer</th>
-                              <th className="py-2.5 px-3">Commitment Date</th>
-                              <th className="py-2.5 px-3">Customer Reference</th>
                               <th className="py-2.5 px-3 text-right">Expected Duration</th>
                               <th className="py-2.5 px-3 text-right">Real Duration</th>
                               <th className="py-2.5 px-3">Status</th>
@@ -4118,16 +3850,46 @@ export function ManufacturingOrderDetailView({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {workOrderRows.map((row) => (
-                              <Fragment key={row.id}>
-                                <tr className="hover:bg-slate-50/70 align-middle">
+                            {workOrderRows.length === 0 && (
+                              <tr>
+                                <td colSpan={12} className="py-6 px-4 text-center text-slate-500">
+                                  {selectedMo.stage === 'draft'
+                                    ? 'Work Order akan dibuat otomatis dari Operasi Routing BoM saat MO dikonfirmasi (Confirm / Plan).'
+                                    : 'Belum ada Work Order untuk MO ini. Tambahkan operasi routing di BoM atau klik "Add a line" di bawah.'}
+                                </td>
+                              </tr>
+                            )}
+                            {workOrderRows.map((row) => {
+                              const isBusyRow =
+                                busyId === `wo-start-${row.id}` ||
+                                busyId === `wo-pause-${row.id}` ||
+                                busyId === `wo-done-${row.id}`;
+                              const canMutateRow =
+                                !isTradingCompany &&
+                                selectedMo.stage !== 'done' &&
+                                selectedMo.stage !== 'cancelled' &&
+                                selectedMo.stage !== 'draft' &&
+                                (canProduce || canPlanMo);
+                              return (
+                                <tr key={row.id} className="hover:bg-slate-50/70 align-middle">
+                                  <td className="py-2 px-3 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                                    {row.sequence}
+                                  </td>
                                   <td className="py-2 px-3 font-medium text-slate-900 whitespace-nowrap">
-                                    {row.operation}
+                                    <div>{row.operation}</div>
+                                    {row.notes && (
+                                      <div className="text-[10px] font-normal text-slate-500">
+                                        {row.notes}
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
                                     {row.workcenter}
                                   </td>
-                                  <td className="py-2 px-3 text-slate-700 max-w-[180px] truncate" title={row.productLabel}>
+                                  <td
+                                    className="py-2 px-3 text-slate-700 max-w-[180px] truncate"
+                                    title={row.productLabel}
+                                  >
                                     {prod ? (
                                       <button
                                         type="button"
@@ -4149,14 +3911,11 @@ export function ManufacturingOrderDetailView({
                                   <td className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap">
                                     {row.saleOrderNumber}
                                   </td>
-                                  <td className="py-2 px-3 text-slate-700 max-w-[160px] truncate" title={row.customerName}>
+                                  <td
+                                    className="py-2 px-3 text-slate-700 max-w-[160px] truncate"
+                                    title={row.customerName}
+                                  >
                                     {row.customerName}
-                                  </td>
-                                  <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
-                                    {row.commitmentDate ? formatDate(row.commitmentDate) : '—'}
-                                  </td>
-                                  <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
-                                    {row.customerReference}
                                   </td>
                                   <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
                                     {formatMmSs(row.expectedSec)}
@@ -4175,153 +3934,82 @@ export function ManufacturingOrderDetailView({
                                     <div className="inline-flex items-center justify-end gap-1">
                                       {!isTradingCompany &&
                                         selectedMo.stage !== 'done' &&
-                                        selectedMo.stage !== 'cancelled' && (
+                                        selectedMo.stage !== 'cancelled' &&
+                                        row.state !== 'done' &&
+                                        row.state !== 'cancel' && (
                                           <>
-                                            <button
-                                              type="button"
-                                              disabled={row.isDone || (!canProduce && !canPlanMo)}
-                                              onClick={() => handleStartWorkOrder(row)}
-                                              title="Mulai / Lanjutkan Work Order"
-                                              className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-40"
-                                            >
-                                              Start
-                                            </button>
-                                            <button
-                                              type="button"
-                                              disabled={row.isDone || (!canProduce && !canPlanMo)}
-                                              onClick={() => handleBlockWorkOrder(row)}
-                                              title={
-                                                row.isBlocked
-                                                  ? 'Buka blokir Work Order'
-                                                  : 'Blokir / Jeda Work Order'
-                                              }
-                                              className={`px-2 py-0.5 rounded text-white text-[11px] font-semibold disabled:opacity-40 ${
-                                                row.isBlocked
-                                                  ? 'bg-amber-600 hover:bg-amber-700'
-                                                  : 'bg-rose-600 hover:bg-rose-700'
-                                              }`}
-                                            >
-                                              {row.isBlocked ? 'Unblock' : 'Block'}
-                                            </button>
+                                            {(row.state === 'ready' || row.state === 'pending') &&
+                                              onStartMoWorkorder && (
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    !canMutateRow ||
+                                                    row.state === 'pending' ||
+                                                    isBusyRow
+                                                  }
+                                                  onClick={() => onStartMoWorkorder(row.id)}
+                                                  title={
+                                                    row.state === 'pending'
+                                                      ? row.blockerName
+                                                        ? `Menunggu ${row.blockerName} selesai`
+                                                        : 'Menunggu Work Order sebelumnya selesai'
+                                                      : selectedMo.stage === 'draft'
+                                                        ? 'Konfirmasi jadwal MO terlebih dahulu'
+                                                        : 'Mulai Work Order'
+                                                  }
+                                                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                                >
+                                                  <Play className="w-3 h-3" />
+                                                  <span>Start</span>
+                                                </button>
+                                              )}
+                                            {row.state === 'progress' && onPauseMoWorkorder && (
+                                              <button
+                                                type="button"
+                                                disabled={!canMutateRow || isBusyRow}
+                                                onClick={() => onPauseMoWorkorder(row.id)}
+                                                title="Pause Work Order & simpan durasi sementara"
+                                                className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                              >
+                                                <Pause className="w-3 h-3" />
+                                                <span>Pause</span>
+                                              </button>
+                                            )}
+                                            {(row.state === 'progress' || row.state === 'ready') &&
+                                              onDoneMoWorkorder && (
+                                                <button
+                                                  type="button"
+                                                  disabled={!canMutateRow || isBusyRow}
+                                                  onClick={() => onDoneMoWorkorder(row.id)}
+                                                  title="Selesaikan Work Order & buka Work Order berikutnya"
+                                                  className="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                                >
+                                                  <Check className="w-3 h-3" />
+                                                  <span>Done</span>
+                                                </button>
+                                              )}
                                           </>
                                         )}
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          woEditId === row.id ? setWoEditId(null) : handleOpenEditWo(row)
-                                        }
-                                        title="Detail / Ubah Work Order"
-                                        className="p-1 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                                      >
-                                        <SquarePen className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={!row.isCustom || isTradingCompany}
-                                        onClick={() => handleDeleteCustomWo(row.id)}
-                                        title={
-                                          row.isCustom
-                                            ? 'Hapus baris Work Order opsional'
-                                            : 'Tahap standar workflow Step 1–8 tidak dapat dihapus'
-                                        }
-                                        className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-30 disabled:cursor-not-allowed"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
                                     </div>
                                   </td>
                                 </tr>
-                                {woEditId === row.id && (
-                                  <tr className="bg-slate-50/80">
-                                    <td colSpan={13} className="px-3 py-3 border-t border-slate-200">
-                                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
-                                        <div className="sm:col-span-3">
-                                          <label className="block text-[11px] text-slate-600 mb-1">
-                                            Operation
-                                          </label>
-                                          <input
-                                            type="text"
-                                            value={woEditOp}
-                                            onChange={(e) => setWoEditOp(e.target.value)}
-                                            className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
-                                          />
-                                        </div>
-                                        <div className="sm:col-span-3">
-                                          <label className="block text-[11px] text-slate-600 mb-1">
-                                            Work Center
-                                          </label>
-                                          <input
-                                            type="text"
-                                            value={woEditWc}
-                                            onChange={(e) => setWoEditWc(e.target.value)}
-                                            className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
-                                          />
-                                        </div>
-                                        <div className="sm:col-span-2">
-                                          <label className="block text-[11px] text-slate-600 mb-1">
-                                            Expected (MM:SS)
-                                          </label>
-                                          <input
-                                            type="text"
-                                            value={woEditDur}
-                                            onChange={(e) => setWoEditDur(e.target.value)}
-                                            className="w-full px-2 py-1 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
-                                          />
-                                        </div>
-                                        <div className="sm:col-span-2">
-                                          <label className="block text-[11px] text-slate-600 mb-1">
-                                            Scheduled Date
-                                          </label>
-                                          <input
-                                            type="date"
-                                            value={woEditDate}
-                                            onChange={(e) => setWoEditDate(e.target.value)}
-                                            className="w-full px-2 py-1 border border-slate-300 rounded font-mono bg-white text-slate-900"
-                                          />
-                                        </div>
-                                        <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => setWoEditId(null)}
-                                            className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold"
-                                          >
-                                            Batal
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={handleSaveEditWo}
-                                            style={{ backgroundColor: accentColor }}
-                                            className="px-2.5 py-1 rounded text-white font-semibold hover:opacity-95"
-                                          >
-                                            Simpan
-                                          </button>
-                                        </div>
-                                        <div className="sm:col-span-12">
-                                          <input
-                                            type="text"
-                                            value={woEditNotes}
-                                            onChange={(e) => setWoEditNotes(e.target.value)}
-                                            placeholder="Catatan operasi / kendala work center..."
-                                            className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
-                                          />
-                                        </div>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                )}
-                              </Fragment>
-                            ))}
+                              );
+                            })}
                           </tbody>
                           <tfoot>
                             {!isTradingCompany &&
                               selectedMo.stage !== 'done' &&
-                              selectedMo.stage !== 'cancelled' && (
+                              selectedMo.stage !== 'cancelled' &&
+                              onCreateMoWorkorder && (
                                 <tr className="border-t border-slate-100">
-                                  <td colSpan={13} className="px-3 py-2">
+                                  <td colSpan={12} className="px-3 py-2">
                                     {!woAddOpen ? (
                                       <button
                                         type="button"
-                                        onClick={() => setWoAddOpen(true)}
+                                        onClick={() => {
+                                          setWoAddWcId(activeWorkcenters[0]?.id || 0);
+                                          setWoAddOpen(true);
+                                        }}
                                         style={{ color: accentColor }}
                                         className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
                                       >
@@ -4346,22 +4034,32 @@ export function ManufacturingOrderDetailView({
                                           <label className="block text-[11px] text-slate-600 mb-1">
                                             Work Center
                                           </label>
-                                          <input
-                                            type="text"
-                                            value={woAddWc}
-                                            onChange={(e) => setWoAddWc(e.target.value)}
+                                          <select
+                                            value={woAddWcId}
+                                            onChange={(e) => setWoAddWcId(Number(e.target.value))}
                                             className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
-                                          />
+                                          >
+                                            <option value={0}>Pilih Workcenter...</option>
+                                            {activeWorkcenters.map((wc) => (
+                                              <option key={wc.id} value={wc.id}>
+                                                {wc.code} — {wc.name}
+                                              </option>
+                                            ))}
+                                          </select>
                                         </div>
                                         <div className="sm:col-span-2">
                                           <label className="block text-[11px] text-slate-600 mb-1">
-                                            Expected (MM:SS)
+                                            Expected (Menit)
                                           </label>
                                           <input
-                                            type="text"
-                                            value={woAddDur}
-                                            onChange={(e) => setWoAddDur(e.target.value)}
-                                            className="w-full px-2 py-1 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                                            type="number"
+                                            min={1}
+                                            step="any"
+                                            value={woAddDurMin}
+                                            onKeyDown={handleNumericKeyDown}
+                                            onWheel={(e) => e.currentTarget.blur()}
+                                            onChange={(e) => setWoAddDurMin(Number(e.target.value))}
+                                            className="no-spinner w-full px-2 py-1 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
                                           />
                                         </div>
                                         <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
@@ -4374,12 +4072,18 @@ export function ManufacturingOrderDetailView({
                                           </button>
                                           <button
                                             type="button"
-                                            disabled={!woAddOp.trim()}
-                                            onClick={handleAddCustomWo}
+                                            disabled={
+                                              !woAddOp.trim() ||
+                                              !woAddWcId ||
+                                              busyId === `wo-add-${selectedMo.id}`
+                                            }
+                                            onClick={handleAddManualWo}
                                             style={{ backgroundColor: accentColor }}
                                             className="px-3 py-1 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50"
                                           >
-                                            Simpan Baris
+                                            {busyId === `wo-add-${selectedMo.id}`
+                                              ? 'Menyimpan...'
+                                              : 'Simpan Baris'}
                                           </button>
                                         </div>
                                       </div>
@@ -4389,7 +4093,10 @@ export function ManufacturingOrderDetailView({
                               )}
                             {/* Duration Total Summary Row */}
                             <tr className="bg-slate-100/80 border-t border-slate-200 font-mono font-bold text-slate-900">
-                              <td colSpan={9} className="py-2.5 px-3 text-right text-[11px] font-sans font-semibold text-slate-600">
+                              <td
+                                colSpan={8}
+                                className="py-2.5 px-3 text-right text-[11px] font-sans font-semibold text-slate-600"
+                              >
                                 Total Durasi Work Orders
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">

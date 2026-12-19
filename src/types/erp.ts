@@ -1188,6 +1188,54 @@ export interface VendorReturnLine {
   notes?: string | null;
 }
 
+export interface Workcenter {
+  id: number;
+  userId: number;
+  companyId: number;
+  code: string;
+  name: string;
+  capacityPerHour: string;
+  costPerHour: string;
+  workingState: 'normal' | 'blocked' | 'done' | string;
+  standard: string | null;
+  isActive: boolean;
+  createdAt?: string | null;
+}
+
+export interface BomOperation {
+  id: number;
+  userId: number;
+  companyId: number;
+  bomId: number;
+  sequence: number;
+  name: string;
+  workcenterId: number;
+  durationExpectedMin: string;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface MoWorkorder {
+  id: number;
+  userId: number;
+  companyId: number;
+  moId: number;
+  bomOperationId?: number | null;
+  sequence: number;
+  name: string;
+  workcenterId?: number | null;
+  state: 'pending' | 'ready' | 'progress' | 'done' | 'cancel' | string;
+  durationExpectedMin: string;
+  durationRealMin: string;
+  scheduledStart?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  operatorUserId?: number | null;
+  blockedByWorkorderId?: number | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
 export interface ErpWorkspace {
   user: ErpUser;
   activeCompany?: CompanyAccessInfo | null;
@@ -1198,6 +1246,9 @@ export interface ErpWorkspace {
   userCompanyMatrix?: CompanyMatrixRow[];
   warehouses?: WarehouseInfo[];
   warehouseLocations?: WarehouseLocationInfo[];
+  workcenters?: Workcenter[];
+  bomOperations?: BomOperation[];
+  moWorkorders?: MoWorkorder[];
   salesOrderLines?: SalesOrderLine[];
   purchaseOrderLines?: PurchaseOrderLine[];
   purchaseRequests?: PurchaseRequest[];

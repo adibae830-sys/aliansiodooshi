@@ -601,6 +601,9 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'auditLogs',
     'registeredUsers',
     'workspaceMembers',
+    'workcenters',
+    'bomOperations',
+    'moWorkorders',
   ],
   quality: [
     'partners',
@@ -627,6 +630,9 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'moMaterialMoves',
     'componentPickingRequests',
     'productionOutputs',
+    'workcenters',
+    'bomOperations',
+    'moWorkorders',
   ],
   invoicing: [
     'partners',
@@ -2904,6 +2910,88 @@ export default function App() {
                 setActiveApp('inventory');
                 setLastApp('inventory');
               }}
+              onCreateWorkcenter={(payload) =>
+                runAction(
+                  'create-workcenter',
+                  () =>
+                    apiRequest('/api/workcenters', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Workcenter baru berhasil ditambahkan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onUpdateWorkcenter={(workcenterId, payload) =>
+                runAction(
+                  `update-wc-${workcenterId}`,
+                  () =>
+                    apiRequest(`/api/workcenters/${workcenterId}`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Konfigurasi Workcenter berhasil diperbarui.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onSaveBomOperations={(bomId, operations) =>
+                runAction(
+                  `bom-ops-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/operations`, getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify({ operations }),
+                    }),
+                  'Routing operasi BoM berhasil disimpan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onCreateMoWorkorder={(moId, payload) =>
+                runAction(
+                  `wo-add-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/workorders`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Baris Work Order berhasil ditambahkan ke MO.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onStartMoWorkorder={(workorderId) =>
+                runAction(
+                  `wo-start-${workorderId}`,
+                  () =>
+                    apiRequest(`/api/mo-workorders/${workorderId}/start`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Work Order dimulai & timer berjalan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onPauseMoWorkorder={(workorderId) =>
+                runAction(
+                  `wo-pause-${workorderId}`,
+                  () =>
+                    apiRequest(`/api/mo-workorders/${workorderId}/pause`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Work Order di-pause & durasi tersimpan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onDoneMoWorkorder={(workorderId, payload) =>
+                runAction(
+                  `wo-done-${workorderId}`,
+                  () =>
+                    apiRequest(`/api/mo-workorders/${workorderId}/done`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Work Order selesai & operasi berikutnya siap dijalankan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
             />
           )}
 

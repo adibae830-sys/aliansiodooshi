@@ -47,6 +47,7 @@ import {
   auditLogs,
   bankAccounts,
   bomLines,
+  bomOperations,
   boms,
   clientMaterialReceipts,
   companies,
@@ -74,6 +75,7 @@ import {
   materialReturnLines,
   materialReturns,
   moMaterialMoves,
+  moWorkorders,
   partners,
   payments,
   productionOutputs,
@@ -93,6 +95,7 @@ import {
   vendorReturns,
   warehouseLocations,
   warehouses,
+  workcenters,
   workspaceMembers,
 } from './schema.ts';
 import { ensureStarterData } from './seed.ts';
@@ -133,10 +136,13 @@ function resolveWorkspaceDataNeeds(modules?: string[]) {
     stockLots: has('purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
     boms: has('sales', 'inventory', 'manufacturing', 'quality', 'shopfloor'),
     bomLines: has('sales', 'inventory', 'manufacturing', 'shopfloor'),
+    bomOperations: has('sales', 'inventory', 'manufacturing', 'shopfloor'),
+    workcenters: has('inventory', 'manufacturing', 'shopfloor'),
     salesOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
     salesOrderLines: has('sales', 'purchase', 'inventory', 'manufacturing', 'invoicing'),
     manufacturingOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor'),
     moMaterialMoves: has('inventory', 'manufacturing', 'shopfloor'),
+    moWorkorders: has('inventory', 'manufacturing', 'shopfloor'),
     purchaseOrders: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality', 'invoicing'),
     purchaseOrderLines: has('sales', 'purchase', 'inventory', 'manufacturing'),
     clientMaterialReceipts: has('sales', 'purchase', 'inventory', 'manufacturing', 'quality'),
@@ -1231,6 +1237,9 @@ export async function getErpWorkspace(
       custDoLineRows,
       invoiceLineRows,
       journalItemRows,
+      workcenterRows,
+      bomOperationRows,
+      moWorkorderRows,
     ] = await runDbTasks([
       () =>
         getSettingsBundle(
@@ -1372,6 +1381,30 @@ export async function getErpWorkspace(
               .from(journalItems)
               .where(inArray(journalItems.journalEntryId, visibleJournalEntryIds))
               .orderBy(asc(journalItems.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.workcenters && allCompanyIds.length > 0
+          ? db
+              .select()
+              .from(workcenters)
+              .where(inArray(workcenters.companyId, allCompanyIds))
+              .orderBy(asc(workcenters.code), asc(workcenters.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.bomOperations && visibleBomIds.length > 0
+          ? db
+              .select()
+              .from(bomOperations)
+              .where(inArray(bomOperations.bomId, visibleBomIds))
+              .orderBy(asc(bomOperations.sequence), asc(bomOperations.id))
+          : Promise.resolve([]),
+      () =>
+        mcReady && need.moWorkorders && visibleMoIds.length > 0
+          ? db
+              .select()
+              .from(moWorkorders)
+              .where(inArray(moWorkorders.moId, visibleMoIds))
+              .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id))
           : Promise.resolve([]),
     ]);
 
@@ -1564,6 +1597,9 @@ export async function getErpWorkspace(
       userCompanyMatrix,
       warehouses: warehouseRows,
       warehouseLocations: locationRows,
+      workcenters: workcenterRows,
+      bomOperations: bomOperationRows,
+      moWorkorders: moWorkorderRows,
       salesOrderLines: enrichedSoLines,
       purchaseOrderLines: poLineRows,
       purchaseRequests: prRows,
@@ -2154,6 +2190,13 @@ export async function createBom(
       supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
       notes?: string;
     }>;
+    operations?: Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
+      notes?: string;
+    }>;
   },
   ctx?: ErpMutationContext
 ) {
@@ -2230,6 +2273,26 @@ export async function createBom(
         );
       }
 
+      if (mcReady && companyId && Array.isArray(input.operations) && input.operations.length > 0) {
+        const cleanOps = input.operations
+          .filter((op) => op.name?.trim() && Number(op.workcenterId) > 0)
+          .sort((a, b) => Number(a.sequence || 10) - Number(b.sequence || 10));
+        if (cleanOps.length > 0) {
+          await tx.insert(bomOperations).values(
+            cleanOps.map((op, idx) => ({
+              userId,
+              companyId,
+              bomId: bom.id,
+              sequence: Math.max(1, Math.round(Number(op.sequence || (idx + 1) * 10))),
+              name: op.name.trim(),
+              workcenterId: Number(op.workcenterId),
+              durationExpectedMin: Math.max(0.1, Number(op.durationExpectedMin || 30)).toFixed(2),
+              notes: op.notes?.trim() || null,
+            }))
+          );
+        }
+      }
+
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
@@ -2261,6 +2324,13 @@ export async function createBomVersion(
       qtyPerBatch: number;
       allowancePct?: number;
       supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
+      notes?: string;
+    }>;
+    operations?: Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
       notes?: string;
     }>;
   },
@@ -2369,6 +2439,39 @@ export async function createBomVersion(
 
     if (linesToInsert.length > 0) {
       await tx.insert(bomLines).values(linesToInsert);
+    }
+
+    const sourceOps = await tx
+      .select()
+      .from(bomOperations)
+      .where(eq(bomOperations.bomId, source.id))
+      .orderBy(asc(bomOperations.sequence), asc(bomOperations.id));
+    const opsToInsert =
+      Array.isArray(input.operations) && input.operations.length > 0
+        ? input.operations
+            .filter((op) => op.name?.trim() && Number(op.workcenterId) > 0)
+            .map((op, idx) => ({
+              userId,
+              companyId: companyId ?? source.companyId!,
+              bomId: created.id,
+              sequence: Math.max(1, Math.round(Number(op.sequence || (idx + 1) * 10))),
+              name: op.name.trim(),
+              workcenterId: Number(op.workcenterId),
+              durationExpectedMin: Math.max(0.1, Number(op.durationExpectedMin || 30)).toFixed(2),
+              notes: op.notes?.trim() || null,
+            }))
+        : sourceOps.map((op) => ({
+            userId,
+            companyId: companyId ?? op.companyId,
+            bomId: created.id,
+            sequence: op.sequence,
+            name: op.name,
+            workcenterId: op.workcenterId,
+            durationExpectedMin: op.durationExpectedMin,
+            notes: op.notes ?? null,
+          }));
+    if (opsToInsert.length > 0) {
+      await tx.insert(bomOperations).values(opsToInsert);
     }
 
     await writeAuditLog(tx, {
@@ -4603,6 +4706,10 @@ export async function createManufacturingOrdersFromSalesOrder(
                   .returning(LEGACY_MO_COLS)
               ).map(normalizeLegacyMo);
 
+          if (mcReady && shiCompanyId && finalMo.stage !== 'draft') {
+            await syncMoWorkordersFromBom(tx, finalMo, userId, shiCompanyId);
+          }
+
           createdMos.push(finalMo);
         }
       }
@@ -5183,6 +5290,10 @@ export async function scheduleManufacturingOrder(
         .where(eq(manufacturingOrders.id, mo.id))
         .returning();
 
+      if (nextStage === 'material_check') {
+        await syncMoWorkordersFromBom(tx, updated, userId, shiCompanyId);
+      }
+
       await writeAuditLog(tx, {
         companyId: shiCompanyId,
         userId: ctx.actorUserId ?? userId,
@@ -5266,61 +5377,38 @@ export async function advanceManufacturingStage(
             await tx.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id))
           ).map(normalizeLegacyMoMove);
 
-      if (mo.stage === 'material_check' && nextStage !== 'material_check') {
-        const hasShortage = moves.some(
-          (m) =>
-            m.status === 'shortage_pr' ||
-            m.status === 'shortage_po' ||
-            m.status === 'shortage_client'
-        );
-        if (hasShortage) {
-          throw new Error(
-            'Bahan baku masih kurang (PR/Titipan Klien belum terpenuhi). Selesaikan pengadaan dan picking bahan terlebih dahulu.'
-          );
-        }
+      if (mcReady && companyId && mo.stage === 'draft' && nextStage === 'material_check') {
+        await syncMoWorkordersFromBom(tx, mo, userId, companyId);
+      }
 
-        if (mcReady && moves.length > 0) {
-          const pickings = await tx
-            .select()
-            .from(componentPickingRequests)
-            .where(
-              and(
-                eq(componentPickingRequests.moId, mo.id),
-                sql`${componentPickingRequests.status} <> 'cancelled'`
-              )
-            );
-          if (pickings.length === 0) {
-            throw new Error(
-              'Component Picking Request belum dibuat. Buat dan proses picking komponen dari Gudang terlebih dahulu.'
-            );
-          }
-          const hasProductionReceipt = pickings.some(
-            (p) => p.status === 'received_by_production' || p.status === 'done'
-          );
-          const hasPendingPicking = pickings.some(
-            (p) =>
-              p.status === 'waiting_warehouse' ||
-              p.status === 'partially_picked' ||
-              p.status === 'picked_by_warehouse'
-          );
-          if (!hasProductionReceipt || hasPendingPicking) {
-            throw new Error(
-              'Gudang wajib menyelesaikan picking komponen (WH-SHI/RM -> WH-SHI/Production) dan Produksi wajib mengonfirmasi penerimaan komponen sebelum produksi dimulai.'
-            );
-          }
-        }
+      if (mo.stage === 'material_check' && nextStage !== 'material_check') {
+        await assertMoMaterialsAndPickingReady(tx, mo, moves, mcReady);
       }
 
       if (mcReady && nextStage === 'qc_passed') {
-        const validatedOutputs = await tx
+        const moWos = await tx
           .select()
-          .from(productionOutputs)
-          .where(and(eq(productionOutputs.moId, mo.id), eq(productionOutputs.status, 'validated')))
-          .limit(1);
-        if (validatedOutputs.length === 0) {
-          throw new Error(
-            'Tahap Lolos QC / Validasi Selesai MO harus diproses melalui Validasi Leader Produksi.'
-          );
+          .from(moWorkorders)
+          .where(eq(moWorkorders.moId, mo.id));
+        const activeWos = moWos.filter((w) => w.state !== 'cancel');
+        if (activeWos.length > 0) {
+          const incomplete = activeWos.filter((w) => w.state !== 'done');
+          if (incomplete.length > 0) {
+            throw new Error(
+              `Semua Work Order pada MO ${mo.moNumber} wajib berstatus Selesai (done) sebelum masuk tahap Lolos QC (${incomplete.map((w) => w.name).join(', ')} belum selesai).`
+            );
+          }
+        } else {
+          const validatedOutputs = await tx
+            .select()
+            .from(productionOutputs)
+            .where(and(eq(productionOutputs.moId, mo.id), eq(productionOutputs.status, 'validated')))
+            .limit(1);
+          if (validatedOutputs.length === 0) {
+            throw new Error(
+              'Tahap Lolos QC / Validasi Selesai MO harus diproses melalui Validasi Leader Produksi.'
+            );
+          }
         }
       }
 
@@ -9821,6 +9909,11 @@ export async function cancelManufacturingOrder(
         )
       );
 
+    await tx
+      .update(moWorkorders)
+      .set({ state: 'cancel', startedAt: null })
+      .where(and(eq(moWorkorders.moId, mo.id), sql`${moWorkorders.state} <> 'done'`));
+
     const [updated] = await tx
       .update(manufacturingOrders)
       .set({
@@ -11576,4 +11669,752 @@ export {
   postStep6Invoice,
   payStep6Invoice,
 } from './step6.ts';
+
+// ============================================================================
+// TAHAP 1 (ODOO 19 MRP): WORKCENTERS, BOM OPERATIONS & MO WORKORDERS
+// ============================================================================
+
+async function assertMoMaterialsAndPickingReady(
+  tx: DbExecutor,
+  mo: { id: number; moNumber: string },
+  moves: Array<{ status: string }>,
+  mcReady: boolean
+) {
+  const hasShortage = moves.some(
+    (m) =>
+      m.status === 'shortage_pr' ||
+      m.status === 'shortage_po' ||
+      m.status === 'shortage_client'
+  );
+  if (hasShortage) {
+    throw new Error(
+      'Bahan baku masih kurang (PR/Titipan Klien belum terpenuhi). Selesaikan pengadaan dan picking bahan terlebih dahulu.'
+    );
+  }
+
+  if (mcReady && moves.length > 0) {
+    const pickings = await tx
+      .select()
+      .from(componentPickingRequests)
+      .where(
+        and(
+          eq(componentPickingRequests.moId, mo.id),
+          sql`${componentPickingRequests.status} <> 'cancelled'`
+        )
+      );
+    if (pickings.length === 0) {
+      throw new Error(
+        'Component Picking Request belum dibuat. Buat dan proses picking komponen dari Gudang terlebih dahulu.'
+      );
+    }
+    const hasProductionReceipt = pickings.some(
+      (p) => p.status === 'received_by_production' || p.status === 'done'
+    );
+    const hasPendingPicking = pickings.some(
+      (p) =>
+        p.status === 'waiting_warehouse' ||
+        p.status === 'partially_picked' ||
+        p.status === 'picked_by_warehouse'
+    );
+    if (!hasProductionReceipt || hasPendingPicking) {
+      throw new Error(
+        'Gudang wajib menyelesaikan picking komponen (WH-SHI/RM -> WH-SHI/Production) dan Produksi wajib mengonfirmasi penerimaan komponen sebelum produksi dimulai.'
+      );
+    }
+  }
+}
+
+export async function syncMoWorkordersFromBom(
+  tx: DbExecutor,
+  mo: { id: number; bomId: number; scheduledDate: string },
+  userId: number,
+  companyId: number
+) {
+  if (!isMultiCompanySchemaReady() || !companyId) return [];
+  const existing = await tx
+    .select()
+    .from(moWorkorders)
+    .where(eq(moWorkorders.moId, mo.id))
+    .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id));
+  if (existing.length > 0) return existing;
+
+  const ops = await tx
+    .select()
+    .from(bomOperations)
+    .where(eq(bomOperations.bomId, mo.bomId))
+    .orderBy(asc(bomOperations.sequence), asc(bomOperations.id));
+  if (ops.length === 0) return [];
+
+  const createdRows: Array<typeof moWorkorders.$inferSelect> = [];
+  let prevWoId: number | null = null;
+  const firstSeq = ops[0].sequence;
+
+  for (const op of ops) {
+    const isFirstWave = op.sequence === firstSeq;
+    const insertedRows: Array<typeof moWorkorders.$inferSelect> = await tx
+      .insert(moWorkorders)
+      .values({
+        userId,
+        companyId,
+        moId: mo.id,
+        bomOperationId: op.id,
+        sequence: op.sequence,
+        name: op.name,
+        workcenterId: op.workcenterId,
+        state: isFirstWave ? 'ready' : 'pending',
+        durationExpectedMin: op.durationExpectedMin,
+        durationRealMin: '0.0000',
+        scheduledStart: mo.scheduledDate,
+        blockedByWorkorderId: isFirstWave ? null : prevWoId,
+        notes: op.notes || null,
+      })
+      .returning();
+    const created = insertedRows[0];
+    createdRows.push(created);
+    prevWoId = created.id;
+  }
+
+  return createdRows;
+}
+
+export async function listWorkcenters(companyIds: number[]) {
+  if (!isMultiCompanySchemaReady() || companyIds.length === 0) return [];
+  return db
+    .select()
+    .from(workcenters)
+    .where(inArray(workcenters.companyId, companyIds))
+    .orderBy(asc(workcenters.code), asc(workcenters.id));
+}
+
+export async function createWorkcenter(
+  userId: number,
+  input: {
+    code: string;
+    name: string;
+    capacityPerHour?: number;
+    costPerHour?: number;
+    workingState?: 'normal' | 'blocked' | 'done' | string;
+    standard?: string | null;
+    isActive?: boolean;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya perusahaan manufaktur (PT SHI) yang dapat mengelola Workcenter.');
+  }
+  const code = String(input.code || '').trim().toUpperCase();
+  const name = String(input.name || '').trim();
+  if (!code || !name) {
+    throw new Error('Kode dan Nama Workcenter wajib diisi.');
+  }
+  const workingState = ['normal', 'blocked', 'done'].includes(String(input.workingState || 'normal'))
+    ? String(input.workingState || 'normal')
+    : 'normal';
+  const capacity = Math.max(0, Number(input.capacityPerHour ?? 100));
+  const cost = Math.max(0, Number(input.costPerHour ?? 0));
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: workcenters.id })
+      .from(workcenters)
+      .where(and(eq(workcenters.companyId, ctx.companyId!), eq(workcenters.code, code)))
+      .limit(1);
+    if (existing) {
+      throw new Error(`Kode Workcenter ${code} sudah terdaftar.`);
+    }
+
+    const [created] = await tx
+      .insert(workcenters)
+      .values({
+        userId,
+        companyId: ctx.companyId!,
+        code,
+        name,
+        capacityPerHour: capacity.toFixed(2),
+        costPerHour: cost.toFixed(2),
+        workingState,
+        standard: input.standard?.trim() || null,
+        isActive: input.isActive !== false,
+      })
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'create_workcenter',
+      entityType: 'workcenter',
+      entityId: created.id,
+      summary: `Membuat Workcenter ${created.code} — ${created.name}`,
+    });
+
+    return created;
+  });
+}
+
+export async function updateWorkcenter(
+  userId: number,
+  workcenterId: number,
+  input: {
+    code?: string;
+    name?: string;
+    capacityPerHour?: number;
+    costPerHour?: number;
+    workingState?: 'normal' | 'blocked' | 'done' | string;
+    standard?: string | null;
+    isActive?: boolean;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya perusahaan manufaktur (PT SHI) yang dapat mengubah Workcenter.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [wc] = await tx
+      .select()
+      .from(workcenters)
+      .where(and(eq(workcenters.id, workcenterId), eq(workcenters.companyId, ctx.companyId!)))
+      .for('update');
+    if (!wc) throw new Error('Workcenter tidak ditemukan.');
+
+    const nextCode = input.code !== undefined ? input.code.trim().toUpperCase() : wc.code;
+    const nextName = input.name !== undefined ? input.name.trim() : wc.name;
+    if (!nextCode || !nextName) {
+      throw new Error('Kode dan Nama Workcenter tidak boleh kosong.');
+    }
+    if (nextCode !== wc.code) {
+      const [dup] = await tx
+        .select({ id: workcenters.id })
+        .from(workcenters)
+        .where(and(eq(workcenters.companyId, ctx.companyId!), eq(workcenters.code, nextCode)))
+        .limit(1);
+      if (dup) throw new Error(`Kode Workcenter ${nextCode} sudah digunakan.`);
+    }
+
+    const nextState =
+      input.workingState !== undefined
+        ? ['normal', 'blocked', 'done'].includes(input.workingState)
+          ? input.workingState
+          : wc.workingState
+        : wc.workingState;
+
+    const [updated] = await tx
+      .update(workcenters)
+      .set({
+        code: nextCode,
+        name: nextName,
+        capacityPerHour:
+          input.capacityPerHour !== undefined
+            ? Math.max(0, Number(input.capacityPerHour)).toFixed(2)
+            : wc.capacityPerHour,
+        costPerHour:
+          input.costPerHour !== undefined
+            ? Math.max(0, Number(input.costPerHour)).toFixed(2)
+            : wc.costPerHour,
+        workingState: nextState,
+        standard:
+          input.standard !== undefined ? input.standard?.trim() || null : wc.standard,
+        isActive: input.isActive !== undefined ? Boolean(input.isActive) : wc.isActive,
+      })
+      .where(eq(workcenters.id, wc.id))
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'update_workcenter',
+      entityType: 'workcenter',
+      entityId: updated.id,
+      summary: `Memperbarui Workcenter ${updated.code} — ${updated.name}`,
+    });
+
+    return updated;
+  });
+}
+
+export async function listBomOperations(bomId: number) {
+  if (!isMultiCompanySchemaReady()) return [];
+  return db
+    .select()
+    .from(bomOperations)
+    .where(eq(bomOperations.bomId, bomId))
+    .orderBy(asc(bomOperations.sequence), asc(bomOperations.id));
+}
+
+export async function saveBomOperations(
+  userId: number,
+  bomId: number,
+  operations: Array<{
+    sequence: number;
+    name: string;
+    workcenterId: number;
+    durationExpectedMin: number;
+    notes?: string | null;
+  }>,
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya perusahaan manufaktur (PT SHI) yang dapat mengatur Routing BoM.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [bom] = await tx
+      .select()
+      .from(boms)
+      .where(and(eq(boms.id, bomId), eq(boms.userId, userId)))
+      .limit(1);
+    if (!bom) throw new Error('Formula BoM tidak ditemukan.');
+    if (bom.companyId && bom.companyId !== ctx.companyId) {
+      throw new Error('Formula BoM bukan milik perusahaan aktif.');
+    }
+
+    const companyWcs = await tx
+      .select({ id: workcenters.id })
+      .from(workcenters)
+      .where(eq(workcenters.companyId, ctx.companyId!));
+    const validWcIds = new Set(companyWcs.map((w) => w.id));
+
+    const normalized = operations.map((op, idx) => {
+      const name = String(op.name || '').trim();
+      const wcId = Number(op.workcenterId);
+      const seq = Math.max(1, Math.round(Number(op.sequence ?? (idx + 1) * 10)));
+      const dur = Math.max(0.1, Number(op.durationExpectedMin ?? 30));
+      if (!name) throw new Error(`Nama operasi baris #${idx + 1} wajib diisi.`);
+      if (!Number.isInteger(wcId) || !validWcIds.has(wcId)) {
+        throw new Error(`Workcenter pada operasi "${name}" tidak valid untuk PT SHI.`);
+      }
+      if (!Number.isFinite(dur) || dur <= 0) {
+        throw new Error(`Durasi ekspektasi pada operasi "${name}" harus lebih dari 0 menit.`);
+      }
+      return {
+        userId,
+        companyId: ctx.companyId!,
+        bomId: bom.id,
+        sequence: seq,
+        name,
+        workcenterId: wcId,
+        durationExpectedMin: dur.toFixed(2),
+        notes: op.notes?.trim() || null,
+      };
+    });
+
+    await tx.delete(bomOperations).where(eq(bomOperations.bomId, bom.id));
+    const inserted =
+      normalized.length > 0
+        ? await tx.insert(bomOperations).values(normalized).returning()
+        : [];
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'save_bom_operations',
+      entityType: 'bom',
+      entityId: bom.id,
+      summary: `Memperbarui ${inserted.length} operasi routing BoM ${bom.code} (${bom.version})`,
+    });
+
+    return inserted;
+  });
+}
+
+export async function createManualMoWorkorder(
+  userId: number,
+  moId: number,
+  input: {
+    sequence?: number;
+    name: string;
+    workcenterId: number;
+    durationExpectedMin?: number;
+    scheduledStart?: string | null;
+    notes?: string | null;
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya perusahaan manufaktur (PT SHI) yang dapat menambah Work Order.');
+  }
+  const opName = String(input.name || '').trim();
+  if (!opName) throw new Error('Nama operasi Work Order wajib diisi.');
+
+  return db.transaction(async (tx) => {
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+    if (mo.stage === 'done' || mo.stage === 'cancelled') {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+
+    const [wc] = await tx
+      .select()
+      .from(workcenters)
+      .where(and(eq(workcenters.id, Number(input.workcenterId)), eq(workcenters.companyId, ctx.companyId!)))
+      .limit(1);
+    if (!wc) throw new Error('Workcenter tidak ditemukan pada perusahaan aktif.');
+
+    const existingWos = await tx
+      .select()
+      .from(moWorkorders)
+      .where(eq(moWorkorders.moId, mo.id))
+      .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id));
+
+    const maxSeq = existingWos.reduce((mx, w) => Math.max(mx, w.sequence), 0);
+    const seq = Math.max(1, Math.round(Number(input.sequence ?? maxSeq + 10)));
+    const unfinishedPredecessors = existingWos.filter(
+      (w) => w.state !== 'cancel' && w.sequence < seq && w.state !== 'done'
+    );
+    const blocker = unfinishedPredecessors[unfinishedPredecessors.length - 1] ?? null;
+
+    const [created] = await tx
+      .insert(moWorkorders)
+      .values({
+        userId,
+        companyId: ctx.companyId!,
+        moId: mo.id,
+        bomOperationId: null,
+        sequence: seq,
+        name: opName,
+        workcenterId: wc.id,
+        state: blocker ? 'pending' : 'ready',
+        durationExpectedMin: Math.max(0.1, Number(input.durationExpectedMin ?? 30)).toFixed(2),
+        durationRealMin: '0.0000',
+        scheduledStart: input.scheduledStart?.trim() || mo.scheduledDate,
+        blockedByWorkorderId: blocker ? blocker.id : null,
+        notes: input.notes?.trim() || null,
+      })
+      .returning();
+
+    return created;
+  });
+}
+
+export async function startMoWorkorder(
+  userId: number,
+  workorderId: number,
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat memulai Work Order.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [wo] = await tx
+      .select()
+      .from(moWorkorders)
+      .where(and(eq(moWorkorders.id, workorderId), eq(moWorkorders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!wo) throw new Error('Work Order tidak ditemukan.');
+
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, wo.moId), eq(manufacturingOrders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+    if (mo.stage === 'cancelled' || mo.stage === 'done') {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+    if (mo.stage === 'draft') {
+      throw new Error(`Konfirmasi jadwal MO ${mo.moNumber} (Draft -> Cek Bahan) terlebih dahulu sebelum memulai Work Order.`);
+    }
+    if (wo.state === 'done' || wo.state === 'cancel') {
+      throw new Error(`Work Order "${wo.name}" sudah berstatus ${wo.state}.`);
+    }
+    if (wo.state === 'progress') {
+      throw new Error(`Work Order "${wo.name}" sedang berjalan.`);
+    }
+
+    if (wo.workcenterId) {
+      const [wc] = await tx
+        .select()
+        .from(workcenters)
+        .where(eq(workcenters.id, wo.workcenterId))
+        .limit(1);
+      if (wc && (!wc.isActive || wc.workingState === 'blocked')) {
+        throw new Error(`Workcenter ${wc.code} (${wc.name}) sedang diblokir / nonaktif.`);
+      }
+    }
+
+    const allWos = await tx
+      .select()
+      .from(moWorkorders)
+      .where(eq(moWorkorders.moId, mo.id))
+      .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id));
+
+    const unfinishedPredecessors = allWos.filter(
+      (other) =>
+        other.id !== wo.id &&
+        other.state !== 'cancel' &&
+        other.sequence < wo.sequence &&
+        other.state !== 'done'
+    );
+    if (unfinishedPredecessors.length > 0) {
+      throw new Error(
+        `Work Order "${wo.name}" masih menunggu workorder sebelumnya selesai (${unfinishedPredecessors.map((p) => p.name).join(', ')}).`
+      );
+    }
+
+    const moves = await tx
+      .select()
+      .from(moMaterialMoves)
+      .where(eq(moMaterialMoves.moId, mo.id));
+    if (mo.stage === 'material_check') {
+      await assertMoMaterialsAndPickingReady(tx, mo, moves, true);
+    }
+
+    const now = new Date();
+    const [updatedWo] = await tx
+      .update(moWorkorders)
+      .set({
+        state: 'progress',
+        startedAt: now,
+        operatorUserId: ctx.actorUserId ?? userId,
+        blockedByWorkorderId: null,
+      })
+      .where(eq(moWorkorders.id, wo.id))
+      .returning();
+
+    const firstSeq = allWos.filter((w) => w.state !== 'cancel')[0]?.sequence ?? wo.sequence;
+    let nextMoStage = mo.stage;
+    if (mo.stage === 'material_check') {
+      nextMoStage = 'weighing_mixing';
+    } else if (
+      mo.stage === 'weighing_mixing' &&
+      wo.sequence > firstSeq &&
+      !/qc/i.test(wo.name)
+    ) {
+      nextMoStage = 'filling_packaging';
+    }
+
+    let updatedMo = mo;
+    if (nextMoStage !== mo.stage) {
+      const [mUp] = await tx
+        .update(manufacturingOrders)
+        .set({ stage: nextMoStage })
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+      updatedMo = mUp;
+    }
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'start_workorder',
+      entityType: 'mo_workorder',
+      entityId: wo.id,
+      summary: `Memulai Work Order "${wo.name}" pada ${mo.moNumber}${nextMoStage !== mo.stage ? ` (MO -> ${nextMoStage})` : ''}`,
+    });
+
+    return { workorder: updatedWo, manufacturingOrder: updatedMo };
+  });
+}
+
+export async function pauseMoWorkorder(
+  userId: number,
+  workorderId: number,
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat menjeda Work Order.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [wo] = await tx
+      .select()
+      .from(moWorkorders)
+      .where(and(eq(moWorkorders.id, workorderId), eq(moWorkorders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!wo) throw new Error('Work Order tidak ditemukan.');
+    if (wo.state !== 'progress') {
+      throw new Error(`Hanya Work Order berstatus Berjalan (progress) yang dapat di-Pause.`);
+    }
+
+    const elapsedMin = wo.startedAt
+      ? Math.max(0, (Date.now() - new Date(wo.startedAt).getTime()) / 60000)
+      : 0;
+    const totalRealMin = Number(wo.durationRealMin || 0) + elapsedMin;
+
+    const [updatedWo] = await tx
+      .update(moWorkorders)
+      .set({
+        state: 'ready',
+        startedAt: null,
+        durationRealMin: totalRealMin.toFixed(4),
+      })
+      .where(eq(moWorkorders.id, wo.id))
+      .returning();
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'pause_workorder',
+      entityType: 'mo_workorder',
+      entityId: wo.id,
+      summary: `Pause Work Order "${wo.name}" (akumulasi ${totalRealMin.toFixed(2)} menit)`,
+    });
+
+    return updatedWo;
+  });
+}
+
+export async function doneMoWorkorder(
+  userId: number,
+  workorderId: number,
+  input?: { durationRealMin?: number; notes?: string },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat menyelesaikan Work Order.');
+  }
+
+  return db.transaction(async (tx) => {
+    const [wo] = await tx
+      .select()
+      .from(moWorkorders)
+      .where(and(eq(moWorkorders.id, workorderId), eq(moWorkorders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!wo) throw new Error('Work Order tidak ditemukan.');
+
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, wo.moId), eq(manufacturingOrders.companyId, ctx.companyId!)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+    if (mo.stage === 'cancelled' || mo.stage === 'done') {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+    if (mo.stage === 'draft') {
+      throw new Error(`Konfirmasi jadwal MO ${mo.moNumber} terlebih dahulu.`);
+    }
+    if (wo.state === 'done' || wo.state === 'cancel') {
+      throw new Error(`Work Order "${wo.name}" sudah berstatus ${wo.state}.`);
+    }
+
+    const allWos = await tx
+      .select()
+      .from(moWorkorders)
+      .where(eq(moWorkorders.moId, mo.id))
+      .orderBy(asc(moWorkorders.sequence), asc(moWorkorders.id))
+      .for('update');
+
+    const unfinishedPredecessors = allWos.filter(
+      (other) =>
+        other.id !== wo.id &&
+        other.state !== 'cancel' &&
+        other.sequence < wo.sequence &&
+        other.state !== 'done'
+    );
+    if (unfinishedPredecessors.length > 0) {
+      throw new Error(
+        `Work Order "${wo.name}" tidak dapat diselesaikan sebelum workorder sebelumnya selesai (${unfinishedPredecessors.map((p) => p.name).join(', ')}).`
+      );
+    }
+
+    const moves = await tx
+      .select()
+      .from(moMaterialMoves)
+      .where(eq(moMaterialMoves.moId, mo.id));
+    if (mo.stage === 'material_check') {
+      await assertMoMaterialsAndPickingReady(tx, mo, moves, true);
+    }
+
+    const elapsedMin = wo.startedAt
+      ? Math.max(0, (Date.now() - new Date(wo.startedAt).getTime()) / 60000)
+      : 0;
+    const totalRealMin =
+      input?.durationRealMin !== undefined && Number.isFinite(Number(input.durationRealMin))
+        ? Math.max(0, Number(input.durationRealMin))
+        : Number(wo.durationRealMin || 0) + elapsedMin;
+
+    const now = new Date();
+    const [updatedWo] = await tx
+      .update(moWorkorders)
+      .set({
+        state: 'done',
+        startedAt: null,
+        finishedAt: now,
+        durationRealMin: totalRealMin.toFixed(4),
+        operatorUserId: wo.operatorUserId ?? ctx.actorUserId ?? userId,
+        blockedByWorkorderId: null,
+        notes: input?.notes !== undefined ? input.notes : wo.notes,
+      })
+      .where(eq(moWorkorders.id, wo.id))
+      .returning();
+
+    // Unblock next pending workorders whose predecessors (sequence < candidate.sequence) are all done
+    const refreshedMap = new Map<number, typeof moWorkorders.$inferSelect>(
+      allWos.map((w) => [w.id, w.id === wo.id ? updatedWo : w])
+    );
+    const activeWos = Array.from(refreshedMap.values()).filter((w) => w.state !== 'cancel');
+
+    for (const candidate of activeWos) {
+      if (candidate.state !== 'pending') continue;
+      const stillBlocked = activeWos.some(
+        (other) => other.sequence < candidate.sequence && other.state !== 'done'
+      );
+      if (!stillBlocked) {
+        const [unblocked] = await tx
+          .update(moWorkorders)
+          .set({ state: 'ready', blockedByWorkorderId: null })
+          .where(eq(moWorkorders.id, candidate.id))
+          .returning();
+        refreshedMap.set(candidate.id, unblocked);
+      }
+    }
+
+    let nextMoStage = mo.stage;
+    if (mo.stage === 'material_check') {
+      nextMoStage = 'weighing_mixing';
+    }
+    let updatedMo = mo;
+    if (nextMoStage !== mo.stage) {
+      const [mUp] = await tx
+        .update(manufacturingOrders)
+        .set({ stage: nextMoStage })
+        .where(eq(manufacturingOrders.id, mo.id))
+        .returning();
+      updatedMo = mUp;
+    }
+
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId!,
+      userId: ctx.actorUserId ?? userId,
+      action: 'done_workorder',
+      entityType: 'mo_workorder',
+      entityId: wo.id,
+      summary: `Menyelesaikan Work Order "${wo.name}" pada ${mo.moNumber} (durasi real ${totalRealMin.toFixed(2)} menit)`,
+    });
+
+    return {
+      workorder: updatedWo,
+      workorders: Array.from(refreshedMap.values()),
+      manufacturingOrder: updatedMo,
+    };
+  });
+}
+
 

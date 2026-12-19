@@ -12,6 +12,7 @@ import {
   PackageCheck,
   Plus,
   ShoppingCart,
+  SquarePen,
   Warehouse,
   X,
 } from 'lucide-react';
@@ -22,8 +23,9 @@ import {
   Partner,
   Product,
   SalesOrder,
+  Workcenter,
 } from '../../types/erp';
-import { formatDate, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
+import { formatDate, formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { OdooAppKey } from './OdooAppSwitcher';
 
@@ -834,68 +836,368 @@ export function ManufacturingPlanningView({
    ============================================================================ */
 export function ManufacturingConfigView({
   data,
+  busyId,
+  onCreateWorkcenter,
+  onUpdateWorkcenter,
   onSwitchSubMenu,
   onJumpToApp,
 }: {
   data: ErpWorkspace;
+  busyId?: string | null;
+  onCreateWorkcenter?: (payload: {
+    code: string;
+    name: string;
+    capacityPerHour?: number;
+    costPerHour?: number;
+    workingState?: 'normal' | 'blocked' | 'done';
+    standard?: string | null;
+    isActive?: boolean;
+  }) => Promise<void>;
+  onUpdateWorkcenter?: (
+    workcenterId: number,
+    payload: {
+      code?: string;
+      name?: string;
+      capacityPerHour?: number;
+      costPerHour?: number;
+      workingState?: 'normal' | 'blocked' | 'done';
+      standard?: string | null;
+      isActive?: boolean;
+    }
+  ) => Promise<void>;
   onSwitchSubMenu?: (sub: 'operations' | 'planning' | 'bom' | 'products' | 'reporting' | 'config') => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }) {
   const activeBoms = data.boms.filter((b) => b.isActive !== false && b.versionStatus !== 'archived');
-  const workcenters = [
-    {
-      code: 'WC-TIMBANG-01',
-      name: 'Ruang Timbang & Ekstraksi Herbal',
-      stageKey: 'weighing_mixing',
-      capacity: '4 Batch / Hari',
-      standard: 'CPOBAB Ruang Kelas E',
-    },
-    {
-      code: 'WC-FILLING-02',
-      name: 'Line Filling Kapsul, Cair & Kemas Primer',
-      stageKey: 'filling_packaging',
-      capacity: '60.000 Unit / Shift',
-      standard: 'CPOBAB / BPOM',
-    },
-    {
-      code: 'WC-QC-LAB',
-      name: 'Laboratorium Quality Control & Stabilitas',
-      stageKey: 'qc_passed',
-      capacity: 'Release Batch COA',
-      standard: 'Uji Mikrobiologi & Kadar Air',
-    },
-  ];
+  const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+
+  const wcRows = useMemo(
+    () =>
+      [...(data.workcenters || [])].sort(
+        (a, b) => a.code.localeCompare(b.code) || a.id - b.id
+      ),
+    [data.workcenters]
+  );
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingWcId, setEditingWcId] = useState<number | null>(null);
+  const [wcCode, setWcCode] = useState('');
+  const [wcName, setWcName] = useState('');
+  const [wcCapacity, setWcCapacity] = useState<number>(100);
+  const [wcCost, setWcCost] = useState<number>(150000);
+  const [wcState, setWcState] = useState<'normal' | 'blocked' | 'done'>('normal');
+  const [wcStandard, setWcStandard] = useState('CPOBAB');
+  const [wcActive, setWcActive] = useState(true);
+
+  const openCreateForm = () => {
+    setEditingWcId(null);
+    setWcCode('');
+    setWcName('');
+    setWcCapacity(100);
+    setWcCost(150000);
+    setWcState('normal');
+    setWcStandard('CPOBAB');
+    setWcActive(true);
+    setFormOpen(true);
+  };
+
+  const openEditForm = (wc: Workcenter) => {
+    setEditingWcId(wc.id);
+    setWcCode(wc.code);
+    setWcName(wc.name);
+    setWcCapacity(Number(wc.capacityPerHour || 0));
+    setWcCost(Number(wc.costPerHour || 0));
+    setWcState(
+      wc.workingState === 'blocked' || wc.workingState === 'done'
+        ? wc.workingState
+        : 'normal'
+    );
+    setWcStandard(wc.standard || '');
+    setWcActive(wc.isActive !== false);
+    setFormOpen(true);
+  };
+
+  const handleSaveWorkcenter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wcCode.trim() || !wcName.trim()) return;
+    if (editingWcId && onUpdateWorkcenter) {
+      await onUpdateWorkcenter(editingWcId, {
+        code: wcCode.trim().toUpperCase(),
+        name: wcName.trim(),
+        capacityPerHour: wcCapacity,
+        costPerHour: wcCost,
+        workingState: wcState,
+        standard: wcStandard.trim() || null,
+        isActive: wcActive,
+      });
+      setFormOpen(false);
+      setEditingWcId(null);
+    } else if (!editingWcId && onCreateWorkcenter) {
+      await onCreateWorkcenter({
+        code: wcCode.trim().toUpperCase(),
+        name: wcName.trim(),
+        capacityPerHour: wcCapacity,
+        costPerHour: wcCost,
+        workingState: wcState,
+        standard: wcStandard.trim() || null,
+        isActive: wcActive,
+      });
+      setFormOpen(false);
+    }
+  };
+
+  const stateBadge = (state: string, isActive: boolean) => {
+    if (!isActive) {
+      return {
+        label: 'Nonaktif',
+        cls: 'bg-slate-100 border-slate-200 text-slate-600',
+      };
+    }
+    if (state === 'blocked') {
+      return {
+        label: 'Diblokir',
+        cls: 'bg-rose-50 border-rose-200 text-rose-700',
+      };
+    }
+    if (state === 'done') {
+      return {
+        label: 'Selesai',
+        cls: 'bg-sky-50 border-sky-200 text-sky-700',
+      };
+    }
+    return {
+      label: 'Normal',
+      cls: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    };
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {workcenters.map((wc) => {
-          const runningCount = data.manufacturingOrders.filter(
-            (m) => m.stage === wc.stageKey
-          ).length;
-          return (
-            <div
-              key={wc.code}
-              className="bg-white border border-slate-200 rounded-lg p-4 space-y-2"
+    <div className="space-y-4 w-full min-w-0">
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Factory className="w-4 h-4 text-[#2E7D32]" />
+              <span>Konfigurasi Workcenter Produksi ({wcRows.length})</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Master stasiun kerja, kapasitas per jam, tarif biaya/jam, dan status kesiapan CPOBAB untuk routing BoM &amp; Work Order.
+            </p>
+          </div>
+          {!isTradingCompany && onCreateWorkcenter && (
+            <button
+              type="button"
+              onClick={formOpen && editingWcId === null ? () => setFormOpen(false) : openCreateForm}
+              style={{ backgroundColor: accentColor }}
+              className="px-3.5 py-1.5 rounded text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-95"
             >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] font-semibold text-[#2E7D32] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                  {wc.code}
-                </span>
-                <span className="text-[11px] font-mono text-slate-500">
-                  {runningCount} batch aktif
-                </span>
+              {formOpen && editingWcId === null ? (
+                <>
+                  <X className="w-3.5 h-3.5" />
+                  <span>Tutup Form</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Workcenter</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {formOpen && !isTradingCompany && (
+          <form
+            onSubmit={handleSaveWorkcenter}
+            className="border border-slate-200 rounded-lg p-4 bg-slate-50/70 space-y-3 text-xs"
+          >
+            <div className="font-semibold text-slate-900">
+              {editingWcId ? `Edit Workcenter (${wcCode})` : 'Tambah Workcenter Baru'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Kode Workcenter</label>
+                <input
+                  type="text"
+                  required
+                  value={wcCode}
+                  onChange={(e) => setWcCode(e.target.value)}
+                  placeholder="WC-MIX-03"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono text-slate-900 uppercase"
+                />
               </div>
-              <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                <Factory className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span>{wc.name}</span>
+              <div className="lg:col-span-2">
+                <label className="block text-[11px] text-slate-600 mb-1">Nama Workcenter</label>
+                <input
+                  type="text"
+                  required
+                  value={wcName}
+                  onChange={(e) => setWcName(e.target.value)}
+                  placeholder="Ruang Mixing & Granulasi"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                />
               </div>
-              <div className="text-[11px] text-slate-500">
-                Kapasitas: {wc.capacity} · {wc.standard}
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Standar / Catatan</label>
+                <input
+                  type="text"
+                  value={wcStandard}
+                  onChange={(e) => setWcStandard(e.target.value)}
+                  placeholder="CPOBAB Ruang Kelas E"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Kapasitas / Jam</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={wcCapacity}
+                  onChange={(e) => setWcCapacity(Number(e.target.value))}
+                  className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono text-right text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Biaya / Jam (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={wcCost}
+                  onChange={(e) => setWcCost(Number(e.target.value))}
+                  className="no-spinner w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono text-right text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Status Operasional</label>
+                <select
+                  value={wcState}
+                  onChange={(e) => setWcState(e.target.value as 'normal' | 'blocked' | 'done')}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
+                >
+                  <option value="normal">Normal (Siap Operasi)</option>
+                  <option value="blocked">Diblokir (Maintenance/Kendala)</option>
+                  <option value="done">Selesai</option>
+                </select>
+              </div>
+              <div className="flex items-end pb-1">
+                <label className="inline-flex items-center gap-2 text-slate-700 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={wcActive}
+                    onChange={(e) => setWcActive(e.target.checked)}
+                    className="w-4 h-4 accent-[#2E7D32]"
+                  />
+                  <span>Workcenter Aktif</span>
+                </label>
               </div>
             </div>
-          );
-        })}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setFormOpen(false);
+                  setEditingWcId(null);
+                }}
+                className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  busyId === 'create-workcenter' ||
+                  (editingWcId !== null && busyId === `update-wc-${editingWcId}`)
+                }
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60"
+              >
+                {editingWcId ? 'Simpan Perubahan' : 'Simpan Workcenter'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {wcRows.map((wc) => {
+            const activeWoCount = (data.moWorkorders || []).filter(
+              (w) =>
+                w.workcenterId === wc.id &&
+                (w.state === 'progress' || w.state === 'ready')
+            ).length;
+            const badge = stateBadge(wc.workingState, wc.isActive !== false);
+            return (
+              <div
+                key={wc.id}
+                className="bg-white border border-slate-200 rounded-lg p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold text-[#2E7D32] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                    {wc.code}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${badge.cls}`}
+                    >
+                      {badge.label}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {activeWoCount} WO aktif
+                    </span>
+                  </div>
+                </div>
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Factory className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>{wc.name}</span>
+                </div>
+                <div className="text-[11px] text-slate-600 space-y-0.5 font-mono tabular-nums">
+                  <div>
+                    Kapasitas: {formatQty(wc.capacityPerHour)} / jam · Biaya:{' '}
+                    {formatIDR(Number(wc.costPerHour || 0))} / jam
+                  </div>
+                  <div className="font-sans text-slate-500">
+                    Standar: {wc.standard || 'Standar Produksi CPOBAB'}
+                  </div>
+                </div>
+                {!isTradingCompany && onUpdateWorkcenter && (
+                  <div className="pt-1 border-t border-slate-100 flex items-center justify-end gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => openEditForm(wc)}
+                      className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium inline-flex items-center gap-1"
+                    >
+                      <SquarePen className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === `update-wc-${wc.id}`}
+                      onClick={() =>
+                        onUpdateWorkcenter(wc.id, {
+                          workingState: wc.workingState === 'blocked' ? 'normal' : 'blocked',
+                        })
+                      }
+                      className={`px-2 py-1 rounded border font-medium whitespace-nowrap shrink-0 ${
+                        wc.workingState === 'blocked'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      }`}
+                    >
+                      {wc.workingState === 'blocked' ? 'Buka Blokir' : 'Blokir'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {wcRows.length === 0 && (
+            <div className="col-span-full py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+              Belum ada Workcenter terdaftar pada perusahaan aktif.
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

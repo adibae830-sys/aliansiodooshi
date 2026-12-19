@@ -40,6 +40,13 @@ interface ErpModalsProps {
       allowancePct?: number;
       supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
     }>;
+    operations?: Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
+      notes?: string;
+    }>;
   }) => Promise<void>;
   onSubmitProduct: (payload: {
     sku: string;
@@ -128,6 +135,14 @@ export function ErpModals({
       supplySource: 'trading_owned',
     },
   ]);
+  const [bomOps, setBomOps] = useState<
+    Array<{
+      sequence: number;
+      name: string;
+      workcenterId: number;
+      durationExpectedMin: number;
+    }>
+  >([]);
 
   // Product State
   const [prodSku, setProdSku] = useState('');
@@ -364,6 +379,13 @@ export function ErpModals({
                     maklonFeePerUnit: bomFee,
                     notes: '',
                     lines: bomLines.filter((l) => l.componentId > 0 && l.qtyPerBatch > 0),
+                    operations:
+                      bomOps.length > 0
+                        ? bomOps.filter(
+                            (o) =>
+                              o.name.trim() && o.workcenterId > 0 && o.durationExpectedMin > 0
+                          )
+                        : undefined,
                   })
                 );
               }}
@@ -594,6 +616,103 @@ export function ErpModals({
                   ))}
                 </div>
               </div>
+
+              {(data.workcenters || []).filter((w) => w.isActive !== false).length > 0 && (
+                <div className="pt-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold text-slate-700">
+                      Operasi Routing / Workcenter (Opsional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const activeWcs = (data.workcenters || []).filter(
+                          (w) => w.isActive !== false
+                        );
+                        setBomOps([
+                          ...bomOps,
+                          {
+                            sequence: (bomOps.length + 1) * 10,
+                            name: '',
+                            workcenterId: activeWcs[0]?.id || 0,
+                            durationExpectedMin: 30,
+                          },
+                        ]);
+                      }}
+                      className="flex items-center gap-1 text-emerald-700 font-medium hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Tambah Operasi
+                    </button>
+                  </div>
+                  {bomOps.length > 0 && (
+                    <div className="space-y-2">
+                      {bomOps.map((op, idx) => (
+                        <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                          <input
+                            type="number"
+                            min={1}
+                            value={op.sequence}
+                            onChange={(e) => {
+                              const next = [...bomOps];
+                              next[idx].sequence = Number(e.target.value);
+                              setBomOps(next);
+                            }}
+                            className="col-span-2 px-2 py-1.5 border border-slate-200 rounded font-mono text-right"
+                            title="Urutan"
+                          />
+                          <input
+                            type="text"
+                            value={op.name}
+                            placeholder="Nama Operasi..."
+                            onChange={(e) => {
+                              const next = [...bomOps];
+                              next[idx].name = e.target.value;
+                              setBomOps(next);
+                            }}
+                            className="col-span-4 px-2 py-1.5 border border-slate-200 rounded bg-white"
+                          />
+                          <select
+                            value={op.workcenterId}
+                            onChange={(e) => {
+                              const next = [...bomOps];
+                              next[idx].workcenterId = Number(e.target.value);
+                              setBomOps(next);
+                            }}
+                            className="col-span-3 px-2 py-1.5 border border-slate-200 rounded bg-white"
+                          >
+                            {(data.workcenters || [])
+                              .filter((w) => w.isActive !== false)
+                              .map((wc) => (
+                                <option key={wc.id} value={wc.id}>
+                                  {wc.code}
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            value={op.durationExpectedMin}
+                            onChange={(e) => {
+                              const next = [...bomOps];
+                              next[idx].durationExpectedMin = Number(e.target.value);
+                              setBomOps(next);
+                            }}
+                            className="col-span-2 px-2 py-1.5 border border-slate-200 rounded font-mono text-right"
+                            title="Durasi (Menit)"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setBomOps(bomOps.filter((_, i) => i !== idx))}
+                            className="col-span-1 p-1.5 text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

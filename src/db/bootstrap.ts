@@ -419,6 +419,11 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   const hasMissingMoBackorder =
     !moCols.has('parent_mo_id') || !moCols.has('backorder_sequence');
 
+  const hasMissingTahap3Workorders =
+    !existingTables.has('workcenters') ||
+    !existingTables.has('bom_operations') ||
+    !existingTables.has('mo_workorders');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -427,7 +432,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingStep5 &&
     !hasMissingStep6 &&
     !hasMissingStep7 &&
-    !hasMissingMoBackorder
+    !hasMissingMoBackorder &&
+    !hasMissingTahap3Workorders
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -523,6 +529,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlMoBackorder);
     }
+    if (hasMissingTahap3Workorders) {
+      const sqlTahap3Workorders = await readMigrationSqlFile('017_workcenter_routing_workorder.sql');
+      if (!sqlTahap3Workorders) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 017_workcenter_routing_workorder.sql belum diterapkan di database. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap3Workorders);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -542,7 +559,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                   ? 'Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda.'
                   : hasMissingStep7
                     ? 'Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.'
-                    : 'Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.';
+                    : hasMissingMoBackorder
+                      ? 'Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.'
+                      : 'Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -792,6 +811,8 @@ async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: nu
       ['stock_moves', 'owner_company_id'],
       ['boms', 'company_id'],
       ['bom_lines', 'company_id'],
+      ['workcenters', 'company_id'],
+      ['bom_operations', 'company_id'],
       ['sales_orders', 'company_id'],
       ['sales_orders', 'trading_company_id'],
       ['sales_order_lines', 'company_id'],
@@ -804,6 +825,7 @@ async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: nu
       ['manufacturing_orders', 'company_id'],
       ['manufacturing_orders', 'owner_company_id'],
       ['mo_material_moves', 'company_id'],
+      ['mo_workorders', 'company_id'],
       ['component_picking_requests', 'company_id'],
       ['component_picking_requests', 'owner_company_id'],
       ['production_outputs', 'company_id'],
@@ -872,16 +894,18 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
     shi_count: number;
     uc_count: number;
     seq_count: number;
+    wc_count: number;
   }>(
     `SELECT
        (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL)) AS co_count,
        (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL) AND code = 'SHI') AS shi_count,
        (SELECT COUNT(*)::int FROM user_companies uc JOIN companies c ON c.id = uc.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND uc.user_id = $1) AS uc_count,
-       (SELECT COUNT(*)::int FROM company_sequences cs JOIN companies c ON c.id = cs.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND cs.fiscal_year = $2) AS seq_count`,
+       (SELECT COUNT(*)::int FROM company_sequences cs JOIN companies c ON c.id = cs.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND cs.fiscal_year = $2) AS seq_count,
+       (SELECT COUNT(*)::int FROM workcenters w JOIN companies c ON c.id = w.company_id WHERE c.company_role = 'manufacturer_maklon' AND (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL)) AS wc_count`,
     [workspaceOwnerId, year]
   );
   const fc = fastCheck.rows[0];
-  if (fc && fc.co_count >= 2 && fc.shi_count <= 1 && fc.uc_count >= 1 && fc.seq_count >= 20) {
+  if (fc && fc.co_count >= 2 && fc.shi_count <= 1 && fc.uc_count >= 1 && fc.seq_count >= 20 && fc.wc_count >= 3) {
     return;
   }
 
@@ -1050,6 +1074,17 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId: number): Prom
     [seqCompanyIds, seqDocTypes, seqPrefixes, year]
   );
 
+  // Ensure default 3 workcenters exist for PT SHI (manufacturer_maklon)
+  await pool.query(
+    `INSERT INTO workcenters (user_id, company_id, code, name, capacity_per_hour, cost_per_hour, working_state, standard, is_active)
+     VALUES
+       ($1, $2, 'WC-TIMBANG-01', 'Ruang Timbang & Ekstraksi Herbal', 4.00, 150000.00, 'normal', 'CPOBAB Ruang Kelas E', true),
+       ($1, $2, 'WC-FILLING-02', 'Line Filling Kapsul, Cair & Kemas Primer', 7500.00, 250000.00, 'normal', 'CPOBAB / BPOM', true),
+       ($1, $2, 'WC-QC-LAB', 'Laboratorium Quality Control & Stabilitas', 10.00, 120000.00, 'normal', 'Uji Mikrobiologi & Kadar Air', true)
+     ON CONFLICT (company_id, code) DO NOTHING`,
+    [workspaceOwnerId, shiId]
+  );
+
   // Backfill legacy rows without company_id safely to SHI in parallel
   const companyTables = [
     'sales_orders',
@@ -1215,6 +1250,9 @@ const FAST_PROBE_TABLES = Array.from(
     'payments',
     'company_accounting_configs',
     'user_preferences',
+    'workcenters',
+    'bom_operations',
+    'mo_workorders',
   ])
 );
 

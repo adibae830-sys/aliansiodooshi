@@ -388,6 +388,55 @@ export const bomLines = pgTable('bom_lines', {
   notes: text('notes'),
 });
 
+export const workcenters = pgTable(
+  'workcenters',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    companyId: integer('company_id')
+      .references(() => companies.id, { onDelete: 'cascade' })
+      .notNull(),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    capacityPerHour: numeric('capacity_per_hour', { precision: 12, scale: 2 })
+      .notNull()
+      .default('100.00'),
+    costPerHour: numeric('cost_per_hour', { precision: 14, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    workingState: text('working_state').notNull().default('normal'), // 'normal' | 'blocked' | 'done'
+    standard: text('standard'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [uniqueIndex('idx_workcenters_company_code_uq').on(table.companyId, table.code)]
+);
+
+export const bomOperations = pgTable('bom_operations', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  bomId: integer('bom_id')
+    .references(() => boms.id, { onDelete: 'cascade' })
+    .notNull(),
+  sequence: integer('sequence').notNull().default(10),
+  name: text('name').notNull(),
+  workcenterId: integer('workcenter_id')
+    .references(() => workcenters.id, { onDelete: 'restrict' })
+    .notNull(),
+  durationExpectedMin: numeric('duration_expected_min', { precision: 12, scale: 2 })
+    .notNull()
+    .default('30.00'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 // ============================================================================
 // SALES ORDERS, LINES, DELIVERY INSTRUCTIONS & 2-LAYER DELIVERY ORDERS
 // ============================================================================
@@ -711,6 +760,43 @@ export const moMaterialMoves = pgTable('mo_material_moves', {
   qtyReturned: numeric('qty_returned', { precision: 12, scale: 3 }).notNull().default('0'),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
   status: text('status').notNull().default('pending'),
+});
+
+export const moWorkorders = pgTable('mo_workorders', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  moId: integer('mo_id')
+    .references(() => manufacturingOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  bomOperationId: integer('bom_operation_id').references(() => bomOperations.id, {
+    onDelete: 'set null',
+  }),
+  sequence: integer('sequence').notNull().default(10),
+  name: text('name').notNull(),
+  workcenterId: integer('workcenter_id').references(() => workcenters.id, {
+    onDelete: 'set null',
+  }),
+  state: text('state').notNull().default('pending'), // 'pending' | 'ready' | 'progress' | 'done' | 'cancel'
+  durationExpectedMin: numeric('duration_expected_min', { precision: 12, scale: 2 })
+    .notNull()
+    .default('30.00'),
+  durationRealMin: numeric('duration_real_min', { precision: 12, scale: 4 })
+    .notNull()
+    .default('0.0000'),
+  scheduledStart: text('scheduled_start'),
+  startedAt: timestamp('started_at'),
+  finishedAt: timestamp('finished_at'),
+  operatorUserId: integer('operator_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  blockedByWorkorderId: integer('blocked_by_workorder_id'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 export const componentPickingRequests = pgTable('component_picking_requests', {
@@ -1640,6 +1726,7 @@ export const bomsRelations = relations(boms, ({ one, many }) => ({
     references: [partners.id],
   }),
   lines: many(bomLines),
+  operations: many(bomOperations),
 }));
 
 export const bomLinesRelations = relations(bomLines, ({ one }) => ({
@@ -1650,6 +1737,26 @@ export const bomLinesRelations = relations(bomLines, ({ one }) => ({
   component: one(products, {
     fields: [bomLines.componentId],
     references: [products.id],
+  }),
+}));
+
+export const workcentersRelations = relations(workcenters, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [workcenters.companyId],
+    references: [companies.id],
+  }),
+  bomOperations: many(bomOperations),
+  moWorkorders: many(moWorkorders),
+}));
+
+export const bomOperationsRelations = relations(bomOperations, ({ one }) => ({
+  bom: one(boms, {
+    fields: [bomOperations.bomId],
+    references: [boms.id],
+  }),
+  workcenter: one(workcenters, {
+    fields: [bomOperations.workcenterId],
+    references: [workcenters.id],
   }),
 }));
 
@@ -1686,6 +1793,22 @@ export const manufacturingOrdersRelations = relations(manufacturingOrders, ({ on
     references: [partners.id],
   }),
   materialMoves: many(moMaterialMoves),
+  workorders: many(moWorkorders),
+}));
+
+export const moWorkordersRelations = relations(moWorkorders, ({ one }) => ({
+  manufacturingOrder: one(manufacturingOrders, {
+    fields: [moWorkorders.moId],
+    references: [manufacturingOrders.id],
+  }),
+  bomOperation: one(bomOperations, {
+    fields: [moWorkorders.bomOperationId],
+    references: [bomOperations.id],
+  }),
+  workcenter: one(workcenters, {
+    fields: [moWorkorders.workcenterId],
+    references: [workcenters.id],
+  }),
 }));
 
 export const moMaterialMovesRelations = relations(moMaterialMoves, ({ one }) => ({

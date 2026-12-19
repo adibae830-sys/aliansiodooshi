@@ -127,6 +127,15 @@ import {
   createShiServiceInvoiceDraft,
   postStep6Invoice,
   payStep6Invoice,
+  listWorkcenters,
+  createWorkcenter,
+  updateWorkcenter,
+  listBomOperations,
+  saveBomOperations,
+  createManualMoWorkorder,
+  startMoWorkorder,
+  pauseMoWorkorder,
+  doneMoWorkorder,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -1076,6 +1085,51 @@ export function createApiApp(): express.Express {
     })
   );
 
+  app.get(
+    '/api/boms/:id/operations',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const ops = await listBomOperations(bomId);
+        res.json(ops);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat operasi routing BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.put(
+    '/api/boms/:id/operations',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const ops = Array.isArray(req.body?.operations) ? req.body.operations : [];
+        const saved = await saveBomOperations(
+          req.workspaceUserId!,
+          bomId,
+          ops,
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyimpan routing BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
   app.post(
     '/api/sales-orders',
     requireAuth,
@@ -1776,6 +1830,214 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg =
           error instanceof Error ? error.message : 'Gagal menambah baris komponen manual MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  // Tahap 3 / Odoo 19 MRP: Workcenters, Routing & MO Workorders
+  app.get(
+    '/api/workcenters',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const ids =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompany?.id
+              ? [req.activeCompany.id]
+              : [];
+        const rows = await listWorkcenters(ids);
+        res.json(rows);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat daftar Workcenter.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/workcenters',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        if (!req.body?.code || !req.body?.name) {
+          return res.status(400).json({ error: 'Kode dan Nama Workcenter wajib diisi.' });
+        }
+        const created = await createWorkcenter(
+          req.workspaceUserId!,
+          req.body,
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat Workcenter.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/workcenters/:id',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const wcId = Number(req.params.id);
+        if (!Number.isInteger(wcId) || wcId <= 0) {
+          return res.status(400).json({ error: 'ID Workcenter tidak valid.' });
+        }
+        const updated = await updateWorkcenter(
+          req.workspaceUserId!,
+          wcId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui Workcenter.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/workorders',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        if (!req.body?.name || !req.body?.workcenterId) {
+          return res.status(400).json({ error: 'Nama operasi dan Workcenter wajib diisi.' });
+        }
+        const created = await createManualMoWorkorder(
+          req.workspaceUserId!,
+          moId,
+          {
+            sequence:
+              req.body.sequence !== undefined ? Number(req.body.sequence) : undefined,
+            name: String(req.body.name),
+            workcenterId: Number(req.body.workcenterId),
+            durationExpectedMin:
+              req.body.durationExpectedMin !== undefined
+                ? Number(req.body.durationExpectedMin)
+                : undefined,
+            scheduledStart:
+              typeof req.body.scheduledStart === 'string' ? req.body.scheduledStart : undefined,
+            notes: typeof req.body.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menambah Work Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/mo-workorders/:id/start',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: 'ID Work Order tidak valid.' });
+        }
+        const result = await startMoWorkorder(
+          req.workspaceUserId!,
+          woId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memulai Work Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/mo-workorders/:id/pause',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: 'ID Work Order tidak valid.' });
+        }
+        const updated = await pauseMoWorkorder(
+          req.workspaceUserId!,
+          woId,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menjeda Work Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/mo-workorders/:id/done',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'produce' },
+      { module: 'shopfloor', action: 'produce' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: 'ID Work Order tidak valid.' });
+        }
+        const result = await doneMoWorkorder(
+          req.workspaceUserId!,
+          woId,
+          {
+            durationRealMin:
+              req.body?.durationRealMin !== undefined
+                ? Number(req.body.durationRealMin)
+                : undefined,
+            notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyelesaikan Work Order.';
         res.status(400).json({ error: msg });
       }
     })

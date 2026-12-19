@@ -37,6 +37,8 @@ __export(schema_exports, {
   bankAccounts: () => bankAccounts,
   bomLines: () => bomLines,
   bomLinesRelations: () => bomLinesRelations,
+  bomOperations: () => bomOperations,
+  bomOperationsRelations: () => bomOperationsRelations,
   boms: () => boms,
   bomsRelations: () => bomsRelations,
   chartOfAccounts: () => chartOfAccounts,
@@ -73,6 +75,8 @@ __export(schema_exports, {
   materialReturns: () => materialReturns,
   moMaterialMoves: () => moMaterialMoves,
   moMaterialMovesRelations: () => moMaterialMovesRelations,
+  moWorkorders: () => moWorkorders,
+  moWorkordersRelations: () => moWorkordersRelations,
   partners: () => partners,
   payments: () => payments,
   productionOutputs: () => productionOutputs,
@@ -101,9 +105,11 @@ __export(schema_exports, {
   vendorReturns: () => vendorReturns,
   warehouseLocations: () => warehouseLocations,
   warehouses: () => warehouses,
+  workcenters: () => workcenters,
+  workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -423,6 +429,36 @@ var init_schema = __esm({
       // 'factory_stock' | 'client_provided' | 'trading_owned'
       notes: (0, import_pg_core.text)("notes")
     });
+    workcenters = (0, import_pg_core.pgTable)(
+      "workcenters",
+      {
+        id: (0, import_pg_core.serial)("id").primaryKey(),
+        userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+        companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+        code: (0, import_pg_core.text)("code").notNull(),
+        name: (0, import_pg_core.text)("name").notNull(),
+        capacityPerHour: (0, import_pg_core.numeric)("capacity_per_hour", { precision: 12, scale: 2 }).notNull().default("100.00"),
+        costPerHour: (0, import_pg_core.numeric)("cost_per_hour", { precision: 14, scale: 2 }).notNull().default("0.00"),
+        workingState: (0, import_pg_core.text)("working_state").notNull().default("normal"),
+        // 'normal' | 'blocked' | 'done'
+        standard: (0, import_pg_core.text)("standard"),
+        isActive: (0, import_pg_core.boolean)("is_active").notNull().default(true),
+        createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+      },
+      (table) => [(0, import_pg_core.uniqueIndex)("idx_workcenters_company_code_uq").on(table.companyId, table.code)]
+    );
+    bomOperations = (0, import_pg_core.pgTable)("bom_operations", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "cascade" }).notNull(),
+      sequence: (0, import_pg_core.integer)("sequence").notNull().default(10),
+      name: (0, import_pg_core.text)("name").notNull(),
+      workcenterId: (0, import_pg_core.integer)("workcenter_id").references(() => workcenters.id, { onDelete: "restrict" }).notNull(),
+      durationExpectedMin: (0, import_pg_core.numeric)("duration_expected_min", { precision: 12, scale: 2 }).notNull().default("30.00"),
+      notes: (0, import_pg_core.text)("notes"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+    });
     salesOrders = (0, import_pg_core.pgTable)("sales_orders", {
       id: (0, import_pg_core.serial)("id").primaryKey(),
       userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
@@ -688,6 +724,33 @@ var init_schema = __esm({
       qtyReturned: (0, import_pg_core.numeric)("qty_returned", { precision: 12, scale: 3 }).notNull().default("0"),
       lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
       status: (0, import_pg_core.text)("status").notNull().default("pending")
+    });
+    moWorkorders = (0, import_pg_core.pgTable)("mo_workorders", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      moId: (0, import_pg_core.integer)("mo_id").references(() => manufacturingOrders.id, { onDelete: "cascade" }).notNull(),
+      bomOperationId: (0, import_pg_core.integer)("bom_operation_id").references(() => bomOperations.id, {
+        onDelete: "set null"
+      }),
+      sequence: (0, import_pg_core.integer)("sequence").notNull().default(10),
+      name: (0, import_pg_core.text)("name").notNull(),
+      workcenterId: (0, import_pg_core.integer)("workcenter_id").references(() => workcenters.id, {
+        onDelete: "set null"
+      }),
+      state: (0, import_pg_core.text)("state").notNull().default("pending"),
+      // 'pending' | 'ready' | 'progress' | 'done' | 'cancel'
+      durationExpectedMin: (0, import_pg_core.numeric)("duration_expected_min", { precision: 12, scale: 2 }).notNull().default("30.00"),
+      durationRealMin: (0, import_pg_core.numeric)("duration_real_min", { precision: 12, scale: 4 }).notNull().default("0.0000"),
+      scheduledStart: (0, import_pg_core.text)("scheduled_start"),
+      startedAt: (0, import_pg_core.timestamp)("started_at"),
+      finishedAt: (0, import_pg_core.timestamp)("finished_at"),
+      operatorUserId: (0, import_pg_core.integer)("operator_user_id").references(() => users.id, {
+        onDelete: "set null"
+      }),
+      blockedByWorkorderId: (0, import_pg_core.integer)("blocked_by_workorder_id"),
+      notes: (0, import_pg_core.text)("notes"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
     });
     componentPickingRequests = (0, import_pg_core.pgTable)("component_picking_requests", {
       id: (0, import_pg_core.serial)("id").primaryKey(),
@@ -1476,7 +1539,8 @@ var init_schema = __esm({
         fields: [boms.clientId],
         references: [partners.id]
       }),
-      lines: many(bomLines)
+      lines: many(bomLines),
+      operations: many(bomOperations)
     }));
     bomLinesRelations = (0, import_drizzle_orm.relations)(bomLines, ({ one }) => ({
       bom: one(boms, {
@@ -1486,6 +1550,24 @@ var init_schema = __esm({
       component: one(products, {
         fields: [bomLines.componentId],
         references: [products.id]
+      })
+    }));
+    workcentersRelations = (0, import_drizzle_orm.relations)(workcenters, ({ one, many }) => ({
+      company: one(companies, {
+        fields: [workcenters.companyId],
+        references: [companies.id]
+      }),
+      bomOperations: many(bomOperations),
+      moWorkorders: many(moWorkorders)
+    }));
+    bomOperationsRelations = (0, import_drizzle_orm.relations)(bomOperations, ({ one }) => ({
+      bom: one(boms, {
+        fields: [bomOperations.bomId],
+        references: [boms.id]
+      }),
+      workcenter: one(workcenters, {
+        fields: [bomOperations.workcenterId],
+        references: [workcenters.id]
       })
     }));
     salesOrdersRelations = (0, import_drizzle_orm.relations)(salesOrders, ({ many }) => ({
@@ -1518,7 +1600,22 @@ var init_schema = __esm({
         fields: [manufacturingOrders.clientId],
         references: [partners.id]
       }),
-      materialMoves: many(moMaterialMoves)
+      materialMoves: many(moMaterialMoves),
+      workorders: many(moWorkorders)
+    }));
+    moWorkordersRelations = (0, import_drizzle_orm.relations)(moWorkorders, ({ one }) => ({
+      manufacturingOrder: one(manufacturingOrders, {
+        fields: [moWorkorders.moId],
+        references: [manufacturingOrders.id]
+      }),
+      bomOperation: one(bomOperations, {
+        fields: [moWorkorders.bomOperationId],
+        references: [bomOperations.id]
+      }),
+      workcenter: one(workcenters, {
+        fields: [moWorkorders.workcenterId],
+        references: [workcenters.id]
+      })
     }));
     moMaterialMovesRelations = (0, import_drizzle_orm.relations)(moMaterialMoves, ({ one }) => ({
       manufacturingOrder: one(manufacturingOrders, {
@@ -1744,7 +1841,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingStep6 = !existingTables.has("invoice_lines") || !invCols.has("posted_at") || !intDoCols.has("trading_sales_order_id");
   const hasMissingStep7 = !existingTables.has("company_accounting_configs") || !invCols.has("amount_paid") || !invCols.has("residual_amount") || !jeCols.has("total_debit") || !payCols.has("payment_method");
   const hasMissingMoBackorder = !moCols.has("parent_mo_id") || !moCols.has("backorder_sequence");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder) {
+  const hasMissingTahap3Workorders = !existingTables.has("workcenters") || !existingTables.has("bom_operations") || !existingTables.has("mo_workorders");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -1830,12 +1928,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlMoBackorder);
     }
+    if (hasMissingTahap3Workorders) {
+      const sqlTahap3Workorders = await readMigrationSqlFile("017_workcenter_routing_workorder.sql");
+      if (!sqlTahap3Workorders) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 017_workcenter_routing_workorder.sql belum diterapkan di database. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap3Workorders);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -2040,6 +2148,8 @@ async function mergeAndDeleteDuplicateCompany(primaryId, duplicateId) {
       ["stock_moves", "owner_company_id"],
       ["boms", "company_id"],
       ["bom_lines", "company_id"],
+      ["workcenters", "company_id"],
+      ["bom_operations", "company_id"],
       ["sales_orders", "company_id"],
       ["sales_orders", "trading_company_id"],
       ["sales_order_lines", "company_id"],
@@ -2052,6 +2162,7 @@ async function mergeAndDeleteDuplicateCompany(primaryId, duplicateId) {
       ["manufacturing_orders", "company_id"],
       ["manufacturing_orders", "owner_company_id"],
       ["mo_material_moves", "company_id"],
+      ["mo_workorders", "company_id"],
       ["component_picking_requests", "company_id"],
       ["component_picking_requests", "owner_company_id"],
       ["production_outputs", "company_id"],
@@ -2117,11 +2228,12 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
        (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL)) AS co_count,
        (SELECT COUNT(*)::int FROM companies WHERE (workspace_owner_id = $1 OR workspace_owner_id IS NULL) AND code = 'SHI') AS shi_count,
        (SELECT COUNT(*)::int FROM user_companies uc JOIN companies c ON c.id = uc.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND uc.user_id = $1) AS uc_count,
-       (SELECT COUNT(*)::int FROM company_sequences cs JOIN companies c ON c.id = cs.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND cs.fiscal_year = $2) AS seq_count`,
+       (SELECT COUNT(*)::int FROM company_sequences cs JOIN companies c ON c.id = cs.company_id WHERE (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL) AND cs.fiscal_year = $2) AS seq_count,
+       (SELECT COUNT(*)::int FROM workcenters w JOIN companies c ON c.id = w.company_id WHERE c.company_role = 'manufacturer_maklon' AND (c.workspace_owner_id = $1 OR c.workspace_owner_id IS NULL)) AS wc_count`,
     [workspaceOwnerId, year]
   );
   const fc = fastCheck.rows[0];
-  if (fc && fc.co_count >= 2 && fc.shi_count <= 1 && fc.uc_count >= 1 && fc.seq_count >= 20) {
+  if (fc && fc.co_count >= 2 && fc.shi_count <= 1 && fc.uc_count >= 1 && fc.seq_count >= 20 && fc.wc_count >= 3) {
     return;
   }
   let existingCos = await pool.query(
@@ -2250,6 +2362,15 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
          AND cs.fiscal_year = $4
      )`,
     [seqCompanyIds, seqDocTypes, seqPrefixes, year]
+  );
+  await pool.query(
+    `INSERT INTO workcenters (user_id, company_id, code, name, capacity_per_hour, cost_per_hour, working_state, standard, is_active)
+     VALUES
+       ($1, $2, 'WC-TIMBANG-01', 'Ruang Timbang & Ekstraksi Herbal', 4.00, 150000.00, 'normal', 'CPOBAB Ruang Kelas E', true),
+       ($1, $2, 'WC-FILLING-02', 'Line Filling Kapsul, Cair & Kemas Primer', 7500.00, 250000.00, 'normal', 'CPOBAB / BPOM', true),
+       ($1, $2, 'WC-QC-LAB', 'Laboratorium Quality Control & Stabilitas', 10.00, 120000.00, 'normal', 'Uji Mikrobiologi & Kadar Air', true)
+     ON CONFLICT (company_id, code) DO NOTHING`,
+    [workspaceOwnerId, shiId]
   );
   const companyTables = [
     "sales_orders",
@@ -2942,7 +3063,10 @@ ALTER TABLE user_preferences
         "journal_items",
         "payments",
         "company_accounting_configs",
-        "user_preferences"
+        "user_preferences",
+        "workcenters",
+        "bom_operations",
+        "mo_workorders"
       ])
     );
     REQUIRED_SENTINEL_COLUMN_COUNT = 21;
@@ -11526,10 +11650,13 @@ function resolveWorkspaceDataNeeds(modules) {
     stockLots: has("purchase", "inventory", "manufacturing", "quality", "invoicing"),
     boms: has("sales", "inventory", "manufacturing", "quality", "shopfloor"),
     bomLines: has("sales", "inventory", "manufacturing", "shopfloor"),
+    bomOperations: has("sales", "inventory", "manufacturing", "shopfloor"),
+    workcenters: has("inventory", "manufacturing", "shopfloor"),
     salesOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
     salesOrderLines: has("sales", "purchase", "inventory", "manufacturing", "invoicing"),
     manufacturingOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor"),
     moMaterialMoves: has("inventory", "manufacturing", "shopfloor"),
+    moWorkorders: has("inventory", "manufacturing", "shopfloor"),
     purchaseOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
     purchaseOrderLines: has("sales", "purchase", "inventory", "manufacturing"),
     clientMaterialReceipts: has("sales", "purchase", "inventory", "manufacturing", "quality"),
@@ -12094,7 +12221,10 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       intDoLineRows,
       custDoLineRows,
       invoiceLineRows,
-      journalItemRows
+      journalItemRows,
+      workcenterRows,
+      bomOperationRows,
+      moWorkorderRows
     ] = await runDbTasks([
       () => getSettingsBundle(
         userId,
@@ -12133,7 +12263,10 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       () => mcReady && need.internalWarehouseDoLines && visibleIntDoIds.length > 0 ? db.select().from(internalWarehouseDoLines).where((0, import_drizzle_orm11.inArray)(internalWarehouseDoLines.internalDoId, visibleIntDoIds)).orderBy((0, import_drizzle_orm11.asc)(internalWarehouseDoLines.id)) : Promise.resolve([]),
       () => mcReady && need.customerDeliveryOrderLines && visibleCustDoIds.length > 0 ? db.select().from(customerDeliveryOrderLines).where((0, import_drizzle_orm11.inArray)(customerDeliveryOrderLines.customerDoId, visibleCustDoIds)).orderBy((0, import_drizzle_orm11.asc)(customerDeliveryOrderLines.id)) : Promise.resolve([]),
       () => mcReady && need.invoiceLines && visibleInvoiceIds.length > 0 ? db.select().from(invoiceLines).where((0, import_drizzle_orm11.inArray)(invoiceLines.invoiceId, visibleInvoiceIds)).orderBy((0, import_drizzle_orm11.asc)(invoiceLines.lineOrder), (0, import_drizzle_orm11.asc)(invoiceLines.id)) : Promise.resolve([]),
-      () => mcReady && need.journalItems && visibleJournalEntryIds.length > 0 ? db.select().from(journalItems).where((0, import_drizzle_orm11.inArray)(journalItems.journalEntryId, visibleJournalEntryIds)).orderBy((0, import_drizzle_orm11.asc)(journalItems.id)) : Promise.resolve([])
+      () => mcReady && need.journalItems && visibleJournalEntryIds.length > 0 ? db.select().from(journalItems).where((0, import_drizzle_orm11.inArray)(journalItems.journalEntryId, visibleJournalEntryIds)).orderBy((0, import_drizzle_orm11.asc)(journalItems.id)) : Promise.resolve([]),
+      () => mcReady && need.workcenters && allCompanyIds.length > 0 ? db.select().from(workcenters).where((0, import_drizzle_orm11.inArray)(workcenters.companyId, allCompanyIds)).orderBy((0, import_drizzle_orm11.asc)(workcenters.code), (0, import_drizzle_orm11.asc)(workcenters.id)) : Promise.resolve([]),
+      () => mcReady && need.bomOperations && visibleBomIds.length > 0 ? db.select().from(bomOperations).where((0, import_drizzle_orm11.inArray)(bomOperations.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id)) : Promise.resolve([]),
+      () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)) : Promise.resolve([])
     ]);
     if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
       warehouseMasterCache.set(
@@ -12290,6 +12423,9 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       userCompanyMatrix,
       warehouses: warehouseRows,
       warehouseLocations: locationRows,
+      workcenters: workcenterRows,
+      bomOperations: bomOperationRows,
+      moWorkorders: moWorkorderRows,
       salesOrderLines: enrichedSoLines,
       purchaseOrderLines: poLineRows,
       purchaseRequests: prRows,
@@ -12648,6 +12784,23 @@ async function createBom(userId, input, ctx) {
           }))
         );
       }
+      if (mcReady && companyId && Array.isArray(input.operations) && input.operations.length > 0) {
+        const cleanOps = input.operations.filter((op) => op.name?.trim() && Number(op.workcenterId) > 0).sort((a, b) => Number(a.sequence || 10) - Number(b.sequence || 10));
+        if (cleanOps.length > 0) {
+          await tx.insert(bomOperations).values(
+            cleanOps.map((op, idx) => ({
+              userId,
+              companyId,
+              bomId: bom.id,
+              sequence: Math.max(1, Math.round(Number(op.sequence || (idx + 1) * 10))),
+              name: op.name.trim(),
+              workcenterId: Number(op.workcenterId),
+              durationExpectedMin: Math.max(0.1, Number(op.durationExpectedMin || 30)).toFixed(2),
+              notes: op.notes?.trim() || null
+            }))
+          );
+        }
+      }
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
@@ -12735,6 +12888,29 @@ async function createBomVersion(userId, sourceBomId, input, ctx) {
     }));
     if (linesToInsert.length > 0) {
       await tx.insert(bomLines).values(linesToInsert);
+    }
+    const sourceOps = await tx.select().from(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, source.id)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id));
+    const opsToInsert = Array.isArray(input.operations) && input.operations.length > 0 ? input.operations.filter((op) => op.name?.trim() && Number(op.workcenterId) > 0).map((op, idx) => ({
+      userId,
+      companyId: companyId ?? source.companyId,
+      bomId: created.id,
+      sequence: Math.max(1, Math.round(Number(op.sequence || (idx + 1) * 10))),
+      name: op.name.trim(),
+      workcenterId: Number(op.workcenterId),
+      durationExpectedMin: Math.max(0.1, Number(op.durationExpectedMin || 30)).toFixed(2),
+      notes: op.notes?.trim() || null
+    })) : sourceOps.map((op) => ({
+      userId,
+      companyId: companyId ?? op.companyId,
+      bomId: created.id,
+      sequence: op.sequence,
+      name: op.name,
+      workcenterId: op.workcenterId,
+      durationExpectedMin: op.durationExpectedMin,
+      notes: op.notes ?? null
+    }));
+    if (opsToInsert.length > 0) {
+      await tx.insert(bomOperations).values(opsToInsert);
     }
     await writeAuditLog(tx, {
       companyId: companyId ?? source.companyId,
@@ -14146,6 +14322,9 @@ async function createManufacturingOrdersFromSalesOrder(userId, soId, input, ctx)
           else if (hasPrShortage) materialStatus = mcReady ? "waiting_pr" : "waiting_po";
           else if (hasClientShortage) materialStatus = "waiting_client_material";
           const [finalMo] = mcReady ? await tx.update(manufacturingOrders).set({ materialStatus }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, mo.id)).returning() : (await tx.update(manufacturingOrders).set({ materialStatus }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, mo.id)).returning(LEGACY_MO_COLS)).map(normalizeLegacyMo);
+          if (mcReady && shiCompanyId && finalMo.stage !== "draft") {
+            await syncMoWorkordersFromBom(tx, finalMo, userId, shiCompanyId);
+          }
           createdMos.push(finalMo);
         }
       }
@@ -14494,6 +14673,9 @@ async function scheduleManufacturingOrder(userId, moId, input, ctx) {
         ...input.batchLotNumber && input.batchLotNumber.trim() ? { batchLotNumber: input.batchLotNumber.trim() } : {},
         stage: nextStage
       }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, mo.id)).returning();
+      if (nextStage === "material_check") {
+        await syncMoWorkordersFromBom(tx, updated, userId, shiCompanyId);
+      }
       await writeAuditLog(tx, {
         companyId: shiCompanyId,
         userId: ctx.actorUserId ?? userId,
@@ -14552,46 +14734,29 @@ async function advanceManufacturingStage(userId, moId, nextStage, qcNotes, ctx) 
         );
       }
       const moves = mcReady ? await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id)) : (await tx.select(LEGACY_MO_MOVE_COLS).from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id))).map(normalizeLegacyMoMove);
+      if (mcReady && companyId && mo.stage === "draft" && nextStage === "material_check") {
+        await syncMoWorkordersFromBom(tx, mo, userId, companyId);
+      }
       if (mo.stage === "material_check" && nextStage !== "material_check") {
-        const hasShortage = moves.some(
-          (m) => m.status === "shortage_pr" || m.status === "shortage_po" || m.status === "shortage_client"
-        );
-        if (hasShortage) {
-          throw new Error(
-            "Bahan baku masih kurang (PR/Titipan Klien belum terpenuhi). Selesaikan pengadaan dan picking bahan terlebih dahulu."
-          );
-        }
-        if (mcReady && moves.length > 0) {
-          const pickings = await tx.select().from(componentPickingRequests).where(
-            (0, import_drizzle_orm11.and)(
-              (0, import_drizzle_orm11.eq)(componentPickingRequests.moId, mo.id),
-              import_drizzle_orm11.sql`${componentPickingRequests.status} <> 'cancelled'`
-            )
-          );
-          if (pickings.length === 0) {
-            throw new Error(
-              "Component Picking Request belum dibuat. Buat dan proses picking komponen dari Gudang terlebih dahulu."
-            );
-          }
-          const hasProductionReceipt = pickings.some(
-            (p) => p.status === "received_by_production" || p.status === "done"
-          );
-          const hasPendingPicking = pickings.some(
-            (p) => p.status === "waiting_warehouse" || p.status === "partially_picked" || p.status === "picked_by_warehouse"
-          );
-          if (!hasProductionReceipt || hasPendingPicking) {
-            throw new Error(
-              "Gudang wajib menyelesaikan picking komponen (WH-SHI/RM -> WH-SHI/Production) dan Produksi wajib mengonfirmasi penerimaan komponen sebelum produksi dimulai."
-            );
-          }
-        }
+        await assertMoMaterialsAndPickingReady(tx, mo, moves, mcReady);
       }
       if (mcReady && nextStage === "qc_passed") {
-        const validatedOutputs = await tx.select().from(productionOutputs).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(productionOutputs.moId, mo.id), (0, import_drizzle_orm11.eq)(productionOutputs.status, "validated"))).limit(1);
-        if (validatedOutputs.length === 0) {
-          throw new Error(
-            "Tahap Lolos QC / Validasi Selesai MO harus diproses melalui Validasi Leader Produksi."
-          );
+        const moWos = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id));
+        const activeWos = moWos.filter((w) => w.state !== "cancel");
+        if (activeWos.length > 0) {
+          const incomplete = activeWos.filter((w) => w.state !== "done");
+          if (incomplete.length > 0) {
+            throw new Error(
+              `Semua Work Order pada MO ${mo.moNumber} wajib berstatus Selesai (done) sebelum masuk tahap Lolos QC (${incomplete.map((w) => w.name).join(", ")} belum selesai).`
+            );
+          }
+        } else {
+          const validatedOutputs = await tx.select().from(productionOutputs).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(productionOutputs.moId, mo.id), (0, import_drizzle_orm11.eq)(productionOutputs.status, "validated"))).limit(1);
+          if (validatedOutputs.length === 0) {
+            throw new Error(
+              "Tahap Lolos QC / Validasi Selesai MO harus diproses melalui Validasi Leader Produksi."
+            );
+          }
         }
       }
       const updateValues = {
@@ -17593,6 +17758,7 @@ async function cancelManufacturingOrder(userId, moId, reason, ctx) {
         import_drizzle_orm11.sql`${purchaseRequests.approvalStatus} IN ('draft', 'pending_approval')`
       )
     );
+    await tx.update(moWorkorders).set({ state: "cancel", startedAt: null }).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id), import_drizzle_orm11.sql`${moWorkorders.state} <> 'done'`));
     const [updated] = await tx.update(manufacturingOrders).set({
       stage: "cancelled",
       qcNotes: reason?.trim() || mo.qcNotes
@@ -18772,6 +18938,443 @@ async function createRejectRecordManual(userId, input, ctx) {
       notes: `Reject ${input.rejectSource} (${createdRej.rejectNumber})`
     });
     return createdRej;
+  });
+}
+async function assertMoMaterialsAndPickingReady(tx, mo, moves, mcReady) {
+  const hasShortage = moves.some(
+    (m) => m.status === "shortage_pr" || m.status === "shortage_po" || m.status === "shortage_client"
+  );
+  if (hasShortage) {
+    throw new Error(
+      "Bahan baku masih kurang (PR/Titipan Klien belum terpenuhi). Selesaikan pengadaan dan picking bahan terlebih dahulu."
+    );
+  }
+  if (mcReady && moves.length > 0) {
+    const pickings = await tx.select().from(componentPickingRequests).where(
+      (0, import_drizzle_orm11.and)(
+        (0, import_drizzle_orm11.eq)(componentPickingRequests.moId, mo.id),
+        import_drizzle_orm11.sql`${componentPickingRequests.status} <> 'cancelled'`
+      )
+    );
+    if (pickings.length === 0) {
+      throw new Error(
+        "Component Picking Request belum dibuat. Buat dan proses picking komponen dari Gudang terlebih dahulu."
+      );
+    }
+    const hasProductionReceipt = pickings.some(
+      (p) => p.status === "received_by_production" || p.status === "done"
+    );
+    const hasPendingPicking = pickings.some(
+      (p) => p.status === "waiting_warehouse" || p.status === "partially_picked" || p.status === "picked_by_warehouse"
+    );
+    if (!hasProductionReceipt || hasPendingPicking) {
+      throw new Error(
+        "Gudang wajib menyelesaikan picking komponen (WH-SHI/RM -> WH-SHI/Production) dan Produksi wajib mengonfirmasi penerimaan komponen sebelum produksi dimulai."
+      );
+    }
+  }
+}
+async function syncMoWorkordersFromBom(tx, mo, userId, companyId) {
+  if (!isMultiCompanySchemaReady() || !companyId) return [];
+  const existing = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id));
+  if (existing.length > 0) return existing;
+  const ops = await tx.select().from(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, mo.bomId)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id));
+  if (ops.length === 0) return [];
+  const createdRows = [];
+  let prevWoId = null;
+  const firstSeq = ops[0].sequence;
+  for (const op of ops) {
+    const isFirstWave = op.sequence === firstSeq;
+    const insertedRows = await tx.insert(moWorkorders).values({
+      userId,
+      companyId,
+      moId: mo.id,
+      bomOperationId: op.id,
+      sequence: op.sequence,
+      name: op.name,
+      workcenterId: op.workcenterId,
+      state: isFirstWave ? "ready" : "pending",
+      durationExpectedMin: op.durationExpectedMin,
+      durationRealMin: "0.0000",
+      scheduledStart: mo.scheduledDate,
+      blockedByWorkorderId: isFirstWave ? null : prevWoId,
+      notes: op.notes || null
+    }).returning();
+    const created = insertedRows[0];
+    createdRows.push(created);
+    prevWoId = created.id;
+  }
+  return createdRows;
+}
+async function listWorkcenters(companyIds) {
+  if (!isMultiCompanySchemaReady() || companyIds.length === 0) return [];
+  return db.select().from(workcenters).where((0, import_drizzle_orm11.inArray)(workcenters.companyId, companyIds)).orderBy((0, import_drizzle_orm11.asc)(workcenters.code), (0, import_drizzle_orm11.asc)(workcenters.id));
+}
+async function createWorkcenter(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya perusahaan manufaktur (PT SHI) yang dapat mengelola Workcenter.");
+  }
+  const code = String(input.code || "").trim().toUpperCase();
+  const name = String(input.name || "").trim();
+  if (!code || !name) {
+    throw new Error("Kode dan Nama Workcenter wajib diisi.");
+  }
+  const workingState = ["normal", "blocked", "done"].includes(String(input.workingState || "normal")) ? String(input.workingState || "normal") : "normal";
+  const capacity = Math.max(0, Number(input.capacityPerHour ?? 100));
+  const cost = Math.max(0, Number(input.costPerHour ?? 0));
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select({ id: workcenters.id }).from(workcenters).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(workcenters.companyId, ctx.companyId), (0, import_drizzle_orm11.eq)(workcenters.code, code))).limit(1);
+    if (existing) {
+      throw new Error(`Kode Workcenter ${code} sudah terdaftar.`);
+    }
+    const [created] = await tx.insert(workcenters).values({
+      userId,
+      companyId: ctx.companyId,
+      code,
+      name,
+      capacityPerHour: capacity.toFixed(2),
+      costPerHour: cost.toFixed(2),
+      workingState,
+      standard: input.standard?.trim() || null,
+      isActive: input.isActive !== false
+    }).returning();
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_workcenter",
+      entityType: "workcenter",
+      entityId: created.id,
+      summary: `Membuat Workcenter ${created.code} \u2014 ${created.name}`
+    });
+    return created;
+  });
+}
+async function updateWorkcenter(userId, workcenterId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya perusahaan manufaktur (PT SHI) yang dapat mengubah Workcenter.");
+  }
+  return db.transaction(async (tx) => {
+    const [wc] = await tx.select().from(workcenters).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(workcenters.id, workcenterId), (0, import_drizzle_orm11.eq)(workcenters.companyId, ctx.companyId))).for("update");
+    if (!wc) throw new Error("Workcenter tidak ditemukan.");
+    const nextCode = input.code !== void 0 ? input.code.trim().toUpperCase() : wc.code;
+    const nextName = input.name !== void 0 ? input.name.trim() : wc.name;
+    if (!nextCode || !nextName) {
+      throw new Error("Kode dan Nama Workcenter tidak boleh kosong.");
+    }
+    if (nextCode !== wc.code) {
+      const [dup] = await tx.select({ id: workcenters.id }).from(workcenters).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(workcenters.companyId, ctx.companyId), (0, import_drizzle_orm11.eq)(workcenters.code, nextCode))).limit(1);
+      if (dup) throw new Error(`Kode Workcenter ${nextCode} sudah digunakan.`);
+    }
+    const nextState = input.workingState !== void 0 ? ["normal", "blocked", "done"].includes(input.workingState) ? input.workingState : wc.workingState : wc.workingState;
+    const [updated] = await tx.update(workcenters).set({
+      code: nextCode,
+      name: nextName,
+      capacityPerHour: input.capacityPerHour !== void 0 ? Math.max(0, Number(input.capacityPerHour)).toFixed(2) : wc.capacityPerHour,
+      costPerHour: input.costPerHour !== void 0 ? Math.max(0, Number(input.costPerHour)).toFixed(2) : wc.costPerHour,
+      workingState: nextState,
+      standard: input.standard !== void 0 ? input.standard?.trim() || null : wc.standard,
+      isActive: input.isActive !== void 0 ? Boolean(input.isActive) : wc.isActive
+    }).where((0, import_drizzle_orm11.eq)(workcenters.id, wc.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "update_workcenter",
+      entityType: "workcenter",
+      entityId: updated.id,
+      summary: `Memperbarui Workcenter ${updated.code} \u2014 ${updated.name}`
+    });
+    return updated;
+  });
+}
+async function listBomOperations(bomId) {
+  if (!isMultiCompanySchemaReady()) return [];
+  return db.select().from(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, bomId)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id));
+}
+async function saveBomOperations(userId, bomId, operations, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya perusahaan manufaktur (PT SHI) yang dapat mengatur Routing BoM.");
+  }
+  return db.transaction(async (tx) => {
+    const [bom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.id, bomId), (0, import_drizzle_orm11.eq)(boms.userId, userId))).limit(1);
+    if (!bom) throw new Error("Formula BoM tidak ditemukan.");
+    if (bom.companyId && bom.companyId !== ctx.companyId) {
+      throw new Error("Formula BoM bukan milik perusahaan aktif.");
+    }
+    const companyWcs = await tx.select({ id: workcenters.id }).from(workcenters).where((0, import_drizzle_orm11.eq)(workcenters.companyId, ctx.companyId));
+    const validWcIds = new Set(companyWcs.map((w) => w.id));
+    const normalized = operations.map((op, idx) => {
+      const name = String(op.name || "").trim();
+      const wcId = Number(op.workcenterId);
+      const seq = Math.max(1, Math.round(Number(op.sequence ?? (idx + 1) * 10)));
+      const dur = Math.max(0.1, Number(op.durationExpectedMin ?? 30));
+      if (!name) throw new Error(`Nama operasi baris #${idx + 1} wajib diisi.`);
+      if (!Number.isInteger(wcId) || !validWcIds.has(wcId)) {
+        throw new Error(`Workcenter pada operasi "${name}" tidak valid untuk PT SHI.`);
+      }
+      if (!Number.isFinite(dur) || dur <= 0) {
+        throw new Error(`Durasi ekspektasi pada operasi "${name}" harus lebih dari 0 menit.`);
+      }
+      return {
+        userId,
+        companyId: ctx.companyId,
+        bomId: bom.id,
+        sequence: seq,
+        name,
+        workcenterId: wcId,
+        durationExpectedMin: dur.toFixed(2),
+        notes: op.notes?.trim() || null
+      };
+    });
+    await tx.delete(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, bom.id));
+    const inserted = normalized.length > 0 ? await tx.insert(bomOperations).values(normalized).returning() : [];
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "save_bom_operations",
+      entityType: "bom",
+      entityId: bom.id,
+      summary: `Memperbarui ${inserted.length} operasi routing BoM ${bom.code} (${bom.version})`
+    });
+    return inserted;
+  });
+}
+async function createManualMoWorkorder(userId, moId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya perusahaan manufaktur (PT SHI) yang dapat menambah Work Order.");
+  }
+  const opName = String(input.name || "").trim();
+  if (!opName) throw new Error("Nama operasi Work Order wajib diisi.");
+  return db.transaction(async (tx) => {
+    const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, ctx.companyId))).for("update");
+    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (mo.stage === "done" || mo.stage === "cancelled") {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+    const [wc] = await tx.select().from(workcenters).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(workcenters.id, Number(input.workcenterId)), (0, import_drizzle_orm11.eq)(workcenters.companyId, ctx.companyId))).limit(1);
+    if (!wc) throw new Error("Workcenter tidak ditemukan pada perusahaan aktif.");
+    const existingWos = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id));
+    const maxSeq = existingWos.reduce((mx, w) => Math.max(mx, w.sequence), 0);
+    const seq = Math.max(1, Math.round(Number(input.sequence ?? maxSeq + 10)));
+    const unfinishedPredecessors = existingWos.filter(
+      (w) => w.state !== "cancel" && w.sequence < seq && w.state !== "done"
+    );
+    const blocker = unfinishedPredecessors[unfinishedPredecessors.length - 1] ?? null;
+    const [created] = await tx.insert(moWorkorders).values({
+      userId,
+      companyId: ctx.companyId,
+      moId: mo.id,
+      bomOperationId: null,
+      sequence: seq,
+      name: opName,
+      workcenterId: wc.id,
+      state: blocker ? "pending" : "ready",
+      durationExpectedMin: Math.max(0.1, Number(input.durationExpectedMin ?? 30)).toFixed(2),
+      durationRealMin: "0.0000",
+      scheduledStart: input.scheduledStart?.trim() || mo.scheduledDate,
+      blockedByWorkorderId: blocker ? blocker.id : null,
+      notes: input.notes?.trim() || null
+    }).returning();
+    return created;
+  });
+}
+async function startMoWorkorder(userId, workorderId, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat memulai Work Order.");
+  }
+  return db.transaction(async (tx) => {
+    const [wo] = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(moWorkorders.id, workorderId), (0, import_drizzle_orm11.eq)(moWorkorders.companyId, ctx.companyId))).for("update");
+    if (!wo) throw new Error("Work Order tidak ditemukan.");
+    const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, wo.moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, ctx.companyId))).for("update");
+    if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
+    if (mo.stage === "cancelled" || mo.stage === "done") {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+    if (mo.stage === "draft") {
+      throw new Error(`Konfirmasi jadwal MO ${mo.moNumber} (Draft -> Cek Bahan) terlebih dahulu sebelum memulai Work Order.`);
+    }
+    if (wo.state === "done" || wo.state === "cancel") {
+      throw new Error(`Work Order "${wo.name}" sudah berstatus ${wo.state}.`);
+    }
+    if (wo.state === "progress") {
+      throw new Error(`Work Order "${wo.name}" sedang berjalan.`);
+    }
+    if (wo.workcenterId) {
+      const [wc] = await tx.select().from(workcenters).where((0, import_drizzle_orm11.eq)(workcenters.id, wo.workcenterId)).limit(1);
+      if (wc && (!wc.isActive || wc.workingState === "blocked")) {
+        throw new Error(`Workcenter ${wc.code} (${wc.name}) sedang diblokir / nonaktif.`);
+      }
+    }
+    const allWos = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id));
+    const unfinishedPredecessors = allWos.filter(
+      (other) => other.id !== wo.id && other.state !== "cancel" && other.sequence < wo.sequence && other.state !== "done"
+    );
+    if (unfinishedPredecessors.length > 0) {
+      throw new Error(
+        `Work Order "${wo.name}" masih menunggu workorder sebelumnya selesai (${unfinishedPredecessors.map((p) => p.name).join(", ")}).`
+      );
+    }
+    const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
+    if (mo.stage === "material_check") {
+      await assertMoMaterialsAndPickingReady(tx, mo, moves, true);
+    }
+    const now = /* @__PURE__ */ new Date();
+    const [updatedWo] = await tx.update(moWorkorders).set({
+      state: "progress",
+      startedAt: now,
+      operatorUserId: ctx.actorUserId ?? userId,
+      blockedByWorkorderId: null
+    }).where((0, import_drizzle_orm11.eq)(moWorkorders.id, wo.id)).returning();
+    const firstSeq = allWos.filter((w) => w.state !== "cancel")[0]?.sequence ?? wo.sequence;
+    let nextMoStage = mo.stage;
+    if (mo.stage === "material_check") {
+      nextMoStage = "weighing_mixing";
+    } else if (mo.stage === "weighing_mixing" && wo.sequence > firstSeq && !/qc/i.test(wo.name)) {
+      nextMoStage = "filling_packaging";
+    }
+    let updatedMo = mo;
+    if (nextMoStage !== mo.stage) {
+      const [mUp] = await tx.update(manufacturingOrders).set({ stage: nextMoStage }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, mo.id)).returning();
+      updatedMo = mUp;
+    }
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "start_workorder",
+      entityType: "mo_workorder",
+      entityId: wo.id,
+      summary: `Memulai Work Order "${wo.name}" pada ${mo.moNumber}${nextMoStage !== mo.stage ? ` (MO -> ${nextMoStage})` : ""}`
+    });
+    return { workorder: updatedWo, manufacturingOrder: updatedMo };
+  });
+}
+async function pauseMoWorkorder(userId, workorderId, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menjeda Work Order.");
+  }
+  return db.transaction(async (tx) => {
+    const [wo] = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(moWorkorders.id, workorderId), (0, import_drizzle_orm11.eq)(moWorkorders.companyId, ctx.companyId))).for("update");
+    if (!wo) throw new Error("Work Order tidak ditemukan.");
+    if (wo.state !== "progress") {
+      throw new Error(`Hanya Work Order berstatus Berjalan (progress) yang dapat di-Pause.`);
+    }
+    const elapsedMin = wo.startedAt ? Math.max(0, (Date.now() - new Date(wo.startedAt).getTime()) / 6e4) : 0;
+    const totalRealMin = Number(wo.durationRealMin || 0) + elapsedMin;
+    const [updatedWo] = await tx.update(moWorkorders).set({
+      state: "ready",
+      startedAt: null,
+      durationRealMin: totalRealMin.toFixed(4)
+    }).where((0, import_drizzle_orm11.eq)(moWorkorders.id, wo.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "pause_workorder",
+      entityType: "mo_workorder",
+      entityId: wo.id,
+      summary: `Pause Work Order "${wo.name}" (akumulasi ${totalRealMin.toFixed(2)} menit)`
+    });
+    return updatedWo;
+  });
+}
+async function doneMoWorkorder(userId, workorderId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menyelesaikan Work Order.");
+  }
+  return db.transaction(async (tx) => {
+    const [wo] = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(moWorkorders.id, workorderId), (0, import_drizzle_orm11.eq)(moWorkorders.companyId, ctx.companyId))).for("update");
+    if (!wo) throw new Error("Work Order tidak ditemukan.");
+    const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, wo.moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, ctx.companyId))).for("update");
+    if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
+    if (mo.stage === "cancelled" || mo.stage === "done") {
+      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+    }
+    if (mo.stage === "draft") {
+      throw new Error(`Konfirmasi jadwal MO ${mo.moNumber} terlebih dahulu.`);
+    }
+    if (wo.state === "done" || wo.state === "cancel") {
+      throw new Error(`Work Order "${wo.name}" sudah berstatus ${wo.state}.`);
+    }
+    const allWos = await tx.select().from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)).for("update");
+    const unfinishedPredecessors = allWos.filter(
+      (other) => other.id !== wo.id && other.state !== "cancel" && other.sequence < wo.sequence && other.state !== "done"
+    );
+    if (unfinishedPredecessors.length > 0) {
+      throw new Error(
+        `Work Order "${wo.name}" tidak dapat diselesaikan sebelum workorder sebelumnya selesai (${unfinishedPredecessors.map((p) => p.name).join(", ")}).`
+      );
+    }
+    const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
+    if (mo.stage === "material_check") {
+      await assertMoMaterialsAndPickingReady(tx, mo, moves, true);
+    }
+    const elapsedMin = wo.startedAt ? Math.max(0, (Date.now() - new Date(wo.startedAt).getTime()) / 6e4) : 0;
+    const totalRealMin = input?.durationRealMin !== void 0 && Number.isFinite(Number(input.durationRealMin)) ? Math.max(0, Number(input.durationRealMin)) : Number(wo.durationRealMin || 0) + elapsedMin;
+    const now = /* @__PURE__ */ new Date();
+    const [updatedWo] = await tx.update(moWorkorders).set({
+      state: "done",
+      startedAt: null,
+      finishedAt: now,
+      durationRealMin: totalRealMin.toFixed(4),
+      operatorUserId: wo.operatorUserId ?? ctx.actorUserId ?? userId,
+      blockedByWorkorderId: null,
+      notes: input?.notes !== void 0 ? input.notes : wo.notes
+    }).where((0, import_drizzle_orm11.eq)(moWorkorders.id, wo.id)).returning();
+    const refreshedMap = new Map(
+      allWos.map((w) => [w.id, w.id === wo.id ? updatedWo : w])
+    );
+    const activeWos = Array.from(refreshedMap.values()).filter((w) => w.state !== "cancel");
+    for (const candidate of activeWos) {
+      if (candidate.state !== "pending") continue;
+      const stillBlocked = activeWos.some(
+        (other) => other.sequence < candidate.sequence && other.state !== "done"
+      );
+      if (!stillBlocked) {
+        const [unblocked] = await tx.update(moWorkorders).set({ state: "ready", blockedByWorkorderId: null }).where((0, import_drizzle_orm11.eq)(moWorkorders.id, candidate.id)).returning();
+        refreshedMap.set(candidate.id, unblocked);
+      }
+    }
+    let nextMoStage = mo.stage;
+    if (mo.stage === "material_check") {
+      nextMoStage = "weighing_mixing";
+    }
+    let updatedMo = mo;
+    if (nextMoStage !== mo.stage) {
+      const [mUp] = await tx.update(manufacturingOrders).set({ stage: nextMoStage }).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, mo.id)).returning();
+      updatedMo = mUp;
+    }
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "done_workorder",
+      entityType: "mo_workorder",
+      entityId: wo.id,
+      summary: `Menyelesaikan Work Order "${wo.name}" pada ${mo.moNumber} (durasi real ${totalRealMin.toFixed(2)} menit)`
+    });
+    return {
+      workorder: updatedWo,
+      workorders: Array.from(refreshedMap.values()),
+      manufacturingOrder: updatedMo
+    };
   });
 }
 
@@ -24766,6 +25369,49 @@ function createApiApp() {
       }
     })
   );
+  app.get(
+    "/api/boms/:id/operations",
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const ops = await listBomOperations(bomId);
+        res.json(ops);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memuat operasi routing BoM.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.put(
+    "/api/boms/:id/operations",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const ops = Array.isArray(req.body?.operations) ? req.body.operations : [];
+        const saved = await saveBomOperations(
+          req.workspaceUserId,
+          bomId,
+          ops,
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyimpan routing BoM.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
   app.post(
     "/api/sales-orders",
     requireAuth,
@@ -25389,6 +26035,193 @@ function createApiApp() {
         res.status(201).json(created);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal menambah baris komponen manual MO.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.get(
+    "/api/workcenters",
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const ids = req.selectedCompanyIds && req.selectedCompanyIds.length > 0 ? req.selectedCompanyIds : req.activeCompany?.id ? [req.activeCompany.id] : [];
+        const rows = await listWorkcenters(ids);
+        res.json(rows);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memuat daftar Workcenter.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/workcenters",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "manufacturing", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        if (!req.body?.code || !req.body?.name) {
+          return res.status(400).json({ error: "Kode dan Nama Workcenter wajib diisi." });
+        }
+        const created = await createWorkcenter(
+          req.workspaceUserId,
+          req.body,
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal membuat Workcenter.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/workcenters/:id",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "manufacturing", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const wcId = Number(req.params.id);
+        if (!Number.isInteger(wcId) || wcId <= 0) {
+          return res.status(400).json({ error: "ID Workcenter tidak valid." });
+        }
+        const updated = await updateWorkcenter(
+          req.workspaceUserId,
+          wcId,
+          req.body || {},
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui Workcenter.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/manufacturing-orders/:id/workorders",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "manufacturing", action: "produce" },
+      { module: "shopfloor", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: "ID MO tidak valid." });
+        }
+        if (!req.body?.name || !req.body?.workcenterId) {
+          return res.status(400).json({ error: "Nama operasi dan Workcenter wajib diisi." });
+        }
+        const created = await createManualMoWorkorder(
+          req.workspaceUserId,
+          moId,
+          {
+            sequence: req.body.sequence !== void 0 ? Number(req.body.sequence) : void 0,
+            name: String(req.body.name),
+            workcenterId: Number(req.body.workcenterId),
+            durationExpectedMin: req.body.durationExpectedMin !== void 0 ? Number(req.body.durationExpectedMin) : void 0,
+            scheduledStart: typeof req.body.scheduledStart === "string" ? req.body.scheduledStart : void 0,
+            notes: typeof req.body.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(created);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menambah Work Order.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/mo-workorders/:id/start",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "produce" },
+      { module: "shopfloor", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: "ID Work Order tidak valid." });
+        }
+        const result = await startMoWorkorder(
+          req.workspaceUserId,
+          woId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memulai Work Order.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/mo-workorders/:id/pause",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "produce" },
+      { module: "shopfloor", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: "ID Work Order tidak valid." });
+        }
+        const updated = await pauseMoWorkorder(
+          req.workspaceUserId,
+          woId,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menjeda Work Order.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/mo-workorders/:id/done",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "produce" },
+      { module: "shopfloor", action: "produce" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const woId = Number(req.params.id);
+        if (!Number.isInteger(woId) || woId <= 0) {
+          return res.status(400).json({ error: "ID Work Order tidak valid." });
+        }
+        const result = await doneMoWorkorder(
+          req.workspaceUserId,
+          woId,
+          {
+            durationRealMin: req.body?.durationRealMin !== void 0 ? Number(req.body.durationRealMin) : void 0,
+            notes: typeof req.body?.notes === "string" ? req.body.notes : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyelesaikan Work Order.";
         res.status(400).json({ error: msg });
       }
     })
