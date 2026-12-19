@@ -457,6 +457,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     }
   }
 
+  const hasMissingTahap8SplitMo = !moCols.has('responsible_name');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -470,7 +472,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap4StateConsumption &&
     !hasMissingTahap5BomTypes &&
     !hasMissingTahap6ScrapUnbuildReorder &&
-    !hasMissingTahap7ManualLotExpiry
+    !hasMissingTahap7ManualLotExpiry &&
+    !hasMissingTahap8SplitMo
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -621,6 +624,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap7);
     }
+    if (hasMissingTahap8SplitMo) {
+      const sqlTahap8 = await readMigrationSqlFile('022_mo_split_responsible.sql');
+      if (!sqlTahap8) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 022_mo_split_responsible.sql belum diterapkan di database. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap8);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -650,7 +664,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                             ? 'Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.'
                             : hasMissingTahap6ScrapUnbuildReorder
                               ? 'Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.'
-                              : 'Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.';
+                              : hasMissingTahap7ManualLotExpiry
+                                ? 'Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.'
+                                : 'Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

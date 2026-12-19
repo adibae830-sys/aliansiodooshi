@@ -258,6 +258,19 @@ interface OdooManufacturingViewProps {
   ) => Promise<void>;
   onUpdateMoQtyToProduce?: (moId: number, qtyToProduce: number) => Promise<void>;
   onResetMoToDraft?: (moId: number) => Promise<void>;
+  onSplitMo?: (
+    moId: number,
+    payload: {
+      maxBatchSize?: number;
+      lines: Array<{
+        qty: number;
+        responsibleName?: string | null;
+        scheduledDate: string;
+        batchLotNumber?: string | null;
+        expiryDate?: string | null;
+      }>;
+    }
+  ) => Promise<void>;
   onUpdateBomType?: (
     bomId: number,
     payload: { bomType: 'manufacture' | 'kit' | 'subcontract'; subcontractVendorId?: number | null }
@@ -388,6 +401,7 @@ export function OdooManufacturingView({
   onUpdateBomConsumption,
   onUpdateMoQtyToProduce,
   onResetMoToDraft,
+  onSplitMo,
   onUpdateBomType,
   onSaveBomByproducts,
   onUpdateBomLineAlternativeGroup,
@@ -1012,6 +1026,7 @@ export function OdooManufacturingView({
           onDoneMoWorkorder={onDoneMoWorkorder}
           onUpdateMoQtyToProduce={onUpdateMoQtyToProduce}
           onResetMoToDraft={onResetMoToDraft}
+          onSplitMo={onSplitMo}
         />
         <NewManufacturingOrderModal
           open={newMoModalOpen}

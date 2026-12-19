@@ -260,6 +260,7 @@ export function normalizeLegacyMo(
     validatedByUserId: null,
     validatedAt: null,
     planningNotes: null,
+    responsibleName: null,
     autoCreatedFromSo: false,
     parentMoId: null,
     backorderSequence: 0,

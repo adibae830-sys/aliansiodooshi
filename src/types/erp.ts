@@ -454,6 +454,7 @@ export interface ManufacturingOrder {
     | string;
   qcNotes: string | null;
   planningNotes?: string | null;
+  responsibleName?: string | null;
   scheduledDate: string;
   validatedByUserId?: number | null;
   validatedAt?: string | null;

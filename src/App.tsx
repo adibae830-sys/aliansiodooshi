@@ -3037,6 +3037,18 @@ export default function App() {
                   ['manufacturing', 'shopfloor', 'inventory']
                 )
               }
+              onSplitMo={(moId, payload) =>
+                runAction(
+                  `split-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/split`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  `MO berhasil dipecah menjadi ${payload.lines.length} bagian.`,
+                  ['manufacturing', 'shopfloor', 'inventory']
+                )
+              }
               onUpdateBomType={(bomId, payload) =>
                 runAction(
                   `bom-type-${bomId}`,

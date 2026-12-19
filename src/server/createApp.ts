@@ -139,6 +139,7 @@ import {
   updateBomConsumption,
   updateMoQtyToProduce,
   resetMoToDraft,
+  splitManufacturingOrder,
   updateBomType,
   saveBomByproducts,
   updateBomLineAlternativeGroup,
@@ -1997,6 +1998,48 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg =
           error instanceof Error ? error.message : 'Gagal mengembalikan MO ke Draft.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/split',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+        const result = await splitManufacturingOrder(
+          req.workspaceUserId!,
+          moId,
+          {
+            maxBatchSize:
+              req.body?.maxBatchSize !== undefined ? Number(req.body.maxBatchSize) : undefined,
+            lines: rawLines.map((l: Record<string, unknown>) => ({
+              qty: Number(l?.qty),
+              responsibleName:
+                typeof l?.responsibleName === 'string' ? l.responsibleName : null,
+              scheduledDate: typeof l?.scheduledDate === 'string' ? l.scheduledDate : '',
+              batchLotNumber:
+                typeof l?.batchLotNumber === 'string' ? l.batchLotNumber : '',
+              expiryDate: typeof l?.expiryDate === 'string' ? l.expiryDate : null,
+            })),
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memecah Manufacturing Order.';
         res.status(400).json({ error: msg });
       }
     })

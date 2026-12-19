@@ -851,6 +851,7 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   materialStatus: text('material_status').notNull().default('checking'),
   qcNotes: text('qc_notes'),
   planningNotes: text('planning_notes'),
+  responsibleName: text('responsible_name'),
   scheduledDate: text('scheduled_date').notNull(),
   validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
     onDelete: 'set null',

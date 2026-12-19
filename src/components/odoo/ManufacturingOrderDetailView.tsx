@@ -247,6 +247,19 @@ export interface ManufacturingOrderDetailViewProps {
   ) => Promise<void>;
   onUpdateMoQtyToProduce?: (moId: number, qtyToProduce: number) => Promise<void>;
   onResetMoToDraft?: (moId: number) => Promise<void>;
+  onSplitMo?: (
+    moId: number,
+    payload: {
+      maxBatchSize?: number;
+      lines: Array<{
+        qty: number;
+        responsibleName?: string | null;
+        scheduledDate: string;
+        batchLotNumber?: string | null;
+        expiryDate?: string | null;
+      }>;
+    }
+  ) => Promise<void>;
 }
 
 const PIPELINE_STAGES = [
@@ -414,6 +427,7 @@ export function ManufacturingOrderDetailView({
   onDoneMoWorkorder,
   onUpdateMoQtyToProduce,
   onResetMoToDraft,
+  onSplitMo,
 }: ManufacturingOrderDetailViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale' | 'backorders'>('mo');
@@ -504,6 +518,19 @@ export function ManufacturingOrderDetailView({
   } | null>(null);
   const [changeQtyModalOpen, setChangeQtyModalOpen] = useState(false);
   const [newQtyToProduceInput, setNewQtyToProduceInput] = useState('');
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [splitMaxBatchInput, setSplitMaxBatchInput] = useState('');
+  const [splitRows, setSplitRows] = useState<
+    Array<{
+      id: string;
+      qty: string;
+      responsibleName: string;
+      scheduledDate: string;
+      batchLotNumber: string;
+      expiryDate: string;
+    }>
+  >([]);
+  const [splitError, setSplitError] = useState<string | null>(null);
   const [consumptionWarnOpen, setConsumptionWarnOpen] = useState(false);
   const [consumptionWarnBlocked, setConsumptionWarnBlocked] = useState(false);
   const [consumptionVarianceList, setConsumptionVarianceList] = useState<
@@ -1440,6 +1467,13 @@ export function ManufacturingOrderDetailView({
     (moState === 'draft' || moState === 'confirmed') &&
     !hasAnyConsumption;
 
+  const canSplitMo =
+    !isTradingCompany &&
+    canPlanMo &&
+    (moState === 'draft' || moState === 'confirmed') &&
+    !hasAnyConsumption &&
+    Number(selectedMo.qtyProduced || 0) <= 0;
+
   const canResetToDraft =
     !isTradingCompany &&
     (canPlanMo || canCancelMo || canValidateMo) &&
@@ -1886,6 +1920,83 @@ export function ManufacturingOrderDetailView({
     });
     setEditingScheduleDate(false);
   };
+
+  const buildSplitRowsFromBatchSize = (maxBatch: number) => {
+    const totalQty = Math.max(0, Number(selectedMo.qtyToProduce || 0));
+    const safeMax = Number.isFinite(maxBatch) && maxBatch > 0 ? maxBatch : totalQty;
+    const count = safeMax > 0 ? Math.max(1, Math.ceil((totalQty - 1e-9) / safeMax)) : 1;
+    const defaultResp =
+      selectedMo.responsibleName ||
+      data.user?.displayName ||
+      data.user?.email ||
+      '';
+    const nextRows: Array<{
+      id: string;
+      qty: string;
+      responsibleName: string;
+      scheduledDate: string;
+      batchLotNumber: string;
+      expiryDate: string;
+    }> = [];
+    let remaining = totalQty;
+    for (let i = 0; i < count; i += 1) {
+      const partQty =
+        i === count - 1
+          ? Number(remaining.toFixed(2))
+          : Number(Math.min(safeMax, remaining).toFixed(2));
+      remaining = Number((remaining - partQty).toFixed(6));
+      nextRows.push({
+        id: `sp-${Date.now()}-${i}`,
+        qty: String(Math.max(0, partQty)),
+        responsibleName: defaultResp,
+        scheduledDate: selectedMo.scheduledDate || todayIso || '',
+        batchLotNumber: i === 0 ? selectedMo.batchLotNumber || '' : '',
+        expiryDate: i === 0 ? selectedMo.expiryDate || '' : '',
+      });
+    }
+    setSplitRows(nextRows);
+  };
+
+  const openSplitMoModal = () => {
+    const defaultMaxBatch = Number(
+      bom?.batchSize || selectedMo.bomBatchSizeSnapshot || selectedMo.qtyToProduce || 1
+    );
+    const totalQty = Math.max(0, Number(selectedMo.qtyToProduce || 0));
+    const initialMax =
+      Number.isFinite(defaultMaxBatch) && defaultMaxBatch > 0 ? defaultMaxBatch : totalQty;
+    setSplitMaxBatchInput(String(initialMax));
+    setSplitError(null);
+    buildSplitRowsFromBatchSize(initialMax);
+    setSplitModalOpen(true);
+  };
+
+  const splitTotalTarget = Number(selectedMo.qtyToProduce || 0);
+  const splitMaxBatchNum = Number(splitMaxBatchInput);
+  const splitCountComputed =
+    Number.isFinite(splitMaxBatchNum) && splitMaxBatchNum > 0 && splitTotalTarget > 0
+      ? Math.ceil((splitTotalTarget - 1e-9) / splitMaxBatchNum)
+      : splitRows.length;
+  const splitRowsSum = Number(
+    splitRows.reduce((acc, r) => acc + (Number.isFinite(Number(r.qty)) ? Number(r.qty) : 0), 0).toFixed(2)
+  );
+  const splitDiff = Number((splitTotalTarget - splitRowsSum).toFixed(2));
+  const splitAllPositive = splitRows.length >= 2 && splitRows.every((r) => Number(r.qty) > 0);
+  const splitLotRequired = moState === 'confirmed';
+  const splitCanSubmit =
+    splitAllPositive &&
+    Math.abs(splitDiff) <= 0.001 &&
+    busyId !== `split-mo-${selectedMo.id}`;
+
+  const responsibleOptions = useMemo(() => {
+    const set = new Set<string>();
+    if (data.user?.displayName) set.add(data.user.displayName);
+    if (data.user?.email) set.add(data.user.email);
+    if (selectedMo.responsibleName) set.add(selectedMo.responsibleName);
+    (data.workspaceMembers || []).forEach((m) => {
+      if (m.isActive && m.fullName) set.add(m.fullName);
+    });
+    return Array.from(set);
+  }, [data.user, data.workspaceMembers, selectedMo.responsibleName]);
 
   const handleConfirmDraftPlan = async () => {
     if (isTradingCompany || selectedMo.stage !== 'draft' || !canPlanMo || !onScheduleMo) return;
@@ -3317,6 +3428,19 @@ export function ManufacturingOrderDetailView({
               </button>
             )}
 
+            {/* Tombol Pecah Produksi (Split MO sebelum progress) */}
+            {canSplitMo && onSplitMo && (
+              <button
+                type="button"
+                disabled={busyId === `split-mo-${selectedMo.id}`}
+                onClick={openSplitMoModal}
+                className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Pecah Produksi</span>
+              </button>
+            )}
+
             {/* Tombol Kembali ke Draft (untuk confirmed / cancel tanpa konsumsi) */}
             {!isTradingCompany &&
               onResetMoToDraft &&
@@ -3627,6 +3751,14 @@ export function ManufacturingOrderDetailView({
                         : '0'}
                     </span>
                   </div>
+                  {selectedMo.responsibleName && (
+                    <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
+                      <span className="font-semibold text-slate-500">Penanggung Jawab</span>
+                      <span className="font-medium text-slate-900">
+                        {selectedMo.responsibleName}
+                      </span>
+                    </div>
+                  )}
                   <div className="border-b border-slate-100 pb-2 space-y-1.5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
@@ -5920,6 +6052,372 @@ export function ManufacturingOrderDetailView({
                 className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50"
               >
                 Simpan &amp; Hitung Ulang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pecah Produksi (Split MO) Dialog */}
+      {splitModalOpen && onSplitMo && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pecah Produksi"
+            className="w-full max-w-5xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs flex flex-col max-h-[90vh]"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <Layers className="w-4 h-4" style={{ color: accentColor }} />
+                <span>Pecah Produksi — {selectedMo.moNumber}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSplitModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
+                <div className="md:col-span-2">
+                  <div className="text-[11px] font-semibold text-slate-500">Produk Jadi</div>
+                  <div className="font-semibold text-slate-900 truncate">
+                    {prod ? `[${prod.sku}] ${prod.name}` : `Produk #${selectedMo.productId}`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-500">Qty Produksi</div>
+                  <div className="font-mono font-bold text-slate-900">
+                    {formatQty(splitTotalTarget)} {prod?.uom || 'Unit'}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    Ukuran Batch Maksimum
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0.01}
+                      step="any"
+                      value={splitMaxBatchInput}
+                      onKeyDown={handleNumericKeyDown}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      onChange={(e) => {
+                        setSplitMaxBatchInput(e.target.value);
+                        setSplitError(null);
+                      }}
+                      className="no-spinner w-full px-2 py-1 border border-slate-300 rounded font-mono bg-white text-slate-900 text-right"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = Number(splitMaxBatchInput);
+                        if (Number.isFinite(val) && val > 0) {
+                          buildSplitRowsFromBatchSize(val);
+                          setSplitError(null);
+                        }
+                      }}
+                      className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold whitespace-nowrap"
+                    >
+                      Bagi
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-500">Jumlah Split</div>
+                  <div className="font-mono font-bold text-slate-900">
+                    {splitCountComputed} bagian
+                  </div>
+                </div>
+              </div>
+
+              {splitLotRequired && (
+                <div className="px-3 py-2 rounded border border-sky-200 bg-sky-50 text-sky-900 text-[11px]">
+                  MO berstatus <strong>Confirmed</strong>: setiap baris wajib mengisi{' '}
+                  <strong>Nomor Lot</strong> manual. Tanggal kedaluwarsa bersifat wajib jika diisi
+                  dan harus lebih besar dari tanggal jadwal.
+                </div>
+              )}
+
+              <div className="border border-slate-200 rounded-md overflow-x-auto">
+                <datalist id="mo-split-responsible-list">
+                  {responsibleOptions.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <table className="w-full text-left border-collapse min-w-[780px]">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="px-2.5 py-2 w-10">#</th>
+                      <th className="px-2.5 py-2 w-28">
+                        Qty <span className="text-rose-600">*</span>
+                      </th>
+                      <th className="px-2.5 py-2 w-44">Penanggung Jawab</th>
+                      <th className="px-2.5 py-2 w-36">
+                        Tanggal Jadwal <span className="text-rose-600">*</span>
+                      </th>
+                      <th className="px-2.5 py-2 w-44">
+                        Nomor Lot {splitLotRequired && <span className="text-rose-600">*</span>}
+                      </th>
+                      <th className="px-2.5 py-2 w-36">Tanggal Kedaluwarsa</th>
+                      <th className="px-2.5 py-2 w-12 text-center">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {splitRows.map((row, idx) => {
+                      const rowExpSoon = isExpiryWithinSixMonths(row.expiryDate);
+                      return (
+                        <tr key={row.id} className="align-top bg-white hover:bg-slate-50/70">
+                          <td className="px-2.5 py-2 font-mono text-slate-500">
+                            {idx === 0 ? `${idx + 1} (asal)` : idx + 1}
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="any"
+                              value={row.qty}
+                              onKeyDown={handleNumericKeyDown}
+                              onWheel={(e) => e.currentTarget.blur()}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) => (r.id === row.id ? { ...r, qty: val } : r))
+                                );
+                                setSplitError(null);
+                              }}
+                              className="no-spinner w-full px-2 py-1 border border-slate-300 rounded font-mono text-right bg-white text-slate-900"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              type="text"
+                              list="mo-split-responsible-list"
+                              value={row.responsibleName}
+                              placeholder="Pilih / ketik nama"
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, responsibleName: val } : r
+                                  )
+                                );
+                              }}
+                              className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-slate-900"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              type="date"
+                              value={row.scheduledDate}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, scheduledDate: val } : r
+                                  )
+                                );
+                                setSplitError(null);
+                              }}
+                              className="w-full px-2 py-1 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              type="text"
+                              value={row.batchLotNumber}
+                              placeholder={splitLotRequired ? 'Wajib isi manual' : 'Opsional (draft)'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, batchLotNumber: val } : r
+                                  )
+                                );
+                                setSplitError(null);
+                              }}
+                              onBlur={() =>
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, batchLotNumber: normalizeClientLot(r.batchLotNumber) }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full px-2 py-1 border border-slate-300 rounded font-mono uppercase bg-white text-slate-900"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              type="date"
+                              value={row.expiryDate}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, expiryDate: val } : r
+                                  )
+                                );
+                                setSplitError(null);
+                              }}
+                              className="w-full px-2 py-1 border border-slate-300 rounded font-mono bg-white text-slate-900"
+                            />
+                            {rowExpSoon && (
+                              <div className="mt-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                                ED &lt; 6 bulan
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-1.5 text-center">
+                            <button
+                              type="button"
+                              disabled={splitRows.length <= 1}
+                              onClick={() => {
+                                setSplitRows((prev) => prev.filter((r) => r.id !== row.id));
+                                setSplitError(null);
+                              }}
+                              className="p-1 rounded text-rose-600 hover:bg-rose-50 disabled:opacity-30"
+                              title="Hapus baris"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const remaining = Math.max(0, Number(splitDiff.toFixed(2)));
+                    setSplitRows((prev) => [
+                      ...prev,
+                      {
+                        id: `sp-${Date.now()}-${prev.length}`,
+                        qty: String(remaining > 0 ? remaining : 0),
+                        responsibleName:
+                          selectedMo.responsibleName ||
+                          data.user?.displayName ||
+                          data.user?.email ||
+                          '',
+                        scheduledDate: selectedMo.scheduledDate || todayIso || '',
+                        batchLotNumber: '',
+                        expiryDate: '',
+                      },
+                    ]);
+                    setSplitError(null);
+                  }}
+                  className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Baris</span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                  <span className="text-slate-600">
+                    Total Baris: <strong className="text-slate-900">{splitRowsSum.toFixed(2)}</strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Target MO: <strong className="text-slate-900">{splitTotalTarget.toFixed(2)}</strong>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded border font-semibold ${
+                      Math.abs(splitDiff) <= 0.001
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    Sisa Selisih: {splitDiff.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {splitError && (
+                <div className="px-3 py-2 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px]">
+                  {splitError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitModalOpen(false)}
+                className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={!splitCanSubmit}
+                onClick={async () => {
+                  setSplitError(null);
+                  const cleanedLines = splitRows.map((r) => ({
+                    qty: Number(r.qty),
+                    responsibleName: r.responsibleName.trim() || null,
+                    scheduledDate: r.scheduledDate.trim(),
+                    batchLotNumber: normalizeClientLot(r.batchLotNumber),
+                    expiryDate: r.expiryDate.trim() || null,
+                  }));
+                  for (let i = 0; i < cleanedLines.length; i += 1) {
+                    const line = cleanedLines[i];
+                    if (!Number.isFinite(line.qty) || line.qty <= 0) {
+                      setSplitError(`Baris #${i + 1}: Qty harus lebih dari 0.`);
+                      return;
+                    }
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(line.scheduledDate)) {
+                      setSplitError(`Baris #${i + 1}: Tanggal jadwal wajib berformat YYYY-MM-DD.`);
+                      return;
+                    }
+                    if (splitLotRequired && !line.batchLotNumber) {
+                      setSplitError(`Baris #${i + 1}: Nomor Lot wajib diisi secara manual.`);
+                      return;
+                    }
+                    if (line.expiryDate && line.expiryDate <= line.scheduledDate) {
+                      setSplitError(
+                        `Baris #${i + 1}: Tanggal kedaluwarsa (${line.expiryDate}) harus lebih besar dari tanggal jadwal (${line.scheduledDate}).`
+                      );
+                      return;
+                    }
+                  }
+                  if (Math.abs(splitDiff) > 0.001) {
+                    setSplitError(
+                      `Total qty baris (${splitRowsSum.toFixed(2)}) harus sama persis dengan qty MO (${splitTotalTarget.toFixed(2)}). Selisih: ${splitDiff.toFixed(2)}.`
+                    );
+                    return;
+                  }
+                  try {
+                    await onSplitMo(selectedMo.id, {
+                      maxBatchSize:
+                        Number.isFinite(splitMaxBatchNum) && splitMaxBatchNum > 0
+                          ? splitMaxBatchNum
+                          : undefined,
+                      lines: cleanedLines,
+                    });
+                    setSplitModalOpen(false);
+                  } catch (err) {
+                    setSplitError(
+                      err instanceof Error ? err.message : 'Gagal memecah Manufacturing Order.'
+                    );
+                  }
+                }}
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {busyId === `split-mo-${selectedMo.id}` && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Pecah</span>
               </button>
             </div>
           </div>

@@ -15443,6 +15443,515 @@ export async function runReplenishmentScheduler(userId: number, ctx?: ErpMutatio
   });
 }
 
+// ============================================================================
+// TAHAP SPLIT MO: PECAH PRODUKSI (SEBELUM PRODUKSI DIMULAI)
+// ============================================================================
+
+export interface MoSplitLineInput {
+  qty: number;
+  responsibleName?: string | null;
+  scheduledDate: string;
+  batchLotNumber?: string | null;
+  expiryDate?: string | null;
+}
+
+export interface NormalizedMoSplitLine {
+  qty: number;
+  responsibleName: string | null;
+  scheduledDate: string;
+  batchLotNumber: string;
+  expiryDate: string | null;
+}
+
+export function computeInitialMoSplits(
+  totalQty: number,
+  maxBatchSize: number
+): { splitCount: number; qtys: number[] } {
+  const safeTotal = Number(totalQty);
+  const safeMax = Number(maxBatchSize);
+  if (!Number.isFinite(safeTotal) || safeTotal <= 0) {
+    return { splitCount: 0, qtys: [] };
+  }
+  if (!Number.isFinite(safeMax) || safeMax <= 0) {
+    return { splitCount: 1, qtys: [Number(safeTotal.toFixed(2))] };
+  }
+  const splitCount = Math.max(1, Math.ceil((safeTotal - 1e-9) / safeMax));
+  const qtys: number[] = [];
+  let remaining = safeTotal;
+  for (let i = 0; i < splitCount; i += 1) {
+    const qty =
+      i === splitCount - 1
+        ? Number(remaining.toFixed(2))
+        : Number(Math.min(safeMax, remaining).toFixed(2));
+    qtys.push(Math.max(0, qty));
+    remaining = Number((remaining - qty).toFixed(6));
+  }
+  return { splitCount, qtys };
+}
+
+export function validateMoSplitLines(
+  originalQty: number,
+  rawLines: MoSplitLineInput[],
+  options: {
+    moState: string;
+    hasConsumptionOrOutput: boolean;
+    requireManualLot: boolean;
+  }
+): NormalizedMoSplitLine[] {
+  if (options.moState !== 'draft' && options.moState !== 'confirmed') {
+    throw new Error(
+      `MO hanya dapat dipecah pada status draft atau confirmed (status saat ini: "${options.moState}").`
+    );
+  }
+  if (options.hasConsumptionOrOutput) {
+    throw new Error(
+      'MO sudah memiliki konsumsi komponen, picking yang berjalan, atau hasil produksi sehingga tidak dapat dipecah.'
+    );
+  }
+  if (!Array.isArray(rawLines) || rawLines.length < 2) {
+    throw new Error('Pecah produksi memerlukan minimal 2 baris split.');
+  }
+  const safeOriginal = Number(originalQty);
+  if (!Number.isFinite(safeOriginal) || safeOriginal <= 0) {
+    throw new Error('Qty produksi MO asal tidak valid.');
+  }
+
+  const normalized: NormalizedMoSplitLine[] = [];
+  const expiryByLot = new Map<string, string>();
+  let totalQty = 0;
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    const rowNo = i + 1;
+    const qtyNum = Number(line.qty);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      throw new Error(`Baris split #${rowNo}: Qty harus lebih besar dari 0.`);
+    }
+    const roundedQty = Number(qtyNum.toFixed(2));
+    totalQty = Number((totalQty + roundedQty).toFixed(6));
+
+    const sched = String(line.scheduledDate ?? '').trim();
+    if (!isValidCalendarDate(sched)) {
+      throw new Error(
+        `Baris split #${rowNo}: Format tanggal jadwal (${sched || 'kosong'}) harus YYYY-MM-DD.`
+      );
+    }
+
+    const cleanLot = validateBatchLotFormat(line.batchLotNumber, {
+      required: options.requireManualLot,
+      label: `Nomor Lot (baris #${rowNo})`,
+    });
+
+    const rawExp = String(line.expiryDate ?? '').trim();
+    const cleanExp = rawExp
+      ? validateExpiryDate(rawExp, cleanLot || `baris #${rowNo}`, sched)
+      : null;
+
+    if (cleanLot && cleanExp) {
+      const prevExp = expiryByLot.get(cleanLot);
+      if (prevExp && prevExp !== cleanExp) {
+        throw new Error(
+          `Tanggal kedaluwarsa untuk lot "${cleanLot}" tidak konsisten antar baris split (${prevExp} vs ${cleanExp}).`
+        );
+      }
+      expiryByLot.set(cleanLot, cleanExp);
+    }
+
+    const responsibleName = line.responsibleName?.trim() || null;
+    normalized.push({
+      qty: roundedQty,
+      responsibleName,
+      scheduledDate: sched,
+      batchLotNumber: cleanLot,
+      expiryDate: cleanExp,
+    });
+  }
+
+  const diff = Number((safeOriginal - totalQty).toFixed(2));
+  if (Math.abs(diff) > 0.001) {
+    throw new Error(
+      `Total qty baris split (${totalQty.toFixed(2)}) harus sama persis dengan qty MO (${safeOriginal.toFixed(2)}). Selisih: ${diff.toFixed(2)}.`
+    );
+  }
+
+  return normalized;
+}
+
+export interface ProportionalSourceMove {
+  componentId: number;
+  supplySource: string;
+  qtyRequired: number;
+}
+
+export function allocateProportionalComponentMoves(
+  sourceMoves: ProportionalSourceMove[],
+  originalQty: number,
+  splitQtys: number[]
+): ProportionalSourceMove[][] {
+  const safeOriginal = Math.max(0.0001, Number(originalQty));
+  const result: ProportionalSourceMove[][] = splitQtys.map(() => []);
+
+  for (const mv of sourceMoves) {
+    const totalReq = Number(mv.qtyRequired || 0);
+    if (totalReq <= 0) continue;
+    let allocatedSoFar = 0;
+    for (let i = 0; i < splitQtys.length; i += 1) {
+      const isLast = i === splitQtys.length - 1;
+      const portion = isLast
+        ? Number(Math.max(0, totalReq - allocatedSoFar).toFixed(3))
+        : Number(((totalReq * Number(splitQtys[i] || 0)) / safeOriginal).toFixed(3));
+      allocatedSoFar = Number((allocatedSoFar + portion).toFixed(3));
+      result[i].push({
+        componentId: mv.componentId,
+        supplySource: mv.supplySource,
+        qtyRequired: portion,
+      });
+    }
+  }
+
+  return result;
+}
+
+export async function splitManufacturingOrder(
+  userId: number,
+  moId: number,
+  input: {
+    maxBatchSize?: number;
+    lines: MoSplitLineInput[];
+  },
+  ctx?: ErpMutationContext
+) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+  }
+  if (ctx.companyRole === 'trading') {
+    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat memecah Manufacturing Order.');
+  }
+
+  const shiCompanyId = ctx.companyId;
+  return db.transaction(async (tx) => {
+    const [mo] = await tx
+      .select()
+      .from(manufacturingOrders)
+      .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, shiCompanyId)))
+      .for('update');
+    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+
+    const existingWos = await tx
+      .select({ state: moWorkorders.state })
+      .from(moWorkorders)
+      .where(eq(moWorkorders.moId, mo.id));
+    const currentState = computeMoState(mo.stage, existingWos);
+
+    const pickings = await tx
+      .select()
+      .from(componentPickingRequests)
+      .where(
+        and(
+          eq(componentPickingRequests.moId, mo.id),
+          sql`${componentPickingRequests.status} <> 'cancelled'`
+        )
+      );
+    const hasConfirmedPicking = pickings.some(
+      (p) =>
+        p.status === 'picked_by_warehouse' ||
+        p.status === 'received_by_production' ||
+        p.status === 'done'
+    );
+
+    const [oldMoves, existingOutputs] = await Promise.all([
+      tx.select().from(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id)),
+      tx
+        .select({ id: productionOutputs.id })
+        .from(productionOutputs)
+        .where(eq(productionOutputs.moId, mo.id))
+        .limit(1),
+    ]);
+
+    const hasConsumptionOrOutput =
+      hasConfirmedPicking ||
+      existingOutputs.length > 0 ||
+      Number(mo.qtyProduced || 0) > 0 ||
+      oldMoves.some((m) => Number(m.qtyConsumed || 0) > 0 || m.status === 'consumed');
+
+    const originalQty = Number(mo.qtyToProduce || 0);
+    const validatedLines = validateMoSplitLines(originalQty, input?.lines || [], {
+      moState: currentState,
+      hasConsumptionOrOutput,
+      requireManualLot: currentState === 'confirmed',
+    });
+
+    // Validate unique lots across different products & expiry consistency in DB
+    for (const line of validatedLines) {
+      if (line.batchLotNumber) {
+        await assertUniqueBatchLot(tx, shiCompanyId, line.batchLotNumber, mo.productId, mo.id);
+        if (line.expiryDate) {
+          await assertConsistentLotExpiry(
+            tx,
+            shiCompanyId,
+            mo.productId,
+            line.batchLotNumber,
+            line.expiryDate,
+            mo.id
+          );
+        }
+      }
+    }
+
+    // Release existing stock lot reservations on original MO
+    for (const oldMv of oldMoves) {
+      const oldRes = Number(oldMv.qtyReserved || 0);
+      if (oldRes > 0 && oldMv.lotId) {
+        const [lot] = await tx
+          .select()
+          .from(stockLots)
+          .where(eq(stockLots.id, oldMv.lotId))
+          .for('update');
+        if (lot) {
+          await tx
+            .update(stockLots)
+            .set({ qtyReserved: Math.max(0, Number(lot.qtyReserved) - oldRes).toFixed(2) })
+            .where(eq(stockLots.id, lot.id));
+        }
+      }
+    }
+
+    // Cancel stale waiting_warehouse pickings because MO qty is being split
+    for (const pk of pickings) {
+      if (pk.status === 'waiting_warehouse' || pk.status === 'partially_picked') {
+        await tx
+          .update(componentPickingRequests)
+          .set({
+            status: 'cancelled',
+            notes: `${pk.notes ? `${pk.notes} | ` : ''}Dibatalkan otomatis karena MO ${mo.moNumber} dipecah menjadi ${validatedLines.length} bagian.`,
+          })
+          .where(eq(componentPickingRequests.id, pk.id));
+      }
+    }
+
+    // Build source component requirements to split proportionally
+    const [bom] = await tx.select().from(boms).where(eq(boms.id, mo.bomId)).limit(1);
+    const bomLineRows = bom
+      ? await tx.select().from(bomLines).where(eq(bomLines.bomId, bom.id))
+      : [];
+
+    const sourceMoves: ProportionalSourceMove[] =
+      oldMoves.length > 0
+        ? oldMoves.map((m) => ({
+            componentId: m.componentId,
+            supplySource: m.supplySource,
+            qtyRequired: Number(m.qtyRequired || 0),
+          }))
+        : bomLineRows.map((bl) => {
+            const batchBase = Math.max(1, Number(mo.bomBatchSizeSnapshot || bom?.batchSize || 1));
+            const allowanceFactor = 1 + Math.max(0, Number(bl.allowancePct || 0)) / 100;
+            return {
+              componentId: bl.componentId,
+              supplySource: bl.supplySource,
+              qtyRequired: Number(
+                (Number(bl.qtyPerBatch || 0) * (originalQty / batchBase) * allowanceFactor).toFixed(3)
+              ),
+            };
+          });
+
+    const allocatedMovesPerPart = allocateProportionalComponentMoves(
+      sourceMoves,
+      originalQty,
+      validatedLines.map((l) => l.qty)
+    );
+
+    await tx.delete(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id));
+
+    // Determine next split_sequence among original MO and any existing children
+    const siblingRows = await tx
+      .select({ splitSequence: manufacturingOrders.splitSequence })
+      .from(manufacturingOrders)
+      .where(eq(manufacturingOrders.parentMoId, mo.id));
+    let nextSplitSeq =
+      Math.max(
+        Number(mo.splitSequence || 1),
+        ...siblingRows.map((r) => Number(r.splitSequence || 0))
+      ) + 1;
+
+    // 1. Update original MO with first split line
+    const firstLine = validatedLines[0];
+    const [updatedOriginal] = await tx
+      .update(manufacturingOrders)
+      .set({
+        qtyToProduce: firstLine.qty.toFixed(2),
+        scheduledDate: firstLine.scheduledDate,
+        batchLotNumber: firstLine.batchLotNumber,
+        expiryDate: firstLine.expiryDate,
+        responsibleName: firstLine.responsibleName,
+        planningNotes: `${mo.planningNotes ? `${mo.planningNotes} | ` : ''}Dipecah menjadi ${validatedLines.length} MO (asal: ${originalQty.toFixed(2)})`,
+      })
+      .where(eq(manufacturingOrders.id, mo.id))
+      .returning();
+
+    // 2. Create child MOs for remaining split lines
+    const createdMos: Array<typeof manufacturingOrders.$inferSelect> = [];
+    for (let i = 1; i < validatedLines.length; i += 1) {
+      const line = validatedLines[i];
+      const childMoNumber = await getNextCompanySequence(tx, shiCompanyId, 'MO');
+      const [insertedChild] = await tx
+        .insert(manufacturingOrders)
+        .values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+          moNumber: childMoNumber,
+          salesOrderId: mo.salesOrderId,
+          salesOrderLineId: mo.salesOrderLineId,
+          splitSequence: nextSplitSeq,
+          productId: mo.productId,
+          bomId: mo.bomId,
+          bomVersionSnapshot: mo.bomVersionSnapshot || bom?.version || 'v1.0',
+          bomBatchSizeSnapshot: mo.bomBatchSizeSnapshot || bom?.batchSize || null,
+          clientId: mo.clientId,
+          qtyToProduce: line.qty.toFixed(2),
+          qtyProduced: '0.00',
+          batchLotNumber: line.batchLotNumber,
+          expiryDate: line.expiryDate,
+          responsibleName: line.responsibleName,
+          stage: mo.stage,
+          state: computeMoState(mo.stage, []),
+          materialStatus: 'checking',
+          autoCreatedFromSo: false,
+          parentMoId: mo.id,
+          backorderSequence: 0,
+          planningNotes: `Split #${nextSplitSeq} dari ${mo.moNumber} (qty ${line.qty.toFixed(2)} dari ${originalQty.toFixed(2)})`,
+          qcNotes: mo.qcNotes,
+          scheduledDate: line.scheduledDate,
+        })
+        .returning();
+      createdMos.push(insertedChild);
+      nextSplitSeq += 1;
+    }
+
+    // 3. Rebuild mo_material_moves & re-reserve stock for original + child MOs
+    const allTargetMos = [updatedOriginal, ...createdMos];
+    const ownerId = mo.ownerCompanyId ?? shiCompanyId;
+    const finalMos: Array<typeof manufacturingOrders.$inferSelect> = [];
+    const shouldSyncChildWos = mo.stage === 'material_check' || existingWos.length > 0;
+
+    for (let i = 0; i < allTargetMos.length; i += 1) {
+      const targetMo = allTargetMos[i];
+      const partMoves = allocatedMovesPerPart[i] || [];
+      let hasPrShortage = false;
+      let hasClientShortage = false;
+
+      for (const item of partMoves) {
+        if (item.qtyRequired <= 0) continue;
+        const matchingLots = await getAvailableLotsForComponent(
+          tx,
+          userId,
+          item.componentId,
+          item.supplySource,
+          targetMo.clientId,
+          targetMo.ownerCompanyId ?? null,
+          shiCompanyId,
+          true
+        );
+        const totalAvailable = Number(
+          matchingLots
+            .reduce((sum, lot) => sum + Math.max(0, Number(lot.qtyOnHand) - Number(lot.qtyReserved)), 0)
+            .toFixed(3)
+        );
+        const toReserve = Number(Math.min(totalAvailable, item.qtyRequired).toFixed(3));
+        const { primaryLotId, reserved } =
+          toReserve > 0
+            ? await reserveFromLots(tx, matchingLots, toReserve)
+            : { primaryLotId: null, reserved: 0 };
+        const shortage = Number(Math.max(0, item.qtyRequired - reserved).toFixed(3));
+        let status = 'ready';
+        if (shortage > 0.001) {
+          if (item.supplySource === 'client_provided') {
+            hasClientShortage = true;
+            status = 'shortage_client';
+          } else {
+            hasPrShortage = true;
+            status = 'shortage_pr';
+          }
+        }
+
+        await tx.insert(moMaterialMoves).values({
+          userId,
+          companyId: shiCompanyId,
+          ownerCompanyId: ownerId,
+          moId: targetMo.id,
+          componentId: item.componentId,
+          supplySource: item.supplySource,
+          qtyRequired: item.qtyRequired.toFixed(3),
+          qtyAvailable: totalAvailable.toFixed(3),
+          qtyReserved: reserved.toFixed(3),
+          qtyPicked: '0.000',
+          qtyConsumed: '0.000',
+          qtyReturned: '0.000',
+          lotId: primaryLotId,
+          status,
+        });
+      }
+
+      const nextMaterialStatus =
+        hasPrShortage && hasClientShortage
+          ? 'waiting_both'
+          : hasClientShortage
+            ? 'waiting_client_material'
+            : hasPrShortage
+              ? 'waiting_pr'
+              : 'ready';
+
+      if (i > 0 && shouldSyncChildWos) {
+        await syncMoWorkordersFromBom(tx, targetMo, userId, shiCompanyId);
+      }
+      const nextState = await syncMoState(tx, targetMo.id);
+      const [refreshedMo] = await tx
+        .update(manufacturingOrders)
+        .set({ materialStatus: nextMaterialStatus, state: nextState })
+        .where(eq(manufacturingOrders.id, targetMo.id))
+        .returning();
+      finalMos.push(refreshedMo);
+    }
+
+    const partsSummary = finalMos.map((m) => ({
+      id: m.id,
+      moNumber: m.moNumber,
+      splitSequence: m.splitSequence,
+      qtyToProduce: Number(m.qtyToProduce),
+      batchLotNumber: m.batchLotNumber,
+      expiryDate: m.expiryDate,
+      responsibleName: m.responsibleName,
+      scheduledDate: m.scheduledDate,
+    }));
+
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: 'split_mo',
+      entityType: 'manufacturing_order',
+      entityId: mo.id,
+      summary: `Memecah MO ${mo.moNumber} (${originalQty.toFixed(2)}) menjadi ${finalMos.length} bagian: ${partsSummary.map((p) => `${p.moNumber}=${p.qtyToProduce}`).join(', ')}`,
+      beforeJson: JSON.stringify({
+        moNumber: mo.moNumber,
+        qtyToProduce: mo.qtyToProduce,
+        stage: mo.stage,
+        state: currentState,
+      }),
+      afterJson: JSON.stringify({
+        totalParts: finalMos.length,
+        parts: partsSummary,
+      }),
+    });
+
+    return {
+      originalMo: finalMos[0],
+      createdMos: finalMos.slice(1),
+      totalParts: finalMos.length,
+      totalQty: originalQty,
+    };
+  });
+}
+
 
 
 
