@@ -93,7 +93,15 @@ interface OdooInventoryViewProps {
   onConfirmPickingReceipt?: (pickingId: number, notes?: string) => Promise<void>;
   onPickComponent?: (
     pickingId: number,
-    payload?: { lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>; notes?: string }
+    payload?: {
+      lines?: Array<{
+        lineId: number;
+        qtyPicked?: number;
+        lotId?: number;
+        substituteComponentId?: number;
+      }>;
+      notes?: string;
+    }
   ) => Promise<void>;
   onReceiveFgTransfer?: (
     transferId: number,

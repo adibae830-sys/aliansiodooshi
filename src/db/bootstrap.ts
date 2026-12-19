@@ -427,6 +427,12 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   const hasMissingTahap4StateConsumption =
     !moCols.has('state') || !bomCols.has('consumption');
 
+  const hasMissingTahap5BomTypes =
+    !bomCols.has('bom_type') ||
+    !bomCols.has('subcontract_vendor_id') ||
+    !existingTables.has('bom_byproducts') ||
+    !existingTables.has('bom_change_log');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -437,7 +443,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingStep7 &&
     !hasMissingMoBackorder &&
     !hasMissingTahap3Workorders &&
-    !hasMissingTahap4StateConsumption
+    !hasMissingTahap4StateConsumption &&
+    !hasMissingTahap5BomTypes
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -555,6 +562,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap4);
     }
+    if (hasMissingTahap5BomTypes) {
+      const sqlTahap5 = await readMigrationSqlFile('019_bom_kit_byproduct_subcontract.sql');
+      if (!sqlTahap5) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 019_bom_kit_byproduct_subcontract.sql belum diterapkan di database. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap5);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -578,7 +596,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                       ? 'Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.'
                       : hasMissingTahap3Workorders
                         ? 'Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.'
-                        : 'Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.';
+                        : hasMissingTahap4StateConsumption
+                          ? 'Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.'
+                          : 'Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -830,6 +850,8 @@ async function mergeAndDeleteDuplicateCompany(primaryId: number, duplicateId: nu
       ['bom_lines', 'company_id'],
       ['workcenters', 'company_id'],
       ['bom_operations', 'company_id'],
+      ['bom_byproducts', 'company_id'],
+      ['bom_change_log', 'company_id'],
       ['sales_orders', 'company_id'],
       ['sales_orders', 'trading_company_id'],
       ['sales_order_lines', 'company_id'],

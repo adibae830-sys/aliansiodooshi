@@ -32,6 +32,8 @@ interface ErpModalsProps {
     batchSize: number;
     dosageForm: string;
     bpomStatus: string;
+    bomType?: 'manufacture' | 'kit' | 'subcontract';
+    subcontractVendorId?: number | null;
     consumption?: 'flexible' | 'warning' | 'strict';
     maklonFeePerUnit: number;
     notes: string;
@@ -40,6 +42,7 @@ interface ErpModalsProps {
       qtyPerBatch: number;
       allowancePct?: number;
       supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
+      alternativeGroup?: string | null;
     }>;
     operations?: Array<{
       sequence: number;
@@ -120,6 +123,8 @@ export function ErpModals({
   const [bomBatchSize, setBomBatchSize] = useState<number>(100);
   const [bomDosage, setBomDosage] = useState('Kapsul');
   const [bomBpom, setBomBpom] = useState('Terdaftar');
+  const [bomType, setBomType] = useState<'manufacture' | 'kit' | 'subcontract'>('manufacture');
+  const [bomSubcontractVendorId, setBomSubcontractVendorId] = useState<string>('');
   const [bomConsumption, setBomConsumption] = useState<'flexible' | 'warning' | 'strict'>('flexible');
   const [bomFee, setBomFee] = useState<number>(10000);
   const [bomLines, setBomLines] = useState<
@@ -128,6 +133,7 @@ export function ErpModals({
       qtyPerBatch: number;
       allowancePct: number;
       supplySource: 'factory_stock' | 'client_provided' | 'trading_owned';
+      alternativeGroup?: string;
     }>
   >([
     {
@@ -378,10 +384,20 @@ export function ErpModals({
                     batchSize: bomBatchSize,
                     dosageForm: bomDosage,
                     bpomStatus: bomBpom,
+                    bomType,
+                    subcontractVendorId:
+                      bomType === 'subcontract' && bomSubcontractVendorId
+                        ? Number(bomSubcontractVendorId)
+                        : null,
                     consumption: bomConsumption,
                     maklonFeePerUnit: bomFee,
                     notes: '',
-                    lines: bomLines.filter((l) => l.componentId > 0 && l.qtyPerBatch > 0),
+                    lines: bomLines
+                      .filter((l) => l.componentId > 0 && l.qtyPerBatch > 0)
+                      .map((l) => ({
+                        ...l,
+                        alternativeGroup: l.alternativeGroup?.trim() || null,
+                      })),
                     operations:
                       bomOps.length > 0
                         ? bomOps.filter(
@@ -503,21 +519,57 @@ export function ErpModals({
                 </div>
               </div>
 
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Kontrol Konsumsi Bahan (Saat MO Ditutup)
-                </label>
-                <select
-                  value={bomConsumption}
-                  onChange={(e) =>
-                    setBomConsumption(e.target.value as 'flexible' | 'warning' | 'strict')
-                  }
-                  className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
-                >
-                  <option value="flexible">Flexible — Lanjut tanpa blokir/peringatan selisih</option>
-                  <option value="warning">Warning — Tampilkan dialog selisih untuk konfirmasi</option>
-                  <option value="strict">Strict — Blokir selisih kecuali role Manager/Admin</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Tipe BoM</label>
+                  <select
+                    value={bomType}
+                    onChange={(e) =>
+                      setBomType(e.target.value as 'manufacture' | 'kit' | 'subcontract')
+                    }
+                    className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                  >
+                    <option value="manufacture">Manufacture (Produksi Sendiri)</option>
+                    <option value="kit">Kit / Phantom (Ledakkan Komponen)</option>
+                    <option value="subcontract">Subcontract (Maklon ke Vendor)</option>
+                  </select>
+                </div>
+                {bomType === 'subcontract' ? (
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Vendor Subkontrak
+                    </label>
+                    <select
+                      value={bomSubcontractVendorId}
+                      onChange={(e) => setBomSubcontractVendorId(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                    >
+                      <option value="">— Pilih Vendor —</option>
+                      {data.partners.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Kontrol Konsumsi Bahan (Saat MO Ditutup)
+                    </label>
+                    <select
+                      value={bomConsumption}
+                      onChange={(e) =>
+                        setBomConsumption(e.target.value as 'flexible' | 'warning' | 'strict')
+                      }
+                      className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                    >
+                      <option value="flexible">Flexible — Lanjut tanpa blokir/peringatan selisih</option>
+                      <option value="warning">Warning — Tampilkan dialog selisih untuk konfirmasi</option>
+                      <option value="strict">Strict — Blokir selisih kecuali role Manager/Admin</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-200">

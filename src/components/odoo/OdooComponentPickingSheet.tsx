@@ -21,7 +21,12 @@ export interface OdooComponentPickingSheetProps {
   onPickComponent?: (
     pickingId: number,
     payload?: {
-      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>;
+      lines?: Array<{
+        lineId: number;
+        qtyPicked?: number;
+        lotId?: number;
+        substituteComponentId?: number;
+      }>;
       notes?: string;
     }
   ) => Promise<void>;
@@ -89,10 +94,34 @@ export function OdooComponentPickingSheet({
 
   const [doneQtyByLine, setDoneQtyByLine] = useState<Record<number, string>>({});
   const [lotIdByLine, setLotIdByLine] = useState<Record<number, number>>({});
+  const [subCompByLine, setSubCompByLine] = useState<Record<number, number>>({});
   const [pickingNotes, setPickingNotes] = useState(picking.notes || '');
   const [printOpen, setPrintOpen] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+
+  const altCandidatesByComp = useMemo(() => {
+    const out = new Map<number, number[]>();
+    if (!mo) return out;
+    const bls = data.bomLines.filter((bl) => bl.bomId === mo.bomId);
+    const byGrp = new Map<string, number[]>();
+    for (const bl of bls) {
+      const grp = bl.alternativeGroup?.trim();
+      if (!grp) continue;
+      const arr = byGrp.get(grp) || [];
+      if (!arr.includes(bl.componentId)) arr.push(bl.componentId);
+      byGrp.set(grp, arr);
+    }
+    for (const bl of bls) {
+      const grp = bl.alternativeGroup?.trim();
+      if (!grp) continue;
+      const peers = byGrp.get(grp) || [];
+      if (peers.length > 1) {
+        out.set(bl.componentId, peers);
+      }
+    }
+    return out;
+  }, [mo, data.bomLines]);
 
   useEffect(() => {
     const initQty: Record<number, string> = {};
@@ -172,10 +201,13 @@ export function OdooComponentPickingSheet({
       const rem = Math.max(0, Number(l.qtyRequested || 0) - Number(l.qtyPickedActual || 0));
       const typed = Number(doneQtyByLine[l.id]);
       const qtyPicked = Number.isFinite(typed) ? Math.max(0, Math.min(rem, typed)) : rem;
+      const subCompId = subCompByLine[l.id];
       return {
         lineId: l.id,
         qtyPicked,
         lotId: lotIdByLine[l.id] ?? l.lotId ?? undefined,
+        substituteComponentId:
+          subCompId && subCompId !== l.componentId ? subCompId : undefined,
       };
     });
     await onPickComponent(picking.id, {
@@ -460,9 +492,11 @@ export function OdooComponentPickingSheet({
                     const comp = productMap.get(line.componentId);
                     const assignedLotId = lotIdByLine[line.id] ?? line.lotId ?? 0;
                     const assignedLot = assignedLotId ? lotMap.get(assignedLotId) : null;
+                    const altChoices = altCandidatesByComp.get(line.componentId) || [];
+                    const effectiveCompId = subCompByLine[line.id] || line.componentId;
                     const candidateLots = data.stockLots.filter(
                       (l) =>
-                        l.productId === line.componentId &&
+                        l.productId === effectiveCompId &&
                         l.qcStatus === 'passed' &&
                         (l.stockStatus || 'available') === 'available' &&
                         Number(l.qtyOnHand) > 0 &&
@@ -480,6 +514,32 @@ export function OdooComponentPickingSheet({
                             {comp?.sku ? `[${comp.sku}] ` : ''}
                             {comp?.name || `Komponen #${line.componentId}`}
                           </div>
+                          {canWarehousePick && altChoices.length > 1 && (
+                            <select
+                              aria-label="Pilih komponen alternatif"
+                              value={effectiveCompId}
+                              onChange={(e) => {
+                                const nextId = Number(e.target.value);
+                                setSubCompByLine((prev) => ({ ...prev, [line.id]: nextId }));
+                                setLotIdByLine((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[line.id];
+                                  return copy;
+                                });
+                              }}
+                              className="mt-1 px-1.5 py-0.5 border border-amber-300 bg-amber-50/70 text-amber-900 rounded text-[10px] font-medium"
+                            >
+                              {altChoices.map((cid) => {
+                                const cp = productMap.get(cid);
+                                return (
+                                  <option key={cid} value={cid}>
+                                    {cid === line.componentId ? 'Asli: ' : 'Pengganti: '}
+                                    {cp?.name || `#${cid}`}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-[11px] text-slate-700">
                           {line.fromLocation || 'WH-SHI/RM'}

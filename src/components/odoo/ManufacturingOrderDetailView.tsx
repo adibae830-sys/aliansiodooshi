@@ -113,7 +113,12 @@ export interface ManufacturingOrderDetailViewProps {
   onPickComponent?: (
     pickingId: number,
     payload?: {
-      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>;
+      lines?: Array<{
+        lineId: number;
+        qtyPicked?: number;
+        lotId?: number;
+        substituteComponentId?: number;
+      }>;
       notes?: string;
     }
   ) => Promise<void>;

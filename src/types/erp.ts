@@ -247,6 +247,8 @@ export interface Bom {
   batchSize: string;
   dosageForm: string;
   bpomStatus: string;
+  bomType?: 'manufacture' | 'kit' | 'subcontract' | string;
+  subcontractVendorId?: number | null;
   consumption?: 'flexible' | 'warning' | 'strict' | string;
   maklonFeePerUnit: number;
   notes: string | null;
@@ -261,6 +263,7 @@ export interface BomLine {
   qtyPerBatch: string;
   allowancePct?: string;
   supplySource: 'factory_stock' | 'client_provided' | 'trading_owned' | string;
+  alternativeGroup?: string | null;
   notes?: string | null;
 }
 
@@ -1238,6 +1241,32 @@ export interface MoWorkorder {
   createdAt?: string | null;
 }
 
+export interface BomByproduct {
+  id: number;
+  userId: number;
+  companyId: number;
+  bomId: number;
+  productId: number;
+  qtyPerBatch: string;
+  costSharePct: string;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface BomChangeLogEntry {
+  id: number;
+  userId: number;
+  companyId: number;
+  bomId: number;
+  changedByUserId?: number | null;
+  changedByName?: string | null;
+  changedAt: string;
+  fieldName: string;
+  oldValue?: string | null;
+  newValue?: string | null;
+  summary?: string | null;
+}
+
 export interface ErpWorkspace {
   user: ErpUser;
   activeCompany?: CompanyAccessInfo | null;
@@ -1250,6 +1279,8 @@ export interface ErpWorkspace {
   warehouseLocations?: WarehouseLocationInfo[];
   workcenters?: Workcenter[];
   bomOperations?: BomOperation[];
+  bomByproducts?: BomByproduct[];
+  bomChangeLogs?: BomChangeLogEntry[];
   moWorkorders?: MoWorkorder[];
   salesOrderLines?: SalesOrderLine[];
   purchaseOrderLines?: PurchaseOrderLine[];

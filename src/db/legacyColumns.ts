@@ -153,6 +153,8 @@ export function normalizeLegacyBom(
     parentBomId: null,
     activatedAt: row.createdAt ?? null,
     activatedByUserId: null,
+    bomType: 'manufacture',
+    subcontractVendorId: null,
     consumption: 'flexible',
   };
 }
@@ -173,6 +175,7 @@ export function normalizeLegacyBomLine(
     ...row,
     companyId: null,
     allowancePct: '0.00',
+    alternativeGroup: null,
     notes: null,
   };
 }

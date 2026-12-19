@@ -365,6 +365,10 @@ export const boms = pgTable('boms', {
   batchSize: numeric('batch_size', { precision: 12, scale: 2 }).notNull().default('100'),
   dosageForm: text('dosage_form').notNull(),
   bpomStatus: text('bpom_status').notNull().default('Terdaftar'),
+  bomType: text('bom_type').notNull().default('manufacture'), // 'manufacture' | 'kit' | 'subcontract'
+  subcontractVendorId: integer('subcontract_vendor_id').references(() => partners.id, {
+    onDelete: 'set null',
+  }),
   consumption: text('consumption').notNull().default('flexible'), // 'flexible' | 'warning' | 'strict'
   maklonFeePerUnit: integer('maklon_fee_per_unit').notNull().default(0),
   notes: text('notes'),
@@ -386,7 +390,50 @@ export const bomLines = pgTable('bom_lines', {
   qtyPerBatch: numeric('qty_per_batch', { precision: 12, scale: 3 }).notNull(),
   allowancePct: numeric('allowance_pct', { precision: 5, scale: 2 }).notNull().default('0'),
   supplySource: text('supply_source').notNull(), // 'factory_stock' | 'client_provided' | 'trading_owned'
+  alternativeGroup: text('alternative_group'),
   notes: text('notes'),
+});
+
+export const bomByproducts = pgTable('bom_byproducts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  bomId: integer('bom_id')
+    .references(() => boms.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  qtyPerBatch: numeric('qty_per_batch', { precision: 12, scale: 3 }).notNull().default('1.000'),
+  costSharePct: numeric('cost_share_pct', { precision: 5, scale: 2 }).notNull().default('0.00'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const bomChangeLog = pgTable('bom_change_log', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  bomId: integer('bom_id')
+    .references(() => boms.id, { onDelete: 'cascade' })
+    .notNull(),
+  changedByUserId: integer('changed_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  changedByName: text('changed_by_name'),
+  changedAt: timestamp('changed_at').defaultNow().notNull(),
+  fieldName: text('field_name').notNull(),
+  oldValue: text('old_value'),
+  newValue: text('new_value'),
+  summary: text('summary'),
 });
 
 export const workcenters = pgTable(

@@ -4,6 +4,8 @@ import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { getNextCompanySequence, writeAuditLog } from './companies.ts';
 import {
   appSettings,
+  bomLines,
+  boms,
   companies,
   customerDeliveryOrderLines,
   customerDeliveryOrders,
@@ -1525,6 +1527,23 @@ export async function validateInternalWarehouseDo(
     const shiSoLines = shiSo ? await ensureSoProductLines(tx, shiSo) : [];
 
     const deliveredByDiLine = new Map<number, number>();
+    const allUserBomsForKit = await tx
+      .select()
+      .from(boms)
+      .where(and(eq(boms.userId, userId), eq(boms.bomType, 'kit')));
+    const allKitLines =
+      allUserBomsForKit.length > 0
+        ? await tx
+            .select()
+            .from(bomLines)
+            .where(inArray(bomLines.bomId, allUserBomsForKit.map((b) => b.id)))
+        : [];
+    const activeKitByProduct = new Map<number, typeof allUserBomsForKit[number]>();
+    for (const kb of [...allUserBomsForKit].sort(
+      (a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || b.id - a.id
+    )) {
+      if (!activeKitByProduct.has(kb.productId)) activeKitByProduct.set(kb.productId, kb);
+    }
 
     for (const line of doLines) {
       const qtyToIssue =
@@ -1539,6 +1558,76 @@ export async function validateInternalWarehouseDo(
         line.soLineId ??
         shiSoLines.find((sl) => sl.productId === line.productId)?.id ??
         (shiSoLines.length === 1 ? shiSoLines[0].id : null);
+
+      const kitBom = activeKitByProduct.get(line.productId);
+      if (kitBom) {
+        const kitChildren = allKitLines.filter((kl) => kl.bomId === kitBom.id);
+        if (kitChildren.length > 0) {
+          const kitBatch = Math.max(1e-6, Number(kitBom.batchSize || 1));
+          for (const kl of kitChildren) {
+            const childQty = roundQty((qtyToIssue / kitBatch) * Number(kl.qtyPerBatch || 0));
+            if (childQty <= 0) continue;
+            const childLots = await tx
+              .select()
+              .from(stockLots)
+              .where(
+                and(
+                  eq(stockLots.userId, userId),
+                  eq(stockLots.productId, kl.componentId),
+                  eq(stockLots.stockStatus, 'available'),
+                  eq(stockLots.qcStatus, 'passed')
+                )
+              )
+              .orderBy(asc(sql`COALESCE(${stockLots.expiryDate}, '9999-12-31')`), asc(stockLots.id))
+              .for('update');
+            let rem = childQty;
+            for (const cLot of childLots) {
+              if (rem <= 0.001) break;
+              const onHand = Number(cLot.qtyOnHand || 0);
+              if (onHand <= 0) continue;
+              const take = Math.min(onHand, rem);
+              await tx
+                .update(stockLots)
+                .set({
+                  qtyOnHand: Math.max(0, roundQty(onHand - take)).toFixed(2),
+                  qtyReserved: Math.max(0, roundQty(Number(cLot.qtyReserved || 0) - take)).toFixed(2),
+                })
+                .where(eq(stockLots.id, cLot.id));
+              await tx.insert(stockMoves).values({
+                companyId: shiCompanyId,
+                physicalCompanyId: shiCompanyId,
+                ownerCompanyId: cLot.ownerCompanyId ?? ownerCompanyId,
+                productId: kl.componentId,
+                lotId: cLot.id,
+                fromLocation: cLot.warehouseLocation || 'WH-SHI/RM',
+                toLocation: 'Partner Locations/Customers',
+                qty: take.toFixed(3),
+                stockStatus: 'available',
+                sourceDocType: 'internal_do',
+                sourceDocId: intDo.id,
+                sourceDocNumber: intDo.doNumber,
+                actorUserId: ctx.actorUserId ?? userId,
+                notes: `Validasi Internal DO Kit ${intDo.doNumber} (ledakan BoM ${kitBom.code}) | Batch ${cLot.lotNumber}`,
+              });
+              rem -= take;
+            }
+          }
+          await tx
+            .update(internalWarehouseDoLines)
+            .set({
+              ...(matchedShiSoLineId && !line.soLineId ? { soLineId: matchedShiSoLineId } : {}),
+              qtyIssuedActual: qtyToIssue.toFixed(2),
+            })
+            .where(eq(internalWarehouseDoLines.id, line.id));
+          if (line.diLineId) {
+            deliveredByDiLine.set(
+              line.diLineId,
+              roundQty((deliveredByDiLine.get(line.diLineId) || 0) + qtyToIssue)
+            );
+          }
+          continue;
+        }
+      }
 
       if (line.lotId) {
         const [lot] = await tx

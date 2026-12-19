@@ -603,6 +603,8 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'workspaceMembers',
     'workcenters',
     'bomOperations',
+    'bomByproducts',
+    'bomChangeLogs',
     'moWorkorders',
   ],
   quality: [
@@ -632,6 +634,8 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'productionOutputs',
     'workcenters',
     'bomOperations',
+    'bomByproducts',
+    'bomChangeLogs',
     'moWorkorders',
   ],
   invoicing: [
@@ -3025,6 +3029,89 @@ export default function App() {
                     }),
                   'MO dikembalikan ke status Draft.',
                   ['manufacturing', 'shopfloor', 'inventory']
+                )
+              }
+              onUpdateBomType={(bomId, payload) =>
+                runAction(
+                  `bom-type-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/type`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Tipe BoM berhasil diperbarui.',
+                  ['manufacturing', 'shopfloor', 'purchase']
+                )
+              }
+              onSaveBomByproducts={(bomId, byproducts) =>
+                runAction(
+                  `bom-bp-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/byproducts`, getToken, {
+                      method: 'PUT',
+                      body: JSON.stringify({ byproducts }),
+                    }),
+                  'Byproduct BoM berhasil disimpan.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onUpdateBomLineAlternativeGroup={(bomLineId, alternativeGroup) =>
+                runAction(
+                  `bom-alt-${bomLineId}`,
+                  () =>
+                    apiRequest(`/api/bom-lines/${bomLineId}/alternative-group`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ alternativeGroup }),
+                    }),
+                  'Grup alternatif komponen diperbarui.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onCreateSubcontractPo={(bomId, payload) =>
+                runAction(
+                  `sub-po-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/subcontract-po`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'PO subkontrak berhasil dibuat dari BoM.',
+                  ['manufacturing', 'purchase', 'inventory']
+                )
+              }
+              onResupplySubcontractPo={(poId) =>
+                runAction(
+                  `sub-resupply-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/subcontract-resupply`, getToken, {
+                      method: 'POST',
+                    }),
+                  'Pengiriman bahan (resupply) ke vendor subkontrak dicatat.',
+                  ['manufacturing', 'purchase', 'inventory']
+                )
+              }
+              onReceiveSubcontractPo={(poId, payload) =>
+                runAction(
+                  `sub-receive-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/subcontract-receive`, getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload || {}),
+                    }),
+                  'Penerimaan produk jadi subkontrak berhasil dicatat.',
+                  ['manufacturing', 'purchase', 'inventory']
+                )
+              }
+              onBulkReplaceBomComponent={(payload) =>
+                runAction(
+                  'bom-bulk-replace',
+                  () =>
+                    apiRequest('/api/boms/bulk-replace-component', getToken, {
+                      method: 'POST',
+                      body: JSON.stringify(payload),
+                    }),
+                  'Penggantian komponen massal berhasil dijalankan.',
+                  ['manufacturing', 'shopfloor']
                 )
               }
             />

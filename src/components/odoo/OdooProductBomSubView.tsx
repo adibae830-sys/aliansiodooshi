@@ -164,7 +164,8 @@ export function OdooProductBomSubView({
     setBomProductId(bom.productId);
     setBomQty(Number(bom.batchSize));
     setBomCode(bom.code);
-    setBomType('manufacture');
+    const bt = bom.bomType === 'kit' || bom.bomType === 'subcontract' ? bom.bomType : 'manufacture';
+    setBomType(bt);
     setDosageForm(bom.dosageForm);
     setBpomStatus(bom.bpomStatus);
     setClientId(bom.clientId ? String(bom.clientId) : '');
@@ -217,8 +218,9 @@ export function OdooProductBomSubView({
       batchSize: Math.max(1, bomQty),
       dosageForm,
       bpomStatus,
+      bomType,
       maklonFeePerUnit: Math.max(0, maklonFee),
-      notes: notes || `Jenis BoM: ${bomType}`,
+      notes: notes || '',
       lines: lines.map((l) => ({
         componentId: l.componentId,
         qtyPerBatch: Math.max(0.001, l.qtyPerBatch),

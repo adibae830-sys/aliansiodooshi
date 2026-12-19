@@ -35,6 +35,8 @@ __export(schema_exports, {
   appSettings: () => appSettings,
   auditLogs: () => auditLogs,
   bankAccounts: () => bankAccounts,
+  bomByproducts: () => bomByproducts,
+  bomChangeLog: () => bomChangeLog,
   bomLines: () => bomLines,
   bomLinesRelations: () => bomLinesRelations,
   bomOperations: () => bomOperations,
@@ -109,7 +111,7 @@ __export(schema_exports, {
   workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -413,6 +415,11 @@ var init_schema = __esm({
       batchSize: (0, import_pg_core.numeric)("batch_size", { precision: 12, scale: 2 }).notNull().default("100"),
       dosageForm: (0, import_pg_core.text)("dosage_form").notNull(),
       bpomStatus: (0, import_pg_core.text)("bpom_status").notNull().default("Terdaftar"),
+      bomType: (0, import_pg_core.text)("bom_type").notNull().default("manufacture"),
+      // 'manufacture' | 'kit' | 'subcontract'
+      subcontractVendorId: (0, import_pg_core.integer)("subcontract_vendor_id").references(() => partners.id, {
+        onDelete: "set null"
+      }),
       consumption: (0, import_pg_core.text)("consumption").notNull().default("flexible"),
       // 'flexible' | 'warning' | 'strict'
       maklonFeePerUnit: (0, import_pg_core.integer)("maklon_fee_per_unit").notNull().default(0),
@@ -429,7 +436,34 @@ var init_schema = __esm({
       allowancePct: (0, import_pg_core.numeric)("allowance_pct", { precision: 5, scale: 2 }).notNull().default("0"),
       supplySource: (0, import_pg_core.text)("supply_source").notNull(),
       // 'factory_stock' | 'client_provided' | 'trading_owned'
+      alternativeGroup: (0, import_pg_core.text)("alternative_group"),
       notes: (0, import_pg_core.text)("notes")
+    });
+    bomByproducts = (0, import_pg_core.pgTable)("bom_byproducts", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "cascade" }).notNull(),
+      productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "cascade" }).notNull(),
+      qtyPerBatch: (0, import_pg_core.numeric)("qty_per_batch", { precision: 12, scale: 3 }).notNull().default("1.000"),
+      costSharePct: (0, import_pg_core.numeric)("cost_share_pct", { precision: 5, scale: 2 }).notNull().default("0.00"),
+      notes: (0, import_pg_core.text)("notes"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+    });
+    bomChangeLog = (0, import_pg_core.pgTable)("bom_change_log", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "cascade" }).notNull(),
+      changedByUserId: (0, import_pg_core.integer)("changed_by_user_id").references(() => users.id, {
+        onDelete: "set null"
+      }),
+      changedByName: (0, import_pg_core.text)("changed_by_name"),
+      changedAt: (0, import_pg_core.timestamp)("changed_at").defaultNow().notNull(),
+      fieldName: (0, import_pg_core.text)("field_name").notNull(),
+      oldValue: (0, import_pg_core.text)("old_value"),
+      newValue: (0, import_pg_core.text)("new_value"),
+      summary: (0, import_pg_core.text)("summary")
     });
     workcenters = (0, import_pg_core.pgTable)(
       "workcenters",
@@ -1847,7 +1881,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingMoBackorder = !moCols.has("parent_mo_id") || !moCols.has("backorder_sequence");
   const hasMissingTahap3Workorders = !existingTables.has("workcenters") || !existingTables.has("bom_operations") || !existingTables.has("mo_workorders");
   const hasMissingTahap4StateConsumption = !moCols.has("state") || !bomCols.has("consumption");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption) {
+  const hasMissingTahap5BomTypes = !bomCols.has("bom_type") || !bomCols.has("subcontract_vendor_id") || !existingTables.has("bom_byproducts") || !existingTables.has("bom_change_log");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -1953,12 +1988,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlTahap4);
     }
+    if (hasMissingTahap5BomTypes) {
+      const sqlTahap5 = await readMigrationSqlFile("019_bom_kit_byproduct_subcontract.sql");
+      if (!sqlTahap5) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 019_bom_kit_byproduct_subcontract.sql belum diterapkan di database. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap5);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -2165,6 +2210,8 @@ async function mergeAndDeleteDuplicateCompany(primaryId, duplicateId) {
       ["bom_lines", "company_id"],
       ["workcenters", "company_id"],
       ["bom_operations", "company_id"],
+      ["bom_byproducts", "company_id"],
+      ["bom_change_log", "company_id"],
       ["sales_orders", "company_id"],
       ["sales_orders", "trading_company_id"],
       ["sales_order_lines", "company_id"],
@@ -3761,6 +3808,8 @@ function normalizeLegacyBom(row) {
     parentBomId: null,
     activatedAt: row.createdAt ?? null,
     activatedByUserId: null,
+    bomType: "manufacture",
+    subcontractVendorId: null,
     consumption: "flexible"
   };
 }
@@ -3769,6 +3818,7 @@ function normalizeLegacyBomLine(row) {
     ...row,
     companyId: null,
     allowancePct: "0.00",
+    alternativeGroup: null,
     notes: null
   };
 }
@@ -8203,12 +8253,78 @@ async function validateInternalWarehouseDo(userId, doId, ctx) {
     const ownerCompanyId = intDo.ownerCompanyId ?? chain?.tradingCompanyId ?? shiCompanyId;
     const shiSoLines = shiSo ? await ensureSoProductLines(tx, shiSo) : [];
     const deliveredByDiLine = /* @__PURE__ */ new Map();
+    const allUserBomsForKit = await tx.select().from(boms).where((0, import_drizzle_orm10.and)((0, import_drizzle_orm10.eq)(boms.userId, userId), (0, import_drizzle_orm10.eq)(boms.bomType, "kit")));
+    const allKitLines = allUserBomsForKit.length > 0 ? await tx.select().from(bomLines).where((0, import_drizzle_orm10.inArray)(bomLines.bomId, allUserBomsForKit.map((b) => b.id))) : [];
+    const activeKitByProduct = /* @__PURE__ */ new Map();
+    for (const kb of [...allUserBomsForKit].sort(
+      (a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || b.id - a.id
+    )) {
+      if (!activeKitByProduct.has(kb.productId)) activeKitByProduct.set(kb.productId, kb);
+    }
     for (const line of doLines) {
       const qtyToIssue = Number(line.qtyIssuedActual || 0) > 0 ? roundQty(Number(line.qtyIssuedActual)) : roundQty(Number(line.qtyPlanned || 0));
       if (qtyToIssue <= 0) {
         throw new Error(`Qty pengeluaran pada baris produk ID ${line.productId} harus > 0.`);
       }
       const matchedShiSoLineId = line.soLineId ?? shiSoLines.find((sl) => sl.productId === line.productId)?.id ?? (shiSoLines.length === 1 ? shiSoLines[0].id : null);
+      const kitBom = activeKitByProduct.get(line.productId);
+      if (kitBom) {
+        const kitChildren = allKitLines.filter((kl) => kl.bomId === kitBom.id);
+        if (kitChildren.length > 0) {
+          const kitBatch = Math.max(1e-6, Number(kitBom.batchSize || 1));
+          for (const kl of kitChildren) {
+            const childQty = roundQty(qtyToIssue / kitBatch * Number(kl.qtyPerBatch || 0));
+            if (childQty <= 0) continue;
+            const childLots = await tx.select().from(stockLots).where(
+              (0, import_drizzle_orm10.and)(
+                (0, import_drizzle_orm10.eq)(stockLots.userId, userId),
+                (0, import_drizzle_orm10.eq)(stockLots.productId, kl.componentId),
+                (0, import_drizzle_orm10.eq)(stockLots.stockStatus, "available"),
+                (0, import_drizzle_orm10.eq)(stockLots.qcStatus, "passed")
+              )
+            ).orderBy((0, import_drizzle_orm10.asc)(import_drizzle_orm10.sql`COALESCE(${stockLots.expiryDate}, '9999-12-31')`), (0, import_drizzle_orm10.asc)(stockLots.id)).for("update");
+            let rem = childQty;
+            for (const cLot of childLots) {
+              if (rem <= 1e-3) break;
+              const onHand = Number(cLot.qtyOnHand || 0);
+              if (onHand <= 0) continue;
+              const take = Math.min(onHand, rem);
+              await tx.update(stockLots).set({
+                qtyOnHand: Math.max(0, roundQty(onHand - take)).toFixed(2),
+                qtyReserved: Math.max(0, roundQty(Number(cLot.qtyReserved || 0) - take)).toFixed(2)
+              }).where((0, import_drizzle_orm10.eq)(stockLots.id, cLot.id));
+              await tx.insert(stockMoves).values({
+                companyId: shiCompanyId,
+                physicalCompanyId: shiCompanyId,
+                ownerCompanyId: cLot.ownerCompanyId ?? ownerCompanyId,
+                productId: kl.componentId,
+                lotId: cLot.id,
+                fromLocation: cLot.warehouseLocation || "WH-SHI/RM",
+                toLocation: "Partner Locations/Customers",
+                qty: take.toFixed(3),
+                stockStatus: "available",
+                sourceDocType: "internal_do",
+                sourceDocId: intDo.id,
+                sourceDocNumber: intDo.doNumber,
+                actorUserId: ctx.actorUserId ?? userId,
+                notes: `Validasi Internal DO Kit ${intDo.doNumber} (ledakan BoM ${kitBom.code}) | Batch ${cLot.lotNumber}`
+              });
+              rem -= take;
+            }
+          }
+          await tx.update(internalWarehouseDoLines).set({
+            ...matchedShiSoLineId && !line.soLineId ? { soLineId: matchedShiSoLineId } : {},
+            qtyIssuedActual: qtyToIssue.toFixed(2)
+          }).where((0, import_drizzle_orm10.eq)(internalWarehouseDoLines.id, line.id));
+          if (line.diLineId) {
+            deliveredByDiLine.set(
+              line.diLineId,
+              roundQty((deliveredByDiLine.get(line.diLineId) || 0) + qtyToIssue)
+            );
+          }
+          continue;
+        }
+      }
       if (line.lotId) {
         const [lot] = await tx.select().from(stockLots).where((0, import_drizzle_orm10.eq)(stockLots.id, line.lotId)).for("update");
         if (!lot) throw new Error(`Lot ID ${line.lotId} tidak ditemukan.`);
@@ -11668,6 +11784,8 @@ function resolveWorkspaceDataNeeds(modules) {
     boms: has("sales", "inventory", "manufacturing", "quality", "shopfloor"),
     bomLines: has("sales", "inventory", "manufacturing", "shopfloor"),
     bomOperations: has("sales", "inventory", "manufacturing", "shopfloor"),
+    bomByproducts: has("sales", "inventory", "manufacturing", "shopfloor"),
+    bomChangeLogs: has("sales", "inventory", "manufacturing", "shopfloor"),
     workcenters: has("inventory", "manufacturing", "shopfloor"),
     salesOrders: has("sales", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
     salesOrderLines: has("sales", "purchase", "inventory", "manufacturing", "invoicing"),
@@ -11721,7 +11839,114 @@ function resolveWorkspaceDataNeeds(modules) {
   };
 }
 var VALID_BOM_CONSUMPTION_MODES = /* @__PURE__ */ new Set(["flexible", "warning", "strict"]);
+var VALID_BOM_TYPES = /* @__PURE__ */ new Set(["manufacture", "kit", "subcontract"]);
 var MANAGER_OVERRIDE_ROLES = /* @__PURE__ */ new Set(["admin", "manager"]);
+function normalizeBomType(raw) {
+  const val = String(raw || "manufacture").toLowerCase().trim();
+  if (val === "phantom") return "kit";
+  if (val === "subkontrak") return "subcontract";
+  return VALID_BOM_TYPES.has(val) ? val : "manufacture";
+}
+function validateByproductsCostShare(items) {
+  let total = 0;
+  for (const item of items) {
+    const pct = Number(item.costSharePct ?? 0);
+    if (!Number.isFinite(pct) || pct < 0) {
+      throw new Error("Porsi biaya (cost_share_pct) byproduct tidak boleh negatif.");
+    }
+    total += pct;
+  }
+  const rounded = Number(total.toFixed(2));
+  if (rounded > 100.001) {
+    throw new Error(
+      `Total porsi biaya (cost_share_pct) byproduct (${rounded}%) melebihi 100%.`
+    );
+  }
+  return rounded;
+}
+function explodeKitComponents(rootProductId, rootQty, allBoms, allLines, options) {
+  const maxDepth = options?.maxDepth ?? 8;
+  const activeKitByProduct = /* @__PURE__ */ new Map();
+  const ordered = [...allBoms].sort((a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || b.id - a.id);
+  for (const b of ordered) {
+    if (normalizeBomType(b.bomType) === "kit" && !activeKitByProduct.has(b.productId)) {
+      activeKitByProduct.set(b.productId, b);
+    }
+  }
+  const linesByBom = /* @__PURE__ */ new Map();
+  for (const l of allLines) {
+    const arr = linesByBom.get(l.bomId) || [];
+    arr.push(l);
+    linesByBom.set(l.bomId, arr);
+  }
+  const out = [];
+  const visit = (productId, qty, supplySource, allowancePct, alternativeGroup, fromKitBomId, depth, visited) => {
+    const kitBom = activeKitByProduct.get(productId);
+    const shouldExplode = Boolean(kitBom) && depth < maxDepth && !visited.has(productId) && (depth > 0 || options?.explodeRootIfKit !== false);
+    if (shouldExplode && kitBom) {
+      const kitLines = linesByBom.get(kitBom.id) || [];
+      if (kitLines.length > 0) {
+        const batchBase = Math.max(1e-6, Number(kitBom.batchSize || 1));
+        const nextVisited = new Set(visited);
+        nextVisited.add(productId);
+        for (const kl of kitLines) {
+          const childAllowance = Math.max(0, Number(kl.allowancePct || 0));
+          const childQty = Number((qty / batchBase * Number(kl.qtyPerBatch || 0)).toFixed(3));
+          if (childQty <= 0) continue;
+          visit(
+            kl.componentId,
+            childQty,
+            kl.supplySource || supplySource,
+            childAllowance,
+            kl.alternativeGroup?.trim() || null,
+            kitBom.id,
+            depth + 1,
+            nextVisited
+          );
+        }
+        return;
+      }
+    }
+    out.push({
+      componentId: productId,
+      qty: Number(qty.toFixed(3)),
+      supplySource,
+      alternativeGroup,
+      allowancePct,
+      fromKitBomId
+    });
+  };
+  visit(
+    rootProductId,
+    rootQty,
+    options?.rootSupplySource || "factory_stock",
+    options?.rootAllowancePct || 0,
+    options?.rootAlternativeGroup ?? null,
+    null,
+    0,
+    /* @__PURE__ */ new Set()
+  );
+  return out;
+}
+async function resolveActorDisplayName(tx, actorUserId) {
+  if (!actorUserId) return null;
+  const [u] = await tx.select({ displayName: users.displayName, email: users.email }).from(users).where((0, import_drizzle_orm11.eq)(users.id, actorUserId)).limit(1);
+  return u?.displayName || u?.email || `User #${actorUserId}`;
+}
+async function logBomChange(tx, params) {
+  const actorName = await resolveActorDisplayName(tx, params.changedByUserId ?? params.userId);
+  await tx.insert(bomChangeLog).values({
+    userId: params.userId,
+    companyId: params.companyId,
+    bomId: params.bomId,
+    changedByUserId: params.changedByUserId ?? params.userId,
+    changedByName: actorName,
+    fieldName: params.fieldName,
+    oldValue: params.oldValue ?? null,
+    newValue: params.newValue ?? null,
+    summary: params.summary ?? null
+  });
+}
 function normalizeBomConsumption(raw) {
   const val = String(raw || "flexible").toLowerCase().trim();
   return VALID_BOM_CONSUMPTION_MODES.has(val) ? val : "flexible";
@@ -12314,6 +12539,8 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       journalItemRows,
       workcenterRows,
       bomOperationRows,
+      bomByproductRows,
+      bomChangeLogRows,
       moWorkorderRows
     ] = await runDbTasks([
       () => getSettingsBundle(
@@ -12356,6 +12583,8 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       () => mcReady && need.journalItems && visibleJournalEntryIds.length > 0 ? db.select().from(journalItems).where((0, import_drizzle_orm11.inArray)(journalItems.journalEntryId, visibleJournalEntryIds)).orderBy((0, import_drizzle_orm11.asc)(journalItems.id)) : Promise.resolve([]),
       () => mcReady && need.workcenters && allCompanyIds.length > 0 ? db.select().from(workcenters).where((0, import_drizzle_orm11.inArray)(workcenters.companyId, allCompanyIds)).orderBy((0, import_drizzle_orm11.asc)(workcenters.code), (0, import_drizzle_orm11.asc)(workcenters.id)) : Promise.resolve([]),
       () => mcReady && need.bomOperations && visibleBomIds.length > 0 ? db.select().from(bomOperations).where((0, import_drizzle_orm11.inArray)(bomOperations.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id)) : Promise.resolve([]),
+      () => mcReady && need.bomByproducts && visibleBomIds.length > 0 ? db.select().from(bomByproducts).where((0, import_drizzle_orm11.inArray)(bomByproducts.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.asc)(bomByproducts.id)) : Promise.resolve([]),
+      () => mcReady && need.bomChangeLogs && visibleBomIds.length > 0 ? db.select().from(bomChangeLog).where((0, import_drizzle_orm11.inArray)(bomChangeLog.bomId, visibleBomIds)).orderBy((0, import_drizzle_orm11.desc)(bomChangeLog.changedAt), (0, import_drizzle_orm11.desc)(bomChangeLog.id)) : Promise.resolve([]),
       () => mcReady && need.moWorkorders && visibleMoIds.length > 0 ? db.select().from(moWorkorders).where((0, import_drizzle_orm11.inArray)(moWorkorders.moId, visibleMoIds)).orderBy((0, import_drizzle_orm11.asc)(moWorkorders.sequence), (0, import_drizzle_orm11.asc)(moWorkorders.id)) : Promise.resolve([])
     ]);
     if (mcReady && need.warehouses && need.warehouseLocations && warehouseCacheKey && !cachedWarehouses) {
@@ -12525,6 +12754,8 @@ async function getErpWorkspace(userId, includeRegisteredUsers = false, activeCom
       warehouseLocations: locationRows,
       workcenters: workcenterRows,
       bomOperations: bomOperationRows,
+      bomByproducts: bomByproductRows,
+      bomChangeLogs: bomChangeLogRows,
       moWorkorders: moWorkorderRows,
       salesOrderLines: enrichedSoLines,
       purchaseOrderLines: poLineRows,
@@ -12830,6 +13061,10 @@ async function createBom(userId, input, ctx) {
     const mcReady = isMultiCompanySchemaReady();
     const companyId = mcReady ? ctx?.companyId ?? null : null;
     const activate = input.activate !== false;
+    const normalizedBomType = normalizeBomType(input.bomType);
+    if (Array.isArray(input.byproducts) && input.byproducts.length > 0) {
+      validateByproductsCostShare(input.byproducts);
+    }
     return await db.transaction(async (tx) => {
       if (mcReady && activate) {
         const archiveCond = input.clientId ? (0, import_drizzle_orm11.and)(
@@ -12862,7 +13097,11 @@ async function createBom(userId, input, ctx) {
         batchSize: String(Math.max(1, input.batchSize)),
         dosageForm: input.dosageForm,
         bpomStatus: input.bpomStatus,
-        ...mcReady ? { consumption: normalizeBomConsumption(input.consumption) } : {},
+        ...mcReady ? {
+          bomType: normalizedBomType,
+          subcontractVendorId: normalizedBomType === "subcontract" && input.subcontractVendorId ? Number(input.subcontractVendorId) : null,
+          consumption: normalizeBomConsumption(input.consumption)
+        } : {},
         maklonFeePerUnit: Math.max(0, Math.round(input.maklonFeePerUnit || 0)),
         notes: input.notes?.trim() || null
       };
@@ -12876,6 +13115,7 @@ async function createBom(userId, input, ctx) {
             ...companyId ? {
               companyId,
               allowancePct: String(Math.max(0, Number(line.allowancePct || 0)).toFixed(2)),
+              alternativeGroup: line.alternativeGroup?.trim() || null,
               notes: line.notes?.trim() || null
             } : {},
             bomId: bom.id,
@@ -12884,6 +13124,24 @@ async function createBom(userId, input, ctx) {
             supplySource: line.supplySource
           }))
         );
+      }
+      if (mcReady && companyId && Array.isArray(input.byproducts) && input.byproducts.length > 0) {
+        const cleanBp = input.byproducts.filter(
+          (bp) => Number(bp.productId) > 0 && Number(bp.qtyPerBatch) > 0
+        );
+        if (cleanBp.length > 0) {
+          await tx.insert(bomByproducts).values(
+            cleanBp.map((bp) => ({
+              userId,
+              companyId,
+              bomId: bom.id,
+              productId: Number(bp.productId),
+              qtyPerBatch: Math.max(1e-3, Number(bp.qtyPerBatch)).toFixed(3),
+              costSharePct: Math.max(0, Number(bp.costSharePct || 0)).toFixed(2),
+              notes: bp.notes?.trim() || null
+            }))
+          );
+        }
       }
       if (mcReady && companyId && Array.isArray(input.operations) && input.operations.length > 0) {
         const cleanOps = input.operations.filter((op) => op.name?.trim() && Number(op.workcenterId) > 0).sort((a, b) => Number(a.sequence || 10) - Number(b.sequence || 10));
@@ -12902,13 +13160,25 @@ async function createBom(userId, input, ctx) {
           );
         }
       }
+      if (mcReady && companyId) {
+        await logBomChange(tx, {
+          userId,
+          companyId,
+          bomId: bom.id,
+          changedByUserId: ctx?.actorUserId ?? userId,
+          fieldName: "created",
+          oldValue: null,
+          newValue: `${bom.code} (${bom.version || "v1.0"}, type=${normalizedBomType})`,
+          summary: `BoM baru dibuat: ${bom.code} [${normalizedBomType}]`
+        });
+      }
       await writeAuditLog(tx, {
         companyId,
         userId: ctx?.actorUserId ?? userId,
         action: "create_bom",
         entityType: "bom",
         entityId: bom.id,
-        summary: `Membuat Formula BoM ${bom.code} (${bom.version || "v1.0"})`
+        summary: `Membuat Formula BoM ${bom.code} (${bom.version || "v1.0"}, tipe=${normalizedBomType})`
       });
       return bom;
     });
@@ -12964,6 +13234,8 @@ async function createBomVersion(userId, sourceBomId, input, ctx) {
       batchSize: String(Math.max(1, Number(input.batchSize ?? source.batchSize))),
       dosageForm: source.dosageForm,
       bpomStatus: source.bpomStatus,
+      bomType: normalizeBomType(source.bomType),
+      subcontractVendorId: source.subcontractVendorId ?? null,
       consumption: input.consumption !== void 0 ? normalizeBomConsumption(input.consumption) : normalizeBomConsumption(source.consumption),
       maklonFeePerUnit: input.maklonFeePerUnit !== void 0 ? Math.max(0, Math.round(input.maklonFeePerUnit)) : source.maklonFeePerUnit,
       notes: input.notes !== void 0 ? input.notes.trim() || null : source.notes
@@ -12977,6 +13249,7 @@ async function createBomVersion(userId, sourceBomId, input, ctx) {
       qtyPerBatch: String(Math.max(1e-3, l.qtyPerBatch)),
       allowancePct: String(Math.max(0, Number(l.allowancePct || 0)).toFixed(2)),
       supplySource: l.supplySource,
+      alternativeGroup: l.alternativeGroup?.trim() || null,
       notes: l.notes?.trim() || null
     })) : sourceLines.map((l) => ({
       userId,
@@ -12986,10 +13259,25 @@ async function createBomVersion(userId, sourceBomId, input, ctx) {
       qtyPerBatch: l.qtyPerBatch,
       allowancePct: l.allowancePct ?? "0.00",
       supplySource: l.supplySource,
+      alternativeGroup: l.alternativeGroup ?? null,
       notes: l.notes ?? null
     }));
     if (linesToInsert.length > 0) {
       await tx.insert(bomLines).values(linesToInsert);
+    }
+    const sourceByproducts = await tx.select().from(bomByproducts).where((0, import_drizzle_orm11.eq)(bomByproducts.bomId, source.id));
+    if (sourceByproducts.length > 0) {
+      await tx.insert(bomByproducts).values(
+        sourceByproducts.map((bp) => ({
+          userId,
+          companyId: companyId ?? bp.companyId,
+          bomId: created.id,
+          productId: bp.productId,
+          qtyPerBatch: bp.qtyPerBatch,
+          costSharePct: bp.costSharePct,
+          notes: bp.notes ?? null
+        }))
+      );
     }
     const sourceOps = await tx.select().from(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, source.id)).orderBy((0, import_drizzle_orm11.asc)(bomOperations.sequence), (0, import_drizzle_orm11.asc)(bomOperations.id));
     const opsToInsert = Array.isArray(input.operations) && input.operations.length > 0 ? input.operations.filter((op) => op.name?.trim() && Number(op.workcenterId) > 0).map((op, idx) => ({
@@ -13013,6 +13301,18 @@ async function createBomVersion(userId, sourceBomId, input, ctx) {
     }));
     if (opsToInsert.length > 0) {
       await tx.insert(bomOperations).values(opsToInsert);
+    }
+    if (companyId ?? source.companyId) {
+      await logBomChange(tx, {
+        userId,
+        companyId: companyId ?? source.companyId,
+        bomId: created.id,
+        changedByUserId: ctx?.actorUserId ?? userId,
+        fieldName: "version_created",
+        oldValue: source.version,
+        newValue: created.version,
+        summary: `Versi baru ${created.version} dibuat dari ${source.version} (aktif=${activate})`
+      });
     }
     await writeAuditLog(tx, {
       companyId: companyId ?? source.companyId,
@@ -13821,9 +14121,25 @@ async function ensureAutoDraftMosForShiSo(tx, userId, so, ctx) {
     let hasPrShortage = false;
     let hasClientShortage = false;
     const pickingAllocations = [];
-    for (const line of bomLineRows) {
+    const allUserBomsForKit = await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.userId, userId));
+    const allUserBomLinesForKit = await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.userId, userId));
+    const expandedAutoLines = bomLineRows.flatMap(
+      (bl) => explodeKitComponents(
+        bl.componentId,
+        Number(bl.qtyPerBatch) * scale,
+        allUserBomsForKit,
+        allUserBomLinesForKit,
+        {
+          explodeRootIfKit: true,
+          rootSupplySource: bl.supplySource,
+          rootAllowancePct: Math.max(0, Number(bl.allowancePct || 0)),
+          rootAlternativeGroup: bl.alternativeGroup ?? null
+        }
+      )
+    );
+    for (const line of expandedAutoLines) {
       const allowanceFactor = 1 + Math.max(0, Number(line.allowancePct || 0)) / 100;
-      const qtyRequired = Number((Number(line.qtyPerBatch) * scale * allowanceFactor).toFixed(3));
+      const qtyRequired = Number((Number(line.qty) * allowanceFactor).toFixed(3));
       const [comp] = await tx.select().from(products).where((0, import_drizzle_orm11.eq)(products.id, line.componentId));
       const matchingLots = await getAvailableLotsForComponent(
         tx,
@@ -14266,11 +14582,32 @@ async function createManufacturingOrdersFromSalesOrder(userId, soId, input, ctx)
           let hasPrShortage = false;
           let hasClientShortage = false;
           const pickingAllocations = [];
-          for (const line of bomLineRows) {
+          const allBomsForKit = mcReady ? await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.userId, userId)) : [];
+          const allBomLinesForKit = mcReady ? await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.userId, userId)) : [];
+          const expandedBomLines = mcReady ? bomLineRows.flatMap(
+            (bl) => explodeKitComponents(
+              bl.componentId,
+              Number(bl.qtyPerBatch) * scale,
+              allBomsForKit,
+              allBomLinesForKit,
+              {
+                explodeRootIfKit: true,
+                rootSupplySource: bl.supplySource,
+                rootAllowancePct: Math.max(0, Number(bl.allowancePct || 0)),
+                rootAlternativeGroup: bl.alternativeGroup ?? null
+              }
+            )
+          ) : bomLineRows.map((bl) => ({
+            componentId: bl.componentId,
+            qty: Number(bl.qtyPerBatch) * scale,
+            supplySource: bl.supplySource,
+            alternativeGroup: null,
+            allowancePct: Math.max(0, Number(bl.allowancePct || 0)),
+            fromKitBomId: null
+          }));
+          for (const line of expandedBomLines) {
             const allowanceFactor = 1 + Math.max(0, Number(line.allowancePct || 0)) / 100;
-            const qtyRequired = Number(
-              (Number(line.qtyPerBatch) * scale * allowanceFactor).toFixed(3)
-            );
+            const qtyRequired = Number((Number(line.qty) * allowanceFactor).toFixed(3));
             const [comp] = mcReady ? await tx.select().from(products).where((0, import_drizzle_orm11.eq)(products.id, line.componentId)) : (await tx.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm11.eq)(products.id, line.componentId))).map(normalizeLegacyProduct);
             const matchingLots = await getAvailableLotsForComponent(
               tx,
@@ -14929,46 +15266,55 @@ async function deliverSalesOrder(userId, soId, qtyDeliveredInput, ctx) {
       const shipDelta = Math.max(0, targetDelivered - prevDelivered);
       const isTradingCustomerDo = ctx?.companyRole === "trading";
       if (shipDelta > 0 && !isTradingCustomerDo && so.productId) {
-        const fgWhere = mcReady ? (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
-          (0, import_drizzle_orm11.eq)(stockLots.productId, so.productId),
-          (0, import_drizzle_orm11.inArray)(stockLots.warehouseLocation, ["WH-SHI/FG", "WH/Finished-Goods"]),
-          (0, import_drizzle_orm11.eq)(stockLots.stockStatus, "available"),
-          (0, import_drizzle_orm11.eq)(stockLots.qcStatus, "passed")
-        ) : (0, import_drizzle_orm11.and)(
-          (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
-          (0, import_drizzle_orm11.eq)(stockLots.productId, so.productId),
-          (0, import_drizzle_orm11.inArray)(stockLots.warehouseLocation, ["WH-SHI/FG", "WH/Finished-Goods"])
-        );
-        const fgLots = mcReady ? await tx.select().from(stockLots).where(fgWhere).orderBy((0, import_drizzle_orm11.asc)(import_drizzle_orm11.sql`COALESCE(${stockLots.expiryDate}, '9999-12-31')`), (0, import_drizzle_orm11.asc)(stockLots.id)) : (await tx.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(fgWhere)).map(
-          normalizeLegacyStockLot
-        );
-        let remainingToShip = shipDelta;
-        for (const lot of fgLots) {
-          if (remainingToShip <= 0) break;
-          const onHand = Number(lot.qtyOnHand);
-          if (onHand <= 0) continue;
-          const take = Math.min(onHand, remainingToShip);
-          await tx.update(stockLots).set({ qtyOnHand: (onHand - take).toFixed(2) }).where((0, import_drizzle_orm11.eq)(stockLots.id, lot.id));
-          if (mcReady && companyId) {
-            await tx.insert(stockMoves).values({
-              companyId,
-              physicalCompanyId: lot.physicalCompanyId ?? companyId,
-              ownerCompanyId: lot.ownerCompanyId ?? so.tradingCompanyId ?? companyId,
-              productId: so.productId,
-              lotId: lot.id,
-              fromLocation: lot.warehouseLocation || "WH-SHI/FG",
-              toLocation: "Partner Locations/Customers",
-              qty: take.toFixed(3),
-              stockStatus: "available",
-              sourceDocType: "internal_do",
-              sourceDocId: so.id,
-              sourceDocNumber: so.orderNumber,
-              actorUserId: ctx?.actorUserId ?? userId,
-              notes: `Pengiriman DO ${so.orderNumber} lot ${lot.lotNumber}`
-            });
+        const kitCheckBoms = mcReady ? await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.userId, userId)) : [];
+        const kitCheckLines = mcReady ? await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.userId, userId)) : [];
+        const shipTargets = mcReady ? explodeKitComponents(so.productId, shipDelta, kitCheckBoms, kitCheckLines, {
+          explodeRootIfKit: true
+        }) : [{ componentId: so.productId, qty: shipDelta, supplySource: "factory_stock", alternativeGroup: null, allowancePct: 0, fromKitBomId: null }];
+        for (const target of shipTargets) {
+          const isKitChild = target.fromKitBomId !== null;
+          const locList = isKitChild ? ["WH-SHI/RM", "WH-SHI/Packaging", "WH-SHI/FG", "WH/Finished-Goods", "WH/Stock/Factory"] : ["WH-SHI/FG", "WH/Finished-Goods"];
+          const fgWhere = mcReady ? (0, import_drizzle_orm11.and)(
+            (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
+            (0, import_drizzle_orm11.eq)(stockLots.productId, target.componentId),
+            (0, import_drizzle_orm11.inArray)(stockLots.warehouseLocation, locList),
+            (0, import_drizzle_orm11.eq)(stockLots.stockStatus, "available"),
+            (0, import_drizzle_orm11.eq)(stockLots.qcStatus, "passed")
+          ) : (0, import_drizzle_orm11.and)(
+            (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
+            (0, import_drizzle_orm11.eq)(stockLots.productId, target.componentId),
+            (0, import_drizzle_orm11.inArray)(stockLots.warehouseLocation, locList)
+          );
+          const fgLots = mcReady ? await tx.select().from(stockLots).where(fgWhere).orderBy((0, import_drizzle_orm11.asc)(import_drizzle_orm11.sql`COALESCE(${stockLots.expiryDate}, '9999-12-31')`), (0, import_drizzle_orm11.asc)(stockLots.id)) : (await tx.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(fgWhere)).map(
+            normalizeLegacyStockLot
+          );
+          let remainingToShip = target.qty;
+          for (const lot of fgLots) {
+            if (remainingToShip <= 0) break;
+            const onHand = Number(lot.qtyOnHand);
+            if (onHand <= 0) continue;
+            const take = Math.min(onHand, remainingToShip);
+            await tx.update(stockLots).set({ qtyOnHand: (onHand - take).toFixed(2) }).where((0, import_drizzle_orm11.eq)(stockLots.id, lot.id));
+            if (mcReady && companyId) {
+              await tx.insert(stockMoves).values({
+                companyId,
+                physicalCompanyId: lot.physicalCompanyId ?? companyId,
+                ownerCompanyId: lot.ownerCompanyId ?? so.tradingCompanyId ?? companyId,
+                productId: target.componentId,
+                lotId: lot.id,
+                fromLocation: lot.warehouseLocation || "WH-SHI/FG",
+                toLocation: "Partner Locations/Customers",
+                qty: take.toFixed(3),
+                stockStatus: "available",
+                sourceDocType: "internal_do",
+                sourceDocId: so.id,
+                sourceDocNumber: so.orderNumber,
+                actorUserId: ctx?.actorUserId ?? userId,
+                notes: isKitChild ? `Pengiriman Kit DO ${so.orderNumber} (ledakan BoM #${target.fromKitBomId}) lot ${lot.lotNumber}` : `Pengiriman DO ${so.orderNumber} lot ${lot.lotNumber}`
+              });
+            }
+            remainingToShip -= take;
           }
-          remainingToShip -= take;
         }
       }
       const nextState = so.state === "invoiced" || so.state === "invoiced_unlocked" ? so.state : LOCKED_SO_STATES2.has(so.state) ? "delivered" : "delivered_unlocked";
@@ -16562,6 +16908,17 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
     if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
     const lines = await tx.select().from(componentPickingLines).where((0, import_drizzle_orm11.eq)(componentPickingLines.pickingRequestId, picking.id)).orderBy((0, import_drizzle_orm11.asc)(componentPickingLines.id));
     if (lines.length === 0) throw new Error("Picking Request tidak memiliki baris komponen.");
+    const moBomLines = await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.bomId, mo.bomId));
+    const altGroupByComponent = /* @__PURE__ */ new Map();
+    const componentsByAltGroup = /* @__PURE__ */ new Map();
+    for (const bl of moBomLines) {
+      const grp = bl.alternativeGroup?.trim();
+      if (!grp) continue;
+      altGroupByComponent.set(bl.componentId, grp);
+      const set = componentsByAltGroup.get(grp) || /* @__PURE__ */ new Set();
+      set.add(bl.componentId);
+      componentsByAltGroup.set(grp, set);
+    }
     const inputMap = /* @__PURE__ */ new Map();
     if (Array.isArray(input?.lines)) {
       for (const l of input.lines) {
@@ -16579,12 +16936,28 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
         }
         continue;
       }
+      const subCompId = override?.substituteComponentId && Number(override.substituteComponentId) !== line.componentId ? Number(override.substituteComponentId) : null;
+      if (subCompId) {
+        const origGrp = altGroupByComponent.get(line.componentId);
+        const allowedSet = origGrp ? componentsByAltGroup.get(origGrp) : null;
+        if (!origGrp || !allowedSet || !allowedSet.has(subCompId)) {
+          throw new Error(
+            `Komponen pengganti #${subCompId} tidak berada pada alternative_group yang sama dengan komponen #${line.componentId}.`
+          );
+        }
+      }
+      const effectiveComponentId = subCompId ?? line.componentId;
       const targetLotId = override?.lotId || line.lotId;
       if (!targetLotId) {
-        throw new Error(`Lot sumber untuk komponen #${line.componentId} wajib dipilih.`);
+        throw new Error(`Lot sumber untuk komponen #${effectiveComponentId} wajib dipilih.`);
       }
       const [lot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, targetLotId)).for("update");
       if (!lot) throw new Error(`Lot #${targetLotId} tidak ditemukan.`);
+      if (lot.productId !== effectiveComponentId) {
+        throw new Error(
+          `Lot ${lot.lotNumber} tidak cocok dengan komponen yang dipick (#${effectiveComponentId}).`
+        );
+      }
       if (lot.qcStatus !== "passed" || lot.stockStatus !== "available") {
         throw new Error(`Lot ${lot.lotNumber} tidak berstatus available / passed QC.`);
       }
@@ -16634,7 +17007,7 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
         companyId: shiCompanyId,
         physicalCompanyId: shiCompanyId,
         ownerCompanyId: picking.ownerCompanyId ?? mo.ownerCompanyId ?? shiCompanyId,
-        productId: line.componentId,
+        productId: effectiveComponentId,
         lotId: lot.id,
         fromLocation: line.fromLocation || lot.warehouseLocation || "WH-SHI/RM",
         toLocation: "WH-SHI/Production",
@@ -16644,7 +17017,7 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
         sourceDocId: picking.id,
         sourceDocNumber: picking.pickNumber,
         actorUserId: ctx.actorUserId ?? userId,
-        notes: `Picking komponen ${mo.moNumber} lot ${lot.lotNumber}`
+        notes: subCompId ? `Picking komponen alternatif #${subCompId} pengganti #${line.componentId} untuk ${mo.moNumber} lot ${lot.lotNumber}` : `Picking komponen ${mo.moNumber} lot ${lot.lotNumber}`
       });
     }
     const nextStatus = allLinesFulfilled ? "picked_by_warehouse" : "partially_picked";
@@ -17331,6 +17704,54 @@ async function validateMoCompletion(userId, moId, input, ctx) {
         notes: `Serah terima FG Produksi ${mo.moNumber} \u2192 Gudang FG SHI (wajib konfirmasi Gudang)`
       }).returning();
       fgTransfer = createdTransfer;
+    }
+    if (actualFgQty > 0) {
+      const byproductRows = await tx.select().from(bomByproducts).where((0, import_drizzle_orm11.eq)(bomByproducts.bomId, mo.bomId));
+      if (byproductRows.length > 0) {
+        validateByproductsCostShare(byproductRows);
+        const batchBase = Math.max(
+          1,
+          Number(mo.bomBatchSizeSnapshot || bomForCheck?.batchSize || 1)
+        );
+        const bpScale = actualFgQty / batchBase;
+        for (const bp of byproductRows) {
+          const bpQty = Number((Number(bp.qtyPerBatch || 0) * bpScale).toFixed(3));
+          if (bpQty <= 0) continue;
+          const bpLotNo = `${targetOutput.batchLotNumber}-BP-${bp.id}`;
+          const [insertedBpLot] = await tx.insert(stockLots).values({
+            userId,
+            companyId: shiCompanyId,
+            physicalCompanyId: shiCompanyId,
+            ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+            ownershipType: (mo.ownerCompanyId ?? shiCompanyId) === shiCompanyId ? "shi_owned" : "trading_owned",
+            stockStatus: "available",
+            productId: bp.productId,
+            lotNumber: bpLotNo,
+            warehouseLocation: "WH-SHI/FG",
+            ownerPartnerId: mo.clientId,
+            qtyOnHand: bpQty.toFixed(2),
+            qtyReserved: "0.00",
+            expiryDate: targetOutput.expiryDate || addYearsDate(2),
+            qcStatus: "passed"
+          }).returning();
+          await tx.insert(stockMoves).values({
+            companyId: shiCompanyId,
+            physicalCompanyId: shiCompanyId,
+            ownerCompanyId: mo.ownerCompanyId ?? shiCompanyId,
+            productId: bp.productId,
+            lotId: insertedBpLot.id,
+            fromLocation: "WH-SHI/Production",
+            toLocation: "WH-SHI/FG",
+            qty: bpQty.toFixed(3),
+            stockStatus: "available",
+            sourceDocType: "production_byproduct",
+            sourceDocId: mo.id,
+            sourceDocNumber: mo.moNumber,
+            actorUserId: ctx.actorUserId ?? userId,
+            notes: `Byproduct MO ${mo.moNumber} (cost share ${Number(bp.costSharePct || 0).toFixed(2)}%)`
+          });
+        }
+      }
     }
     let backorderMo = null;
     if (shouldCreateBackorder) {
@@ -19338,6 +19759,16 @@ async function saveBomOperations(userId, bomId, operations, ctx) {
     });
     await tx.delete(bomOperations).where((0, import_drizzle_orm11.eq)(bomOperations.bomId, bom.id));
     const inserted = normalized.length > 0 ? await tx.insert(bomOperations).values(normalized).returning() : [];
+    await logBomChange(tx, {
+      userId,
+      companyId: ctx.companyId,
+      bomId: bom.id,
+      changedByUserId: ctx.actorUserId ?? userId,
+      fieldName: "operations",
+      oldValue: null,
+      newValue: `${inserted.length} operasi routing`,
+      summary: `Memperbarui ${inserted.length} operasi routing BoM ${bom.code}`
+    });
     await writeAuditLog(tx, {
       companyId: ctx.companyId,
       userId: ctx.actorUserId ?? userId,
@@ -19600,6 +20031,16 @@ async function updateBomConsumption(userId, bomId, consumption, ctx) {
       throw new Error("Formula BoM bukan milik perusahaan aktif.");
     }
     const [updated] = await tx.update(boms).set({ consumption: mode }).where((0, import_drizzle_orm11.eq)(boms.id, bom.id)).returning();
+    await logBomChange(tx, {
+      userId,
+      companyId: ctx.companyId,
+      bomId: bom.id,
+      changedByUserId: ctx.actorUserId ?? userId,
+      fieldName: "consumption",
+      oldValue: bom.consumption || "flexible",
+      newValue: mode,
+      summary: `Kebijakan konsumsi diubah dari "${bom.consumption || "flexible"}" ke "${mode}"`
+    });
     await writeAuditLog(tx, {
       companyId: ctx.companyId,
       userId: ctx.actorUserId ?? userId,
@@ -19843,6 +20284,448 @@ async function resetMoToDraft(userId, moId, ctx) {
       summary: `Mengembalikan MO ${mo.moNumber} dari ${currentState} (${mo.stage}) ke Draft`
     });
     return updatedMo;
+  });
+}
+async function updateBomType(userId, bomId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengubah tipe BoM.");
+  }
+  const nextType = normalizeBomType(input.bomType);
+  const nextVendorId = nextType === "subcontract" && input.subcontractVendorId ? Number(input.subcontractVendorId) : null;
+  return db.transaction(async (tx) => {
+    const [bom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.id, bomId), (0, import_drizzle_orm11.eq)(boms.userId, userId))).limit(1);
+    if (!bom) throw new Error("Formula BoM tidak ditemukan.");
+    if (bom.companyId && bom.companyId !== ctx.companyId) {
+      throw new Error("Formula BoM bukan milik perusahaan aktif.");
+    }
+    if (nextType === "subcontract" && nextVendorId) {
+      const [vendor] = await tx.select({ id: partners.id }).from(partners).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(partners.id, nextVendorId), (0, import_drizzle_orm11.eq)(partners.userId, userId))).limit(1);
+      if (!vendor) throw new Error("Vendor subkontrak tidak ditemukan di master partners.");
+    }
+    const [updated] = await tx.update(boms).set({
+      bomType: nextType,
+      subcontractVendorId: nextVendorId
+    }).where((0, import_drizzle_orm11.eq)(boms.id, bom.id)).returning();
+    if ((bom.bomType || "manufacture") !== nextType) {
+      await logBomChange(tx, {
+        userId,
+        companyId: ctx.companyId,
+        bomId: bom.id,
+        changedByUserId: ctx.actorUserId ?? userId,
+        fieldName: "bom_type",
+        oldValue: bom.bomType || "manufacture",
+        newValue: nextType,
+        summary: `Tipe BoM diubah dari "${bom.bomType || "manufacture"}" ke "${nextType}"`
+      });
+    }
+    if ((bom.subcontractVendorId ?? null) !== nextVendorId) {
+      await logBomChange(tx, {
+        userId,
+        companyId: ctx.companyId,
+        bomId: bom.id,
+        changedByUserId: ctx.actorUserId ?? userId,
+        fieldName: "subcontract_vendor_id",
+        oldValue: bom.subcontractVendorId ? String(bom.subcontractVendorId) : null,
+        newValue: nextVendorId ? String(nextVendorId) : null,
+        summary: `Vendor subkontrak diperbarui ke ${nextVendorId ? `#${nextVendorId}` : "-"}`
+      });
+    }
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "update_bom_type",
+      entityType: "bom",
+      entityId: bom.id,
+      summary: `Mengubah tipe BoM ${bom.code} ke "${nextType}"`
+    });
+    return updated;
+  });
+}
+async function saveBomByproducts(userId, bomId, byproductsInput, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengelola byproduct BoM.");
+  }
+  const clean = (byproductsInput || []).filter(
+    (bp) => Number(bp.productId) > 0 && Number(bp.qtyPerBatch) > 0
+  );
+  const totalPct = validateByproductsCostShare(clean);
+  return db.transaction(async (tx) => {
+    const [bom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.id, bomId), (0, import_drizzle_orm11.eq)(boms.userId, userId))).limit(1);
+    if (!bom) throw new Error("Formula BoM tidak ditemukan.");
+    if (bom.companyId && bom.companyId !== ctx.companyId) {
+      throw new Error("Formula BoM bukan milik perusahaan aktif.");
+    }
+    const oldRows = await tx.select().from(bomByproducts).where((0, import_drizzle_orm11.eq)(bomByproducts.bomId, bom.id));
+    await tx.delete(bomByproducts).where((0, import_drizzle_orm11.eq)(bomByproducts.bomId, bom.id));
+    const inserted = clean.length > 0 ? await tx.insert(bomByproducts).values(
+      clean.map((bp) => ({
+        userId,
+        companyId: ctx.companyId,
+        bomId: bom.id,
+        productId: Number(bp.productId),
+        qtyPerBatch: Math.max(1e-3, Number(bp.qtyPerBatch)).toFixed(3),
+        costSharePct: Math.max(0, Number(bp.costSharePct || 0)).toFixed(2),
+        notes: bp.notes?.trim() || null
+      }))
+    ).returning() : [];
+    await logBomChange(tx, {
+      userId,
+      companyId: ctx.companyId,
+      bomId: bom.id,
+      changedByUserId: ctx.actorUserId ?? userId,
+      fieldName: "byproducts",
+      oldValue: `${oldRows.length} byproduct`,
+      newValue: `${inserted.length} byproduct (total cost_share ${totalPct}%)`,
+      summary: `Byproduct BoM diperbarui (${inserted.length} item, total cost share ${totalPct}%)`
+    });
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "save_bom_byproducts",
+      entityType: "bom",
+      entityId: bom.id,
+      summary: `Menyimpan ${inserted.length} byproduct untuk BoM ${bom.code} (cost share ${totalPct}%)`
+    });
+    return inserted;
+  });
+}
+async function updateBomLineAlternativeGroup(userId, bomLineId, alternativeGroup, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengubah grup alternatif komponen.");
+  }
+  const normalizedGroup = alternativeGroup?.trim() || null;
+  return db.transaction(async (tx) => {
+    const [line] = await tx.select().from(bomLines).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(bomLines.id, bomLineId), (0, import_drizzle_orm11.eq)(bomLines.userId, userId))).limit(1);
+    if (!line) throw new Error("Baris komponen BoM tidak ditemukan.");
+    if (line.companyId && line.companyId !== ctx.companyId) {
+      throw new Error("Baris komponen BoM bukan milik perusahaan aktif.");
+    }
+    const [updated] = await tx.update(bomLines).set({ alternativeGroup: normalizedGroup }).where((0, import_drizzle_orm11.eq)(bomLines.id, line.id)).returning();
+    if ((line.alternativeGroup ?? null) !== normalizedGroup) {
+      await logBomChange(tx, {
+        userId,
+        companyId: ctx.companyId,
+        bomId: line.bomId,
+        changedByUserId: ctx.actorUserId ?? userId,
+        fieldName: `alternative_group:#${line.componentId}`,
+        oldValue: line.alternativeGroup ?? null,
+        newValue: normalizedGroup,
+        summary: `Grup alternatif komponen #${line.componentId} diubah ke "${normalizedGroup || "-"}"`
+      });
+    }
+    return updated;
+  });
+}
+async function createSubcontractPoFromBom(userId, bomId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menerbitkan PO subkontrak dari BoM.");
+  }
+  const qty = Number(input.qty || 0);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error("Kuantitas PO subkontrak harus lebih dari 0.");
+  }
+  return db.transaction(async (tx) => {
+    const [bom] = await tx.select().from(boms).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(boms.id, bomId), (0, import_drizzle_orm11.eq)(boms.userId, userId))).limit(1);
+    if (!bom) throw new Error("Formula BoM tidak ditemukan.");
+    if (normalizeBomType(bom.bomType) !== "subcontract") {
+      throw new Error(`BoM ${bom.code} bukan tipe "subcontract". Ubah tipe BoM terlebih dahulu.`);
+    }
+    const vendorId = Number(input.vendorId || bom.subcontractVendorId || 0);
+    if (!vendorId) {
+      throw new Error("Vendor subkontrak wajib dipilih pada BoM atau saat membuat PO subkontrak.");
+    }
+    const [vendor] = await tx.select().from(partners).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(partners.id, vendorId), (0, import_drizzle_orm11.eq)(partners.userId, userId))).limit(1);
+    if (!vendor) throw new Error("Vendor subkontrak tidak ditemukan di master partners.");
+    const [fg] = await tx.select().from(products).where((0, import_drizzle_orm11.eq)(products.id, bom.productId)).limit(1);
+    const unitCost = Math.max(
+      0,
+      Math.round(Number(input.unitCost ?? bom.maklonFeePerUnit ?? fg?.unitCost ?? 0))
+    );
+    const totalCost = Math.round(unitCost * qty);
+    const poNumber = await getNextCompanySequence(tx, ctx.companyId, "PO");
+    const [po] = await tx.insert(purchaseOrders).values({
+      userId,
+      companyId: ctx.companyId,
+      createdByUserId: ctx.actorUserId ?? userId,
+      createdByCompanyId: ctx.companyId,
+      buyerCompanyId: ctx.companyId,
+      ownerCompanyId: ctx.companyId,
+      physicalCompanyId: ctx.companyId,
+      poScope: "subcontract",
+      poNumber,
+      supplierId: vendor.id,
+      productId: bom.productId,
+      qty: qty.toFixed(2),
+      unitCost,
+      totalCost,
+      state: "purchase",
+      expectedDate: input.expectedDate || addDaysDate2(7),
+      deliveryLocationCode: "WH-SHI/FG",
+      notes: input.notes?.trim() || `[SUBCONTRACT_BOM:${bom.id}] PO Subkontrak BoM ${bom.code} ke ${vendor.name}`
+    }).returning();
+    await tx.insert(purchaseOrderLines).values({
+      userId,
+      companyId: ctx.companyId,
+      purchaseOrderId: po.id,
+      lineOrder: 1,
+      productId: bom.productId,
+      description: `${fg?.name || "Produk Subkontrak"} (Subkontrak ${bom.code})`,
+      uom: fg?.uom || "Unit",
+      qtyOrdered: qty.toFixed(2),
+      unitCost,
+      taxRate: 0,
+      subtotal: totalCost
+    });
+    await logBomChange(tx, {
+      userId,
+      companyId: ctx.companyId,
+      bomId: bom.id,
+      changedByUserId: ctx.actorUserId ?? userId,
+      fieldName: "subcontract_po",
+      oldValue: null,
+      newValue: `${po.poNumber} (qty ${qty.toFixed(2)})`,
+      summary: `PO Subkontrak ${po.poNumber} diterbitkan ke ${vendor.name}`
+    });
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "create_subcontract_po",
+      entityType: "purchase_order",
+      entityId: po.id,
+      summary: `PO Subkontrak ${po.poNumber} dari BoM ${bom.code} ke ${vendor.name} (${qty} unit)`
+    });
+    return po;
+  });
+}
+async function resupplySubcontractPo(userId, poId, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengirim resupply subkontrak.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return db.transaction(async (tx) => {
+    const [po] = await tx.select().from(purchaseOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId))).for("update");
+    if (!po) throw new Error("PO Subkontrak tidak ditemukan.");
+    if (po.poScope !== "subcontract") {
+      throw new Error(`PO ${po.poNumber} bukan PO subkontrak.`);
+    }
+    const bomIdMatch = String(po.notes || "").match(/\[SUBCONTRACT_BOM:(\d+)\]/);
+    const bomRows = bomIdMatch ? await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.id, Number(bomIdMatch[1]))).limit(1) : await tx.select().from(boms).where(
+      (0, import_drizzle_orm11.and)(
+        (0, import_drizzle_orm11.eq)(boms.userId, userId),
+        (0, import_drizzle_orm11.eq)(boms.productId, po.productId),
+        (0, import_drizzle_orm11.eq)(boms.bomType, "subcontract")
+      )
+    ).orderBy((0, import_drizzle_orm11.desc)(boms.isActive), (0, import_drizzle_orm11.desc)(boms.id)).limit(1);
+    const bom = bomRows[0];
+    if (!bom) throw new Error(`BoM subkontrak untuk PO ${po.poNumber} tidak ditemukan.`);
+    const lines = await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.bomId, bom.id));
+    if (lines.length === 0) throw new Error(`BoM ${bom.code} belum memiliki komponen untuk di-resupply.`);
+    const scale = Number(po.qty || 0) / Math.max(1, Number(bom.batchSize || 1));
+    const movesCreated = [];
+    for (const line of lines) {
+      const allowanceFactor = 1 + Math.max(0, Number(line.allowancePct || 0)) / 100;
+      const qtyNeeded = Number((Number(line.qtyPerBatch) * scale * allowanceFactor).toFixed(3));
+      if (qtyNeeded <= 0) continue;
+      const lots = await tx.select().from(stockLots).where(
+        (0, import_drizzle_orm11.and)(
+          (0, import_drizzle_orm11.eq)(stockLots.userId, userId),
+          (0, import_drizzle_orm11.eq)(stockLots.productId, line.componentId),
+          (0, import_drizzle_orm11.eq)(stockLots.stockStatus, "available"),
+          (0, import_drizzle_orm11.eq)(stockLots.qcStatus, "passed")
+        )
+      ).orderBy((0, import_drizzle_orm11.asc)(import_drizzle_orm11.sql`COALESCE(${stockLots.expiryDate}, '9999-12-31')`), (0, import_drizzle_orm11.asc)(stockLots.id)).for("update");
+      let rem = qtyNeeded;
+      for (const lot of lots) {
+        if (rem <= 1e-3) break;
+        const onHand = Number(lot.qtyOnHand || 0);
+        if (onHand <= 0) continue;
+        const take = Math.min(onHand, rem);
+        await tx.update(stockLots).set({ qtyOnHand: (onHand - take).toFixed(2) }).where((0, import_drizzle_orm11.eq)(stockLots.id, lot.id));
+        await tx.insert(stockMoves).values({
+          companyId: shiCompanyId,
+          physicalCompanyId: shiCompanyId,
+          ownerCompanyId: lot.ownerCompanyId ?? shiCompanyId,
+          productId: line.componentId,
+          lotId: lot.id,
+          fromLocation: lot.warehouseLocation || "WH-SHI/RM",
+          toLocation: "Partner Locations/Subcontractors",
+          qty: take.toFixed(3),
+          stockStatus: "available",
+          sourceDocType: "subcontract_resupply",
+          sourceDocId: po.id,
+          sourceDocNumber: po.poNumber,
+          actorUserId: ctx.actorUserId ?? userId,
+          notes: `Resupply komponen subkontrak ${po.poNumber} (BoM ${bom.code}) lot ${lot.lotNumber}`
+        });
+        movesCreated.push({ componentId: line.componentId, qty: take, lotNumber: lot.lotNumber });
+        rem -= take;
+      }
+      if (rem > 1e-3) {
+        throw new Error(
+          `Stok komponen #${line.componentId} tidak cukup untuk resupply subkontrak ${po.poNumber} (kurang ${rem.toFixed(3)}).`
+        );
+      }
+    }
+    const updatedNotes = `${po.notes || ""}
+[RESUPPLIED:${(/* @__PURE__ */ new Date()).toISOString()}]`.trim();
+    const [updatedPo] = await tx.update(purchaseOrders).set({ notes: updatedNotes }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, po.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "resupply_subcontract_po",
+      entityType: "purchase_order",
+      entityId: po.id,
+      summary: `Mengirim ${movesCreated.length} lot komponen resupply untuk PO Subkontrak ${po.poNumber}`
+    });
+    return { purchaseOrder: updatedPo, resupplyMoves: movesCreated };
+  });
+}
+async function receiveSubcontractPo(userId, poId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.");
+  }
+  const shiCompanyId = ctx.companyId;
+  return db.transaction(async (tx) => {
+    const [po] = await tx.select().from(purchaseOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId))).for("update");
+    if (!po) throw new Error("PO Subkontrak tidak ditemukan.");
+    if (po.poScope !== "subcontract") {
+      throw new Error(`PO ${po.poNumber} bukan PO subkontrak.`);
+    }
+    if (po.state === "received") {
+      throw new Error(`PO Subkontrak ${po.poNumber} sudah diterima sebelumnya.`);
+    }
+    if (!po.productId) throw new Error("Produk jadi PO subkontrak tidak valid.");
+    const qtyReceived = Number(po.qty || 0);
+    const lotNumber = input?.lotNumber?.trim() || `SUB-${po.poNumber.replace(/[^A-Z0-9]/gi, "")}-${Date.now().toString().slice(-4)}`;
+    const expiryDate = input?.expiryDate || addYearsDate(2);
+    const [createdLot] = await tx.insert(stockLots).values({
+      userId,
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: po.ownerCompanyId ?? shiCompanyId,
+      ownershipType: "shi_owned",
+      stockStatus: "available",
+      productId: po.productId,
+      lotNumber,
+      warehouseLocation: "WH-SHI/FG",
+      qtyOnHand: qtyReceived.toFixed(2),
+      qtyReserved: "0.00",
+      expiryDate,
+      qcStatus: "passed"
+    }).returning();
+    await tx.insert(stockMoves).values({
+      companyId: shiCompanyId,
+      physicalCompanyId: shiCompanyId,
+      ownerCompanyId: po.ownerCompanyId ?? shiCompanyId,
+      productId: po.productId,
+      lotId: createdLot.id,
+      fromLocation: "Partner Locations/Subcontractors",
+      toLocation: "WH-SHI/FG",
+      qty: qtyReceived.toFixed(3),
+      stockStatus: "available",
+      sourceDocType: "subcontract_receipt",
+      sourceDocId: po.id,
+      sourceDocNumber: po.poNumber,
+      actorUserId: ctx.actorUserId ?? userId,
+      notes: `Penerimaan produk jadi subkontrak ${po.poNumber} lot ${lotNumber}`
+    });
+    const [updatedPo] = await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, po.id)).returning();
+    await writeAuditLog(tx, {
+      companyId: shiCompanyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "receive_subcontract_po",
+      entityType: "purchase_order",
+      entityId: po.id,
+      summary: `Menerima produk jadi PO Subkontrak ${po.poNumber} (${qtyReceived} unit, lot ${lotNumber})`
+    });
+    return { purchaseOrder: updatedPo, lot: createdLot };
+  });
+}
+async function bulkReplaceBomComponent(userId, input, ctx) {
+  if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+  }
+  if (ctx.companyRole === "trading") {
+    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengganti komponen BoM massal.");
+  }
+  const fromId = Number(input.fromComponentId);
+  const toId = Number(input.toComponentId);
+  if (!Number.isInteger(fromId) || !Number.isInteger(toId) || fromId <= 0 || toId <= 0) {
+    throw new Error("Komponen asal dan komponen pengganti wajib dipilih.");
+  }
+  if (fromId === toId) {
+    throw new Error("Komponen asal dan pengganti tidak boleh sama.");
+  }
+  const ratio = Number(input.ratioMultiplier ?? 1);
+  if (!Number.isFinite(ratio) || ratio <= 0) {
+    throw new Error("Rasio konversi kuantitas harus lebih dari 0.");
+  }
+  return db.transaction(async (tx) => {
+    const [fromProd] = await tx.select({ id: products.id, name: products.name }).from(products).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(products.id, fromId), (0, import_drizzle_orm11.eq)(products.userId, userId))).limit(1);
+    const [toProd] = await tx.select({ id: products.id, name: products.name }).from(products).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(products.id, toId), (0, import_drizzle_orm11.eq)(products.userId, userId))).limit(1);
+    if (!fromProd || !toProd) {
+      throw new Error("Produk komponen asal atau pengganti tidak ditemukan.");
+    }
+    const filterBomIds = Array.isArray(input.bomIds) && input.bomIds.length > 0 ? input.bomIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0) : null;
+    const matchingLines = await tx.select().from(bomLines).where(
+      filterBomIds && filterBomIds.length > 0 ? (0, import_drizzle_orm11.and)(
+        (0, import_drizzle_orm11.eq)(bomLines.userId, userId),
+        (0, import_drizzle_orm11.eq)(bomLines.componentId, fromId),
+        (0, import_drizzle_orm11.inArray)(bomLines.bomId, filterBomIds)
+      ) : (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(bomLines.userId, userId), (0, import_drizzle_orm11.eq)(bomLines.componentId, fromId))
+    );
+    if (matchingLines.length === 0) {
+      return { updatedLines: 0, affectedBomIds: [] };
+    }
+    const affectedBomIds = /* @__PURE__ */ new Set();
+    for (const line of matchingLines) {
+      if (line.companyId && line.companyId !== ctx.companyId) continue;
+      const oldQty = Number(line.qtyPerBatch || 0);
+      const nextQty = Number((oldQty * ratio).toFixed(3));
+      await tx.update(bomLines).set({
+        componentId: toId,
+        qtyPerBatch: Math.max(1e-3, nextQty).toFixed(3)
+      }).where((0, import_drizzle_orm11.eq)(bomLines.id, line.id));
+      affectedBomIds.add(line.bomId);
+      await logBomChange(tx, {
+        userId,
+        companyId: ctx.companyId,
+        bomId: line.bomId,
+        changedByUserId: ctx.actorUserId ?? userId,
+        fieldName: "bulk_replace_component",
+        oldValue: `${fromProd.name} (qty ${oldQty})`,
+        newValue: `${toProd.name} (qty ${nextQty})`,
+        summary: input.reason?.trim() ? `Ganti massal: ${fromProd.name} -> ${toProd.name} (${input.reason.trim()})` : `Ganti massal: ${fromProd.name} -> ${toProd.name}`
+      });
+    }
+    const bomIdArr = Array.from(affectedBomIds);
+    await writeAuditLog(tx, {
+      companyId: ctx.companyId,
+      userId: ctx.actorUserId ?? userId,
+      action: "bulk_replace_bom_component",
+      entityType: "bom",
+      entityId: bomIdArr[0] ?? null,
+      summary: `Ganti komponen massal "${fromProd.name}" -> "${toProd.name}" pada ${bomIdArr.length} BoM (${matchingLines.length} baris, rasio ${ratio})`
+    });
+    return { updatedLines: matchingLines.length, affectedBomIds: bomIdArr };
   });
 }
 
@@ -25910,6 +26793,207 @@ function createApiApp() {
         res.json(saved);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal menyimpan routing BoM.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/bulk-replace-component",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "manufacturing", action: "validate_mo" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const result = await bulkReplaceBomComponent(
+          req.workspaceUserId,
+          {
+            fromComponentId: Number(req.body?.fromComponentId),
+            toComponentId: Number(req.body?.toComponentId),
+            bomIds: Array.isArray(req.body?.bomIds) ? req.body.bomIds : void 0,
+            ratioMultiplier: req.body?.ratioMultiplier !== void 0 ? Number(req.body.ratioMultiplier) : 1,
+            reason: req.body?.reason ? String(req.body.reason) : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mengganti komponen BoM secara massal.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/boms/:id/type",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "manufacturing", action: "validate_mo" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const bomType = String(req.body?.bomType || "").trim();
+        if (!["manufacture", "kit", "subcontract"].includes(bomType)) {
+          return res.status(400).json({ error: "Tipe BoM harus salah satu dari: manufacture, kit, subcontract." });
+        }
+        const updated = await updateBomType(
+          req.workspaceUserId,
+          bomId,
+          {
+            bomType,
+            subcontractVendorId: req.body?.subcontractVendorId ? Number(req.body.subcontractVendorId) : null
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui tipe BoM.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.put(
+    "/api/boms/:id/byproducts",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const byproducts = Array.isArray(req.body?.byproducts) ? req.body.byproducts : [];
+        const saved = await saveBomByproducts(
+          req.workspaceUserId,
+          bomId,
+          byproducts,
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyimpan byproduct BoM.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/bom-lines/:id/alternative-group",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requirePermission("manufacturing", "create_mo"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const lineId = Number(req.params.id);
+        if (!Number.isInteger(lineId) || lineId <= 0) {
+          return res.status(400).json({ error: "ID baris BoM tidak valid." });
+        }
+        const updated = await updateBomLineAlternativeGroup(
+          req.workspaceUserId,
+          lineId,
+          req.body?.alternativeGroup ? String(req.body.alternativeGroup) : null,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui grup alternatif komponen.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/boms/:id/subcontract-po",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "manufacturing", action: "create_mo" },
+      { module: "purchase", action: "create_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: "ID BoM tidak valid." });
+        }
+        const po = await createSubcontractPoFromBom(
+          req.workspaceUserId,
+          bomId,
+          {
+            qty: Number(req.body?.qty),
+            vendorId: req.body?.vendorId ? Number(req.body.vendorId) : null,
+            unitCost: req.body?.unitCost !== void 0 ? Number(req.body.unitCost) : void 0,
+            expectedDate: req.body?.expectedDate ? String(req.body.expectedDate) : void 0,
+            notes: req.body?.notes ? String(req.body.notes) : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(po);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal membuat PO subkontrak.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/purchase-orders/:id/subcontract-resupply",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "pick_components" },
+      { module: "manufacturing", action: "create_mo" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "ID PO tidak valid." });
+        }
+        const result = await resupplySubcontractPo(
+          req.workspaceUserId,
+          poId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal mengirim resupply komponen subkontrak.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/purchase-orders/:id/subcontract-receive",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["manufacturer_maklon"] }),
+    requireAnyPermission([
+      { module: "inventory", action: "receive_fg" },
+      { module: "purchase", action: "receive_goods" },
+      { module: "manufacturing", action: "validate_mo" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "ID PO tidak valid." });
+        }
+        const result = await receiveSubcontractPo(
+          req.workspaceUserId,
+          poId,
+          {
+            lotNumber: req.body?.lotNumber ? String(req.body.lotNumber) : void 0,
+            expiryDate: req.body?.expiryDate ? String(req.body.expiryDate) : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menerima produk jadi subkontrak.";
         res.status(400).json({ error: msg });
       }
     })

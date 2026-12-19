@@ -7,6 +7,8 @@ export interface BomCreatePayload {
   batchSize: number;
   dosageForm: string;
   bpomStatus: string;
+  bomType?: 'manufacture' | 'kit' | 'subcontract';
+  subcontractVendorId?: number | null;
   maklonFeePerUnit: number;
   notes: string;
   lines: Array<{

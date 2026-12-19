@@ -95,7 +95,7 @@ interface OdooManufacturingViewProps {
   onPickComponent?: (
     pickingId: number,
     payload?: {
-      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number }>;
+      lines?: Array<{ lineId: number; qtyPicked?: number; lotId?: number; substituteComponentId?: number }>;
       notes?: string;
     }
   ) => Promise<void>;
@@ -257,6 +257,36 @@ interface OdooManufacturingViewProps {
   ) => Promise<void>;
   onUpdateMoQtyToProduce?: (moId: number, qtyToProduce: number) => Promise<void>;
   onResetMoToDraft?: (moId: number) => Promise<void>;
+  onUpdateBomType?: (
+    bomId: number,
+    payload: { bomType: 'manufacture' | 'kit' | 'subcontract'; subcontractVendorId?: number | null }
+  ) => Promise<void>;
+  onSaveBomByproducts?: (
+    bomId: number,
+    byproducts: Array<{
+      productId: number;
+      qtyPerBatch: number;
+      costSharePct: number;
+      notes?: string | null;
+    }>
+  ) => Promise<void>;
+  onUpdateBomLineAlternativeGroup?: (
+    bomLineId: number,
+    alternativeGroup: string | null
+  ) => Promise<void>;
+  onCreateSubcontractPo?: (
+    bomId: number,
+    payload: { qty: number; vendorId?: number | null; unitCost?: number; expectedDate?: string }
+  ) => Promise<void>;
+  onResupplySubcontractPo?: (poId: number) => Promise<void>;
+  onReceiveSubcontractPo?: (poId: number, payload?: { lotNumber?: string }) => Promise<void>;
+  onBulkReplaceBomComponent?: (payload: {
+    fromComponentId: number;
+    toComponentId: number;
+    bomIds?: number[];
+    ratioMultiplier?: number;
+    reason?: string;
+  }) => Promise<void>;
 }
 
 const MO_STAGES = [
@@ -357,6 +387,13 @@ export function OdooManufacturingView({
   onUpdateBomConsumption,
   onUpdateMoQtyToProduce,
   onResetMoToDraft,
+  onUpdateBomType,
+  onSaveBomByproducts,
+  onUpdateBomLineAlternativeGroup,
+  onCreateSubcontractPo,
+  onResupplySubcontractPo,
+  onReceiveSubcontractPo,
+  onBulkReplaceBomComponent,
 }: OdooManufacturingViewProps) {
   useI18n();
   const [viewMode, setViewMode] = useState<
@@ -442,6 +479,22 @@ export function OdooManufacturingView({
     }>
   >([]);
 
+  // TAHAP 3: Byproduct editor, alternative group draft, subcontract PO & bulk replace
+  const [bpEditing, setBpEditing] = useState(false);
+  const [bpDraft, setBpDraft] = useState<
+    Array<{ productId: number; qtyPerBatch: number; costSharePct: number; notes: string }>
+  >([]);
+  const [bpErr, setBpErr] = useState<string | null>(null);
+  const [altGroupDraft, setAltGroupDraft] = useState<Record<number, string>>({});
+  const [subPoQty, setSubPoQty] = useState<string>('100');
+  const [subPoCost, setSubPoCost] = useState<string>('');
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkFromId, setBulkFromId] = useState<number>(0);
+  const [bulkToId, setBulkToId] = useState<number>(0);
+  const [bulkRatio, setBulkRatio] = useState<string>('1');
+  const [bulkReason, setBulkReason] = useState<string>('');
+  const [bulkBomIds, setBulkBomIds] = useState<number[]>([]);
+
   const workcenterMap = useMemo(
     () => new Map<number, Workcenter>((data.workcenters || []).map((w) => [w.id, w])),
     [data.workcenters]
@@ -455,6 +508,10 @@ export function OdooManufacturingView({
   useEffect(() => {
     setBomRoutingEditing(false);
     setBomRoutingDraft([]);
+    setBpEditing(false);
+    setBpDraft([]);
+    setBpErr(null);
+    setAltGroupDraft({});
   }, [selectedBomId]);
 
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
@@ -1875,12 +1932,140 @@ export function OdooManufacturingView({
         {subMenu === 'bom' && (
           <>
             {viewMode === 'list' && (
-              <div className="bg-white border border-slate-200 rounded overflow-hidden">
+              <div className="space-y-3">
+                {!isTradingCompany && onBulkReplaceBomComponent && (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkFromId(data.products[0]?.id || 0);
+                        setBulkToId(data.products[1]?.id || data.products[0]?.id || 0);
+                        setBulkRatio('1');
+                        setBulkReason('');
+                        setBulkBomIds([]);
+                        setBulkOpen((v) => !v);
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold border border-[#017E84] text-[#017E84] bg-white hover:bg-[#017E84]/5 rounded"
+                    >
+                      {bulkOpen ? 'Tutup Ganti Komponen Massal' : 'Ganti Komponen Massal'}
+                    </button>
+                  </div>
+                )}
+
+                {bulkOpen && onBulkReplaceBomComponent && (
+                  <div className="bg-white border border-[#017E84]/40 rounded p-4 space-y-3 text-xs shadow-xs">
+                    <div className="font-semibold text-slate-900">
+                      Ganti Komponen Massal (Lintas Banyak BoM)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Komponen Lama
+                        </label>
+                        <select
+                          value={bulkFromId}
+                          onChange={(e) => setBulkFromId(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          {data.products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              [{p.sku}] {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Komponen Pengganti
+                        </label>
+                        <select
+                          value={bulkToId}
+                          onChange={(e) => setBulkToId(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                        >
+                          {data.products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              [{p.sku}] {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Rasio Qty
+                        </label>
+                        <input
+                          type="number"
+                          min="0.001"
+                          step="0.001"
+                          value={bulkRatio}
+                          onChange={(e) => setBulkRatio(e.target.value)}
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Alasan Perubahan
+                        </label>
+                        <input
+                          type="text"
+                          value={bulkReason}
+                          onChange={(e) => setBulkReason(e.target.value)}
+                          placeholder="Mis. ganti supplier bahan baku"
+                          className="w-full px-2 py-1.5 border border-slate-300 rounded"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-slate-500">
+                        {bulkBomIds.length > 0
+                          ? `Dibatasi ke ${bulkBomIds.length} BoM terpilih.`
+                          : 'Berlaku untuk seluruh BoM aktif yang memakai komponen lama.'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBulkOpen(false)}
+                          className="px-3 py-1.5 border border-slate-300 rounded bg-white hover:bg-slate-50"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            busyId === 'bom-bulk-replace' ||
+                            !bulkFromId ||
+                            !bulkToId ||
+                            bulkFromId === bulkToId
+                          }
+                          onClick={async () => {
+                            await onBulkReplaceBomComponent({
+                              fromComponentId: bulkFromId,
+                              toComponentId: bulkToId,
+                              bomIds: bulkBomIds.length > 0 ? bulkBomIds : undefined,
+                              ratioMultiplier: Number(bulkRatio) || 1,
+                              reason: bulkReason.trim() || undefined,
+                            });
+                            setBulkOpen(false);
+                          }}
+                          className="px-3.5 py-1.5 bg-[#017E84] text-white font-semibold rounded hover:bg-[#01666b] disabled:opacity-60"
+                        >
+                          {busyId === 'bom-bulk-replace'
+                            ? 'Memproses...'
+                            : 'Jalankan Ganti Massal'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-white border border-slate-200 rounded overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                         <th className="py-2.5 px-4">Kode BoM</th>
+                        <th className="py-2.5 px-4">Tipe</th>
                         <th className="py-2.5 px-4">Versi &amp; Status</th>
                         <th className="py-2.5 px-4">Produk Jadi</th>
                         <th className="py-2.5 px-4">Klien</th>
@@ -1917,6 +2102,19 @@ export function OdooManufacturingView({
                                   {b.code}
                                 </td>
                                 <td className="py-2.5 px-4">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border capitalize ${
+                                      b.bomType === 'kit'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : b.bomType === 'subcontract'
+                                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {b.bomType || 'manufacture'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-4">
                                   <span className="font-mono font-semibold text-slate-800">
                                     {b.version || 'v1.0'}
                                   </span>{' '}
@@ -1951,6 +2149,7 @@ export function OdooManufacturingView({
                       ))}
                     </tbody>
                   </table>
+                </div>
                 </div>
               </div>
             )}
@@ -2148,7 +2347,180 @@ export function OdooManufacturingView({
                         )}
                       </div>
                     </div>
+                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
+                      <span className="font-semibold text-slate-700">Tipe BoM</span>
+                      <div className="col-span-2 flex flex-wrap items-center gap-2">
+                        {onUpdateBomType && !isTradingCompany ? (
+                          <>
+                            <select
+                              aria-label="Tipe BoM"
+                              value={
+                                selectedBom.bomType === 'kit' ||
+                                selectedBom.bomType === 'subcontract'
+                                  ? selectedBom.bomType
+                                  : 'manufacture'
+                              }
+                              disabled={busyId === `bom-type-${selectedBom.id}`}
+                              onChange={(e) =>
+                                onUpdateBomType(selectedBom.id, {
+                                  bomType: e.target.value as 'manufacture' | 'kit' | 'subcontract',
+                                  subcontractVendorId: selectedBom.subcontractVendorId ?? null,
+                                })
+                              }
+                              className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800"
+                            >
+                              <option value="manufacture">Manufacture</option>
+                              <option value="kit">Kit (Phantom)</option>
+                              <option value="subcontract">Subcontract</option>
+                            </select>
+                            {selectedBom.bomType === 'subcontract' && (
+                              <select
+                                aria-label="Vendor Subkontrak"
+                                value={selectedBom.subcontractVendorId || ''}
+                                disabled={busyId === `bom-type-${selectedBom.id}`}
+                                onChange={(e) =>
+                                  onUpdateBomType(selectedBom.id, {
+                                    bomType: 'subcontract',
+                                    subcontractVendorId: e.target.value
+                                      ? Number(e.target.value)
+                                      : null,
+                                  })
+                                }
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
+                              >
+                                <option value="">— Pilih Vendor —</option>
+                                {data.partners.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
+                            {selectedBom.bomType || 'manufacture'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
+
+                  {selectedBom.bomType === 'subcontract' && !isTradingCompany && (
+                    <div className="mt-5 p-4 rounded border border-indigo-200 bg-indigo-50/50 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-indigo-900">
+                            Alur Subkontrak (PO Subkontrak → Resupply Komponen → Terima Produk Jadi)
+                          </div>
+                          <div className="text-[11px] text-indigo-700">
+                            Vendor:{' '}
+                            {selectedBom.subcontractVendorId
+                              ? partnerMap.get(selectedBom.subcontractVendorId)?.name || '-'
+                              : 'Belum dipilih'}
+                          </div>
+                        </div>
+                        {onCreateSubcontractPo && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min="1"
+                              value={subPoQty}
+                              onChange={(e) => setSubPoQty(e.target.value)}
+                              className="w-20 px-2 py-1 border border-indigo-200 rounded bg-white font-mono text-right"
+                              placeholder="Qty"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              value={subPoCost}
+                              onChange={(e) => setSubPoCost(e.target.value)}
+                              className="w-28 px-2 py-1 border border-indigo-200 rounded bg-white font-mono text-right"
+                              placeholder="Biaya/unit"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                busyId === `sub-po-${selectedBom.id}` ||
+                                !selectedBom.subcontractVendorId
+                              }
+                              onClick={() =>
+                                onCreateSubcontractPo(selectedBom.id, {
+                                  qty: Number(subPoQty) || 1,
+                                  vendorId: selectedBom.subcontractVendorId,
+                                  unitCost: subPoCost ? Number(subPoCost) : undefined,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-indigo-700 text-white rounded font-semibold hover:bg-indigo-800 disabled:opacity-50"
+                            >
+                              {busyId === `sub-po-${selectedBom.id}`
+                                ? 'Membuat...'
+                                : '+ Buat PO Subkontrak'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {(() => {
+                        const subPos = data.purchaseOrders.filter(
+                          (po) =>
+                            po.poScope === 'subcontract' &&
+                            (String(po.notes || '').includes(`[SUBCONTRACT_BOM:${selectedBom.id}]`) ||
+                              po.productId === selectedBom.productId)
+                        );
+                        if (subPos.length === 0) return null;
+                        return (
+                          <div className="space-y-1.5">
+                            {subPos.map((po) => {
+                              const resupplied = String(po.notes || '').includes('[RESUPPLIED:');
+                              return (
+                                <div
+                                  key={po.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 bg-white border border-indigo-100 rounded px-3 py-2"
+                                >
+                                  <div>
+                                    <span className="font-mono font-bold text-slate-900">
+                                      {po.poNumber}
+                                    </span>{' '}
+                                    · {formatQty(po.qty)} unit ·{' '}
+                                    <span className="capitalize font-medium text-indigo-800">
+                                      {po.state}
+                                    </span>
+                                    {resupplied && (
+                                      <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px]">
+                                        Resupplied
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {onResupplySubcontractPo && !resupplied && po.state !== 'received' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === `sub-resupply-${po.id}`}
+                                        onClick={() => onResupplySubcontractPo(po.id)}
+                                        className="px-2.5 py-1 border border-amber-300 bg-amber-50 text-amber-900 rounded font-semibold hover:bg-amber-100 disabled:opacity-50"
+                                      >
+                                        Kirim Komponen (Resupply)
+                                      </button>
+                                    )}
+                                    {onReceiveSubcontractPo && po.state !== 'received' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === `sub-receive-${po.id}`}
+                                        onClick={() => onReceiveSubcontractPo(po.id)}
+                                        className="px-2.5 py-1 bg-emerald-700 text-white rounded font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                                      >
+                                        Terima Produk Jadi
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
 
                   <div className="mt-8">
                     <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
@@ -2159,6 +2531,7 @@ export function OdooManufacturingView({
                         <tr className="border-b border-slate-200 text-slate-500 font-semibold">
                           <th className="py-2 pr-4">Komponen</th>
                           <th className="py-2 px-4">Sumber Penyediaan</th>
+                          <th className="py-2 px-4">Grup Alternatif</th>
                           <th className="py-2 px-4 text-right">Takaran</th>
                           <th className="py-2 px-4 text-right">Allowance (%)</th>
                           <th className="py-2 pl-4 text-right">Biaya Bahan Pabrik</th>
@@ -2175,6 +2548,10 @@ export function OdooManufacturingView({
                               isClient || isTradingOwned
                                 ? 0
                                 : Math.round(Number(line.qtyPerBatch) * (comp?.unitCost || 0));
+                            const altVal =
+                              altGroupDraft[line.id] !== undefined
+                                ? altGroupDraft[line.id]
+                                : line.alternativeGroup || '';
                             return (
                               <tr key={line.id}>
                                 <td className="py-2.5 pr-4 font-medium text-slate-900">
@@ -2196,6 +2573,37 @@ export function OdooManufacturingView({
                                         ? 'Stok Milik Trading'
                                         : 'Stok Pabrik'}
                                   </span>
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  {onUpdateBomLineAlternativeGroup && !isTradingCompany ? (
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        value={altVal}
+                                        onChange={(e) =>
+                                          setAltGroupDraft((prev) => ({
+                                            ...prev,
+                                            [line.id]: e.target.value,
+                                          }))
+                                        }
+                                        onBlur={() => {
+                                          const trimmed = altVal.trim();
+                                          if (trimmed !== (line.alternativeGroup || '')) {
+                                            onUpdateBomLineAlternativeGroup(
+                                              line.id,
+                                              trimmed || null
+                                            );
+                                          }
+                                        }}
+                                        placeholder="mis. GRP-PEMANIS"
+                                        className="w-28 px-1.5 py-0.5 border border-slate-200 rounded text-[11px] font-mono"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <span className="font-mono text-[11px] text-slate-600">
+                                      {line.alternativeGroup || '—'}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                                   {formatQty(line.qtyPerBatch)} {comp?.uom}
@@ -2550,6 +2958,290 @@ export function OdooManufacturingView({
                         </button>
                       </div>
                     )}
+                  </div>
+
+                  {/* Produk Sampingan (Byproducts) */}
+                  <div className="mt-8">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[#714B67]">
+                          Byproduct (Produk Sampingan)
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Otomatis masuk stok WH-SHI/FG saat MO selesai (total cost share maks 100%).
+                        </div>
+                      </div>
+                      {!isTradingCompany && onSaveBomByproducts && (
+                        <div className="flex items-center gap-2">
+                          {!bpEditing ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = (data.bomByproducts || []).filter(
+                                  (bp) => bp.bomId === selectedBom.id
+                                );
+                                setBpDraft(
+                                  cur.map((bp) => ({
+                                    productId: bp.productId,
+                                    qtyPerBatch: Number(bp.qtyPerBatch),
+                                    costSharePct: Number(bp.costSharePct),
+                                    notes: bp.notes || '',
+                                  }))
+                                );
+                                setBpErr(null);
+                                setBpEditing(true);
+                              }}
+                              className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold"
+                            >
+                              Edit Byproduct
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBpEditing(false);
+                                  setBpErr(null);
+                                }}
+                                className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px]"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `bom-bp-${selectedBom.id}`}
+                                onClick={async () => {
+                                  const total = bpDraft.reduce(
+                                    (s, r) => s + Math.max(0, Number(r.costSharePct || 0)),
+                                    0
+                                  );
+                                  if (total > 100.001) {
+                                    setBpErr(
+                                      `Total cost_share_pct (${total.toFixed(2)}%) tidak boleh melebihi 100%.`
+                                    );
+                                    return;
+                                  }
+                                  setBpErr(null);
+                                  await onSaveBomByproducts(
+                                    selectedBom.id,
+                                    bpDraft
+                                      .filter((r) => r.productId > 0 && r.qtyPerBatch > 0)
+                                      .map((r) => ({
+                                        productId: r.productId,
+                                        qtyPerBatch: r.qtyPerBatch,
+                                        costSharePct: Math.max(0, r.costSharePct),
+                                        notes: r.notes.trim() || null,
+                                      }))
+                                  );
+                                  setBpEditing(false);
+                                }}
+                                style={{ backgroundColor: accentColor }}
+                                className="px-3 py-1 rounded text-white text-[11px] font-semibold disabled:opacity-50"
+                              >
+                                Simpan Byproduct
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {bpErr && (
+                      <div className="mt-2 px-3 py-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-medium">
+                        {bpErr}
+                      </div>
+                    )}
+                    {!bpEditing ? (
+                      (() => {
+                        const bps = (data.bomByproducts || []).filter(
+                          (bp) => bp.bomId === selectedBom.id
+                        );
+                        const totalShare = bps.reduce(
+                          (s, bp) => s + Number(bp.costSharePct || 0),
+                          0
+                        );
+                        return (
+                          <table className="w-full text-left border-collapse text-xs mt-3">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                                <th className="py-2 pr-3">Produk Sampingan</th>
+                                <th className="py-2 px-3 text-right">Qty / Batch</th>
+                                <th className="py-2 px-3 text-right">Cost Share (%)</th>
+                                <th className="py-2 pl-3">Catatan</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {bps.map((bp) => (
+                                <tr key={bp.id}>
+                                  <td className="py-2 pr-3 font-medium text-slate-900">
+                                    {productMap.get(bp.productId)?.name || `Produk #${bp.productId}`}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                    {formatQty(bp.qtyPerBatch)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                    {Number(bp.costSharePct || 0).toFixed(2)}%
+                                  </td>
+                                  <td className="py-2 pl-3 text-slate-500">{bp.notes || '—'}</td>
+                                </tr>
+                              ))}
+                              {bps.length === 0 && (
+                                <tr>
+                                  <td colSpan={4} className="py-3 text-center text-slate-400">
+                                    Belum ada byproduct pada BoM ini.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                            {bps.length > 0 && (
+                              <tfoot>
+                                <tr className="border-t border-slate-200 bg-slate-50/70 font-semibold">
+                                  <td colSpan={2} className="py-2 px-3 text-right">
+                                    Total Cost Share
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono">
+                                    {totalShare.toFixed(2)}%
+                                  </td>
+                                  <td />
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        );
+                      })()
+                    ) : (
+                      <div className="mt-3 space-y-2 text-xs">
+                        {bpDraft.map((row, idx) => (
+                          <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                            <select
+                              value={row.productId}
+                              onChange={(e) => {
+                                const next = [...bpDraft];
+                                next[idx].productId = Number(e.target.value);
+                                setBpDraft(next);
+                              }}
+                              className="col-span-5 px-2 py-1 border border-slate-300 rounded bg-white"
+                            >
+                              {data.products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.uom})
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min="0.001"
+                              step="0.001"
+                              value={row.qtyPerBatch}
+                              onChange={(e) => {
+                                const next = [...bpDraft];
+                                next[idx].qtyPerBatch = Number(e.target.value);
+                                setBpDraft(next);
+                              }}
+                              className="col-span-2 px-2 py-1 border border-slate-300 rounded font-mono text-right"
+                              placeholder="Qty"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              value={row.costSharePct}
+                              onChange={(e) => {
+                                const next = [...bpDraft];
+                                next[idx].costSharePct = Number(e.target.value);
+                                setBpDraft(next);
+                              }}
+                              className="col-span-2 px-2 py-1 border border-slate-300 rounded font-mono text-right"
+                              placeholder="%"
+                            />
+                            <input
+                              type="text"
+                              value={row.notes}
+                              onChange={(e) => {
+                                const next = [...bpDraft];
+                                next[idx].notes = e.target.value;
+                                setBpDraft(next);
+                              }}
+                              className="col-span-2 px-2 py-1 border border-slate-300 rounded"
+                              placeholder="Catatan"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setBpDraft(bpDraft.filter((_, i) => i !== idx))}
+                              className="col-span-1 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBpDraft([
+                              ...bpDraft,
+                              {
+                                productId: data.products[0]?.id || 0,
+                                qtyPerBatch: 1,
+                                costSharePct: 0,
+                                notes: '',
+                              },
+                            ])
+                          }
+                          style={{ color: accentColor }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold hover:underline pt-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Tambah Byproduct
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Log Perubahan BoM */}
+                  <div className="mt-8">
+                    <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
+                      Log Perubahan BoM
+                    </div>
+                    <table className="w-full text-left border-collapse text-xs mt-3">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                          <th className="py-2 pr-3">Waktu</th>
+                          <th className="py-2 px-3">Pengubah</th>
+                          <th className="py-2 px-3">Field</th>
+                          <th className="py-2 px-3">Nilai Lama</th>
+                          <th className="py-2 pl-3">Nilai Baru</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(data.bomChangeLogs || [])
+                          .filter((lg) => lg.bomId === selectedBom.id)
+                          .slice(0, 20)
+                          .map((lg) => (
+                            <tr key={lg.id}>
+                              <td className="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                                {lg.changedAt ? formatDate(lg.changedAt) : '—'}
+                              </td>
+                              <td className="py-2 px-3 text-slate-800">
+                                {lg.changedByName || `User #${lg.changedByUserId ?? lg.userId}`}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11px] text-indigo-700">
+                                {lg.fieldName}
+                              </td>
+                              <td className="py-2 px-3 text-slate-500">{lg.oldValue || '—'}</td>
+                              <td className="py-2 pl-3 font-medium text-slate-900">
+                                {lg.newValue || lg.summary || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        {(data.bomChangeLogs || []).filter((lg) => lg.bomId === selectedBom.id)
+                          .length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-3 text-center text-slate-400">
+                              Belum ada catatan perubahan BoM.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>

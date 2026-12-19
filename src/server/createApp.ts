@@ -139,6 +139,13 @@ import {
   updateBomConsumption,
   updateMoQtyToProduce,
   resetMoToDraft,
+  updateBomType,
+  saveBomByproducts,
+  updateBomLineAlternativeGroup,
+  createSubcontractPoFromBom,
+  resupplySubcontractPo,
+  receiveSubcontractPo,
+  bulkReplaceBomComponent,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -1166,6 +1173,223 @@ export function createApiApp(): express.Express {
         res.json(saved);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal menyimpan routing BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/boms/bulk-replace-component',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const result = await bulkReplaceBomComponent(
+          req.workspaceUserId!,
+          {
+            fromComponentId: Number(req.body?.fromComponentId),
+            toComponentId: Number(req.body?.toComponentId),
+            bomIds: Array.isArray(req.body?.bomIds) ? req.body.bomIds : undefined,
+            ratioMultiplier:
+              req.body?.ratioMultiplier !== undefined ? Number(req.body.ratioMultiplier) : 1,
+            reason: req.body?.reason ? String(req.body.reason) : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengganti komponen BoM secara massal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/boms/:id/type',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const bomType = String(req.body?.bomType || '').trim();
+        if (!['manufacture', 'kit', 'subcontract'].includes(bomType)) {
+          return res
+            .status(400)
+            .json({ error: 'Tipe BoM harus salah satu dari: manufacture, kit, subcontract.' });
+        }
+        const updated = await updateBomType(
+          req.workspaceUserId!,
+          bomId,
+          {
+            bomType,
+            subcontractVendorId: req.body?.subcontractVendorId
+              ? Number(req.body.subcontractVendorId)
+              : null,
+          },
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui tipe BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.put(
+    '/api/boms/:id/byproducts',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const byproducts = Array.isArray(req.body?.byproducts) ? req.body.byproducts : [];
+        const saved = await saveBomByproducts(
+          req.workspaceUserId!,
+          bomId,
+          byproducts,
+          getMutationCtx(req)
+        );
+        res.json(saved);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyimpan byproduct BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/bom-lines/:id/alternative-group',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requirePermission('manufacturing', 'create_mo'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const lineId = Number(req.params.id);
+        if (!Number.isInteger(lineId) || lineId <= 0) {
+          return res.status(400).json({ error: 'ID baris BoM tidak valid.' });
+        }
+        const updated = await updateBomLineAlternativeGroup(
+          req.workspaceUserId!,
+          lineId,
+          req.body?.alternativeGroup ? String(req.body.alternativeGroup) : null,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui grup alternatif komponen.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/boms/:id/subcontract-po',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'purchase', action: 'create_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const po = await createSubcontractPoFromBom(
+          req.workspaceUserId!,
+          bomId,
+          {
+            qty: Number(req.body?.qty),
+            vendorId: req.body?.vendorId ? Number(req.body.vendorId) : null,
+            unitCost: req.body?.unitCost !== undefined ? Number(req.body.unitCost) : undefined,
+            expectedDate: req.body?.expectedDate ? String(req.body.expectedDate) : undefined,
+            notes: req.body?.notes ? String(req.body.notes) : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json(po);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal membuat PO subkontrak.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/:id/subcontract-resupply',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'pick_components' },
+      { module: 'manufacturing', action: 'create_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID PO tidak valid.' });
+        }
+        const result = await resupplySubcontractPo(
+          req.workspaceUserId!,
+          poId,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengirim resupply komponen subkontrak.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/:id/subcontract-receive',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'inventory', action: 'receive_fg' },
+      { module: 'purchase', action: 'receive_goods' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID PO tidak valid.' });
+        }
+        const result = await receiveSubcontractPo(
+          req.workspaceUserId!,
+          poId,
+          {
+            lotNumber: req.body?.lotNumber ? String(req.body.lotNumber) : undefined,
+            expiryDate: req.body?.expiryDate ? String(req.body.expiryDate) : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menerima produk jadi subkontrak.';
         res.status(400).json({ error: msg });
       }
     })
