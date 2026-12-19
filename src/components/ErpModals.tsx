@@ -32,6 +32,7 @@ interface ErpModalsProps {
     batchSize: number;
     dosageForm: string;
     bpomStatus: string;
+    consumption?: 'flexible' | 'warning' | 'strict';
     maklonFeePerUnit: number;
     notes: string;
     lines: Array<{
@@ -119,6 +120,7 @@ export function ErpModals({
   const [bomBatchSize, setBomBatchSize] = useState<number>(100);
   const [bomDosage, setBomDosage] = useState('Kapsul');
   const [bomBpom, setBomBpom] = useState('Terdaftar');
+  const [bomConsumption, setBomConsumption] = useState<'flexible' | 'warning' | 'strict'>('flexible');
   const [bomFee, setBomFee] = useState<number>(10000);
   const [bomLines, setBomLines] = useState<
     Array<{
@@ -376,6 +378,7 @@ export function ErpModals({
                     batchSize: bomBatchSize,
                     dosageForm: bomDosage,
                     bpomStatus: bomBpom,
+                    consumption: bomConsumption,
                     maklonFeePerUnit: bomFee,
                     notes: '',
                     lines: bomLines.filter((l) => l.componentId > 0 && l.qtyPerBatch > 0),
@@ -493,11 +496,28 @@ export function ErpModals({
                     onChange={(e) => setBomBpom(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
                   >
-                    <option value="Draft R&D">Draft R&D</option>
+                    <option value="Draft R&D">Draft R&amp;D</option>
                     <option value="Uji Stabilitas">Uji Stabilitas</option>
                     <option value="Terdaftar">Terdaftar</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Kontrol Konsumsi Bahan (Saat MO Ditutup)
+                </label>
+                <select
+                  value={bomConsumption}
+                  onChange={(e) =>
+                    setBomConsumption(e.target.value as 'flexible' | 'warning' | 'strict')
+                  }
+                  className="w-full px-3 py-2 border border-slate-200 rounded-md bg-white"
+                >
+                  <option value="flexible">Flexible — Lanjut tanpa blokir/peringatan selisih</option>
+                  <option value="warning">Warning — Tampilkan dialog selisih untuk konfirmasi</option>
+                  <option value="strict">Strict — Blokir selisih kecuali role Manager/Admin</option>
+                </select>
               </div>
 
               <div className="pt-2 border-t border-slate-200">

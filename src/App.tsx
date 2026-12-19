@@ -2992,6 +2992,41 @@ export default function App() {
                   ['manufacturing', 'shopfloor']
                 )
               }
+              onUpdateBomConsumption={(bomId, consumption) =>
+                runAction(
+                  `bom-cons-${bomId}`,
+                  () =>
+                    apiRequest(`/api/boms/${bomId}/consumption`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ consumption }),
+                    }),
+                  'Kebijakan konsumsi BoM diperbarui.',
+                  ['manufacturing', 'shopfloor']
+                )
+              }
+              onUpdateMoQtyToProduce={(moId, qtyToProduce) =>
+                runAction(
+                  `qty-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/qty-to-produce`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ qtyToProduce }),
+                    }),
+                  'Qty produksi MO diperbarui & komponen dihitung ulang.',
+                  ['manufacturing', 'shopfloor', 'inventory']
+                )
+              }
+              onResetMoToDraft={(moId) =>
+                runAction(
+                  `reset-draft-mo-${moId}`,
+                  () =>
+                    apiRequest(`/api/manufacturing-orders/${moId}/reset-to-draft`, getToken, {
+                      method: 'POST',
+                    }),
+                  'MO dikembalikan ke status Draft.',
+                  ['manufacturing', 'shopfloor', 'inventory']
+                )
+              }
             />
           )}
 

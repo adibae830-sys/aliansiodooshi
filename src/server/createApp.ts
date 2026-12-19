@@ -136,6 +136,9 @@ import {
   startMoWorkorder,
   pauseMoWorkorder,
   doneMoWorkorder,
+  updateBomConsumption,
+  updateMoQtyToProduce,
+  resetMoToDraft,
 } from '../db/erp.ts';
 import {
   createExternalIntegration,
@@ -328,6 +331,9 @@ export function createApiApp(): express.Express {
       companyCode: req.activeCompany?.code ?? null,
       companyRole: req.activeCompany?.companyRole ?? null,
       actorUserId: req.dbUser?.id ?? null,
+      actorRole: req.dbUser?.role ?? null,
+      companyUserRole: req.activeCompany?.role ?? null,
+      approvalLevel: req.activeCompany?.approvalLevel ?? null,
       canCrossCompanyFinance: req.activeCompany?.canCrossCompanyFinance ?? false,
       isCrossCompanyFinanceSession,
     };
@@ -1085,6 +1091,41 @@ export function createApiApp(): express.Express {
     })
   );
 
+  app.patch(
+    '/api/boms/:id/consumption',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const bomId = Number(req.params.id);
+        if (!Number.isInteger(bomId) || bomId <= 0) {
+          return res.status(400).json({ error: 'ID BoM tidak valid.' });
+        }
+        const consumption = String(req.body?.consumption || '').trim();
+        if (!['flexible', 'warning', 'strict'].includes(consumption)) {
+          return res
+            .status(400)
+            .json({ error: 'Mode konsumsi BoM harus salah satu dari: flexible, warning, strict.' });
+        }
+        const updated = await updateBomConsumption(
+          req.workspaceUserId!,
+          bomId,
+          consumption,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal memperbarui kebijakan konsumsi BoM.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
   app.get(
     '/api/boms/:id/operations',
     requireAuth,
@@ -1537,6 +1578,68 @@ export function createApiApp(): express.Express {
     })
   );
 
+  app.patch(
+    '/api/manufacturing-orders/:id/qty-to-produce',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const qtyToProduce = Number(req.body?.qtyToProduce);
+        if (!Number.isFinite(qtyToProduce) || qtyToProduce <= 0) {
+          return res.status(400).json({ error: 'Qty produksi baru harus lebih dari 0.' });
+        }
+        const updated = await updateMoQtyToProduce(
+          req.workspaceUserId!,
+          moId,
+          qtyToProduce,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengubah qty produksi MO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/manufacturing-orders/:id/reset-to-draft',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['manufacturer_maklon'] }),
+    requireAnyPermission([
+      { module: 'manufacturing', action: 'create_mo' },
+      { module: 'manufacturing', action: 'cancel_mo' },
+      { module: 'manufacturing', action: 'validate_mo' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const moId = Number(req.params.id);
+        if (!Number.isInteger(moId) || moId <= 0) {
+          return res.status(400).json({ error: 'ID MO tidak valid.' });
+        }
+        const updated = await resetMoToDraft(
+          req.workspaceUserId!,
+          moId,
+          getMutationCtx(req)
+        );
+        res.json(updated);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal mengembalikan MO ke Draft.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
   app.post(
     '/api/manufacturing-orders/:id/create-picking',
     requireAuth,
@@ -1733,13 +1836,24 @@ export function createApiApp(): express.Express {
           moId,
           {
             ...rawBody,
+            confirmShortage: rawBody.confirmShortage === true,
+            confirmConsumptionVariance: rawBody.confirmConsumptionVariance === true,
             createBackorder: rawBody.createBackorder === true,
+            backorderLotNumber:
+              typeof rawBody.backorderLotNumber === 'string'
+                ? rawBody.backorderLotNumber
+                : undefined,
           },
           getMutationCtx(req)
         );
         res.json(result);
       } catch (error: unknown) {
-        const errWithMeta = error as Error & { code?: string; shortageItems?: unknown };
+        const errWithMeta = error as Error & {
+          code?: string;
+          shortageItems?: unknown;
+          varianceItems?: unknown;
+          consumptionMode?: string;
+        };
         const msg = errWithMeta instanceof Error ? errWithMeta.message : 'Gagal memvalidasi selesai MO.';
         if (
           errWithMeta?.code === 'SHORTAGE_CONFIRMATION_REQUIRED' ||
@@ -1749,6 +1863,28 @@ export function createApiApp(): express.Express {
             code: 'SHORTAGE_CONFIRMATION_REQUIRED',
             error: msg.replace(/^SHORTAGE_CONFIRMATION_REQUIRED:\s*/, ''),
             shortageItems: errWithMeta.shortageItems || [],
+          });
+        }
+        if (
+          errWithMeta?.code === 'CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED' ||
+          msg.startsWith('CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:')
+        ) {
+          return res.status(409).json({
+            code: 'CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED',
+            consumptionMode: errWithMeta.consumptionMode || 'warning',
+            error: msg.replace(/^CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:\s*/, ''),
+            varianceItems: errWithMeta.varianceItems || [],
+          });
+        }
+        if (
+          errWithMeta?.code === 'CONSUMPTION_STRICT_BLOCKED' ||
+          msg.startsWith('CONSUMPTION_STRICT_BLOCKED:')
+        ) {
+          return res.status(403).json({
+            code: 'CONSUMPTION_STRICT_BLOCKED',
+            consumptionMode: errWithMeta.consumptionMode || 'strict',
+            error: msg.replace(/^CONSUMPTION_STRICT_BLOCKED:\s*/, ''),
+            varianceItems: errWithMeta.varianceItems || [],
           });
         }
         res.status(400).json({ error: msg });

@@ -125,7 +125,9 @@ interface OdooManufacturingViewProps {
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
       confirmShortage?: boolean;
+      confirmConsumptionVariance?: boolean;
       createBackorder?: boolean;
+      backorderLotNumber?: string;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -249,6 +251,12 @@ interface OdooManufacturingViewProps {
     workorderId: number,
     payload?: { durationRealMin?: number; notes?: string }
   ) => Promise<void>;
+  onUpdateBomConsumption?: (
+    bomId: number,
+    consumption: 'flexible' | 'warning' | 'strict'
+  ) => Promise<void>;
+  onUpdateMoQtyToProduce?: (moId: number, qtyToProduce: number) => Promise<void>;
+  onResetMoToDraft?: (moId: number) => Promise<void>;
 }
 
 const MO_STAGES = [
@@ -346,6 +354,9 @@ export function OdooManufacturingView({
   onStartMoWorkorder,
   onPauseMoWorkorder,
   onDoneMoWorkorder,
+  onUpdateBomConsumption,
+  onUpdateMoQtyToProduce,
+  onResetMoToDraft,
 }: OdooManufacturingViewProps) {
   useI18n();
   const [viewMode, setViewMode] = useState<
@@ -940,6 +951,8 @@ export function OdooManufacturingView({
           onStartMoWorkorder={onStartMoWorkorder}
           onPauseMoWorkorder={onPauseMoWorkorder}
           onDoneMoWorkorder={onDoneMoWorkorder}
+          onUpdateMoQtyToProduce={onUpdateMoQtyToProduce}
+          onResetMoToDraft={onResetMoToDraft}
         />
         <NewManufacturingOrderModal
           open={newMoModalOpen}
@@ -2102,6 +2115,38 @@ export function OdooManufacturingView({
                       <span className="col-span-2">
                         {selectedBom.dosageForm} · {selectedBom.bpomStatus}
                       </span>
+                    </div>
+                    <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
+                      <span className="font-semibold text-slate-700">Kontrol Konsumsi</span>
+                      <div className="col-span-2 flex items-center gap-2">
+                        {onUpdateBomConsumption ? (
+                          <select
+                            aria-label="Kebijakan konsumsi bahan BoM"
+                            value={
+                              selectedBom.consumption === 'warning' ||
+                              selectedBom.consumption === 'strict'
+                                ? selectedBom.consumption
+                                : 'flexible'
+                            }
+                            disabled={busyId === `bom-cons-${selectedBom.id}`}
+                            onChange={(e) =>
+                              onUpdateBomConsumption(
+                                selectedBom.id,
+                                e.target.value as 'flexible' | 'warning' | 'strict'
+                              )
+                            }
+                            className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
+                          >
+                            <option value="flexible">Flexible (Lanjut)</option>
+                            <option value="warning">Warning (Dialog Konfirmasi)</option>
+                            <option value="strict">Strict (Blokir non-Manager)</option>
+                          </select>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
+                            {selectedBom.consumption || 'flexible'}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 

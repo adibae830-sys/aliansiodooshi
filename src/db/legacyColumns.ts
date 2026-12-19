@@ -153,6 +153,7 @@ export function normalizeLegacyBom(
     parentBomId: null,
     activatedAt: row.createdAt ?? null,
     activatedByUserId: null,
+    consumption: 'flexible',
   };
 }
 
@@ -257,6 +258,18 @@ export function normalizeLegacyMo(
     autoCreatedFromSo: false,
     parentMoId: null,
     backorderSequence: 0,
+    state:
+      row.stage === 'cancelled'
+        ? 'cancel'
+        : row.stage === 'done'
+          ? 'done'
+          : row.stage === 'draft'
+            ? 'draft'
+            : row.stage === 'qc_passed'
+              ? 'to_close'
+              : row.stage === 'weighing_mixing' || row.stage === 'filling_packaging'
+                ? 'progress'
+                : 'confirmed',
   };
 }
 

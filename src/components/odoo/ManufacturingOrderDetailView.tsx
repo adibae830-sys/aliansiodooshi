@@ -143,7 +143,9 @@ export interface ManufacturingOrderDetailViewProps {
       notes?: string;
       consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
       confirmShortage?: boolean;
+      confirmConsumptionVariance?: boolean;
       createBackorder?: boolean;
+      backorderLotNumber?: string;
     }
   ) => Promise<void>;
   onUpdateMoConsumption?: (
@@ -237,12 +239,15 @@ export interface ManufacturingOrderDetailViewProps {
     workorderId: number,
     payload?: { durationRealMin?: number; notes?: string }
   ) => Promise<void>;
+  onUpdateMoQtyToProduce?: (moId: number, qtyToProduce: number) => Promise<void>;
+  onResetMoToDraft?: (moId: number) => Promise<void>;
 }
 
 const PIPELINE_STAGES = [
   { key: 'draft', idleLabel: 'Draft', activeLabel: 'Draft' },
   { key: 'confirmed', idleLabel: 'Confirmed', activeLabel: 'Confirmed' },
-  { key: 'in_progress', idleLabel: 'In Progress', activeLabel: 'In Progress' },
+  { key: 'progress', idleLabel: 'In Progress', activeLabel: 'In Progress' },
+  { key: 'to_close', idleLabel: 'To Close', activeLabel: 'To Close' },
   { key: 'done', idleLabel: 'Done', activeLabel: 'Done' },
 ] as const;
 
@@ -401,6 +406,8 @@ export function ManufacturingOrderDetailView({
   onStartMoWorkorder,
   onPauseMoWorkorder,
   onDoneMoWorkorder,
+  onUpdateMoQtyToProduce,
+  onResetMoToDraft,
 }: ManufacturingOrderDetailViewProps) {
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale' | 'backorders'>('mo');
@@ -465,9 +472,13 @@ export function ManufacturingOrderDetailView({
     expiryDate?: string;
     notes?: string;
     consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    confirmShortage?: boolean;
+    confirmConsumptionVariance?: boolean;
     createBackorder?: boolean;
+    backorderLotNumber?: string;
   } | null>(null);
   const [backorderDialogOpen, setBackorderDialogOpen] = useState(false);
+  const [backorderLotInput, setBackorderLotInput] = useState('');
   const [pendingBackorderPayload, setPendingBackorderPayload] = useState<{
     outputId?: number;
     actualQtyProduced?: number;
@@ -480,6 +491,34 @@ export function ManufacturingOrderDetailView({
     actualQty: number;
     targetQty: number;
     remainingQty: number;
+  } | null>(null);
+  const [changeQtyModalOpen, setChangeQtyModalOpen] = useState(false);
+  const [newQtyToProduceInput, setNewQtyToProduceInput] = useState('');
+  const [consumptionWarnOpen, setConsumptionWarnOpen] = useState(false);
+  const [consumptionWarnBlocked, setConsumptionWarnBlocked] = useState(false);
+  const [consumptionVarianceList, setConsumptionVarianceList] = useState<
+    Array<{
+      moveId: number;
+      componentName: string;
+      qtyRequired: number;
+      allowancePct: number;
+      maxAllowed: number;
+      qtyConsumed: number;
+      varianceQty: number;
+    }>
+  >([]);
+  const [pendingConsumptionPayload, setPendingConsumptionPayload] = useState<{
+    outputId?: number;
+    actualQtyProduced?: number;
+    rejectQty?: number;
+    wasteQty?: number;
+    batchLotNumber?: string;
+    expiryDate?: string;
+    notes?: string;
+    consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    confirmShortage?: boolean;
+    createBackorder?: boolean;
+    backorderLotNumber?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -1336,20 +1375,62 @@ export function ManufacturingOrderDetailView({
         p.status === 'done'
     );
 
-  // Map DB MO stage to 4-step Odoo pipeline (DRAFT, CONFIRMED, IN PROGRESS, DONE)
-  const pipelineKey = useMemo(() => {
+  // Server-computed Odoo MO state ('draft'|'confirmed'|'progress'|'to_close'|'done'|'cancel')
+  const moState = useMemo(() => {
+    const serverState = selectedMo.state;
+    if (
+      serverState === 'draft' ||
+      serverState === 'confirmed' ||
+      serverState === 'progress' ||
+      serverState === 'to_close' ||
+      serverState === 'done' ||
+      serverState === 'cancel'
+    ) {
+      return serverState;
+    }
     if (selectedMo.stage === 'draft') return 'draft';
     if (selectedMo.stage === 'material_check') return 'confirmed';
-    if (
-      selectedMo.stage === 'weighing_mixing' ||
-      selectedMo.stage === 'filling_packaging' ||
-      selectedMo.stage === 'qc_passed'
-    ) {
-      return 'in_progress';
+    if (selectedMo.stage === 'qc_passed') return 'to_close';
+    if (selectedMo.stage === 'weighing_mixing' || selectedMo.stage === 'filling_packaging') {
+      return 'progress';
     }
     if (selectedMo.stage === 'done') return 'done';
-    return 'cancelled';
-  }, [selectedMo.stage]);
+    return 'cancel';
+  }, [selectedMo.state, selectedMo.stage]);
+
+  const pipelineKey = moState;
+
+  const bomConsumptionMode =
+    bom?.consumption === 'warning' || bom?.consumption === 'strict'
+      ? bom.consumption
+      : 'flexible';
+
+  const isManagerRole =
+    data.user?.role === 'admin' ||
+    data.activeCompany?.role === 'admin' ||
+    data.user?.role === 'manager' ||
+    data.activeCompany?.role === 'manager' ||
+    (typeof data.activeCompany?.approvalLevel === 'number' && data.activeCompany.approvalLevel >= 2);
+
+  const hasAnyConsumption = useMemo(
+    () =>
+      moMoves.some((m) => Number(m.qtyConsumed || 0) > 0 || m.status === 'consumed') ||
+      moOutputs.length > 0 ||
+      hasConfirmedPicking,
+    [moMoves, moOutputs.length, hasConfirmedPicking]
+  );
+
+  const canChangeQtyToProduce =
+    !isTradingCompany &&
+    canPlanMo &&
+    (moState === 'draft' || moState === 'confirmed') &&
+    !hasAnyConsumption;
+
+  const canResetToDraft =
+    !isTradingCompany &&
+    (canPlanMo || canCancelMo || canValidateMo) &&
+    (moState === 'confirmed' || moState === 'cancel') &&
+    !hasAnyConsumption;
 
   const isScheduleOverdue =
     Boolean(selectedMo.scheduledDate) &&
@@ -1760,14 +1841,78 @@ export function ManufacturingOrderDetailView({
     expiryDate?: string;
     notes?: string;
     consumedMoves?: Array<{ moveId: number; qtyConsumed: number }>;
+    confirmShortage?: boolean;
+    confirmConsumptionVariance?: boolean;
     createBackorder?: boolean;
+    backorderLotNumber?: string;
   }) => {
     if (!onValidateMoCompletion || !canValidateMo || isTradingCompany) return;
-    if (shortageOrUnpickedMoves.length > 0) {
+    if (shortageOrUnpickedMoves.length > 0 && !payload.confirmShortage) {
       setPendingValidatePayload(payload);
       setShortageConfirmOpen(true);
       return;
     }
+
+    // Client-side pre-check matching server BoM consumption control (`flexible` | `warning` | `strict`)
+    if (bomConsumptionMode !== 'flexible' && !payload.confirmConsumptionVariance) {
+      const batchBase = Math.max(1, Number(selectedMo.bomBatchSizeSnapshot || bom?.batchSize || 1));
+      const scale = Math.max(0, Number(selectedMo.qtyToProduce || 0)) / batchBase;
+      const bomLineRows = data.bomLines.filter((bl) => bl.bomId === selectedMo.bomId);
+      const blByComp = new Map(bomLineRows.map((bl) => [bl.componentId, bl]));
+      const overrideMap = new Map(
+        (payload.consumedMoves || []).map((cm) => [cm.moveId, Number(cm.qtyConsumed)])
+      );
+      const variances: Array<{
+        moveId: number;
+        componentName: string;
+        qtyRequired: number;
+        allowancePct: number;
+        maxAllowed: number;
+        qtyConsumed: number;
+        varianceQty: number;
+      }> = [];
+      for (const mv of moMoves) {
+        const overrideVal = overrideMap.get(mv.id);
+        const savedConsumed = Number(mv.qtyConsumed || 0);
+        const pickedNet = Math.max(0, Number(mv.qtyPicked || 0) - Number(mv.qtyReturned || 0));
+        const plannedConsumed =
+          overrideVal !== undefined
+            ? overrideVal
+            : savedConsumed > 0
+              ? savedConsumed
+              : pickedNet > 0
+                ? pickedNet
+                : Number(mv.qtyRequired || 0);
+        const reqQty = Number(mv.qtyRequired || 0);
+        const bl = blByComp.get(mv.componentId);
+        const allowancePct = Math.max(0, Number(bl?.allowancePct || 0));
+        const baseFromBom = bl ? Number((Number(bl.qtyPerBatch || 0) * scale).toFixed(3)) : reqQty;
+        const maxAllowed = bl
+          ? Number(Math.max(reqQty, baseFromBom * (1 + allowancePct / 100)).toFixed(3))
+          : reqQty;
+        const minExpected = bl ? Number(Math.min(baseFromBom, reqQty).toFixed(3)) : reqQty;
+        if (plannedConsumed > maxAllowed + 0.001 || plannedConsumed < minExpected - 0.001) {
+          const refQty = plannedConsumed > maxAllowed ? maxAllowed : minExpected;
+          variances.push({
+            moveId: mv.id,
+            componentName: productMap.get(mv.componentId)?.name || `Komponen #${mv.componentId}`,
+            qtyRequired: reqQty,
+            allowancePct,
+            maxAllowed,
+            qtyConsumed: Number(plannedConsumed.toFixed(3)),
+            varianceQty: Number((plannedConsumed - refQty).toFixed(3)),
+          });
+        }
+      }
+      if (variances.length > 0) {
+        setConsumptionVarianceList(variances);
+        setPendingConsumptionPayload(payload);
+        setConsumptionWarnBlocked(bomConsumptionMode === 'strict' && !isManagerRole);
+        setConsumptionWarnOpen(true);
+        return;
+      }
+    }
+
     await onValidateMoCompletion(selectedMo.id, payload);
     setManualConsumedIds({});
     setConsumptionDirty(false);
@@ -1792,6 +1937,9 @@ export function ManufacturingOrderDetailView({
 
     if (targetQty > 0 && actualQty < targetQty - 0.001) {
       const remainingQty = Number(Math.max(0, targetQty - actualQty).toFixed(2));
+      const baseLot = (selectedMo.batchLotNumber || `BATCH-${selectedMo.id}`).replace(/-BO\d+$/i, '');
+      const nextSeq = Number(selectedMo.backorderSequence || 0) + 1;
+      setBackorderLotInput(`${baseLot}-BO${nextSeq}`);
       setPendingBackorderPayload({
         ...payload,
         actualQtyProduced: actualQty,
@@ -3029,11 +3177,51 @@ export function ManufacturingOrderDetailView({
                   )}
                 </>
               )}
+
+            {/* Tombol Ubah qty produksi (sebelum progress) */}
+            {canChangeQtyToProduce && onUpdateMoQtyToProduce && (
+              <button
+                type="button"
+                disabled={busyId === `qty-mo-${selectedMo.id}`}
+                onClick={() => {
+                  setNewQtyToProduceInput(String(Number(selectedMo.qtyToProduce || 0)));
+                  setChangeQtyModalOpen(true);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+              >
+                <SquarePen className="w-3.5 h-3.5" />
+                <span>Ubah qty produksi</span>
+              </button>
+            )}
+
+            {/* Tombol Kembali ke Draft (untuk confirmed / cancel tanpa konsumsi) */}
+            {!isTradingCompany &&
+              onResetMoToDraft &&
+              (moState === 'confirmed' || moState === 'cancel') && (
+                <button
+                  type="button"
+                  disabled={!canResetToDraft || busyId === `reset-draft-mo-${selectedMo.id}`}
+                  onClick={() => onResetMoToDraft(selectedMo.id)}
+                  title={
+                    hasAnyConsumption
+                      ? 'MO sudah memiliki konsumsi/output/picking sehingga tidak dapat dikembalikan ke Draft'
+                      : 'Kembalikan MO ke status Draft'
+                  }
+                  className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {busyId === `reset-draft-mo-${selectedMo.id}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Kembali ke Draft</span>
+                </button>
+              )}
           </div>
 
-          {/* Pipeline Stages (Draft -> Confirmed -> In Progress -> Done) */}
+          {/* Pipeline Stages (Odoo computed state: Draft -> Confirmed -> In Progress -> To Close -> Done) */}
           <div className="flex items-center border border-slate-300 bg-white rounded-md overflow-hidden shrink-0">
-            {pipelineKey === 'cancelled' ? (
+            {pipelineKey === 'cancel' ? (
               <div className="px-3.5 py-1.5 text-[11px] font-bold bg-rose-600 text-white tracking-wide">
                 Cancelled
               </div>
@@ -3043,9 +3231,9 @@ export function ManufacturingOrderDetailView({
                 return (
                   <div
                     key={st.key}
-                    title={`Status MO: ${MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage}`}
+                    title={`State Odoo: ${moState} · Rincian Stage: ${MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage}`}
                     style={isCurrent ? { backgroundColor: accentColor } : undefined}
-                    className={`px-3.5 py-1.5 text-[11px] tracking-wide inline-flex items-center gap-1.5 transition-colors ${
+                    className={`px-3 py-1.5 text-[11px] tracking-wide inline-flex items-center gap-1.5 transition-colors ${
                       idx > 0 ? 'border-l border-slate-200' : ''
                     } ${
                       isCurrent ? 'text-white font-bold' : 'text-slate-500 bg-white font-medium'
@@ -3081,6 +3269,17 @@ export function ManufacturingOrderDetailView({
                     BoM {selectedMo.bomVersionSnapshot}
                   </span>
                 )}
+                <span
+                  className={`px-2 py-0.5 rounded border font-semibold ${
+                    bomConsumptionMode === 'strict'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : bomConsumptionMode === 'warning'
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  Konsumsi: {bomConsumptionMode}
+                </span>
                 {selectedMo.splitSequence && selectedMo.splitSequence > 1 && (
                   <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-mono">
                     Split #{selectedMo.splitSequence}
@@ -5204,12 +5403,10 @@ export function ManufacturingOrderDetailView({
                   const payloadToSend = pendingValidatePayload;
                   setShortageConfirmOpen(false);
                   setPendingValidatePayload(null);
-                  await onValidateMoCompletion(selectedMo.id, {
+                  await submitValidationWithShortageCheck({
                     ...payloadToSend,
                     confirmShortage: true,
                   });
-                  setManualConsumedIds({});
-                  setConsumptionDirty(false);
                 }}
                 style={{ backgroundColor: accentColor }}
                 className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1.5"
@@ -5311,6 +5508,22 @@ export function ManufacturingOrderDetailView({
                   Backorder.
                 </div>
               )}
+
+              <div className="p-3 rounded border border-slate-200 bg-slate-50 space-y-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Lot Batch Baru untuk MO Backorder (Unik per Perusahaan)
+                </label>
+                <input
+                  type="text"
+                  value={backorderLotInput}
+                  onChange={(e) => setBackorderLotInput(e.target.value)}
+                  placeholder="Otomatis jika dikosongkan"
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono text-xs text-slate-900"
+                />
+                <div className="text-[10px] text-slate-500">
+                  Split sequence naik otomatis ke #{Number(selectedMo.splitSequence || 1) + 1}.
+                </div>
+              </div>
             </div>
 
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap justify-end gap-2">
@@ -5350,11 +5563,13 @@ export function ManufacturingOrderDetailView({
                 onClick={async () => {
                   const { actualQty: _a, targetQty: _t, remainingQty: _r, ...basePayload } =
                     pendingBackorderPayload;
+                  const lotTrimmed = backorderLotInput.trim();
                   setBackorderDialogOpen(false);
                   setPendingBackorderPayload(null);
                   await submitValidationWithShortageCheck({
                     ...basePayload,
                     createBackorder: true,
+                    ...(lotTrimmed ? { backorderLotNumber: lotTrimmed } : {}),
                   });
                 }}
                 style={{ backgroundColor: accentColor }}
@@ -5365,6 +5580,197 @@ export function ManufacturingOrderDetailView({
                 )}
                 <span>Buat Backorder</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ubah Qty Produksi Dialog (sebelum progress) */}
+      {changeQtyModalOpen && onUpdateMoQtyToProduce && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Ubah qty produksi"
+            className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div className="font-bold text-slate-900">Ubah qty produksi — {selectedMo.moNumber}</div>
+              <button
+                type="button"
+                onClick={() => setChangeQtyModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-slate-600 leading-relaxed">
+                Mengubah target qty produksi akan otomatis menghitung ulang seluruh baris{' '}
+                <strong>mo_material_moves</strong> mengikuti formula BoM dan mereservasi ulang lot FEFO.
+              </p>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Qty Produksi Baru ({prod?.uom || 'Unit'})
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  value={newQtyToProduceInput}
+                  onKeyDown={handleNumericKeyDown}
+                  onWheel={(e) => e.currentTarget.blur()}
+                  onChange={(e) => setNewQtyToProduceInput(e.target.value)}
+                  className="no-spinner w-full px-3 py-2 border border-slate-300 rounded font-mono text-sm text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setChangeQtyModalOpen(false)}
+                className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  busyId === `qty-mo-${selectedMo.id}` ||
+                  !Number.isFinite(Number(newQtyToProduceInput)) ||
+                  Number(newQtyToProduceInput) <= 0
+                }
+                onClick={async () => {
+                  const val = Number(newQtyToProduceInput);
+                  if (!Number.isFinite(val) || val <= 0) return;
+                  setChangeQtyModalOpen(false);
+                  await onUpdateMoQtyToProduce(selectedMo.id, val);
+                }}
+                style={{ backgroundColor: accentColor }}
+                className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50"
+              >
+                Simpan &amp; Hitung Ulang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BoM Consumption Variance Dialog (warning / strict) */}
+      {consumptionWarnOpen && pendingConsumptionPayload && onValidateMoCompletion && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Kontrol Konsumsi Bahan BoM"
+            className="w-full max-w-2xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
+          >
+            <div
+              className={`px-5 py-3.5 border-b flex items-center justify-between ${
+                consumptionWarnBlocked
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  {consumptionWarnBlocked
+                    ? 'Konsumsi Diblokir (Kebijakan BoM: Strict)'
+                    : `Peringatan Selisih Konsumsi (Kebijakan BoM: ${bomConsumptionMode})`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setConsumptionWarnOpen(false);
+                  setPendingConsumptionPayload(null);
+                }}
+                className="p-1 opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-slate-700 leading-relaxed">
+                {consumptionWarnBlocked
+                  ? 'Terdapat komponen yang pemakaian aktualnya di luar batas target + allowance BoM. Kebijakan Strict memblokir penutupan MO kecuali untuk role Manager / Admin.'
+                  : 'Terdapat perbedaan antara pemakaian aktual (qty_consumed) dan batas target + allowance BoM. Periksa rincian berikut sebelum mengonfirmasi penutupan MO:'}
+              </p>
+              <div className="border border-slate-200 rounded overflow-hidden">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                      <th className="py-2 px-3">Komponen</th>
+                      <th className="py-2 px-3 text-right">Target</th>
+                      <th className="py-2 px-3 text-right">Allowance</th>
+                      <th className="py-2 px-3 text-right">Maks. Diizinkan</th>
+                      <th className="py-2 px-3 text-right">Aktual</th>
+                      <th className="py-2 px-3 text-right">Selisih</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {consumptionVarianceList.map((row) => (
+                      <tr key={row.moveId}>
+                        <td className="py-2 px-3 font-medium text-slate-900">{row.componentName}</td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {formatQty(row.qtyRequired)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-amber-700">
+                          {row.allowancePct.toFixed(2)}%
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {formatQty(row.maxAllowed)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                          {formatQty(row.qtyConsumed)}
+                        </td>
+                        <td
+                          className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
+                            row.varianceQty > 0 ? 'text-rose-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {row.varianceQty > 0 ? '+' : ''}
+                          {formatQty(row.varianceQty)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConsumptionWarnOpen(false);
+                  setPendingConsumptionPayload(null);
+                }}
+                className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
+              >
+                {consumptionWarnBlocked ? 'Tutup' : 'Batal'}
+              </button>
+              {!consumptionWarnBlocked && (
+                <button
+                  type="button"
+                  disabled={busyId === `validate-mo-${selectedMo.id}`}
+                  onClick={async () => {
+                    const payloadToSend = pendingConsumptionPayload;
+                    setConsumptionWarnOpen(false);
+                    setPendingConsumptionPayload(null);
+                    await onValidateMoCompletion(selectedMo.id, {
+                      ...payloadToSend,
+                      confirmConsumptionVariance: true,
+                    });
+                    setManualConsumedIds({});
+                    setConsumptionDirty(false);
+                  }}
+                  style={{ backgroundColor: accentColor }}
+                  className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60"
+                >
+                  Konfirmasi Selisih &amp; Tutup MO
+                </button>
+              )}
             </div>
           </div>
         </div>

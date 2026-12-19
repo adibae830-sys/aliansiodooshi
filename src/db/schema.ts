@@ -365,6 +365,7 @@ export const boms = pgTable('boms', {
   batchSize: numeric('batch_size', { precision: 12, scale: 2 }).notNull().default('100'),
   dosageForm: text('dosage_form').notNull(),
   bpomStatus: text('bpom_status').notNull().default('Terdaftar'),
+  consumption: text('consumption').notNull().default('flexible'), // 'flexible' | 'warning' | 'strict'
   maklonFeePerUnit: integer('maklon_fee_per_unit').notNull().default(0),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow(),
@@ -721,6 +722,7 @@ export const manufacturingOrders = pgTable('manufacturing_orders', {
   yieldPercent: numeric('yield_percent', { precision: 6, scale: 2 }),
   batchLotNumber: text('batch_lot_number').notNull(),
   stage: text('stage').notNull().default('material_check'),
+  state: text('state').notNull().default('confirmed'), // 'draft' | 'confirmed' | 'progress' | 'to_close' | 'done' | 'cancel' (computed from stage + mo_workorders)
   materialStatus: text('material_status').notNull().default('checking'),
   qcNotes: text('qc_notes'),
   planningNotes: text('planning_notes'),

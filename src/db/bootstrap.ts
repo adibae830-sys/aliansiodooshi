@@ -424,6 +424,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !existingTables.has('bom_operations') ||
     !existingTables.has('mo_workorders');
 
+  const hasMissingTahap4StateConsumption =
+    !moCols.has('state') || !bomCols.has('consumption');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -433,7 +436,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingStep6 &&
     !hasMissingStep7 &&
     !hasMissingMoBackorder &&
-    !hasMissingTahap3Workorders
+    !hasMissingTahap3Workorders &&
+    !hasMissingTahap4StateConsumption
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -540,6 +544,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap3Workorders);
     }
+    if (hasMissingTahap4StateConsumption) {
+      const sqlTahap4 = await readMigrationSqlFile('018_mo_state_consumption_lot_unique.sql');
+      if (!sqlTahap4) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 018_mo_state_consumption_lot_unique.sql belum diterapkan di database. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlTahap4);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -561,7 +576,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                     ? 'Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda.'
                     : hasMissingMoBackorder
                       ? 'Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda.'
-                      : 'Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.';
+                      : hasMissingTahap3Workorders
+                        ? 'Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda.'
+                        : 'Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
