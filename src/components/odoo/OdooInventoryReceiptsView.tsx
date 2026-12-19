@@ -1,28 +1,30 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Filter,
   Kanban,
-  Layers,
   List,
   Loader2,
   MoreVertical,
   Plus,
-  Search,
   SlidersHorizontal,
   Star,
-  Trash2,
   X,
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatDate, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
+import {
+  type CustomFilterRule,
+  OdooSearchBar,
+  OdooSearchEmptyState,
+  type SearchCustomFieldOption,
+  type SearchFilterOption,
+  type SearchGroupOption,
+} from './OdooSearchBar';
 import {
   CreateCustomerDoPayload,
   CreateDiPayload,
@@ -146,30 +148,42 @@ type GroupByKey =
   | 'property'
   | `custom:${string}`;
 
-const GROUP_LABELS: Record<string, string> = {
-  status: 'Status',
-  scheduledDate_day: 'Tanggal Terjadwal: Hari',
-  scheduledDate_month: 'Tanggal Terjadwal: Bulan',
-  scheduledDate_year: 'Tanggal Terjadwal: Tahun',
-  sourceDoc: 'Dokumen Sumber',
-  country: 'Negara Tujuan',
-  operationType: 'Tipe Operasi',
-  property: 'Properti',
-};
+const RECEIPT_FILTER_SECTIONS: SearchFilterOption[][] = [
+  [
+    { key: 'todo', label: FILTER_LABELS.todo },
+    { key: 'my_transfers', label: FILTER_LABELS.my_transfers },
+    { key: 'starred', label: FILTER_LABELS.starred },
+  ],
+  [
+    { key: 'draft', label: FILTER_LABELS.draft },
+    { key: 'waiting', label: FILTER_LABELS.waiting },
+    { key: 'ready', label: FILTER_LABELS.ready },
+  ],
+  [
+    { key: 'late', label: FILTER_LABELS.late },
+    { key: 'yesterday', label: FILTER_LABELS.yesterday },
+    { key: 'today', label: FILTER_LABELS.today },
+    { key: 'tomorrow', label: FILTER_LABELS.tomorrow },
+  ],
+  [{ key: 'late_availability', label: FILTER_LABELS.late_availability }],
+  [{ key: 'backorder', label: FILTER_LABELS.backorder }],
+  [{ key: 'warnings', label: FILTER_LABELS.warnings }],
+];
 
-interface CustomFilterRule {
-  id: string;
-  field: 'reference' | 'contact' | 'sourceDoc' | 'operationType' | 'productName';
-  value: string;
-}
+const RECEIPT_CUSTOM_FILTER_FIELDS: SearchCustomFieldOption[] = [
+  { key: 'contact', label: 'Kontak' },
+  { key: 'reference', label: 'Referensi' },
+  { key: 'sourceDoc', label: 'Dokumen Sumber' },
+  { key: 'operationType', label: 'Tipe Operasi' },
+  { key: 'productName', label: 'Produk' },
+];
 
-interface SavedFavoriteSearch {
-  id: string;
-  name: string;
-  filters: FilterKey[];
-  groupBy: GroupByKey;
-  query: string;
-}
+type ReceiptFilterFieldKey =
+  | 'reference'
+  | 'contact'
+  | 'sourceDoc'
+  | 'operationType'
+  | 'productName';
 
 interface UnifiedReceiptRow {
   id: string;
@@ -225,7 +239,6 @@ export function OdooInventoryReceiptsView({
   const STORAGE_COLS_KEY = `${storagePrefix}_cols_v1`;
   const STORAGE_CUSTOM_FIELDS_KEY = `${storagePrefix}_custom_fields_v1`;
   const STORAGE_STARS_KEY = `${storagePrefix}_stars_v1`;
-  const STORAGE_FAVS_KEY = `${storagePrefix}_favs_v1`;
 
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
@@ -281,15 +294,6 @@ export function OdooInventoryReceiptsView({
     }
   });
 
-  const [favorites, setFavorites] = useState<SavedFavoriteSearch[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_FAVS_KEY);
-      return raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
   const [customValues, setCustomValues] = useState<Record<string, Record<string, string>>>({});
 
   useEffect(() => {
@@ -316,14 +320,6 @@ export function OdooInventoryReceiptsView({
     }
   }, [STORAGE_STARS_KEY, starredIds]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_FAVS_KEY, JSON.stringify(favorites));
-    } catch {
-      // ignore
-    }
-  }, [STORAGE_FAVS_KEY, favorites]);
-
   // UI state
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<FilterKey[]>([]);
@@ -337,16 +333,6 @@ export function OdooInventoryReceiptsView({
   const [showColMenu, setShowColMenu] = useState(false);
   const [addingCustomCol, setAddingCustomCol] = useState(false);
   const [newCustomColName, setNewCustomColName] = useState('');
-
-  const [showSearchMenu, setShowSearchMenu] = useState(false);
-  const [showSchedGroupSub, setShowSchedGroupSub] = useState(false);
-  const [showPropertyGroupSub, setShowPropertyGroupSub] = useState(false);
-  const [showCustomGroupSub, setShowCustomGroupSub] = useState(false);
-  const [showCustomFilterForm, setShowCustomFilterForm] = useState(false);
-  const [customFilterField, setCustomFilterField] = useState<CustomFilterRule['field']>('contact');
-  const [customFilterVal, setCustomFilterVal] = useState('');
-  const [showSaveFavForm, setShowSaveFavForm] = useState(false);
-  const [favNameInput, setFavNameInput] = useState('');
   const [showActionsMenu, setShowActionsMenu] = useState(false);
 
   // Quick create modal for "Baru"
@@ -372,17 +358,10 @@ export function OdooInventoryReceiptsView({
     moInfo: string;
   } | null>(null);
 
-  const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        setShowSearchMenu(false);
-      }
       if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
         setShowColMenu(false);
       }
@@ -604,7 +583,7 @@ export function OdooInventoryReceiptsView({
       for (const cf of customFilters) {
         const needle = cf.value.trim().toLowerCase();
         if (!needle) continue;
-        const target = String(row[cf.field] || '').toLowerCase();
+        const target = String(row[cf.field as ReceiptFilterFieldKey] || '').toLowerCase();
         if (!target.includes(needle)) return false;
       }
 
@@ -656,48 +635,60 @@ export function OdooInventoryReceiptsView({
     });
   };
 
-  const toggleFilter = (f: FilterKey) => {
+  const receiptGroupOptions: SearchGroupOption[] = useMemo(
+    () => [
+      { key: 'status', label: 'Status' },
+      {
+        key: 'scheduledDate',
+        label: 'Tanggal Terjadwal',
+        children: [
+          { key: 'scheduledDate_day', label: 'Hari' },
+          { key: 'scheduledDate_month', label: 'Bulan' },
+          { key: 'scheduledDate_year', label: 'Tahun' },
+        ],
+      },
+      { key: 'sourceDoc', label: 'Dokumen Sumber' },
+      { key: 'country', label: 'Negara Tujuan' },
+      { key: 'operationType', label: 'Tipe Operasi' },
+      {
+        key: 'property',
+        label: 'Properti',
+        children: [{ key: 'property', label: 'Kepemilikan Bahan' }],
+      },
+      ...customFields.map((cf) => ({
+        key: `custom:${cf}`,
+        label: cf,
+        section: 'custom' as const,
+      })),
+    ],
+    [customFields]
+  );
+
+  const handleToggleFilter = (key: string) => {
+    const f = key as FilterKey;
     setActiveFilters((prev) =>
       prev.includes(f) ? prev.filter((x) => x !== f) : [...prev, f]
     );
   };
 
-  const addCustomFilter = () => {
-    if (!customFilterVal.trim()) return;
+  const handleAddCustomFilter = (rule: {
+    field: string;
+    fieldLabel: string;
+    value: string;
+  }) => {
     setCustomFilters((prev) => [
       ...prev,
       {
         id: `cf-${Date.now()}`,
-        field: customFilterField,
-        value: customFilterVal.trim(),
+        field: rule.field,
+        fieldLabel: rule.fieldLabel,
+        value: rule.value,
       },
     ]);
-    setCustomFilterVal('');
-    setShowCustomFilterForm(false);
   };
 
-  const saveFavoriteSearch = () => {
-    const name = favNameInput.trim();
-    if (!name) return;
-    setFavorites((prev) => [
-      ...prev,
-      {
-        id: `fav-${Date.now()}`,
-        name,
-        filters: [...activeFilters],
-        groupBy,
-        query: search,
-      },
-    ]);
-    setFavNameInput('');
-    setShowSaveFavForm(false);
-  };
-
-  const applyFavorite = (fav: SavedFavoriteSearch) => {
-    setActiveFilters(fav.filters);
-    setGroupBy(fav.groupBy);
-    setSearch(fav.query);
-    setShowSearchMenu(false);
+  const handleRemoveCustomFilter = (id: string) => {
+    setCustomFilters((prev) => prev.filter((item) => item.id !== id));
   };
 
   const groupedRows = useMemo(() => {
@@ -1029,456 +1020,34 @@ export function OdooInventoryReceiptsView({
           </div>
         </div>
 
-        {/* CENTER ODOO SEARCH BAR (Double-click opens 3-column Filter / Group By / Favorit) */}
-        <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
-          <div
-            onDoubleClick={() => setShowSearchMenu(true)}
-            title="Klik 2x untuk membuka menu Filter, Pengelompokan & Favorit"
-            className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
-              showSearchMenu
-                ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
-                : 'border-[#017E84]/45 hover:border-[#017E84]'
-            }`}
-          >
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-
-            {/* Active Filter Chips */}
-            {activeFilters.map((fk) => (
-              <span
-                key={fk}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#714B67]/12 text-[#714B67] text-[11px] font-medium"
-              >
-                <Filter className="w-2.5 h-2.5" />
-                {FILTER_LABELS[fk]}
-                <button
-                  type="button"
-                  onClick={() => toggleFilter(fk)}
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            {/* Custom Filter Chips */}
-            {customFilters.map((cf) => (
-              <span
-                key={cf.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#714B67]/12 text-[#714B67] text-[11px] font-medium"
-              >
-                <Filter className="w-2.5 h-2.5" />
-                {cf.field}: &quot;{cf.value}&quot;
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCustomFilters((prev) => prev.filter((item) => item.id !== cf.id))
-                  }
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            {/* Active Group-By Chip */}
-            {groupBy && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium">
-                <Layers className="w-2.5 h-2.5" />
-                {GROUP_LABELS[groupBy] || groupBy.replace('custom:', '')}
-                <button
-                  type="button"
-                  onClick={() => setGroupBy('')}
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onDoubleClick={() => setShowSearchMenu(true)}
-              placeholder="Cari ..."
-              className="flex-1 min-w-[110px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowSearchMenu((o) => !o)}
-              title="Buka Filter & Pengelompokan (atau klik 2x kotak pencarian)"
-              className="p-0.5 text-slate-400 hover:text-[#017E84] rounded"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* 3-COLUMN ODOO SEARCH PANEL (Matches image_c1fb24a0.png) */}
-          {showSearchMenu && (
-            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(94vw,660px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
-              {/* COLUMN 1: FILTER */}
-              <div className="py-2.5">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Filter className="w-3.5 h-3.5 text-[#714B67]" />
-                  <span>Filter</span>
-                </div>
-
-                <div className="space-y-0.5">
-                  {(['todo', 'my_transfers', 'starred'] as FilterKey[]).map((fk) => (
-                    <button
-                      key={fk}
-                      type="button"
-                      onClick={() => toggleFilter(fk)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>{FILTER_LABELS[fk]}</span>
-                      {activeFilters.includes(fk) && (
-                        <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <div className="space-y-0.5">
-                  {(['draft', 'waiting', 'ready'] as FilterKey[]).map((fk) => (
-                    <button
-                      key={fk}
-                      type="button"
-                      onClick={() => toggleFilter(fk)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>{FILTER_LABELS[fk]}</span>
-                      {activeFilters.includes(fk) && (
-                        <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <div className="space-y-0.5">
-                  {(['late', 'yesterday', 'today', 'tomorrow'] as FilterKey[]).map((fk) => (
-                    <button
-                      key={fk}
-                      type="button"
-                      onClick={() => toggleFilter(fk)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>{FILTER_LABELS[fk]}</span>
-                      {activeFilters.includes(fk) && (
-                        <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('late_availability')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Ketersediaan Terlambat</span>
-                  {activeFilters.includes('late_availability') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('backorder')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Backorder</span>
-                  {activeFilters.includes('backorder') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('warnings')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Peringatan</span>
-                  {activeFilters.includes('warnings') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => setShowCustomFilterForm((v) => !v)}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
-                >
-                  Filter Kustom...
-                </button>
-
-                {showCustomFilterForm && (
-                  <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
-                    <select
-                      value={customFilterField}
-                      onChange={(e) =>
-                        setCustomFilterField(e.target.value as CustomFilterRule['field'])
-                      }
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    >
-                      <option value="contact">Kontak</option>
-                      <option value="reference">Referensi</option>
-                      <option value="sourceDoc">Dokumen Sumber</option>
-                      <option value="operationType">Tipe Operasi</option>
-                      <option value="productName">Produk</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={customFilterVal}
-                      onChange={(e) => setCustomFilterVal(e.target.value)}
-                      placeholder="Mengandung teks..."
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={addCustomFilter}
-                      className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      Terapkan Filter
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
-              <div className="py-2.5">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-[#017E84]" />
-                  <span>Dikelompokkan berdasarkan</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setGroupBy((g) => (g === 'status' ? '' : 'status'))}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Status</span>
-                  {groupBy === 'status' && <Check className="w-3.5 h-3.5 text-[#017E84]" />}
-                </button>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowSchedGroupSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Tanggal Terjadwal</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showSchedGroupSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {(
-                        [
-                          { k: 'scheduledDate_day', label: 'Hari' },
-                          { k: 'scheduledDate_month', label: 'Bulan' },
-                          { k: 'scheduledDate_year', label: 'Tahun' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.k}
-                          type="button"
-                          onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
-                          className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                        >
-                          <span>{opt.label}</span>
-                          {groupBy === opt.k && (
-                            <Check className="w-3 h-3 text-[#017E84]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setGroupBy((g) => (g === 'sourceDoc' ? '' : 'sourceDoc'))
-                  }
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Dokumen Sumber</span>
-                  {groupBy === 'sourceDoc' && (
-                    <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGroupBy((g) => (g === 'country' ? '' : 'country'))}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Negara Tujuan</span>
-                  {groupBy === 'country' && <Check className="w-3.5 h-3.5 text-[#017E84]" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setGroupBy((g) => (g === 'operationType' ? '' : 'operationType'))
-                  }
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Tipe Operasi</span>
-                  {groupBy === 'operationType' && (
-                    <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                  )}
-                </button>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowPropertyGroupSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Properti</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showPropertyGroupSub && (
-                    <div className="pl-6 pr-3 py-1 bg-slate-50/70">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setGroupBy((g) => (g === 'property' ? '' : 'property'))
-                        }
-                        className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                      >
-                        <span>Kepemilikan Bahan</span>
-                        {groupBy === 'property' && (
-                          <Check className="w-3 h-3 text-[#017E84]" />
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowCustomGroupSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Kelompok Kustom</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showCustomGroupSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {customFields.length === 0 ? (
-                        <div className="text-[11px] text-slate-400">
-                          Tambahkan bidang kustom di tabel terlebih dahulu
-                        </div>
-                      ) : (
-                        customFields.map((cf) => {
-                          const gk: GroupByKey = `custom:${cf}`;
-                          return (
-                            <button
-                              key={cf}
-                              type="button"
-                              onClick={() => setGroupBy((g) => (g === gk ? '' : gk))}
-                              className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                            >
-                              <span>{cf}</span>
-                              {groupBy === gk && (
-                                <Check className="w-3 h-3 text-[#017E84]" />
-                              )}
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* COLUMN 3: FAVORIT */}
-              <div className="py-2.5">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                  <span>Favorit</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSaveFavForm((s) => !s)}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Save search</span>
-                  <span className="text-[10px] text-slate-500">▾</span>
-                </button>
-
-                {showSaveFavForm && (
-                  <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-y border-slate-100 mt-1">
-                    <input
-                      type="text"
-                      value={favNameInput}
-                      onChange={(e) => setFavNameInput(e.target.value)}
-                      placeholder="Nama pencarian favorit..."
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={saveFavoriteSearch}
-                      className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      Simpan
-                    </button>
-                  </div>
-                )}
-
-                {favorites.length > 0 && (
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 space-y-0.5">
-                    {favorites.map((fav) => (
-                      <div
-                        key={fav.id}
-                        className="px-3.5 py-1 hover:bg-slate-100 flex items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => applyFavorite(fav)}
-                          className="text-left text-slate-700 hover:text-[#017E84] truncate flex-1"
-                        >
-                          {fav.name}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFavorites((prev) => prev.filter((x) => x.id !== fav.id))
-                          }
-                          className="text-slate-400 hover:text-rose-600"
-                          title="Hapus favorit"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* CENTER ODOO SEARCH BAR */}
+        <OdooSearchBar
+          storageKey={storagePrefix}
+          accentColor={accentColor}
+          search={search}
+          onSearchChange={setSearch}
+          placeholder={
+            isDelivery
+              ? 'Cari pengiriman, DO, kontak, SO, produk...'
+              : 'Cari penerimaan, GR/PO, kontak, produk...'
+          }
+          filterSections={RECEIPT_FILTER_SECTIONS}
+          activeFilters={activeFilters}
+          onToggleFilter={handleToggleFilter}
+          customFilterFields={RECEIPT_CUSTOM_FILTER_FIELDS}
+          customFilters={customFilters}
+          onAddCustomFilter={handleAddCustomFilter}
+          onRemoveCustomFilter={handleRemoveCustomFilter}
+          groupOptions={receiptGroupOptions}
+          groupBy={groupBy}
+          onChangeGroupBy={(k) => setGroupBy(k as GroupByKey)}
+          customGroupEmptyHint="Tambahkan bidang kustom di tabel terlebih dahulu"
+          onApplyAll={(next) => {
+            setActiveFilters(next.filters as FilterKey[]);
+            setGroupBy(next.groupBy as GroupByKey);
+            setSearch(next.query);
+          }}
+        />
 
         {/* RIGHT PAGER + 4-VIEW SWITCHER (List, Kanban, Calendar, Activity) */}
         <div className="flex items-center gap-2 shrink-0">
@@ -1710,100 +1279,100 @@ export function OdooInventoryReceiptsView({
               </table>
             </div>
 
-            {/* EMPTY STATE MATCHING image_1a1b3cfb.png */}
+            {/* EMPTY STATE */}
             {filteredRows.length === 0 && (
-              <div className="flex-1 flex flex-col items-center justify-center py-16 px-4 text-center">
-                {/* Barcode Scanner Illustration SVG */}
-                <svg
-                  viewBox="0 0 120 120"
-                  className="w-28 h-28 mb-4 text-slate-700"
-                  fill="none"
-                >
-                  <rect
-                    x="44"
-                    y="16"
-                    width="34"
-                    height="56"
-                    rx="6"
-                    transform="rotate(-18 44 16)"
-                    fill="#1E293B"
+              activeFilters.length > 0 || customFilters.length > 0 || search.trim() ? (
+                <div className="flex-1 flex items-center justify-center py-14">
+                  <OdooSearchEmptyState
+                    hasActiveFilter
+                    onReset={() => {
+                      setActiveFilters([]);
+                      setCustomFilters([]);
+                      setGroupBy('');
+                      setSearch('');
+                    }}
                   />
-                  <rect
-                    x="48"
-                    y="22"
-                    width="26"
-                    height="34"
-                    rx="3"
-                    transform="rotate(-18 48 22)"
-                    fill="#F8FAFC"
-                  />
-                  <rect
-                    x="53"
-                    y="27"
-                    width="14"
-                    height="3"
-                    rx="1"
-                    transform="rotate(-18 53 27)"
-                    fill="#CBD5E1"
-                  />
-                  <rect
-                    x="55"
-                    y="34"
-                    width="16"
-                    height="3"
-                    rx="1"
-                    transform="rotate(-18 55 34)"
-                    fill="#CBD5E1"
-                  />
-                  <path
-                    d="M54 66 L48 102 C47 107 52 110 58 109 L64 108 L68 68 Z"
-                    fill="#334155"
-                  />
-                  <rect
-                    x="37"
-                    y="30"
-                    width="4"
-                    height="10"
-                    rx="1.5"
-                    transform="rotate(-18 37 30)"
-                    fill="#F59E0B"
-                  />
-                </svg>
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center py-16 px-4 text-center">
+                  {/* Barcode Scanner Illustration SVG */}
+                  <svg
+                    viewBox="0 0 120 120"
+                    className="w-28 h-28 mb-4 text-slate-700"
+                    fill="none"
+                  >
+                    <rect
+                      x="44"
+                      y="16"
+                      width="34"
+                      height="56"
+                      rx="6"
+                      transform="rotate(-18 44 16)"
+                      fill="#1E293B"
+                    />
+                    <rect
+                      x="48"
+                      y="22"
+                      width="26"
+                      height="34"
+                      rx="3"
+                      transform="rotate(-18 48 22)"
+                      fill="#F8FAFC"
+                    />
+                    <rect
+                      x="53"
+                      y="27"
+                      width="14"
+                      height="3"
+                      rx="1"
+                      transform="rotate(-18 53 27)"
+                      fill="#CBD5E1"
+                    />
+                    <rect
+                      x="55"
+                      y="34"
+                      width="16"
+                      height="3"
+                      rx="1"
+                      transform="rotate(-18 55 34)"
+                      fill="#CBD5E1"
+                    />
+                    <path
+                      d="M54 66 L48 102 C47 107 52 110 58 109 L64 108 L68 68 Z"
+                      fill="#334155"
+                    />
+                    <rect
+                      x="37"
+                      y="30"
+                      width="4"
+                      height="10"
+                      rx="1.5"
+                      transform="rotate(-18 37 30)"
+                      fill="#F59E0B"
+                    />
+                  </svg>
 
-                <h2 className="text-base font-semibold text-slate-900">
-                  {isDelivery
-                    ? 'Belum ada pengiriman! Otomatiskan mereka dengan pesanan penjualan.'
-                    : 'Belum ada tanda terima! Otomatiskan mereka dengan pesanan pembelian.'}
-                </h2>
-                <p className="mt-1.5 text-xs text-slate-500 max-w-md leading-relaxed">
-                  {isDelivery
-                    ? 'Kurangi back order dengan reservasi, manajemen lokasi, pengajuan pemulihan cerdas, konektor pengiriman, barcode scanner, dsb.'
-                    : 'Kurangi kehabisan stok dengan peringatan, barcode aplikasi, pemulihan proposisi, pelacakan manajemen lokasi, QC, dsb.'}
-                </p>
-                <div className="mt-4 flex items-center gap-2">
-                  {(activeFilters.length > 0 || customFilters.length > 0 || search.trim()) && (
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {isDelivery
+                      ? 'Belum ada pengiriman! Otomatiskan mereka dengan pesanan penjualan.'
+                      : 'Belum ada tanda terima! Otomatiskan mereka dengan pesanan pembelian.'}
+                  </h2>
+                  <p className="mt-1.5 text-xs text-slate-500 max-w-md leading-relaxed">
+                    {isDelivery
+                      ? 'Kurangi back order dengan reservasi, manajemen lokasi, pengajuan pemulihan cerdas, konektor pengiriman, barcode scanner, dsb.'
+                      : 'Kurangi kehabisan stok dengan peringatan, barcode aplikasi, pemulihan proposisi, pelacakan manajemen lokasi, QC, dsb.'}
+                  </p>
+                  <div className="mt-4 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveFilters([]);
-                        setCustomFilters([]);
-                        setGroupBy('');
-                        setSearch('');
-                      }}
-                      className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded"
+                      onClick={() => onJumpToApp(isDelivery ? 'sales' : 'purchase')}
+                      className="px-4 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded shadow-2xs"
                     >
-                      Reset Filter
+                      {isDelivery ? 'Pesanan Penjualan' : 'Pesanan Pembelian'}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onJumpToApp(isDelivery ? 'sales' : 'purchase')}
-                    className="px-4 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded shadow-2xs"
-                  >
-                    {isDelivery ? 'Pesanan Penjualan' : 'Pesanan Pembelian'}
-                  </button>
+                  </div>
                 </div>
-              </div>
+              )
             )}
           </div>
         )}

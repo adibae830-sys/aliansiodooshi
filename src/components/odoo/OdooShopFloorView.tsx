@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatQty, MO_MATERIAL_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 
 export type ShopFloorSubMenu =
   | 'all'
@@ -51,18 +53,43 @@ export function OdooShopFloorView({
   onAdvanceStage,
   onJumpToApp,
 }: OdooShopFloorViewProps) {
+  const [search, setSearch] = useState('');
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
+  const q = search.trim().toLowerCase();
 
   const activeMos = data.manufacturingOrders.filter((m) => {
     if (m.stage === 'done' || m.stage === 'cancelled') return false;
     if (subMenu !== 'all' && m.stage !== subMenu) return false;
+    if (q) {
+      const prod = productMap.get(m.productId);
+      const client = partnerMap.get(m.clientId);
+      const hay = `${m.moNumber} ${prod?.name || ''} ${prod?.sku || ''} ${client?.name || ''} ${m.batchLotNumber || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
+      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-sm font-semibold text-slate-800 whitespace-nowrap">
+          Lantai Produksi (Shop Floor)
+        </div>
+        <OdooSearchBar
+          search={search}
+          onSearchChange={setSearch}
+          accentColor={accentColor}
+          placeholder="Cari nomor MO, produk, klien, nomor lot..."
+          showFilters={false}
+          showGroupBy={false}
+          showFavorites={false}
+          maxWidthClass="max-w-md"
+          className="sm:ml-auto"
+        />
+      </div>
       {isTradingCompany && (
         <div className="mx-4 sm:mx-6 mt-4 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900 font-medium">
           Mode Hanya Baca (Perusahaan Trading — eksekusi lantai produksi dikelola oleh PT SHI).
@@ -201,8 +228,17 @@ export function OdooShopFloorView({
         })}
 
         {activeMos.length === 0 && (
-          <div className="col-span-full bg-white border border-slate-200 rounded p-10 text-center text-xs text-slate-500">
-            Tidak ada batch produksi aktif pada workcenter ini.
+          <div className="col-span-full bg-white border border-slate-200 rounded">
+            <OdooSearchEmptyState
+              hasActiveFilter={Boolean(q)}
+              title={
+                q
+                  ? 'Tidak ada batch produksi yang cocok'
+                  : 'Tidak ada batch produksi aktif pada workcenter ini'
+              }
+              onReset={() => setSearch('')}
+              resetLabel="Reset Pencarian"
+            />
           </div>
         )}
       </div>

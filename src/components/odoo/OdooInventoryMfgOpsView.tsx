@@ -1,27 +1,30 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Filter,
   Kanban,
   Layers,
   List,
   MoreVertical,
   Plus,
-  Search,
   SlidersHorizontal,
   Star,
-  Trash2,
   X,
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatQty } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { useErpActions } from '../../context/ErpActionsContext';
+import {
+  type CustomFilterRule,
+  OdooSearchBar,
+  OdooSearchEmptyState,
+  type SearchCustomFieldOption,
+  type SearchFilterOption,
+  type SearchGroupOption,
+} from './OdooSearchBar';
 
 interface OdooInventoryMfgOpsViewProps {
   data: ErpWorkspace;
@@ -134,31 +137,53 @@ type GroupByKey =
   | 'deadline_year'
   | `custom:${string}`;
 
-const GROUP_LABELS: Record<string, string> = {
-  product: 'Produk',
-  status: 'Status',
-  materialStatus: 'Ketersediaan Material',
-  date_day: 'Tanggal: Hari',
-  date_month: 'Tanggal: Bulan',
-  date_year: 'Tanggal: Tahun',
-  deadline_day: 'Batas waktu: Hari',
-  deadline_month: 'Batas waktu: Bulan',
-  deadline_year: 'Batas waktu: Tahun',
-};
+const MFG_FILTER_SECTIONS: SearchFilterOption[][] = [
+  [
+    { key: 'todo', label: FILTER_LABELS.todo },
+    { key: 'unbuild', label: FILTER_LABELS.unbuild },
+    { key: 'done', label: FILTER_LABELS.done },
+    { key: 'cancelled', label: FILTER_LABELS.cancelled },
+  ],
+  [{ key: 'starred', label: FILTER_LABELS.starred }],
+  [
+    { key: 'draft', label: FILTER_LABELS.draft },
+    { key: 'confirmed', label: FILTER_LABELS.confirmed },
+    { key: 'in_progress', label: FILTER_LABELS.in_progress },
+  ],
+  [
+    { key: 'mo_pending', label: FILTER_LABELS.mo_pending },
+    { key: 'mo_ready', label: FILTER_LABELS.mo_ready },
+  ],
+  [
+    { key: 'late', label: FILTER_LABELS.late },
+    { key: 'delayed_prod', label: FILTER_LABELS.delayed_prod },
+    { key: 'components_available', label: FILTER_LABELS.components_available },
+    { key: 'late_availability', label: FILTER_LABELS.late_availability },
+  ],
+  [{ key: 'my_mo', label: FILTER_LABELS.my_mo }],
+  [
+    {
+      key: 'date',
+      label: 'Tanggal',
+      children: [
+        { key: 'date_yesterday', label: 'Kemarin' },
+        { key: 'date_today', label: 'Hari Ini' },
+        { key: 'date_tomorrow', label: 'Besok' },
+      ],
+    },
+  ],
+  [{ key: 'warnings', label: FILTER_LABELS.warnings }],
+];
 
-interface CustomFilterRule {
-  id: string;
-  field: 'reference' | 'product' | 'source' | 'lot' | 'bomCode';
-  value: string;
-}
+const MFG_CUSTOM_FILTER_FIELDS: SearchCustomFieldOption[] = [
+  { key: 'product', label: 'Produk' },
+  { key: 'reference', label: 'Referensi' },
+  { key: 'source', label: 'Sumber' },
+  { key: 'lot', label: 'Nomor Seri/Lot' },
+  { key: 'bomCode', label: 'Kode BOM' },
+];
 
-interface SavedFavoriteSearch {
-  id: string;
-  name: string;
-  filters: FilterKey[];
-  groupBy: GroupByKey;
-  query: string;
-}
+type MfgFilterFieldKey = 'reference' | 'product' | 'source' | 'lot' | 'bomCode';
 
 interface UnifiedMfgRow {
   id: string;
@@ -186,7 +211,6 @@ interface UnifiedMfgRow {
 const STORAGE_COLS_KEY = 'herbamaklon_mfg_ops_cols_v1';
 const STORAGE_CUSTOM_FIELDS_KEY = 'herbamaklon_mfg_ops_custom_fields_v1';
 const STORAGE_STARS_KEY = 'herbamaklon_mfg_ops_stars_v1';
-const STORAGE_FAVS_KEY = 'herbamaklon_mfg_ops_favs_v1';
 
 function isoOffsetDays(days: number): string {
   const d = new Date();
@@ -261,15 +285,6 @@ export function OdooInventoryMfgOpsView({
     }
   });
 
-  const [favorites, setFavorites] = useState<SavedFavoriteSearch[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_FAVS_KEY);
-      return raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
   const [customValues, setCustomValues] = useState<Record<string, Record<string, string>>>({});
 
   useEffect(() => {
@@ -296,14 +311,6 @@ export function OdooInventoryMfgOpsView({
     }
   }, [starredIds]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_FAVS_KEY, JSON.stringify(favorites));
-    } catch {
-      // ignore
-    }
-  }, [favorites]);
-
   // UI state
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<FilterKey[]>([]);
@@ -317,17 +324,6 @@ export function OdooInventoryMfgOpsView({
   const [showColMenu, setShowColMenu] = useState(false);
   const [addingCustomCol, setAddingCustomCol] = useState(false);
   const [newCustomColName, setNewCustomColName] = useState('');
-
-  const [showSearchMenu, setShowSearchMenu] = useState(false);
-  const [showFilterDateSub, setShowFilterDateSub] = useState(false);
-  const [showGroupDateSub, setShowGroupDateSub] = useState(false);
-  const [showGroupDeadlineSub, setShowGroupDeadlineSub] = useState(false);
-  const [showCustomGroupSub, setShowCustomGroupSub] = useState(false);
-  const [showCustomFilterForm, setShowCustomFilterForm] = useState(false);
-  const [customFilterField, setCustomFilterField] = useState<CustomFilterRule['field']>('product');
-  const [customFilterVal, setCustomFilterVal] = useState('');
-  const [showSaveFavForm, setShowSaveFavForm] = useState(false);
-  const [favNameInput, setFavNameInput] = useState('');
   const [showActionsMenu, setShowActionsMenu] = useState(false);
 
   // Create New MO modal
@@ -343,17 +339,10 @@ export function OdooInventoryMfgOpsView({
   const [newMoNotes, setNewMoNotes] = useState('');
   const [submittingMo, setSubmittingMo] = useState(false);
 
-  const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const colMenuRef = useRef<HTMLTableHeaderCellElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        setShowSearchMenu(false);
-      }
       if (colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
         setShowColMenu(false);
       }
@@ -472,7 +461,7 @@ export function OdooInventoryMfgOpsView({
       for (const cf of customFilters) {
         const needle = cf.value.trim().toLowerCase();
         if (!needle) continue;
-        const target = String(row[cf.field] || '').toLowerCase();
+        const target = String(row[cf.field as MfgFilterFieldKey] || '').toLowerCase();
         if (!target.includes(needle)) return false;
       }
 
@@ -524,48 +513,63 @@ export function OdooInventoryMfgOpsView({
     });
   };
 
-  const toggleFilter = (f: FilterKey) => {
+  const mfgGroupOptions: SearchGroupOption[] = useMemo(
+    () => [
+      { key: 'product', label: 'Produk' },
+      { key: 'status', label: 'Status' },
+      { key: 'materialStatus', label: 'Ketersediaan Material' },
+      {
+        key: 'date',
+        label: 'Tanggal',
+        children: [
+          { key: 'date_day', label: 'Hari' },
+          { key: 'date_month', label: 'Bulan' },
+          { key: 'date_year', label: 'Tahun' },
+        ],
+      },
+      {
+        key: 'deadline',
+        label: 'Batas waktu',
+        children: [
+          { key: 'deadline_day', label: 'Hari' },
+          { key: 'deadline_month', label: 'Bulan' },
+          { key: 'deadline_year', label: 'Tahun' },
+        ],
+      },
+      ...customFields.map((cf) => ({
+        key: `custom:${cf}`,
+        label: cf,
+        section: 'custom' as const,
+      })),
+    ],
+    [customFields]
+  );
+
+  const handleToggleFilter = (key: string) => {
+    const f = key as FilterKey;
     setActiveFilters((prev) =>
       prev.includes(f) ? prev.filter((x) => x !== f) : [...prev, f]
     );
   };
 
-  const addCustomFilter = () => {
-    if (!customFilterVal.trim()) return;
+  const handleAddCustomFilter = (rule: {
+    field: string;
+    fieldLabel: string;
+    value: string;
+  }) => {
     setCustomFilters((prev) => [
       ...prev,
       {
         id: `cf-${Date.now()}`,
-        field: customFilterField,
-        value: customFilterVal.trim(),
+        field: rule.field,
+        fieldLabel: rule.fieldLabel,
+        value: rule.value,
       },
     ]);
-    setCustomFilterVal('');
-    setShowCustomFilterForm(false);
   };
 
-  const saveFavoriteSearch = () => {
-    const name = favNameInput.trim();
-    if (!name) return;
-    setFavorites((prev) => [
-      ...prev,
-      {
-        id: `fav-${Date.now()}`,
-        name,
-        filters: [...activeFilters],
-        groupBy,
-        query: search,
-      },
-    ]);
-    setFavNameInput('');
-    setShowSaveFavForm(false);
-  };
-
-  const applyFavorite = (fav: SavedFavoriteSearch) => {
-    setActiveFilters(fav.filters);
-    setGroupBy(fav.groupBy);
-    setSearch(fav.query);
-    setShowSearchMenu(false);
+  const handleRemoveCustomFilter = (id: string) => {
+    setCustomFilters((prev) => prev.filter((item) => item.id !== id));
   };
 
   const groupedRows = useMemo(() => {
@@ -704,500 +708,30 @@ export function OdooInventoryMfgOpsView({
           </div>
         </div>
 
-        {/* CENTER ODOO SEARCH BAR (Double-click opens 3-column Filter / Group By / Favorit) */}
-        <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
-          <div
-            onDoubleClick={() => setShowSearchMenu(true)}
-            title="Klik 2x untuk membuka menu Filter, Pengelompokan & Favorit"
-            className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
-              showSearchMenu
-                ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
-                : 'border-[#017E84]/45 hover:border-[#017E84]'
-            }`}
-          >
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-
-            {activeFilters.map((fk) => (
-              <span
-                key={fk}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#714B67]/12 text-[#714B67] text-[11px] font-medium"
-              >
-                <Filter className="w-2.5 h-2.5" />
-                {FILTER_LABELS[fk]}
-                <button
-                  type="button"
-                  onClick={() => toggleFilter(fk)}
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            {customFilters.map((cf) => (
-              <span
-                key={cf.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#714B67]/12 text-[#714B67] text-[11px] font-medium"
-              >
-                <Filter className="w-2.5 h-2.5" />
-                {cf.field}: &quot;{cf.value}&quot;
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCustomFilters((prev) => prev.filter((item) => item.id !== cf.id))
-                  }
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            {groupBy && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium">
-                <Layers className="w-2.5 h-2.5" />
-                {GROUP_LABELS[groupBy] || groupBy.replace('custom:', '')}
-                <button
-                  type="button"
-                  onClick={() => setGroupBy('')}
-                  className="hover:text-rose-700"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onDoubleClick={() => setShowSearchMenu(true)}
-              placeholder="Cari ..."
-              className="flex-1 min-w-[110px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowSearchMenu((o) => !o)}
-              title="Buka Filter & Pengelompokan (atau klik 2x kotak pencarian)"
-              className="p-0.5 text-slate-400 hover:text-[#017E84] rounded"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* 3-COLUMN ODOO SEARCH PANEL (Matches image__1__fb4cf62d.png) */}
-          {showSearchMenu && (
-            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(94vw,660px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
-              {/* COLUMN 1: FILTER */}
-              <div className="py-2.5 max-h-[75vh] overflow-y-auto">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Filter className="w-3.5 h-3.5 text-[#714B67]" />
-                  <span>Filter</span>
-                </div>
-
-                {(['todo', 'unbuild', 'done', 'cancelled'] as FilterKey[]).map((fk) => (
-                  <button
-                    key={fk}
-                    type="button"
-                    onClick={() => toggleFilter(fk)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>{FILTER_LABELS[fk]}</span>
-                    {activeFilters.includes(fk) && (
-                      <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                    )}
-                  </button>
-                ))}
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('starred')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Membintangi</span>
-                  {activeFilters.includes('starred') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                {(['draft', 'confirmed', 'in_progress'] as FilterKey[]).map((fk) => (
-                  <button
-                    key={fk}
-                    type="button"
-                    onClick={() => toggleFilter(fk)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>{FILTER_LABELS[fk]}</span>
-                    {activeFilters.includes(fk) && (
-                      <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                    )}
-                  </button>
-                ))}
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                {(['mo_pending', 'mo_ready'] as FilterKey[]).map((fk) => (
-                  <button
-                    key={fk}
-                    type="button"
-                    onClick={() => toggleFilter(fk)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>{FILTER_LABELS[fk]}</span>
-                    {activeFilters.includes(fk) && (
-                      <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                    )}
-                  </button>
-                ))}
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                {(
-                  [
-                    'late',
-                    'delayed_prod',
-                    'components_available',
-                    'late_availability',
-                  ] as FilterKey[]
-                ).map((fk) => (
-                  <button
-                    key={fk}
-                    type="button"
-                    onClick={() => toggleFilter(fk)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>{FILTER_LABELS[fk]}</span>
-                    {activeFilters.includes(fk) && (
-                      <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                    )}
-                  </button>
-                ))}
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('my_mo')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>MO Saya</span>
-                  {activeFilters.includes('my_mo') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowFilterDateSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Tanggal</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showFilterDateSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {(
-                        [
-                          { k: 'date_yesterday', label: 'Kemarin' },
-                          { k: 'date_today', label: 'Hari Ini' },
-                          { k: 'date_tomorrow', label: 'Besok' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.k}
-                          type="button"
-                          onClick={() => toggleFilter(opt.k)}
-                          className="w-full py-0.5 text-left hover:text-[#714B67] flex items-center justify-between text-slate-600"
-                        >
-                          <span>{opt.label}</span>
-                          {activeFilters.includes(opt.k) && (
-                            <Check className="w-3 h-3 text-[#714B67]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => toggleFilter('warnings')}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Peringatan</span>
-                  {activeFilters.includes('warnings') && (
-                    <Check className="w-3.5 h-3.5 text-[#714B67]" />
-                  )}
-                </button>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <button
-                  type="button"
-                  onClick={() => setShowCustomFilterForm((v) => !v)}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
-                >
-                  Filter Kustom...
-                </button>
-
-                {showCustomFilterForm && (
-                  <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
-                    <select
-                      value={customFilterField}
-                      onChange={(e) =>
-                        setCustomFilterField(e.target.value as CustomFilterRule['field'])
-                      }
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    >
-                      <option value="product">Produk</option>
-                      <option value="reference">Referensi</option>
-                      <option value="source">Sumber</option>
-                      <option value="lot">Nomor Seri/Lot</option>
-                      <option value="bomCode">Kode BOM</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={customFilterVal}
-                      onChange={(e) => setCustomFilterVal(e.target.value)}
-                      placeholder="Mengandung teks..."
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={addCustomFilter}
-                      className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      Terapkan Filter
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
-              <div className="py-2.5">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-[#017E84]" />
-                  <span>Dikelompokkan berdasarkan</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setGroupBy((g) => (g === 'product' ? '' : 'product'))}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Produk</span>
-                  {groupBy === 'product' && <Check className="w-3.5 h-3.5 text-[#017E84]" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGroupBy((g) => (g === 'status' ? '' : 'status'))}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Status</span>
-                  {groupBy === 'status' && <Check className="w-3.5 h-3.5 text-[#017E84]" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setGroupBy((g) => (g === 'materialStatus' ? '' : 'materialStatus'))
-                  }
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Ketersediaan Material</span>
-                  {groupBy === 'materialStatus' && (
-                    <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                  )}
-                </button>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowGroupDateSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Tanggal</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showGroupDateSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {(
-                        [
-                          { k: 'date_day', label: 'Hari' },
-                          { k: 'date_month', label: 'Bulan' },
-                          { k: 'date_year', label: 'Tahun' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.k}
-                          type="button"
-                          onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
-                          className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                        >
-                          <span>{opt.label}</span>
-                          {groupBy === opt.k && (
-                            <Check className="w-3 h-3 text-[#017E84]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowGroupDeadlineSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Batas waktu</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showGroupDeadlineSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {(
-                        [
-                          { k: 'deadline_day', label: 'Hari' },
-                          { k: 'deadline_month', label: 'Bulan' },
-                          { k: 'deadline_year', label: 'Tahun' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.k}
-                          type="button"
-                          onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
-                          className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                        >
-                          <span>{opt.label}</span>
-                          {groupBy === opt.k && (
-                            <Check className="w-3 h-3 text-[#017E84]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="my-1.5 border-t border-slate-100" />
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowCustomGroupSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Kelompok Kustom</span>
-                    <span className="text-[10px] text-slate-500">▾</span>
-                  </button>
-                  {showCustomGroupSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {customFields.length === 0 ? (
-                        <div className="text-[11px] text-slate-400">
-                          Tambahkan bidang kustom di tabel terlebih dahulu
-                        </div>
-                      ) : (
-                        customFields.map((cf) => {
-                          const gk: GroupByKey = `custom:${cf}`;
-                          return (
-                            <button
-                              key={cf}
-                              type="button"
-                              onClick={() => setGroupBy((g) => (g === gk ? '' : gk))}
-                              className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                            >
-                              <span>{cf}</span>
-                              {groupBy === gk && (
-                                <Check className="w-3 h-3 text-[#017E84]" />
-                              )}
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* COLUMN 3: FAVORIT */}
-              <div className="py-2.5">
-                <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                  <span>Favorit</span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSaveFavForm((s) => !s)}
-                  className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                >
-                  <span>Simpan pencarian</span>
-                  <span className="text-[10px] text-slate-500">▾</span>
-                </button>
-
-                {showSaveFavForm && (
-                  <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-y border-slate-100 mt-1">
-                    <input
-                      type="text"
-                      value={favNameInput}
-                      onChange={(e) => setFavNameInput(e.target.value)}
-                      placeholder="Nama pencarian favorit..."
-                      className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={saveFavoriteSearch}
-                      className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      Simpan
-                    </button>
-                  </div>
-                )}
-
-                {favorites.length > 0 && (
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 space-y-0.5">
-                    {favorites.map((fav) => (
-                      <div
-                        key={fav.id}
-                        className="px-3.5 py-1 hover:bg-slate-100 flex items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => applyFavorite(fav)}
-                          className="text-left text-slate-700 hover:text-[#017E84] truncate flex-1"
-                        >
-                          {fav.name}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFavorites((prev) => prev.filter((x) => x.id !== fav.id))
-                          }
-                          className="text-slate-400 hover:text-rose-600"
-                          title="Hapus favorit"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* CENTER ODOO SEARCH BAR */}
+        <OdooSearchBar
+          storageKey="herbamaklon_mfg_ops"
+          accentColor={accentColor}
+          search={search}
+          onSearchChange={setSearch}
+          placeholder="Cari operasi manufaktur, MO, produk, lot..."
+          filterSections={MFG_FILTER_SECTIONS}
+          activeFilters={activeFilters}
+          onToggleFilter={handleToggleFilter}
+          customFilterFields={MFG_CUSTOM_FILTER_FIELDS}
+          customFilters={customFilters}
+          onAddCustomFilter={handleAddCustomFilter}
+          onRemoveCustomFilter={handleRemoveCustomFilter}
+          groupOptions={mfgGroupOptions}
+          groupBy={groupBy}
+          onChangeGroupBy={(k) => setGroupBy(k as GroupByKey)}
+          customGroupEmptyHint="Tambahkan bidang kustom di tabel terlebih dahulu"
+          onApplyAll={(next) => {
+            setActiveFilters(next.filters as FilterKey[]);
+            setGroupBy(next.groupBy as GroupByKey);
+            setSearch(next.query);
+          }}
+        />
 
         {/* RIGHT PAGER + 4-VIEW SWITCHER */}
         <div className="flex items-center gap-2 shrink-0">
@@ -1824,108 +1358,107 @@ export function OdooInventoryMfgOpsView({
               </table>
             </div>
 
-            {/* EMPTY STATE MATCHING image__2__65cefe69.png (Faded placeholder rows + smiling doc + "Buat pesanan manufaktur baru") */}
+            {/* EMPTY STATE */}
             {filteredRows.length === 0 && (
-              <div className="relative flex-1 min-h-[420px] overflow-hidden">
-                <div className="pointer-events-none select-none opacity-25 divide-y divide-slate-100">
-                  {GHOST_PLACEHOLDER_ROWS.map((g) => (
-                    <div
-                      key={g.ref}
-                      className="grid grid-cols-9 gap-3 px-3 py-2.5 text-xs text-slate-400 items-center"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="w-3 h-3 border border-slate-200 rounded-xs inline-block" />
-                        <Star className="w-3.5 h-3.5 text-slate-200" />
-                        <span className="font-mono text-sky-400">{g.ref}</span>
-                      </div>
-                      <div className="text-rose-300">{g.start}</div>
-                      <div>{g.prod}</div>
-                      <div>{g.act}</div>
-                      <div>-</div>
-                      <div>Tersedia</div>
-                      <div className="text-right font-mono">{g.qty}</div>
-                      <div>
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px]">
-                          {g.status}
-                        </span>
-                      </div>
-                      <div />
-                    </div>
-                  ))}
+              activeFilters.length > 0 || customFilters.length > 0 || search.trim() ? (
+                <div className="flex-1 flex items-center justify-center py-14">
+                  <OdooSearchEmptyState
+                    hasActiveFilter
+                    onReset={() => {
+                      setActiveFilters([]);
+                      setCustomFilters([]);
+                      setGroupBy('');
+                      setSearch('');
+                    }}
+                  />
                 </div>
+              ) : (
+                <div className="relative flex-1 min-h-[420px] overflow-hidden">
+                  <div className="pointer-events-none select-none opacity-25 divide-y divide-slate-100">
+                    {GHOST_PLACEHOLDER_ROWS.map((g) => (
+                      <div
+                        key={g.ref}
+                        className="grid grid-cols-9 gap-3 px-3 py-2.5 text-xs text-slate-400 items-center"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="w-3 h-3 border border-slate-200 rounded-xs inline-block" />
+                          <Star className="w-3.5 h-3.5 text-slate-200" />
+                          <span className="font-mono text-sky-400">{g.ref}</span>
+                        </div>
+                        <div className="text-rose-300">{g.start}</div>
+                        <div>{g.prod}</div>
+                        <div>{g.act}</div>
+                        <div>-</div>
+                        <div>Tersedia</div>
+                        <div className="text-right font-mono">{g.qty}</div>
+                        <div>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px]">
+                            {g.status}
+                          </span>
+                        </div>
+                        <div />
+                      </div>
+                    ))}
+                  </div>
 
-                <div className="absolute inset-0 flex flex-col items-center justify-center px-4 text-center bg-white/40">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewMoModal(true)}
-                    className="group flex flex-col items-center focus:outline-none"
-                  >
-                    <svg
-                      viewBox="0 0 96 96"
-                      className="w-24 h-24 mb-3 transition-transform group-hover:scale-105"
-                      fill="none"
-                    >
-                      <circle cx="48" cy="52" r="32" fill="#714B67" opacity="0.16" />
-                      <path
-                        d="M32 22h22l12 12v38a4 4 0 0 1-4 4H32a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z"
-                        fill="#FFFFFF"
-                        stroke="#94A3B8"
-                        strokeWidth="2"
-                      />
-                      <path
-                        d="M54 22v12h12"
-                        stroke="#94A3B8"
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                      />
-                      <circle cx="42" cy="44" r="2" fill="#475569" />
-                      <circle cx="52" cy="44" r="2" fill="#475569" />
-                      <path
-                        d="M42 51c2.5 2.5 7.5 2.5 10 0"
-                        stroke="#475569"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                      />
-                      <line
-                        x1="36"
-                        y1="60"
-                        x2="58"
-                        y2="60"
-                        stroke="#CBD5E1"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                      <line
-                        x1="36"
-                        y1="66"
-                        x2="52"
-                        y2="66"
-                        stroke="#CBD5E1"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    <span className="text-sm font-semibold text-slate-900 group-hover:text-[#714B67]">
-                      Buat pesanan manufaktur baru
-                    </span>
-                  </button>
-
-                  {(activeFilters.length > 0 || customFilters.length > 0 || search.trim()) && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center px-4 text-center bg-white/40">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveFilters([]);
-                        setCustomFilters([]);
-                        setGroupBy('');
-                        setSearch('');
-                      }}
-                      className="mt-3 px-3.5 py-1 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded"
+                      onClick={() => setShowNewMoModal(true)}
+                      className="group flex flex-col items-center focus:outline-none"
                     >
-                      Reset Filter
+                      <svg
+                        viewBox="0 0 96 96"
+                        className="w-24 h-24 mb-3 transition-transform group-hover:scale-105"
+                        fill="none"
+                      >
+                        <circle cx="48" cy="52" r="32" fill="#714B67" opacity="0.16" />
+                        <path
+                          d="M32 22h22l12 12v38a4 4 0 0 1-4 4H32a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z"
+                          fill="#FFFFFF"
+                          stroke="#94A3B8"
+                          strokeWidth="2"
+                        />
+                        <path
+                          d="M54 22v12h12"
+                          stroke="#94A3B8"
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                        <circle cx="42" cy="44" r="2" fill="#475569" />
+                        <circle cx="52" cy="44" r="2" fill="#475569" />
+                        <path
+                          d="M42 51c2.5 2.5 7.5 2.5 10 0"
+                          stroke="#475569"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1="36"
+                          y1="60"
+                          x2="58"
+                          y2="60"
+                          stroke="#CBD5E1"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1="36"
+                          y1="66"
+                          x2="52"
+                          y2="66"
+                          stroke="#CBD5E1"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span className="text-sm font-semibold text-slate-900 group-hover:text-[#714B67]">
+                        Buat pesanan manufaktur baru
+                      </span>
                     </button>
-                  )}
+                  </div>
                 </div>
-              </div>
+              )
             )}
           </div>
         )}

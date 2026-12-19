@@ -20,6 +20,7 @@ import { formatDate, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
+import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 
 export interface CreateDiPayload {
   salesOrderId: number;
@@ -442,12 +443,15 @@ export function OdooStep6DeliveryPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari no. dokumen, batch, customer, SO..."
-            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-slate-400 w-60"
+          <OdooSearchBar
+            search={search}
+            onSearchChange={setSearch}
+            placeholder="Cari pengiriman, dokumen, batch, customer, SO..."
+            showFilters={false}
+            showGroupBy={false}
+            showFavorites={false}
+            maxWidthClass="max-w-xs"
+            className="w-64 flex-none"
           />
           {!isTrading && onCreateDi && shiConfirmedSos.length > 0 && (
             <button
@@ -613,8 +617,17 @@ export function OdooStep6DeliveryPanel({
                   })}
                   {filteredFgLots.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400">
-                        Belum ada stok FG berstatus Available &amp; QC Passed di WH-SHI/FG.
+                      <td colSpan={8} className="p-0">
+                        <OdooSearchEmptyState
+                          hasActiveFilter={Boolean(q)}
+                          title={
+                            q
+                              ? 'Tidak ada stok FG yang cocok'
+                              : 'Belum ada stok FG berstatus Available & QC Passed di WH-SHI/FG'
+                          }
+                          onReset={() => setSearch('')}
+                          resetLabel="Reset Pencarian"
+                        />
                       </td>
                     </tr>
                   )}
@@ -848,8 +861,22 @@ export function OdooStep6DeliveryPanel({
                 })}
                 {filteredDis.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400">
-                      Belum ada Delivery Instruction. Klik &quot;Buat Delivery Instruction&quot; untuk memulai pengiriman FG.
+                    <td colSpan={6} className="p-0">
+                      <OdooSearchEmptyState
+                        hasActiveFilter={Boolean(q)}
+                        title={
+                          q
+                            ? 'Tidak ada Delivery Instruction yang cocok'
+                            : 'Belum ada Delivery Instruction'
+                        }
+                        description={
+                          q
+                            ? undefined
+                            : 'Klik "Buat Delivery Instruction" untuk memulai pengiriman FG.'
+                        }
+                        onReset={() => setSearch('')}
+                        resetLabel="Reset Pencarian"
+                      />
                     </td>
                   </tr>
                 )}
@@ -993,8 +1020,20 @@ export function OdooStep6DeliveryPanel({
                 })}
                 {filteredInternalDos.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-400">
-                      Belum ada Internal Warehouse DO. Buat dari tab Delivery Instructions.
+                    <td colSpan={7} className="p-0">
+                      <OdooSearchEmptyState
+                        hasActiveFilter={Boolean(q)}
+                        title={
+                          q
+                            ? 'Tidak ada Internal Warehouse DO yang cocok'
+                            : 'Belum ada Internal Warehouse DO'
+                        }
+                        description={
+                          q ? undefined : 'Buat dari tab Delivery Instructions.'
+                        }
+                        onReset={() => setSearch('')}
+                        resetLabel="Reset Pencarian"
+                      />
                     </td>
                   </tr>
                 )}
@@ -1242,8 +1281,17 @@ export function OdooStep6DeliveryPanel({
                 })}
                 {filteredCustDos.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
-                      Belum ada Surat Jalan Customer Trading yang diterbitkan.
+                    <td colSpan={8} className="p-0">
+                      <OdooSearchEmptyState
+                        hasActiveFilter={Boolean(q)}
+                        title={
+                          q
+                            ? 'Tidak ada Surat Jalan Customer yang cocok'
+                            : 'Belum ada Surat Jalan Customer Trading'
+                        }
+                        onReset={() => setSearch('')}
+                        resetLabel="Reset Pencarian"
+                      />
                     </td>
                   </tr>
                 )}

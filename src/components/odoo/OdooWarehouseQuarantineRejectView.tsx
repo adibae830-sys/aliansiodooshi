@@ -22,6 +22,7 @@ import {
   VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 
 export interface CreateGoodsReceiptPayload {
   poId: number;
@@ -120,9 +121,11 @@ export function OdooWarehouseQuarantineRejectView({
   const vendorReturns = data.vendorReturns || [];
   const vendorReturnLines = data.vendorReturnLines || [];
 
+  const [search, setSearch] = useState('');
   const [rejectSourceFilter, setRejectSourceFilter] = useState<
     'all' | 'incoming' | 'production' | 'internal'
   >('all');
+  const q = search.trim().toLowerCase();
 
   // Local input state for Warehouse Sorting (OK / NG)
   const [sortInputs, setSortInputs] = useState<
@@ -267,9 +270,68 @@ export function OdooWarehouseQuarantineRejectView({
     (v) => v.status === 'waiting_pickup' || v.status === 'partially_returned'
   ).length;
 
-  const filteredRejects = rejectRecords.filter(
-    (r) => rejectSourceFilter === 'all' || r.rejectSource === rejectSourceFilter
-  );
+  const filteredGoodsReceipts = useMemo(() => {
+    if (!q) return goodsReceipts;
+    return goodsReceipts.filter((gr) => {
+      const po = poMap.get(gr.poId);
+      const sup = partnerMap.get(gr.supplierId);
+      const lines = goodsReceiptLines.filter((l) => l.goodsReceiptId === gr.id);
+      const lineHay = lines
+        .map((l) => {
+          const prod = productMap.get(l.productId);
+          return `${prod?.name || ''} ${prod?.sku || ''} ${l.lotNumber || ''}`;
+        })
+        .join(' ');
+      const hay = `${gr.grNumber} ${po?.poNumber || ''} ${sup?.name || ''} ${gr.vendorDeliveryNote || ''} ${gr.status} ${lineHay}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [goodsReceipts, goodsReceiptLines, poMap, partnerMap, productMap, q]);
+
+  const filteredSortingRecords = useMemo(() => {
+    if (!q) return qcSortingRecords;
+    return qcSortingRecords.filter((sr) => {
+      const prod = productMap.get(sr.productId);
+      const hay = `${sr.sortNumber} ${prod?.name || ''} ${prod?.sku || ''} ${sr.notes || ''} ${sr.status}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [qcSortingRecords, productMap, q]);
+
+  const filteredIncomingQcs = useMemo(() => {
+    if (!q) return incomingQcs;
+    return incomingQcs.filter((qc) => {
+      const prod = productMap.get(qc.productId);
+      const gr = qc.grId ? grMap.get(qc.grId) : null;
+      const lot = qc.lotId ? lotMap.get(qc.lotId) : null;
+      const hay = `${qc.inspectionNumber} ${gr?.grNumber || ''} ${prod?.name || ''} ${prod?.sku || ''} ${lot?.lotNumber || ''} ${qc.decision} ${qc.workflowStatus}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [incomingQcs, grMap, lotMap, productMap, q]);
+
+  const filteredRejects = useMemo(() => {
+    return rejectRecords.filter((r) => {
+      if (rejectSourceFilter !== 'all' && r.rejectSource !== rejectSourceFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const prod = productMap.get(r.productId);
+      const hay = `${r.rejectNumber} ${r.rejectSource} ${prod?.name || ''} ${prod?.sku || ''} ${r.reason || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rejectRecords, rejectSourceFilter, productMap, q]);
+
+  const filteredVendorReturns = useMemo(() => {
+    if (!q) return vendorReturns;
+    return vendorReturns.filter((vr) => {
+      const po = poMap.get(vr.poId);
+      const sup = partnerMap.get(vr.supplierId);
+      const lines = vendorReturnLines.filter((l) => l.vendorReturnId === vr.id);
+      const lineHay = lines
+        .map((l) => productMap.get(l.productId)?.name || '')
+        .join(' ');
+      const hay = `${vr.returnNumber} ${po?.poNumber || ''} ${sup?.name || ''} ${vr.status} ${vr.vendorContactNotes || ''} ${lineHay}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [vendorReturns, vendorReturnLines, poMap, partnerMap, productMap, q]);
 
   const qcByGrId = useMemo(() => {
     const map = new Map<number, typeof incomingQcs>();
@@ -338,27 +400,40 @@ export function OdooWarehouseQuarantineRejectView({
             <span className="font-mono">WH-SHI/Reject</span>.
           </p>
         </div>
-        {!isTradingCompany && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={openGrModal}
-              className="px-3 py-1.5 rounded text-white font-semibold inline-flex items-center gap-1.5"
-              style={{ backgroundColor: accentColor }}
-            >
-              <PackagePlus className="w-3.5 h-3.5" />
-              <span>Catat Goods Receipt (Karantina)</span>
-            </button>
-            <button
-              type="button"
-              onClick={openManualRejectModal}
-              className="px-3 py-1.5 rounded border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold inline-flex items-center gap-1.5"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Catat Reject Produksi / Internal</span>
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 lg:justify-end">
+          <OdooSearchBar
+            search={search}
+            onSearchChange={setSearch}
+            accentColor={accentColor}
+            placeholder="Cari karantina, GR, QC, lot, reject, retur vendor..."
+            showFilters={false}
+            showGroupBy={false}
+            showFavorites={false}
+            maxWidthClass="max-w-sm"
+            className="w-full sm:w-80 flex-none"
+          />
+          {!isTradingCompany && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openGrModal}
+                className="px-3 py-1.5 rounded text-white font-semibold inline-flex items-center gap-1.5"
+                style={{ backgroundColor: accentColor }}
+              >
+                <PackagePlus className="w-3.5 h-3.5" />
+                <span>Catat Goods Receipt (Karantina)</span>
+              </button>
+              <button
+                type="button"
+                onClick={openManualRejectModal}
+                className="px-3 py-1.5 rounded border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold inline-flex items-center gap-1.5"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Catat Reject Produksi / Internal</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 1. GOODS RECEIPT -> WH-SHI/Quarantine */}
@@ -390,7 +465,7 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {goodsReceipts.map((gr) => {
+              {filteredGoodsReceipts.map((gr) => {
                 const po = poMap.get(gr.poId);
                 const sup = partnerMap.get(gr.supplierId);
                 const ownerCo = gr.ownerCompanyId ? companyMap.get(gr.ownerCompanyId) : null;
@@ -477,11 +552,24 @@ export function OdooWarehouseQuarantineRejectView({
                   </tr>
                 );
               })}
-              {goodsReceipts.length === 0 && (
+              {filteredGoodsReceipts.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
-                    Belum ada Goods Receipt ke karantina. Klik &quot;Catat Goods Receipt (Karantina)&quot;
-                    untuk menerima barang dari PO Vendor.
+                  <td colSpan={7} className="p-0">
+                    <OdooSearchEmptyState
+                      hasActiveFilter={Boolean(q)}
+                      title={
+                        q
+                          ? 'Tidak ada Goods Receipt yang cocok'
+                          : 'Belum ada Goods Receipt ke karantina'
+                      }
+                      description={
+                        q
+                          ? undefined
+                          : 'Klik "Catat Goods Receipt (Karantina)" untuk menerima barang dari PO Vendor.'
+                      }
+                      onReset={() => setSearch('')}
+                      resetLabel="Reset Pencarian"
+                    />
                   </td>
                 </tr>
               )}
@@ -515,7 +603,7 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {qcSortingRecords.map((sr) => {
+              {filteredSortingRecords.map((sr) => {
                 const prod = productMap.get(sr.productId);
                 const qtyTotal = Number(sr.qtyToSort || 0);
                 const draft = sortInputs[sr.id] || {
@@ -626,10 +714,19 @@ export function OdooWarehouseQuarantineRejectView({
                   </tr>
                 );
               })}
-              {qcSortingRecords.length === 0 && (
+              {filteredSortingRecords.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-400">
-                    Belum ada instruksi sortir dari tim QC.
+                  <td colSpan={7} className="p-0">
+                    <OdooSearchEmptyState
+                      hasActiveFilter={Boolean(q)}
+                      title={
+                        q
+                          ? 'Tidak ada antrean sortir yang cocok'
+                          : 'Belum ada instruksi sortir dari tim QC'
+                      }
+                      onReset={() => setSearch('')}
+                      resetLabel="Reset Pencarian"
+                    />
                   </td>
                 </tr>
               )}
@@ -664,7 +761,7 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {incomingQcs.map((qc) => {
+              {filteredIncomingQcs.map((qc) => {
                 const prod = productMap.get(qc.productId);
                 const gr = qc.grId ? grMap.get(qc.grId) : null;
                 const ownerCo = qc.ownerCompanyId ? companyMap.get(qc.ownerCompanyId) : null;
@@ -741,10 +838,19 @@ export function OdooWarehouseQuarantineRejectView({
                   </tr>
                 );
               })}
-              {incomingQcs.length === 0 && (
+              {filteredIncomingQcs.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-slate-400">
-                    Belum ada dokumen QC Incoming yang menunggu validasi stok Gudang.
+                  <td colSpan={8} className="p-0">
+                    <OdooSearchEmptyState
+                      hasActiveFilter={Boolean(q)}
+                      title={
+                        q
+                          ? 'Tidak ada dokumen QC Incoming yang cocok'
+                          : 'Belum ada dokumen QC Incoming yang menunggu validasi stok Gudang'
+                      }
+                      onReset={() => setSearch('')}
+                      resetLabel="Reset Pencarian"
+                    />
                   </td>
                 </tr>
               )}
@@ -836,8 +942,20 @@ export function OdooWarehouseQuarantineRejectView({
                 })}
                 {filteredRejects.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-400">
-                      Tidak ada stok pada klasifikasi Gudang Reject ini.
+                    <td colSpan={6} className="p-0">
+                      <OdooSearchEmptyState
+                        hasActiveFilter={Boolean(q) || rejectSourceFilter !== 'all'}
+                        title={
+                          q || rejectSourceFilter !== 'all'
+                            ? 'Tidak ada stok reject yang cocok'
+                            : 'Tidak ada stok pada Gudang Reject'
+                        }
+                        onReset={() => {
+                          setSearch('');
+                          setRejectSourceFilter('all');
+                        }}
+                        resetLabel="Reset Pencarian & Filter"
+                      />
                     </td>
                   </tr>
                 )}
@@ -862,7 +980,7 @@ export function OdooWarehouseQuarantineRejectView({
             </button>
           </div>
           <div className="divide-y divide-slate-200 text-xs">
-            {vendorReturns.map((vr) => {
+            {filteredVendorReturns.map((vr) => {
               const po = poMap.get(vr.poId);
               const sup = partnerMap.get(vr.supplierId);
               const lines = vendorReturnLines.filter((l) => l.vendorReturnId === vr.id);
@@ -994,10 +1112,17 @@ export function OdooWarehouseQuarantineRejectView({
                 </div>
               );
             })}
-            {vendorReturns.length === 0 && (
-              <div className="py-8 text-center text-slate-400">
-                Belum ada dokumen Retur Vendor dari reject incoming.
-              </div>
+            {filteredVendorReturns.length === 0 && (
+              <OdooSearchEmptyState
+                hasActiveFilter={Boolean(q)}
+                title={
+                  q
+                    ? 'Tidak ada dokumen retur vendor yang cocok'
+                    : 'Belum ada dokumen Retur Vendor dari reject incoming'
+                }
+                onReset={() => setSearch('')}
+                resetLabel="Reset Pencarian"
+              />
             )}
           </div>
         </div>

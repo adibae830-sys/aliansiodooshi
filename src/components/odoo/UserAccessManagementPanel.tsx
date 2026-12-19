@@ -5,7 +5,6 @@ import {
   Lock,
   Plus,
   RotateCcw,
-  Search,
   Star,
   Trash2,
   UserPlus,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { CompanyProfile, RegisteredCompanyUser } from '../../types/erp';
 import type { SettingsSubMenu, UserCompanyAssignmentDraft } from './OdooSettingsView';
+import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 
 export interface RolePresetMeta {
   label: string;
@@ -743,16 +743,16 @@ export function UserAccessManagementPanel({
           </p>
         </div>
 
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari akun tim..."
-            className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
-          />
-        </div>
+        <OdooSearchBar
+          search={searchQuery}
+          onSearchChange={setSearchQuery}
+          placeholder="Cari akun tim, email, peran, atau departemen..."
+          showFilters={false}
+          showGroupBy={false}
+          showFavorites={false}
+          maxWidthClass="max-w-none"
+          className="w-full"
+        />
 
         <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5">
           {filteredUsers.map((u) => {
@@ -827,11 +827,17 @@ export function UserAccessManagementPanel({
           })}
 
           {filteredUsers.length === 0 && (
-            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-              {registeredUsers.length === 0
-                ? 'Belum ada akun karyawan terdaftar.'
-                : 'Tidak ada akun yang cocok dengan pencarian.'}
-            </div>
+            <OdooSearchEmptyState
+              hasActiveFilter={Boolean(searchQuery.trim())}
+              title={
+                registeredUsers.length === 0
+                  ? 'Belum ada akun karyawan terdaftar'
+                  : 'Tidak ada akun yang cocok'
+              }
+              onReset={() => setSearchQuery('')}
+              resetLabel="Reset Pencarian"
+              className="border border-dashed border-slate-200 rounded-lg"
+            />
           )}
         </div>
       </section>

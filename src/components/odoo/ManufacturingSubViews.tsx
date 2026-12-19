@@ -28,6 +28,7 @@ import {
 import { formatDate, formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { OdooAppKey } from './OdooAppSwitcher';
+import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 
 export const MR_STAGE_ORDER = [
   { key: 'draft', label: 'Draft', fullLabel: 'Draft (PPIC)' },
@@ -872,6 +873,9 @@ export function ManufacturingConfigView({
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
+  const [wcSearch, setWcSearch] = useState('');
+  const wcQuery = wcSearch.trim().toLowerCase();
+
   const wcRows = useMemo(
     () =>
       [...(data.workcenters || [])].sort(
@@ -879,6 +883,22 @@ export function ManufacturingConfigView({
       ),
     [data.workcenters]
   );
+
+  const filteredWcRows = useMemo(() => {
+    if (!wcQuery) return wcRows;
+    return wcRows.filter((wc) => {
+      const stateText =
+        wc.isActive === false
+          ? 'nonaktif'
+          : wc.workingState === 'blocked'
+            ? 'diblokir blocked'
+            : wc.workingState === 'done'
+              ? 'selesai done'
+              : 'normal aktif';
+      const hay = `${wc.code} ${wc.name} ${wc.standard || ''} ${stateText}`.toLowerCase();
+      return hay.includes(wcQuery);
+    });
+  }, [wcRows, wcQuery]);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingWcId, setEditingWcId] = useState<number | null>(null);
@@ -1007,6 +1027,18 @@ export function ManufacturingConfigView({
           )}
         </div>
 
+        <OdooSearchBar
+          search={wcSearch}
+          onSearchChange={setWcSearch}
+          accentColor={accentColor}
+          placeholder="Cari workcenter, kode, standar, status..."
+          showFilters={false}
+          showGroupBy={false}
+          showFavorites={false}
+          maxWidthClass="max-w-md"
+          className="w-full sm:max-w-md"
+        />
+
         {formOpen && !isTradingCompany && (
           <form
             onSubmit={handleSaveWorkcenter}
@@ -1121,7 +1153,7 @@ export function ManufacturingConfigView({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {wcRows.map((wc) => {
+          {filteredWcRows.map((wc) => {
             const activeWoCount = (data.moWorkorders || []).filter(
               (w) =>
                 w.workcenterId === wc.id &&
@@ -1192,9 +1224,18 @@ export function ManufacturingConfigView({
               </div>
             );
           })}
-          {wcRows.length === 0 && (
-            <div className="col-span-full py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-              Belum ada Workcenter terdaftar pada perusahaan aktif.
+          {filteredWcRows.length === 0 && (
+            <div className="col-span-full border border-dashed border-slate-200 rounded-lg">
+              <OdooSearchEmptyState
+                hasActiveFilter={Boolean(wcQuery)}
+                title={
+                  wcQuery
+                    ? 'Tidak ada workcenter yang cocok'
+                    : 'Belum ada Workcenter terdaftar pada perusahaan aktif'
+                }
+                onReset={() => setWcSearch('')}
+                resetLabel="Reset Pencarian"
+              />
             </div>
           )}
         </div>

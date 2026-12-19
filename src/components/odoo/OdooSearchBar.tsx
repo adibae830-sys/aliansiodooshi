@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -49,44 +49,65 @@ interface SavedFavoriteSearch {
 }
 
 interface OdooSearchBarProps {
-  storageKey: string;
+  storageKey?: string;
   accentColor?: string;
   search: string;
   onSearchChange: (value: string) => void;
   placeholder?: string;
-  filterSections: SearchFilterOption[][];
-  activeFilters: string[];
-  onToggleFilter: (key: string) => void;
-  customFilterFields: SearchCustomFieldOption[];
-  customFilters: CustomFilterRule[];
-  onAddCustomFilter: (rule: { field: string; fieldLabel: string; value: string }) => void;
-  onRemoveCustomFilter: (id: string) => void;
-  groupOptions: SearchGroupOption[];
-  groupBy: string;
-  onChangeGroupBy: (key: string) => void;
+  showFilters?: boolean;
+  showCustomFilters?: boolean;
+  showGroupBy?: boolean;
+  showFavorites?: boolean;
+  filterSections?: SearchFilterOption[][];
+  activeFilters?: string[];
+  onToggleFilter?: (key: string) => void;
+  customFilterFields?: SearchCustomFieldOption[];
+  customFilters?: CustomFilterRule[];
+  onAddCustomFilter?: (rule: { field: string; fieldLabel: string; value: string }) => void;
+  onRemoveCustomFilter?: (id: string) => void;
+  groupOptions?: SearchGroupOption[];
+  groupBy?: string;
+  onChangeGroupBy?: (key: string) => void;
+  customGroupEmptyHint?: string;
+  saveFavoriteLabel?: string;
   onApplyAll?: (next: { filters: string[]; groupBy: string; query: string }) => void;
   maxWidthClass?: string;
+  className?: string;
   filterChipTags?: Record<string, string>;
 }
 
+const EMPTY_FILTER_SECTIONS: SearchFilterOption[][] = [];
+const EMPTY_STRING_ARRAY: string[] = [];
+const EMPTY_CUSTOM_FIELDS: SearchCustomFieldOption[] = [];
+const EMPTY_CUSTOM_FILTERS: CustomFilterRule[] = [];
+const EMPTY_GROUP_OPTIONS: SearchGroupOption[] = [];
+const NOOP = () => {};
+
 export function OdooSearchBar({
-  storageKey,
+  storageKey = '',
   accentColor = '#2E7D32',
   search,
   onSearchChange,
   placeholder = 'Cari ...',
-  filterSections,
-  activeFilters,
-  onToggleFilter,
-  customFilterFields,
-  customFilters,
-  onAddCustomFilter,
-  onRemoveCustomFilter,
-  groupOptions,
-  groupBy,
-  onChangeGroupBy,
+  showFilters = true,
+  showCustomFilters = true,
+  showGroupBy = true,
+  showFavorites = true,
+  filterSections = EMPTY_FILTER_SECTIONS,
+  activeFilters = EMPTY_STRING_ARRAY,
+  onToggleFilter = NOOP,
+  customFilterFields = EMPTY_CUSTOM_FIELDS,
+  customFilters = EMPTY_CUSTOM_FILTERS,
+  onAddCustomFilter = NOOP,
+  onRemoveCustomFilter = NOOP,
+  groupOptions = EMPTY_GROUP_OPTIONS,
+  groupBy = '',
+  onChangeGroupBy = NOOP,
+  customGroupEmptyHint,
+  saveFavoriteLabel = 'Simpan pencarian',
   onApplyAll,
   maxWidthClass = 'max-w-xl',
+  className = '',
   filterChipTags,
 }: OdooSearchBarProps) {
   const [open, setOpen] = useState(false);
@@ -99,8 +120,17 @@ export function OdooSearchBar({
   const [showSaveFavForm, setShowSaveFavForm] = useState(false);
   const [favName, setFavName] = useState('');
 
-  const favStorageKey = `${storageKey}_favs_v1`;
+  const favoritesEnabled = showFavorites && Boolean(storageKey);
+  const favStorageKey = favoritesEnabled ? `${storageKey}_favs_v1` : '';
+  const hasFilterColumn = showFilters;
+  const hasGroupColumn = showGroupBy;
+  const hasFavColumn = favoritesEnabled;
+  const enabledColCount =
+    (hasFilterColumn ? 1 : 0) + (hasGroupColumn ? 1 : 0) + (hasFavColumn ? 1 : 0);
+  const hasPanel = enabledColCount > 0;
+
   const [favorites, setFavorites] = useState<SavedFavoriteSearch[]>(() => {
+    if (!favStorageKey) return [];
     try {
       const raw = localStorage.getItem(favStorageKey);
       return raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : [];
@@ -112,6 +142,10 @@ export function OdooSearchBar({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!favStorageKey) {
+      setFavorites([]);
+      return;
+    }
     try {
       const raw = localStorage.getItem(favStorageKey);
       setFavorites(raw ? (JSON.parse(raw) as SavedFavoriteSearch[]) : []);
@@ -121,6 +155,7 @@ export function OdooSearchBar({
   }, [favStorageKey]);
 
   useEffect(() => {
+    if (!favStorageKey) return;
     try {
       localStorage.setItem(favStorageKey, JSON.stringify(favorites));
     } catch {
@@ -212,11 +247,25 @@ export function OdooSearchBar({
     setOpen(false);
   };
 
+  const panelWidthClass =
+    enabledColCount === 1
+      ? 'w-[min(95vw,280px)] sm:grid-cols-1'
+      : enabledColCount === 2
+        ? 'w-[min(95vw,480px)] sm:grid-cols-2'
+        : 'w-[min(95vw,690px)] sm:grid-cols-3';
+
   return (
-    <div ref={containerRef} className={`relative flex-1 ${maxWidthClass} mx-auto w-full min-w-0`}>
+    <div
+      ref={containerRef}
+      className={`relative flex-1 ${maxWidthClass} ${className || 'mx-auto'} w-full min-w-0`}
+    >
       <div
-        onDoubleClick={() => setOpen(true)}
-        title="Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit"
+        onDoubleClick={hasPanel ? () => setOpen(true) : undefined}
+        title={
+          hasPanel
+            ? 'Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit'
+            : undefined
+        }
         className={`w-full min-h-[34px] flex flex-wrap items-center gap-1.5 px-2.5 py-1 border rounded-md bg-white transition-colors ${
           open
             ? 'border-[#2E7D32] ring-1 ring-[#2E7D32]/30'
@@ -225,55 +274,58 @@ export function OdooSearchBar({
       >
         <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
 
-        {activeFilters.map((fk) => {
-          const shortTag = filterChipTags?.[fk];
-          return (
-            <span
-              key={fk}
-              className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 bg-emerald-50 text-[11px] font-medium whitespace-nowrap"
-            >
-              {shortTag ? (
-                <span className="px-1.5 py-0.5 bg-[#2E7D32] text-white font-bold leading-none flex items-center justify-center">
-                  {shortTag}
+        {hasFilterColumn &&
+          activeFilters.map((fk) => {
+            const shortTag = filterChipTags?.[fk];
+            return (
+              <span
+                key={fk}
+                className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 bg-emerald-50 text-[11px] font-medium whitespace-nowrap"
+              >
+                {shortTag ? (
+                  <span className="px-1.5 py-0.5 bg-[#2E7D32] text-white font-bold leading-none flex items-center justify-center">
+                    {shortTag}
+                  </span>
+                ) : (
+                  <span className="pl-1.5 text-[#2E7D32] flex items-center">
+                    <Filter className="w-2.5 h-2.5" />
+                  </span>
+                )}
+                <span className="px-1.5 py-0.5 text-slate-800 leading-none">
+                  {filterLabelMap.get(fk) || fk}
                 </span>
-              ) : (
-                <span className="pl-1.5 text-[#2E7D32] flex items-center">
-                  <Filter className="w-2.5 h-2.5" />
-                </span>
-              )}
-              <span className="px-1.5 py-0.5 text-slate-800 leading-none">
-                {filterLabelMap.get(fk) || fk}
+                <button
+                  type="button"
+                  onClick={() => onToggleFilter(fk)}
+                  aria-label={`Hapus filter ${filterLabelMap.get(fk) || fk}`}
+                  className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 leading-none"
+                >
+                  <X className="w-3 h-3" />
+                </button>
               </span>
+            );
+          })}
+
+        {hasFilterColumn &&
+          showCustomFilters &&
+          customFilters.map((cf) => (
+            <span
+              key={cf.id}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/30 bg-emerald-50 text-emerald-800 text-[11px] font-medium whitespace-nowrap"
+            >
+              <Filter className="w-2.5 h-2.5" />
+              {cf.fieldLabel}: &quot;{cf.value}&quot;
               <button
                 type="button"
-                onClick={() => onToggleFilter(fk)}
-                aria-label={`Hapus filter ${filterLabelMap.get(fk) || fk}`}
-                className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 leading-none"
+                onClick={() => onRemoveCustomFilter(cf.id)}
+                className="hover:text-rose-700"
               >
                 <X className="w-3 h-3" />
               </button>
             </span>
-          );
-        })}
+          ))}
 
-        {customFilters.map((cf) => (
-          <span
-            key={cf.id}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/30 bg-emerald-50 text-emerald-800 text-[11px] font-medium whitespace-nowrap"
-          >
-            <Filter className="w-2.5 h-2.5" />
-            {cf.fieldLabel}: &quot;{cf.value}&quot;
-            <button
-              type="button"
-              onClick={() => onRemoveCustomFilter(cf.id)}
-              className="hover:text-rose-700"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
-
-        {groupBy && (
+        {hasGroupColumn && groupBy && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 bg-teal-50 text-teal-800 text-[11px] font-medium whitespace-nowrap">
             <Layers className="w-2.5 h-2.5" />
             {groupLabelMap.get(groupBy) || groupBy}
@@ -291,26 +343,44 @@ export function OdooSearchBar({
           type="text"
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
-          onDoubleClick={() => setOpen(true)}
+          onDoubleClick={hasPanel ? () => setOpen(true) : undefined}
           placeholder={placeholder}
+          aria-label={placeholder}
           className="flex-1 min-w-[90px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
         />
 
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          title="Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)"
-          className="p-0.5 text-slate-400 hover:text-[#017E84] rounded shrink-0"
-        >
-          <ChevronDown className="w-3.5 h-3.5" />
-        </button>
+        {search && (
+          <button
+            type="button"
+            onClick={() => onSearchChange('')}
+            title="Hapus pencarian"
+            aria-label="Hapus pencarian"
+            className="p-0.5 text-slate-400 hover:text-rose-600 rounded shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {hasPanel && (
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            title="Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)"
+            className="p-0.5 text-slate-400 hover:text-[#017E84] rounded shrink-0"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
-      {/* 3-Column Odoo Search Panel */}
-      {open && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(95vw,690px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
+      {/* Multi-Column Odoo Search Panel */}
+      {hasPanel && open && (
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 top-full mt-1.5 ${panelWidthClass} bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs`}
+        >
           {/* COLUMN 1: FILTER */}
-          <div className="py-2.5">
+          {hasFilterColumn && (
+          <div className="py-2.5 max-h-[75vh] overflow-y-auto">
             <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
               <Filter className="w-3.5 h-3.5 text-[#714B67]" />
               <span>Filter</span>
@@ -379,7 +449,7 @@ export function OdooSearchBar({
               </div>
             ))}
 
-            {customFilterFields.length > 0 && (
+            {showCustomFilters && customFilterFields.length > 0 && (
               <>
                 <div className="my-1.5 border-t border-slate-100" />
                 <button
@@ -428,9 +498,11 @@ export function OdooSearchBar({
               </>
             )}
           </div>
+          )}
 
           {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
-          <div className="py-2.5">
+          {hasGroupColumn && (
+          <div className="py-2.5 max-h-[75vh] overflow-y-auto">
             <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-[#017E84]" />
               <span>Dikelompokkan berdasarkan</span>
@@ -496,7 +568,7 @@ export function OdooSearchBar({
               })}
             </div>
 
-            {customGroups.length > 0 && (
+            {(customGroups.length > 0 || customGroupEmptyHint) && (
               <>
                 <div className="my-1.5 border-t border-slate-100" />
                 <div>
@@ -512,30 +584,38 @@ export function OdooSearchBar({
                   </button>
                   {showCustomGroupSub && (
                     <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                      {customGroups.map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() =>
-                            onChangeGroupBy(groupBy === opt.key ? '' : opt.key)
-                          }
-                          className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                        >
-                          <span>{opt.label}</span>
-                          {groupBy === opt.key && (
-                            <Check className="w-3 h-3 text-[#017E84]" />
-                          )}
-                        </button>
-                      ))}
+                      {customGroups.length === 0 ? (
+                        <div className="text-[11px] text-slate-400">
+                          {customGroupEmptyHint}
+                        </div>
+                      ) : (
+                        customGroups.map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() =>
+                              onChangeGroupBy(groupBy === opt.key ? '' : opt.key)
+                            }
+                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
+                          >
+                            <span>{opt.label}</span>
+                            {groupBy === opt.key && (
+                              <Check className="w-3 h-3 text-[#017E84]" />
+                            )}
+                          </button>
+                        ))
+                      )}
                     </div>
                   )}
                 </div>
               </>
             )}
           </div>
+          )}
 
           {/* COLUMN 3: FAVORIT */}
-          <div className="py-2.5 flex flex-col justify-between">
+          {hasFavColumn && (
+          <div className="py-2.5 flex flex-col justify-between max-h-[75vh] overflow-y-auto">
             <div>
               <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
                 <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
@@ -547,7 +627,7 @@ export function OdooSearchBar({
                 onClick={() => setShowSaveFavForm((s) => !s)}
                 className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
               >
-                <span>Save search</span>
+                <span>{saveFavoriteLabel}</span>
                 <span className="text-[10px] text-slate-500">▾</span>
               </button>
 
@@ -597,7 +677,7 @@ export function OdooSearchBar({
                           setFavorites((prev) => prev.filter((f) => f.id !== fav.id))
                         }
                         className="text-slate-400 hover:text-rose-600 ml-2"
-                        title="Hapus"
+                        title="Hapus favorit"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -611,8 +691,63 @@ export function OdooSearchBar({
               Klik 2x bilah pencarian kapan saja untuk membuka menu ini.
             </div>
           </div>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+export interface OdooSearchEmptyStateProps {
+  title?: string;
+  description?: string;
+  hasActiveFilter?: boolean;
+  onReset?: () => void;
+  resetLabel?: string;
+  className?: string;
+  children?: ReactNode;
+}
+
+export function OdooSearchEmptyState({
+  title,
+  description,
+  hasActiveFilter = false,
+  onReset,
+  resetLabel = 'Reset Pencarian & Filter',
+  className = '',
+  children,
+}: OdooSearchEmptyStateProps) {
+  const heading =
+    title || (hasActiveFilter ? 'Tidak ada hasil yang cocok' : 'Belum ada data');
+  const desc =
+    description ??
+    (hasActiveFilter
+      ? 'Coba ubah kata kunci pencarian atau hapus filter yang aktif.'
+      : undefined);
+
+  return (
+    <div
+      className={`flex flex-col items-center justify-center px-4 py-8 text-center ${className}`}
+    >
+      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-2.5">
+        <Search className="w-4 h-4" />
+      </div>
+      <div className="text-xs font-semibold text-slate-800">{heading}</div>
+      {desc && (
+        <p className="mt-1 text-[11px] text-slate-500 max-w-sm leading-relaxed">
+          {desc}
+        </p>
+      )}
+      {hasActiveFilter && onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="mt-3 px-3 py-1 text-[11px] font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded"
+        >
+          {resetLabel}
+        </button>
+      )}
+      {children}
     </div>
   );
 }
