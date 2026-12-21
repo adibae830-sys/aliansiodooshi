@@ -2016,7 +2016,7 @@ export default function App() {
       numberFormat={activePreferences.numberFormat}
       dateFormat={activePreferences.dateFormat}
     >
-    <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-hidden">
+    <div className="min-h-screen flex flex-col shi-canvas-bg relative overflow-x-clip">
       {/* Subtle fixed botanical accents shared across Home & all opened modules */}
       <div
         className="pointer-events-none fixed -bottom-28 -left-24 w-80 h-80 rounded-full bg-[#2E7D32]/10 z-0"
@@ -2036,8 +2036,8 @@ export default function App() {
         ref={navRef}
         className={`min-h-[48px] px-4 py-1 flex items-center justify-between gap-6 sticky top-0 z-30 transition-colors ${
           isHome
-            ? 'bg-white/75 backdrop-blur-sm border-b border-[#2E7D32]/12 text-slate-700'
-            : 'bg-white/90 backdrop-blur-md border-b border-[#2E7D32]/15 text-slate-800'
+            ? 'bg-white/80 dark:bg-slate-900/90 backdrop-blur-sm border-b border-[#2E7D32]/12 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+            : 'bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#2E7D32]/15 dark:border-slate-700 text-slate-800 dark:text-slate-100'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">

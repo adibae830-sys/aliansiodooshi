@@ -24920,7 +24920,7 @@ function getStateLabel(dict, state, language) {
   const key = state || "";
   const entry = dict[key];
   if (!entry) {
-    return { label: key || "-", tone: "text-slate-600" };
+    return { label: key || "-", tone: "text-slate-600 dark:text-slate-300" };
   }
   const lang = language ?? activeFormattingConfig.language;
   return {
@@ -24929,40 +24929,40 @@ function getStateLabel(dict, state, language) {
   };
 }
 var SO_STATE_LABEL = {
-  draft: { label: "Quotation", labelEn: "Quotation", tone: "text-slate-600" },
-  confirmed: { label: "Sales Order", labelEn: "Sales Order", tone: "text-sky-700" },
-  locked: { label: "Locked", labelEn: "Locked", tone: "text-emerald-700" },
+  draft: { label: "Quotation", labelEn: "Quotation", tone: "text-slate-600 dark:text-slate-300" },
+  confirmed: { label: "Sales Order", labelEn: "Sales Order", tone: "text-sky-700 dark:text-sky-300" },
+  locked: { label: "Locked", labelEn: "Locked", tone: "text-emerald-700 dark:text-emerald-300" },
   in_production: {
     label: "Sedang Produksi",
     labelEn: "In Production",
-    tone: "text-amber-700"
+    tone: "text-amber-700 dark:text-amber-300"
   },
-  ready: { label: "Siap Kirim", labelEn: "Ready to Deliver", tone: "text-emerald-700" },
-  delivered: { label: "DO Tervalidasi", labelEn: "DO Validated", tone: "text-emerald-800" },
+  ready: { label: "Siap Kirim", labelEn: "Ready to Deliver", tone: "text-emerald-700 dark:text-emerald-300" },
+  delivered: { label: "DO Tervalidasi", labelEn: "DO Validated", tone: "text-emerald-800 dark:text-emerald-300" },
   delivered_unlocked: {
     label: "DO Tervalidasi",
     labelEn: "DO Validated",
-    tone: "text-emerald-800"
+    tone: "text-emerald-800 dark:text-emerald-300"
   },
-  invoiced: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800" },
-  invoiced_unlocked: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800" },
-  cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-400" }
+  invoiced: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800 dark:text-slate-200" },
+  invoiced_unlocked: { label: "Sudah Difakturkan", labelEn: "Invoiced", tone: "text-slate-800 dark:text-slate-200" },
+  cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-500 dark:text-slate-400" }
 };
 var PO_STATE_LABEL = {
-  rfq: { label: "PPw", labelEn: "RFQ", tone: "text-[#017E84]" },
-  sent: { label: "PPw Dikirim", labelEn: "RFQ Sent", tone: "text-sky-700" },
-  ordered: { label: "Order Pembelian", labelEn: "Purchase Order", tone: "text-emerald-700" },
-  received: { label: "Diterima", labelEn: "Received", tone: "text-emerald-800" },
-  cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-400" }
+  rfq: { label: "PPw", labelEn: "RFQ", tone: "text-teal-700 dark:text-teal-300" },
+  sent: { label: "PPw Dikirim", labelEn: "RFQ Sent", tone: "text-sky-700 dark:text-sky-300" },
+  ordered: { label: "Order Pembelian", labelEn: "Purchase Order", tone: "text-emerald-700 dark:text-emerald-300" },
+  received: { label: "Diterima", labelEn: "Received", tone: "text-emerald-800 dark:text-emerald-300" },
+  cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-500 dark:text-slate-400" }
 };
 var INVOICE_STATE_LABEL = {
-  draft: { label: "Draft", labelEn: "Draft", tone: "text-slate-600" },
+  draft: { label: "Draft", labelEn: "Draft", tone: "text-slate-600 dark:text-slate-300" },
   posted: {
     label: "Menunggu Pembayaran",
     labelEn: "Awaiting Payment",
-    tone: "text-amber-700"
+    tone: "text-amber-700 dark:text-amber-300"
   },
-  paid: { label: "Lunas", labelEn: "Paid", tone: "text-emerald-700" }
+  paid: { label: "Lunas", labelEn: "Paid", tone: "text-emerald-700 dark:text-emerald-300" }
 };
 
 // src/lib/pdfDocuments.ts

@@ -325,7 +325,7 @@ export function OdooChartOfAccountsView({
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Bagan Akun screenshot */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 relative">
           <button
             onClick={startCreateInline}

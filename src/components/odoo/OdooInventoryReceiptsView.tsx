@@ -970,7 +970,7 @@ export function OdooInventoryReceiptsView({
         </div>
       )}
       {/* TOP CONTROL PANEL (Matches image_1a1b3cfb.png & image_c1fb24a0.png) */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 relative">
           <button
             type="button"

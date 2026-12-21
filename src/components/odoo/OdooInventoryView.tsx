@@ -752,7 +752,7 @@ export function OdooInventoryView({
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Inventaris Screenshots */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           {!isTradingCompany &&
             (subMenu === 'products' || subMenu === 'lots' || subMenu === 'physical_inventory') && (
@@ -1126,10 +1126,10 @@ export function OdooInventoryView({
                   {visiblePickings.length} Total Dokumen Picking
                 </span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="erp-table-scroll max-h-[calc(100vh-220px)]">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                  <thead className="erp-sticky-thead">
+                    <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                       <th className="py-2.5 px-4">No. Picking</th>
                       <th className="py-2.5 px-4">Ref. MO</th>
                       <th className="py-2.5 px-4">Owner Stok</th>
@@ -1282,10 +1282,10 @@ export function OdooInventoryView({
                   {visibleFgTransfers.length} Total Transfer FG
                 </span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="erp-table-scroll max-h-[calc(100vh-220px)]">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                  <thead className="erp-sticky-thead">
+                    <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                       <th className="py-2.5 px-4">No. Transfer</th>
                       <th className="py-2.5 px-4">Ref. MO</th>
                       <th className="py-2.5 px-4">Produk Jadi &amp; Batch Lot</th>

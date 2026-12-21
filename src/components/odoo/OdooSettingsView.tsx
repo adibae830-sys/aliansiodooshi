@@ -953,7 +953,7 @@ export function OdooSettingsView({
       {effectiveSubMenu !== 'personal' &&
         effectiveSubMenu !== 'print_templates' &&
         hasCompanySettingsAccess && (
-        <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-5 py-2.5 flex items-center justify-between gap-3">
+        <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               onClick={handleSaveAllSettings}

@@ -1053,7 +1053,7 @@ export function OdooManufacturingView({
   return (
     <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
       {/* Control Panel */}
-      <div className="w-full min-w-0 bg-white/92 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar w-full min-w-0 border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           {canCreateMo && (subMenu === 'operations' || subMenu === 'planning') && (
             <button
@@ -1420,11 +1420,11 @@ export function OdooManufacturingView({
           <>
             {viewMode === 'list' && (
               <div className="flex-1 flex flex-col justify-between gap-4 w-full min-w-0">
-                <div className="w-full bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
-                  <div className="overflow-x-auto">
+                <div className="w-full bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden shadow-xs">
+                  <div className="erp-table-scroll max-h-[calc(100vh-195px)]">
                     <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <thead className="erp-sticky-thead">
+                        <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                           <th className="py-2.5 pl-4 pr-2 w-9">
                             <input
                               type="checkbox"
@@ -1707,8 +1707,8 @@ export function OdooManufacturingView({
                                             title={formatDate(mo.scheduledDate)}
                                             className={`py-2.5 px-3 whitespace-nowrap ${
                                               isOverdue
-                                                ? 'text-rose-600 font-medium'
-                                                : 'text-slate-600'
+                                                ? 'text-red-600 dark:text-rose-400 font-medium'
+                                                : 'text-slate-600 dark:text-slate-300'
                                             }`}
                                           >
                                             {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)}
@@ -2095,11 +2095,11 @@ export function OdooManufacturingView({
                   </div>
                 )}
 
-                <div className="bg-white border border-slate-200 rounded overflow-hidden">
-                <div className="overflow-x-auto">
+                <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
+                <div className="erp-table-scroll max-h-[calc(100vh-205px)]">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <thead className="erp-sticky-thead">
+                      <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                         <th className="py-2.5 px-4">Kode BoM</th>
                         <th className="py-2.5 px-4">Tipe</th>
                         <th className="py-2.5 px-4">Versi &amp; Status</th>
@@ -3288,11 +3288,11 @@ export function OdooManufacturingView({
         )}
 
         {subMenu === 'products' && (
-          <div className="bg-white border border-slate-200 rounded overflow-hidden">
-            <div className="overflow-x-auto">
+          <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
+            <div className="erp-table-scroll max-h-[calc(100vh-205px)]">
               <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <thead className="erp-sticky-thead">
+                  <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                     <th className="py-2.5 px-4">SKU</th>
                     <th className="py-2.5 px-4">Nama Produk / Bahan</th>
                     <th className="py-2.5 px-4">Kategori</th>

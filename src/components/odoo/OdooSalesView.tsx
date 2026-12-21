@@ -788,41 +788,41 @@ export function OdooSalesView({
   const getStatusBadge = (so: SalesOrder) => {
     if (so.state === 'draft') {
       if (quotationSentIds[so.id]) {
-        return { label: 'Quotation Sent', pillClass: 'bg-indigo-100 text-indigo-800' };
+        return { label: 'Quotation Sent', pillClass: 'bg-indigo-100 border border-indigo-200/70 text-indigo-800 dark:bg-indigo-500/20 dark:border-indigo-500/35 dark:text-indigo-300' };
       }
-      return { label: 'Quotation', pillClass: 'bg-sky-100 text-sky-800' };
+      return { label: 'Quotation', pillClass: 'bg-sky-100 border border-sky-200/70 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300' };
     }
     if (so.state === 'locked') {
       if (so.deliveryStatus === 'partial') {
-        return { label: 'Locked · Terkirim Sebagian', pillClass: 'bg-amber-100 text-amber-800' };
+        return { label: 'Locked · Terkirim Sebagian', pillClass: 'bg-amber-100 border border-amber-200/70 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300' };
       }
-      return { label: 'Locked', pillClass: 'bg-[#E9F5EC] text-[#2E7D32]' };
+      return { label: 'Locked', pillClass: 'bg-[#E9F5EC] border border-emerald-200/70 text-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300' };
     }
     if (so.state === 'confirmed' || so.state === 'in_production') {
       if (so.deliveryStatus === 'partial') {
-        return { label: 'Sales Order · Terkirim Sebagian', pillClass: 'bg-amber-100 text-amber-800' };
+        return { label: 'Sales Order · Terkirim Sebagian', pillClass: 'bg-amber-100 border border-amber-200/70 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300' };
       }
-      return { label: 'Sales Order', pillClass: 'bg-emerald-50 text-emerald-700' };
+      return { label: 'Sales Order', pillClass: 'bg-emerald-50 border border-emerald-200/70 text-emerald-700 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300' };
     }
     if (so.state === 'ready') {
-      return { label: 'Siap Kirim', pillClass: 'bg-teal-100 text-teal-800' };
+      return { label: 'Siap Kirim', pillClass: 'bg-teal-100 border border-teal-200/70 text-teal-800 dark:bg-teal-500/20 dark:border-teal-500/35 dark:text-teal-300' };
     }
     if (so.state === 'delivered' || so.state === 'delivered_unlocked') {
       const lockedFlag = so.isLocked ?? so.state === 'delivered';
       return {
         label: lockedFlag ? 'Locked · DO Tervalidasi' : 'DO Tervalidasi',
-        pillClass: 'bg-emerald-100 text-emerald-800',
+        pillClass: 'bg-emerald-100 border border-emerald-200/70 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-400/35 dark:text-emerald-200',
       };
     }
     if (so.state === 'invoiced' || so.state === 'invoiced_unlocked') {
       const lockedFlag = so.isLocked ?? so.state === 'invoiced';
       return {
         label: lockedFlag ? 'Locked · Difakturkan' : 'Sudah Difakturkan',
-        pillClass: 'bg-teal-100 text-teal-900',
+        pillClass: 'bg-teal-100 border border-teal-200/70 text-teal-900 dark:bg-teal-500/20 dark:border-teal-400/35 dark:text-teal-200',
       };
     }
     if (so.state === 'cancelled') {
-      return { label: 'Dibatalkan', pillClass: 'bg-rose-100 text-rose-700' };
+      return { label: 'Dibatalkan', pillClass: 'bg-rose-100 border border-rose-200/70 text-rose-700 dark:bg-rose-500/20 dark:border-rose-500/35 dark:text-rose-300' };
     }
     const fallback = getStateLabel(SO_STATE_LABEL, so.state, language);
     return {
@@ -1318,11 +1318,11 @@ export function OdooSalesView({
             className="rounded border-slate-300 accent-[#2E7D32]"
           />
         </td>
-        <td className={`${rowPad} font-mono font-semibold text-slate-900 whitespace-nowrap`}>
+        <td className={`${rowPad} font-mono font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap`}>
           <div className="inline-flex items-center gap-1.5">
             <span>{so.orderNumber}</span>
             {so.tradingPoRef && (
-              <span className="px-1.5 py-0.5 rounded bg-[#E6F2F3] text-[#017E84] text-[10px] font-medium">
+              <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200/70 text-teal-800 dark:bg-teal-500/20 dark:border-teal-500/35 dark:text-teal-300 text-[10px] font-medium">
                 {so.tradingPoRef}
               </span>
             )}
@@ -1517,7 +1517,7 @@ export function OdooSalesView({
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Odoo Sales Control Panel */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         {/* Left: Baru + Title / Form Breadcrumb + Save/Discard */}
         <div className="flex items-center gap-2.5">
           {showNewButton && (
@@ -2722,17 +2722,17 @@ export function OdooSalesView({
                 )}
 
                 {/* Full-Width Edge-to-Edge Sales Table matching image_a5a229b2.png */}
-                <div className="flex-1 w-full bg-white border-t border-slate-200 overflow-visible">
-                  <div className="overflow-x-auto w-full">
+                <div className="flex-1 w-full bg-white dark:bg-slate-900/75 border-t border-slate-200 dark:border-slate-700">
+                  <div className="erp-table-scroll max-h-[calc(100vh-175px)] w-full">
                     <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-white text-[11px] font-semibold text-slate-700">
-                          <th className="py-2.5 px-3.5 w-8">
+                      <thead className="erp-sticky-thead">
+                        <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                          <th className="py-2.5 px-3.5 w-8 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
                             <input
                               type="checkbox"
                               checked={allChecked}
                               onChange={toggleAllRows}
-                              className="rounded border-slate-300 accent-[#2E7D32]"
+                              className="rounded border-slate-300 dark:border-slate-600 accent-[#2E7D32]"
                             />
                           </th>
                           <th className="py-2.5 px-3.5 whitespace-nowrap">Nomor</th>
@@ -2982,8 +2982,8 @@ export function OdooSalesView({
 
                       {/* Bottom Total Sum Footer Row matching image_a5a229b2.png */}
                       {filteredOrders.length > 0 && visibleCols.total && (
-                        <tfoot>
-                          <tr className="border-t border-slate-200 bg-white text-xs">
+                        <tfoot className="erp-sticky-tfoot">
+                          <tr className="border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs">
                             <td className="py-2.5 px-3.5" />
                             <td className="py-2.5 px-3.5" />
                             {visibleCols.orderDate && <td className="py-2.5 px-3.5" />}

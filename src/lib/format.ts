@@ -388,7 +388,7 @@ export function getStateLabel(
   const key = state || '';
   const entry = dict[key];
   if (!entry) {
-    return { label: key || '-', tone: 'text-slate-600' };
+    return { label: key || '-', tone: 'text-slate-600 dark:text-slate-300' };
   }
   const lang = language ?? activeFormattingConfig.language;
   return {
@@ -398,160 +398,160 @@ export function getStateLabel(
 }
 
 export const SO_STATE_LABEL: Record<string, StateLabelEntry> = {
-  draft: { label: 'Quotation', labelEn: 'Quotation', tone: 'text-slate-600' },
-  confirmed: { label: 'Sales Order', labelEn: 'Sales Order', tone: 'text-sky-700' },
-  locked: { label: 'Locked', labelEn: 'Locked', tone: 'text-emerald-700' },
+  draft: { label: 'Quotation', labelEn: 'Quotation', tone: 'text-slate-600 dark:text-slate-300' },
+  confirmed: { label: 'Sales Order', labelEn: 'Sales Order', tone: 'text-sky-700 dark:text-sky-300' },
+  locked: { label: 'Locked', labelEn: 'Locked', tone: 'text-emerald-700 dark:text-emerald-300' },
   in_production: {
     label: 'Sedang Produksi',
     labelEn: 'In Production',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
-  ready: { label: 'Siap Kirim', labelEn: 'Ready to Deliver', tone: 'text-emerald-700' },
-  delivered: { label: 'DO Tervalidasi', labelEn: 'DO Validated', tone: 'text-emerald-800' },
+  ready: { label: 'Siap Kirim', labelEn: 'Ready to Deliver', tone: 'text-emerald-700 dark:text-emerald-300' },
+  delivered: { label: 'DO Tervalidasi', labelEn: 'DO Validated', tone: 'text-emerald-800 dark:text-emerald-300' },
   delivered_unlocked: {
     label: 'DO Tervalidasi',
     labelEn: 'DO Validated',
-    tone: 'text-emerald-800',
+    tone: 'text-emerald-800 dark:text-emerald-300',
   },
-  invoiced: { label: 'Sudah Difakturkan', labelEn: 'Invoiced', tone: 'text-slate-800' },
-  invoiced_unlocked: { label: 'Sudah Difakturkan', labelEn: 'Invoiced', tone: 'text-slate-800' },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  invoiced: { label: 'Sudah Difakturkan', labelEn: 'Invoiced', tone: 'text-slate-800 dark:text-slate-200' },
+  invoiced_unlocked: { label: 'Sudah Difakturkan', labelEn: 'Invoiced', tone: 'text-slate-800 dark:text-slate-200' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 
 export const MO_STAGE_LABEL: Record<string, StateLabelEntry> = {
   draft: {
     label: 'Draft (Jadwal PPIC)',
     labelEn: 'Draft (PPIC Schedule)',
-    tone: 'text-slate-600',
+    tone: 'text-slate-600 dark:text-slate-300',
   },
   material_check: {
     label: 'Cek Ketersediaan Bahan',
     labelEn: 'Material Availability Check',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   weighing_mixing: {
     label: 'Penimbangan & Ekstraksi',
     labelEn: 'Weighing & Extraction',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   filling_packaging: {
     label: 'Filling & Pengemasan',
     labelEn: 'Filling & Packaging',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
   qc_passed: {
     label: 'Lolos QC / Tervalidasi Leader',
     labelEn: 'QC Passed / Leader Validated',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
   done: {
     label: 'Selesai Batch (FG Diterima)',
     labelEn: 'Batch Done (FG Received)',
-    tone: 'text-emerald-800',
+    tone: 'text-emerald-800 dark:text-emerald-300',
   },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 
 export const MO_MATERIAL_LABEL: Record<string, StateLabelEntry> = {
-  checking: { label: 'Mengecek Stok', labelEn: 'Checking Stock', tone: 'text-slate-600' },
+  checking: { label: 'Mengecek Stok', labelEn: 'Checking Stock', tone: 'text-slate-600 dark:text-slate-300' },
   ready: {
     label: 'Bahan Tersedia (Siap Picking)',
     labelEn: 'Materials Ready (Ready to Pick)',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
   waiting_pr: {
     label: 'Menunggu PR Shortage',
     labelEn: 'Waiting PR Shortage',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   waiting_po: {
     label: 'Menunggu PO Supplier',
     labelEn: 'Waiting Supplier PO',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   waiting_client_material: {
     label: 'Menunggu Bahan Klien',
     labelEn: 'Waiting Client Material',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
   waiting_both: {
     label: 'Menunggu PR & Bahan Klien',
     labelEn: 'Waiting PR & Client Material',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
   waiting_picking: {
     label: 'Menunggu Picking Gudang',
     labelEn: 'Waiting Warehouse Picking',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   picked_waiting_production: {
     label: 'Sudah Dipick (Tunggu Konfirmasi Produksi)',
     labelEn: 'Picked (Awaiting Production Confirm)',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
   issued_to_production: {
     label: 'Bahan Diterima Produksi',
     labelEn: 'Materials Issued to Production',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
 };
 
 export const PR_STATUS_LABEL: Record<string, StateLabelEntry> = {
-  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600' },
+  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600 dark:text-slate-300' },
   pending_approval: {
     label: 'Menunggu Persetujuan',
     labelEn: 'Pending Approval',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   approved: {
     label: 'Disetujui (Siap PO)',
     labelEn: 'Approved (Ready for PO)',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
-  rejected: { label: 'Ditolak', labelEn: 'Rejected', tone: 'text-rose-700' },
+  rejected: { label: 'Ditolak', labelEn: 'Rejected', tone: 'text-rose-700 dark:text-rose-300' },
   converted_to_po: {
     label: 'Sudah Jadi PO',
     labelEn: 'Converted to PO',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 
 export const PICKING_STATUS_LABEL: Record<string, StateLabelEntry> = {
   waiting_warehouse: {
     label: 'Menunggu Picking Gudang',
     labelEn: 'Waiting Warehouse Picking',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   partially_picked: {
     label: 'Dipick Sebagian',
     labelEn: 'Partially Picked',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   picked_by_warehouse: {
     label: 'Sudah Dipick (Tunggu Produksi)',
     labelEn: 'Picked (Awaiting Production)',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
   received_by_production: {
     label: 'Diterima Produksi',
     labelEn: 'Received by Production',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
-  done: { label: 'Selesai Konsumsi', labelEn: 'Consumption Done', tone: 'text-emerald-800' },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  done: { label: 'Selesai Konsumsi', labelEn: 'Consumption Done', tone: 'text-emerald-800 dark:text-emerald-300' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 
 export const FG_TRANSFER_STATUS_LABEL: Record<string, StateLabelEntry> = {
   pending_warehouse: {
     label: 'Menunggu Terima Gudang FG',
     labelEn: 'Waiting FG Warehouse Receipt',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   received: {
     label: 'Diterima di WH-SHI/FG',
     labelEn: 'Received at WH-SHI/FG',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
 };
 
@@ -559,73 +559,73 @@ export const MATERIAL_RETURN_STATUS_LABEL: Record<string, StateLabelEntry> = {
   requested: {
     label: 'Menunggu Terima Gudang RM',
     labelEn: 'Waiting RM Warehouse Receipt',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   received_by_warehouse: {
     label: 'Diterima Kembali di WH-SHI/RM',
     labelEn: 'Returned to WH-SHI/RM',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
 };
 
 export const PO_STATE_LABEL: Record<string, StateLabelEntry> = {
-  rfq: { label: 'PPw', labelEn: 'RFQ', tone: 'text-[#017E84]' },
-  sent: { label: 'PPw Dikirim', labelEn: 'RFQ Sent', tone: 'text-sky-700' },
-  ordered: { label: 'Order Pembelian', labelEn: 'Purchase Order', tone: 'text-emerald-700' },
-  received: { label: 'Diterima', labelEn: 'Received', tone: 'text-emerald-800' },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  rfq: { label: 'PPw', labelEn: 'RFQ', tone: 'text-teal-700 dark:text-teal-300' },
+  sent: { label: 'PPw Dikirim', labelEn: 'RFQ Sent', tone: 'text-sky-700 dark:text-sky-300' },
+  ordered: { label: 'Order Pembelian', labelEn: 'Purchase Order', tone: 'text-emerald-700 dark:text-emerald-300' },
+  received: { label: 'Diterima', labelEn: 'Received', tone: 'text-emerald-800 dark:text-emerald-300' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 
 export const CMR_STATE_LABEL: Record<string, StateLabelEntry> = {
   waiting_client: {
     label: 'Menunggu Kiriman Klien',
     labelEn: 'Waiting Client Shipment',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
-  qc_checking: { label: 'Pemeriksaan QC', labelEn: 'QC Inspection', tone: 'text-amber-700' },
+  qc_checking: { label: 'Pemeriksaan QC', labelEn: 'QC Inspection', tone: 'text-amber-700 dark:text-amber-300' },
   received: {
     label: 'Diterima & Masuk Lot',
     labelEn: 'Received & Logged to Lot',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
 };
 
 export const INVOICE_STATE_LABEL: Record<string, StateLabelEntry> = {
-  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600' },
+  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600 dark:text-slate-300' },
   posted: {
     label: 'Menunggu Pembayaran',
     labelEn: 'Awaiting Payment',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
-  paid: { label: 'Lunas', labelEn: 'Paid', tone: 'text-emerald-700' },
+  paid: { label: 'Lunas', labelEn: 'Paid', tone: 'text-emerald-700 dark:text-emerald-300' },
 };
 
 export const GR_STATUS_LABEL: Record<string, StateLabelEntry> = {
-  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600' },
+  draft: { label: 'Draft', labelEn: 'Draft', tone: 'text-slate-600 dark:text-slate-300' },
   quarantined: {
     label: 'Di Karantina QC',
     labelEn: 'In QC Quarantine',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   qc_pending: {
     label: 'Menunggu Inspeksi QC',
     labelEn: 'Pending QC Inspection',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   qc_in_progress: {
     label: 'Sedang Diperiksa QC',
     labelEn: 'QC In Progress',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
   completed: {
     label: 'Selesai Validasi Gudang',
     labelEn: 'Warehouse Validation Done',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
   rejected: {
     label: 'Ditolak (Masuk Reject)',
     labelEn: 'Rejected (Moved to Reject)',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
 };
 
@@ -633,39 +633,39 @@ export const QC_INCOMING_DECISION_LABEL: Record<string, StateLabelEntry> = {
   pending: {
     label: 'Menunggu Keputusan QC',
     labelEn: 'Awaiting QC Decision',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
-  passed_full: { label: 'Lulus 100%', labelEn: '100% Passed', tone: 'text-emerald-700' },
-  passed_partial: { label: 'Lulus Sebagian', labelEn: 'Partially Passed', tone: 'text-sky-700' },
+  passed_full: { label: 'Lulus 100%', labelEn: '100% Passed', tone: 'text-emerald-700 dark:text-emerald-300' },
+  passed_partial: { label: 'Lulus Sebagian', labelEn: 'Partially Passed', tone: 'text-sky-700 dark:text-sky-300' },
   conditional_sort: {
     label: 'Lulus Bersyarat (Perlu Sortir)',
     labelEn: 'Conditional Pass (Sorting Required)',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
-  rejected_full: { label: 'Reject 100%', labelEn: '100% Rejected', tone: 'text-rose-700' },
+  rejected_full: { label: 'Reject 100%', labelEn: '100% Rejected', tone: 'text-rose-700 dark:text-rose-300' },
 };
 
 export const QC_WORKFLOW_STATUS_LABEL: Record<string, StateLabelEntry> = {
-  pending: { label: 'Antrean QC', labelEn: 'QC Queue', tone: 'text-amber-700' },
+  pending: { label: 'Antrean QC', labelEn: 'QC Queue', tone: 'text-amber-700 dark:text-amber-300' },
   sorting_requested: {
     label: 'Menunggu Sortir Gudang',
     labelEn: 'Waiting Warehouse Sorting',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
   sorted_by_warehouse: {
     label: 'Menunggu Konfirmasi QC',
     labelEn: 'Awaiting QC Confirmation',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   finalized: {
     label: 'Siap Validasi Stok Gudang',
     labelEn: 'Ready for Stock Validation',
-    tone: 'text-emerald-700',
+    tone: 'text-emerald-700 dark:text-emerald-300',
   },
   stock_validated: {
     label: 'Stok Tervalidasi Gudang',
     labelEn: 'Warehouse Stock Validated',
-    tone: 'text-emerald-800',
+    tone: 'text-emerald-800 dark:text-emerald-300',
   },
 };
 
@@ -673,17 +673,17 @@ export const REJECT_SOURCE_LABEL: Record<string, StateLabelEntry> = {
   incoming: {
     label: 'Reject Incoming (Vendor)',
     labelEn: 'Incoming Reject (Vendor)',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
   production: {
     label: 'Reject Produksi',
     labelEn: 'Production Reject',
-    tone: 'text-amber-700',
+    tone: 'text-amber-700 dark:text-amber-300',
   },
   internal: {
     label: 'Reject Internal Gudang',
     labelEn: 'Internal Warehouse Reject',
-    tone: 'text-slate-700',
+    tone: 'text-slate-700 dark:text-slate-300',
   },
 };
 
@@ -691,19 +691,19 @@ export const VENDOR_RETURN_STATUS_LABEL: Record<string, StateLabelEntry> = {
   waiting_purchasing: {
     label: 'Menunggu Purchasing',
     labelEn: 'Waiting Purchasing',
-    tone: 'text-rose-700',
+    tone: 'text-rose-700 dark:text-rose-300',
   },
-  contacted: { label: 'Vendor Dihubungi', labelEn: 'Vendor Contacted', tone: 'text-amber-700' },
+  contacted: { label: 'Vendor Dihubungi', labelEn: 'Vendor Contacted', tone: 'text-amber-700 dark:text-amber-300' },
   waiting_pickup: {
     label: 'Menunggu Pickup Vendor',
     labelEn: 'Waiting Vendor Pickup',
-    tone: 'text-sky-700',
+    tone: 'text-sky-700 dark:text-sky-300',
   },
   partially_returned: {
     label: 'Retur Parsial',
     labelEn: 'Partially Returned',
-    tone: 'text-indigo-700',
+    tone: 'text-indigo-700 dark:text-indigo-300',
   },
-  completed: { label: 'Retur Selesai', labelEn: 'Return Completed', tone: 'text-emerald-700' },
-  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-400' },
+  completed: { label: 'Retur Selesai', labelEn: 'Return Completed', tone: 'text-emerald-700 dark:text-emerald-300' },
+  cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };

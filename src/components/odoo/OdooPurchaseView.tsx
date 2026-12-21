@@ -617,7 +617,7 @@ export function OdooPurchaseView({
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Purchase Screenshots */}
-      <div className="bg-white/92 backdrop-blur-xs border-b border-[#2E7D32]/15 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
             <button
@@ -930,34 +930,34 @@ export function OdooPurchaseView({
             {viewMode === 'list' && (
               <div className="bg-transparent min-h-[calc(100vh-96px)] flex flex-col">
                 {/* 5 Left KPI Cards + 2 Right KPI Cards matching exact Odoo Purchase screenshots */}
-                <div className="px-4 sm:px-5 py-3 border-b border-[#2E7D32]/12 flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white/85 backdrop-blur-xs">
+                <div className="px-4 sm:px-5 py-3 border-b border-[#2E7D32]/12 dark:border-slate-700/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white/85 dark:bg-slate-900/70 backdrop-blur-xs">
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 flex-1">
                     <button
                       onClick={() => setKpiFilter(kpiFilter === 'rfq' ? 'all' : 'rfq')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'rfq'
-                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
-                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
                       }`}
                     >
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {countBaru}
                       </div>
-                      <div className="text-[11px] font-medium text-slate-700 mt-0.5">Baru</div>
+                      <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300 mt-0.5">Baru</div>
                     </button>
 
                     <button
                       onClick={() => setKpiFilter(kpiFilter === 'sent' ? 'all' : 'sent')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'sent'
-                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
-                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
                       }`}
                     >
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {countSent}
                       </div>
-                      <div className="text-[11px] font-medium text-slate-700 mt-0.5">
+                      <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300 mt-0.5">
                         PPw Dikirim
                       </div>
                     </button>
@@ -968,14 +968,14 @@ export function OdooPurchaseView({
                       }
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'late_rfq'
-                          ? 'bg-rose-100 border-rose-400'
-                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
+                          ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
                       }`}
                     >
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {countLateRfq}
                       </div>
-                      <div className="text-[11px] font-medium text-slate-700 mt-0.5">
+                      <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300 mt-0.5">
                         PPw Terlambat
                       </div>
                     </button>
@@ -984,14 +984,14 @@ export function OdooPurchaseView({
                       onClick={() => setKpiFilter(kpiFilter === 'unacked' ? 'all' : 'unacked')}
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'unacked'
-                          ? 'bg-[#2E7D32]/15 border-[#2E7D32]'
-                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC]'
+                          ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
+                          : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
                       }`}
                     >
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {countUnacked}
                       </div>
-                      <div className="text-[11px] font-medium text-slate-700 mt-0.5">
+                      <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300 mt-0.5">
                         Tidak Diakui
                       </div>
                     </button>
@@ -1002,31 +1002,31 @@ export function OdooPurchaseView({
                       }
                       className={`px-4 py-2.5 rounded border text-center transition-colors ${
                         kpiFilter === 'late_receipt'
-                          ? 'bg-rose-100 border-rose-400'
-                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF]'
+                          ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400'
+                          : 'bg-[#D6D9DF]/70 border-slate-300/70 hover:bg-[#D6D9DF] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
                       }`}
                     >
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {countLateReceipt}
                       </div>
-                      <div className="text-[11px] font-medium text-slate-700 mt-0.5">
+                      <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300 mt-0.5">
                         Penerimaan Terlambat
                       </div>
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 xl:w-72 shrink-0">
-                    <div className="px-4 py-2.5 rounded bg-[#EBEDF0] border border-slate-200 text-center">
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                    <div className="px-4 py-2.5 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-center">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {otdPercent} %
                       </div>
-                      <div className="text-[11px] font-medium text-slate-600 mt-0.5">OTD</div>
+                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-0.5">OTD</div>
                     </div>
-                    <div className="px-4 py-2.5 rounded bg-[#EBEDF0] border border-slate-200 text-center">
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                    <div className="px-4 py-2.5 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-center">
+                      <div className="text-sm font-bold font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         2.00
                       </div>
-                      <div className="text-[11px] font-medium text-slate-600 mt-0.5">
+                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-0.5">
                         Hari untuk Memesan
                       </div>
                     </div>
@@ -1034,12 +1034,12 @@ export function OdooPurchaseView({
                 </div>
 
                 {/* Purchase Table matching exact screenshot columns */}
-                <div className="overflow-x-auto flex-1 relative">
+                <div className="erp-table-scroll flex-1 max-h-[calc(100vh-210px)]">
                   <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-white text-[12px] font-semibold text-slate-800">
-                        <th className="w-10 py-2.5 px-3">
-                          <input type="checkbox" className="rounded border-slate-300" />
+                    <thead className="erp-sticky-thead">
+                      <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[12px] font-semibold text-slate-800 dark:text-slate-100">
+                        <th className="w-10 py-2.5 px-3 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
+                          <input type="checkbox" className="rounded border-slate-300 dark:border-slate-600" />
                         </th>
                         <th className="py-2.5 px-3">Referensi</th>
                         <th className="py-2.5 px-3">Vendor</th>
@@ -1163,23 +1163,23 @@ export function OdooPurchaseView({
                                         className="rounded border-slate-300"
                                       />
                                     </td>
-                                    <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
+                                    <td className="py-2.5 px-3 font-mono font-semibold text-emerald-700 dark:text-emerald-400 hover:dark:text-emerald-300">
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <span>{po.poNumber}</span>
                                         {isIcMaklon && (
-                                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-sans font-semibold text-amber-800 inline-flex items-center gap-1">
+                                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 dark:bg-amber-500/20 dark:border-amber-500/35 text-[10px] font-sans font-semibold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
                                             <Building2 className="w-2.5 h-2.5" />
                                             {buyerCo?.shortName || buyerCo?.code || 'Maklon'}
                                           </span>
                                         )}
                                       </div>
                                     </td>
-                                    <td className="py-2.5 px-3 font-medium text-slate-900">
+                                    <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100">
                                       {supplier?.name || '-'}
                                     </td>
                                     {showBuyerCol && (
                                       <td className="py-2.5 px-3">
-                                        <div className="inline-flex items-center gap-1.5 text-slate-700">
+                                        <div className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
                                           <span className="w-5 h-5 rounded bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
                                             {buyerCo ? buyerCo.shortName.charAt(0) : buyerInitial}
                                           </span>
@@ -1193,19 +1193,19 @@ export function OdooPurchaseView({
                                       <td
                                         className={`py-2.5 px-3 font-mono ${
                                           isLate
-                                            ? 'text-rose-600 font-medium'
-                                            : 'text-slate-600'
+                                            ? 'text-red-600 dark:text-rose-400 font-medium'
+                                            : 'text-slate-600 dark:text-slate-300'
                                         }`}
                                       >
                                         {formatDate(po.expectedDate)}
                                       </td>
                                     )}
                                     {showActivityCol && (
-                                      <td className="py-2.5 px-3 text-slate-700">
+                                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                                         {poLines.length > 1 ? (
                                           <span>
                                             {poLines[0].description}{' '}
-                                            <span className="text-[11px] font-semibold text-[#017E84]">
+                                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                                               +{poLines.length - 1} item ({formatQty(po.qty)})
                                             </span>
                                           </span>
@@ -1215,23 +1215,35 @@ export function OdooPurchaseView({
                                           </span>
                                         )}
                                         {po.vendorRef && (
-                                          <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                                          <span className="ml-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                                             · Ref: {po.vendorRef}
                                           </span>
                                         )}
                                         {mo ? (
-                                          <span className="ml-1.5 font-mono text-[11px] text-[#017E84]">
+                                          <span className="ml-1.5 font-mono text-[11px] text-teal-700 dark:text-teal-400">
                                             · {mo.moNumber}
                                           </span>
                                         ) : null}
                                       </td>
                                     )}
-                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900">
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
                                       {formatIDR(po.totalCost)}
                                     </td>
                                     <td className="py-2.5 px-3">
                                       <span
-                                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 ${st.tone}`}
+                                        className={`inline-block px-2 py-0.5 rounded border text-[11px] font-medium ${
+                                          po.state === 'rfq'
+                                            ? 'bg-teal-50 border-teal-200 text-teal-800 dark:bg-teal-500/20 dark:border-teal-500/35 dark:text-teal-300'
+                                            : po.state === 'sent'
+                                              ? 'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300'
+                                              : po.state === 'ordered'
+                                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300'
+                                                : po.state === 'received'
+                                                  ? 'bg-green-50 border-green-200 text-green-800 dark:bg-emerald-500/20 dark:border-emerald-400/35 dark:text-emerald-200'
+                                                  : po.state === 'cancelled'
+                                                    ? 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300'
+                                                    : `bg-slate-100 border-slate-200 dark:bg-slate-700/60 dark:border-slate-600 ${st.tone}`
+                                        }`}
                                       >
                                         {st.label}
                                       </span>
@@ -2365,30 +2377,30 @@ export function OdooPurchaseView({
         {subMenu === 'reporting' && (
           <div className="p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">Total Nilai Pembelian Bahan</div>
-                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+              <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
+                <div className="text-xs text-slate-500 dark:text-slate-300">Total Nilai Pembelian Bahan</div>
+                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {formatIDR(totalSpend)}
                 </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">Total Order Pembelian</div>
-                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-[#017E84]">
+              <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
+                <div className="text-xs text-slate-500 dark:text-slate-300">Total Order Pembelian</div>
+                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-teal-700 dark:text-teal-400">
                   {data.purchaseOrders.length} Dokumen
                 </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">On-Time Delivery (OTD)</div>
-                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+              <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
+                <div className="text-xs text-slate-500 dark:text-slate-300">On-Time Delivery (OTD)</div>
+                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                   {otdPercent} %
                 </div>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div className="erp-table-scroll max-h-[calc(100vh-260px)] bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded">
               <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <thead className="erp-sticky-thead">
+                  <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                     <th className="py-2.5 px-4">Referensi</th>
                     <th className="py-2.5 px-4">Vendor</th>
                     <th className="py-2.5 px-4">Produk</th>
@@ -2397,13 +2409,13 @@ export function OdooPurchaseView({
                     <th className="py-2.5 px-4">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {data.purchaseOrders.map((po) => {
                     const prod = po.productId ? productMap.get(po.productId) : undefined;
                     const poLines = poLinesByPoId.get(po.id) || [];
                     return (
                       <tr key={po.id}>
-                        <td className="py-2.5 px-4 font-mono text-[#017E84]">{po.poNumber}</td>
+                        <td className="py-2.5 px-4 font-mono text-emerald-700 dark:text-emerald-400">{po.poNumber}</td>
                         <td className="py-2.5 px-4 font-medium">
                           {partnerMap.get(po.supplierId)?.name}
                         </td>

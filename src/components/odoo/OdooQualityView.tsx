@@ -496,7 +496,7 @@ export function OdooQualityView({
       {/* ===================================================================== */}
       {subMenu === 'overview' && (
         <div className="flex-1 flex flex-col">
-          <div className="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="erp-sticky-controlbar border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <h1 className="text-sm font-semibold text-slate-900">Gambaran Umum Kualitas CPOBAB</h1>
               <button
@@ -1036,7 +1036,7 @@ export function OdooQualityView({
             </div>
           ) : (
             <div className="flex-1 flex flex-col">
-              <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="erp-sticky-controlbar border-b border-slate-200 dark:border-slate-700 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
@@ -1110,10 +1110,10 @@ export function OdooQualityView({
                 />
               </div>
 
-              <div className="bg-white flex-1 overflow-x-auto">
+              <div className="bg-white dark:bg-slate-900/80 flex-1 erp-table-scroll max-h-[calc(100vh-195px)]">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                  <thead className="erp-sticky-thead">
+                    <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                       <th className="py-2.5 px-4">Referensi</th>
                       <th className="py-2.5 px-4">Judul Titik Kontrol</th>
                       <th className="py-2.5 px-4">Produk</th>
@@ -1764,10 +1764,10 @@ export function OdooQualityView({
               </div>
 
               {checkViewMode === 'list' ? (
-                <div className="bg-white flex-1 overflow-x-auto">
+                <div className="bg-white dark:bg-slate-900/80 flex-1 erp-table-scroll max-h-[calc(100vh-195px)]">
                   <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <thead className="erp-sticky-thead">
+                      <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                         <th className="py-2.5 px-4">Referensi</th>
                         <th className="py-2.5 px-4">Judul &amp; Titik Kontrol</th>
                         <th className="py-2.5 px-4">Produk</th>
@@ -2321,10 +2321,10 @@ export function OdooQualityView({
                   })}
                 </div>
               ) : (
-                <div className="bg-white flex-1 overflow-x-auto">
+                <div className="bg-white dark:bg-slate-900/80 flex-1 erp-table-scroll max-h-[calc(100vh-195px)]">
                   <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <thead className="erp-sticky-thead">
+                      <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                         <th className="py-2.5 px-4">Referensi</th>
                         <th className="py-2.5 px-4">Judul Peringatan</th>
                         <th className="py-2.5 px-4">Produk</th>
@@ -2370,7 +2370,7 @@ export function OdooQualityView({
       {/* ===================================================================== */}
       {subMenu === 'lot_qc' && (
         <div className="flex-1 flex flex-col">
-          <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="erp-sticky-controlbar border-b border-slate-200 dark:border-slate-700 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#2E7D32]" />
               <span className="text-sm font-semibold text-slate-800">
@@ -2404,10 +2404,10 @@ export function OdooQualityView({
             />
           </div>
 
-          <div className="bg-white flex-1 overflow-x-auto">
+          <div className="bg-white dark:bg-slate-900/80 flex-1 erp-table-scroll max-h-[calc(100vh-195px)]">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+              <thead className="erp-sticky-thead">
+                <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                   <th className="py-2.5 px-4">Nomor Lot</th>
                   <th className="py-2.5 px-4">Produk</th>
                   <th className="py-2.5 px-4">Kepemilikan</th>
