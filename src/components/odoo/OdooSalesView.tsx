@@ -39,7 +39,10 @@ import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
-import { OdooExportModal } from './OdooExportModal';
+import { OdooExportDialog, ExportDialogField, ExportDialogTemplate } from './OdooExportDialog';
+import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { OdooSalesSubViews } from './OdooSalesSubViews';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import { UI_CONTRAST } from '../../lib/uiContrastTokens';
@@ -378,7 +381,6 @@ export function OdooSalesView({
   const [subCustomFilters, setSubCustomFilters] = useState<SharedCustomFilterRule[]>([]);
   const [subGroupBy, setSubGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
   const [page, setPage] = useState(0);
 
   // KPI Date Period Selector
@@ -397,7 +399,6 @@ export function OdooSalesView({
   const [showSaveFavForm, setShowSaveFavForm] = useState(false);
   const [favNameInput, setFavNameInput] = useState('');
   const [showActionsMenu, setShowActionsMenu] = useState(false);
-  const [showTindakanMenu, setShowTindakanMenu] = useState(false);
 
   // Bulk Action Modals & Row Action Flags
   const [showExportModal, setShowExportModal] = useState(false);
@@ -489,7 +490,7 @@ export function OdooSalesView({
   const colMenuPopoverRef = useRef<HTMLDivElement | null>(null);
   const kpiMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
-  const tindakanMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
 
   const updateColMenuPosition = () => {
     const rect = colMenuBtnRef.current?.getBoundingClientRect();
@@ -520,9 +521,6 @@ export function OdooSalesView({
       }
       if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
         setShowActionsMenu(false);
-      }
-      if (tindakanMenuRef.current && !tindakanMenuRef.current.contains(e.target as Node)) {
-        setShowTindakanMenu(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -579,8 +577,6 @@ export function OdooSalesView({
     setIsCreatingNew(false);
     setProductFormMode('list');
     setSelectedProductId(null);
-    setSelectedIds({});
-    setShowTindakanMenu(false);
     setActiveFilters(
       subMenu === 'orders'
         ? ['sales_orders']
@@ -978,6 +974,22 @@ export function OdooSalesView({
     return filteredOrders.slice(start, start + PAGE_SIZE);
   }, [filteredOrders, safePage]);
 
+  const pageOrderIds = useMemo(() => pagedOrders.map((r) => r.id), [pagedOrders]);
+  const soSelection = useRowSelection<number>(pageOrderIds, [
+    subMenu,
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+    safePage,
+  ]);
+
+  useEffect(() => {
+    if (headerCheckboxRef.current) {
+      headerCheckboxRef.current.indeterminate = soSelection.isSomeOnPage;
+    }
+  }, [soSelection.isSomeOnPage]);
+
   const rangeStart = totalFiltered === 0 ? 0 : safePage * PAGE_SIZE + 1;
   const rangeEnd = Math.min(totalFiltered, (safePage + 1) * PAGE_SIZE);
 
@@ -1090,20 +1102,8 @@ export function OdooSalesView({
     setShowSearchMenu(false);
   };
 
-  const allChecked =
-    pagedOrders.length > 0 && pagedOrders.every((r) => selectedIds[r.id]);
-
-  const toggleAllRows = () => {
-    if (allChecked) {
-      setSelectedIds({});
-    } else {
-      const next: Record<number, boolean> = {};
-      pagedOrders.forEach((r) => {
-        next[r.id] = true;
-      });
-      setSelectedIds(next);
-    }
-  };
+  const allChecked = soSelection.isAllOnPage;
+  const toggleAllRows = soSelection.togglePage;
 
   const finishedProducts = data.products.filter((p) => {
     if (p.canSell === false) return false;
@@ -1172,39 +1172,103 @@ export function OdooSalesView({
   };
 
   const selectedOrderList = useMemo(
-    () => filteredOrders.filter((o) => Boolean(selectedIds[o.id])),
-    [filteredOrders, selectedIds]
+    () => filteredOrders.filter((o) => soSelection.selectedIds.has(o.id)),
+    [filteredOrders, soSelection.selectedIds]
+  );
+
+  const salesExportFields = useMemo<Array<ExportDialogField<SalesOrder>>>(() => {
+    const bomMap = new Map(data.boms.map((b) => [b.id, b]));
+    const salesperson = data.user.displayName || data.user.email.split('@')[0];
+    const coLabel = data.activeCompany?.shortName || data.activeCompany?.code || 'ERP';
+    const primaryWh = data.warehouses?.[0];
+    const getSoInvs = (so: SalesOrder) =>
+      data.invoices.filter((i) => i.salesOrderId === so.id && i.moveType === 'out_invoice');
+    const getInvStatus = (so: SalesOrder) => {
+      const invs = getSoInvs(so);
+      if (invs.length === 0) return 'Belum Selesai';
+      const allPaid = invs.every((i) => i.state === 'paid');
+      const billed = invs.reduce((s, i) => s + i.amount, 0);
+      if (allPaid && billed >= so.totalAmount) return 'Sudah Difakturkan';
+      if (so.state === 'ready' || so.state === 'delivered' || so.state === 'delivered_unlocked') {
+        return 'Siap Difakturkan';
+      }
+      return 'DP Ditagih';
+    };
+    return [
+      { id: 'name', label: 'Referensi Order', group: 'Order', defaultSelected: true, getter: (so) => so.orderNumber },
+      { id: 'date_order', label: 'Tanggal Order', group: 'Order', defaultSelected: true, getter: (so) => so.orderDate },
+      { id: 'commitment_date', label: 'Janji Pengiriman', group: 'Order', defaultSelected: true, getter: (so) => so.commitmentDate || '' },
+      { id: 'partner_id', label: 'Pelanggan', group: 'Pelanggan', defaultSelected: true, getter: (so) => partnerMap.get(so.clientId)?.name || '-' },
+      { id: 'amount_total', label: 'Total', group: 'Keuangan', defaultSelected: true, getter: (so) => Number(so.totalAmount || 0) },
+      { id: 'state', label: 'Status', group: 'Order', defaultSelected: true, getter: (so) => SO_STATE_LABEL[so.state]?.label || so.state },
+      { id: 'invoice_status', label: 'Status Faktur', group: 'Faktur', defaultSelected: true, getter: (so) => getInvStatus(so) },
+      { id: 'activity_ids', label: 'Aktivitas', group: 'Aktivitas', defaultSelected: true, getter: (so) => activityNotes[so.id] || '' },
+      { id: 'id', label: 'ID', group: 'Order', getter: (so) => so.id },
+      { id: 'external_id', label: 'ID Eksternal', group: 'Order', getter: (so) => `shi.sale_order_${so.id}` },
+      { id: 'note', label: 'Catatan Order', group: 'Order', getter: (so) => so.notes || '' },
+      { id: 'origin', label: 'Dokumen Sumber', group: 'Order', getter: (so) => (so.bomId ? bomMap.get(so.bomId)?.code || '' : '') },
+      { id: 'locked', label: 'Dikunci', group: 'Order', getter: (so) => (so.isLocked || ['locked', 'delivered', 'invoiced'].includes(so.state) ? 'Ya' : 'Tidak') },
+      { id: 'partner_id/name', label: 'Nama Pelanggan', group: 'Pelanggan', getter: (so) => partnerMap.get(so.clientId)?.name || '-' },
+      { id: 'partner_id/email', label: 'Email Pelanggan', group: 'Pelanggan', getter: (so) => partnerMap.get(so.clientId)?.email || '' },
+      { id: 'partner_id/phone', label: 'Telepon Pelanggan', group: 'Pelanggan', getter: (so) => partnerMap.get(so.clientId)?.phone || '' },
+      { id: 'partner_id/city', label: 'Kota', group: 'Pelanggan', getter: (so) => partnerMap.get(so.clientId)?.city || '' },
+      { id: 'partner_id/bpom', label: 'Prefix BPOM', group: 'Pelanggan', getter: (so) => partnerMap.get(so.clientId)?.bpomRegPrefix || '' },
+      { id: 'order_line/product', label: 'Produk', group: 'Detail Order', getter: (so) => (so.productId ? productMap.get(so.productId)?.name || '' : '') },
+      { id: 'order_line/sku', label: 'Referensi Internal (SKU)', group: 'Detail Order', getter: (so) => (so.productId ? productMap.get(so.productId)?.sku || '' : '') },
+      { id: 'order_line/qty', label: 'Kuantitas Order', group: 'Detail Order', getter: (so) => Number(so.qtyOrdered || 0) },
+      { id: 'order_line/uom', label: 'Satuan (UoM)', group: 'Detail Order', getter: (so) => (so.productId ? productMap.get(so.productId)?.uom || 'Unit' : 'Unit') },
+      { id: 'order_line/price_unit', label: 'Harga Satuan', group: 'Detail Order', getter: (so) => Number(so.unitPrice || 0) },
+      { id: 'order_line/bom', label: 'Formula BoM', group: 'Detail Order', getter: (so) => (so.bomId ? bomMap.get(so.bomId)?.code || '' : '') },
+      { id: 'order_line/subtotal', label: 'Subtotal', group: 'Detail Order', getter: (so) => Number(so.totalAmount || 0) },
+      { id: 'amount_untaxed', label: 'Jumlah Sebelum Pajak', group: 'Keuangan', getter: (so) => Number(so.totalAmount || 0) },
+      { id: 'amount_tax', label: 'Pajak', group: 'Keuangan', getter: () => 0 },
+      { id: 'payment_term_id', label: 'Syarat Pembayaran', group: 'Faktur', getter: (so) => `DP ${so.dpPercent}%` },
+      { id: 'payment_term_id/dp', label: 'Persentase DP (%)', group: 'Faktur', getter: (so) => `${so.dpPercent}%` },
+      { id: 'payment_term_id/dp_paid', label: 'Status DP Lunas', group: 'Faktur', getter: (so) => (so.dpPaid ? 'Lunas' : 'Belum') },
+      { id: 'invoice_count', label: 'Jumlah Faktur', group: 'Faktur', getter: (so) => getSoInvs(so).length },
+      { id: 'invoice_ids/number', label: 'Nomor Faktur', group: 'Faktur', getter: (so) => getSoInvs(so).map((i) => i.invoiceNumber).join(', ') },
+      { id: 'invoice_ids/amount', label: 'Total Tagihan', group: 'Faktur', getter: (so) => getSoInvs(so).reduce((s, i) => s + i.amount, 0) },
+      { id: 'invoice_ids/state', label: 'Status Pembayaran', group: 'Faktur', getter: (so) => getSoInvs(so).map((i) => i.state).join(', ') },
+      { id: 'user_id/name', label: 'Nama Salesperson', group: 'Tim & Gudang', getter: () => salesperson },
+      { id: 'user_id/email', label: 'Email Salesperson', group: 'Tim & Gudang', getter: () => data.user.email },
+      { id: 'team_id', label: 'Tim Penjualan', group: 'Tim & Gudang', getter: () => (data.activeCompany?.companyRole === 'trading' ? `Tim Penjualan ${coLabel}` : `Tim Maklon & OEM ${coLabel}`) },
+      { id: 'warehouse_id/name', label: 'Nama Gudang', group: 'Tim & Gudang', getter: () => (primaryWh ? `${primaryWh.name} (${primaryWh.code})` : `Gudang ${coLabel}`) },
+      { id: 'warehouse_id/location', label: 'Lokasi Gudang', group: 'Tim & Gudang', getter: () => primaryWh?.address || data.activeCompany?.address || data.appSettings?.companyAddress || '-' },
+      { id: 'pricelist_id/name', label: 'Nama Daftar Harga', group: 'Keuangan', getter: () => (data.activeCompany?.companyRole === 'trading' ? `Daftar Harga Penjualan ${coLabel} (IDR)` : `Daftar Harga Maklon ${coLabel} (IDR)`) },
+      { id: 'pricelist_id/currency', label: 'Mata Uang', group: 'Keuangan', getter: () => 'IDR' },
+    ];
+  }, [data.user, data.activeCompany, data.warehouses, data.appSettings, data.invoices, data.boms, partnerMap, productMap, activityNotes]);
+
+  const salesBuiltinTemplates = useMemo<ExportDialogTemplate[]>(
+    () => [
+      {
+        id: 'tpl-maklon-detail',
+        name: 'Detail Maklon & Formula BoM',
+        fieldIds: ['name', 'partner_id/name', 'partner_id/bpom', 'order_line/product', 'order_line/bom', 'order_line/qty', 'order_line/price_unit', 'amount_total', 'state'],
+      },
+      {
+        id: 'tpl-invoice-audit',
+        name: 'Audit Penagihan & DP',
+        fieldIds: ['name', 'partner_id', 'date_order', 'payment_term_id/dp', 'payment_term_id/dp_paid', 'invoice_count', 'invoice_ids/number', 'invoice_status', 'amount_total'],
+      },
+    ],
+    []
   );
 
   const exportQuickSpreadsheetCsv = () => {
     if (selectedOrderList.length === 0) return;
     const headers = ['Nomor', 'Tanggal Order', 'Pelanggan', 'Produk', 'Qty', 'Total', 'Status'];
-    const escapeCsv = (v: string) =>
-      /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-    const lines = [
-      headers,
-      ...selectedOrderList.map((so) => [
-        so.orderNumber,
-        so.orderDate,
-        partnerMap.get(so.clientId)?.name || '-',
-        (so.productId ? productMap.get(so.productId)?.name : null) || 'Multi-Produk',
-        String(so.qtyOrdered),
-        String(so.totalAmount),
-        getStatusBadge(so).label,
-      ]),
-    ].map((r) => r.map(escapeCsv).join(','));
-
-    const blob = new Blob(['\ufeff' + lines.join('\r\n')], {
-      type: 'text/csv;charset=utf-8;',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `spreadsheet_sales_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const rows = selectedOrderList.map((so) => [
+      so.orderNumber,
+      so.orderDate,
+      partnerMap.get(so.clientId)?.name || '-',
+      (so.productId ? productMap.get(so.productId)?.name : null) || 'Multi-Produk',
+      so.qtyOrdered,
+      so.totalAmount,
+      getStatusBadge(so).label,
+    ]);
+    const blob = buildCsvBlob(headers, rows);
+    triggerBlobDownload(blob, `spreadsheet_sales_${new Date().toISOString().slice(0, 10)}.csv`);
     onNotify('ok', `${selectedOrderList.length} baris order dimasukkan ke spreadsheet CSV.`);
   };
 
@@ -1309,14 +1373,19 @@ export function OdooSalesView({
 
     return (
       <>
-        <td className={`${rowPad} w-8`} onClick={(e) => e.stopPropagation()}>
+        <td
+          className={`${rowPad} w-8 sticky left-0 z-10 ${
+            soSelection.isSelected(so.id)
+              ? SELECTED_STICKY_CELL_CLASS
+              : 'bg-white dark:bg-slate-900/95'
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
           <input
             type="checkbox"
-            checked={Boolean(selectedIds[so.id])}
-            onChange={() =>
-              setSelectedIds((prev) => ({ ...prev, [so.id]: !prev[so.id] }))
-            }
-            className="rounded border-slate-300 accent-[#2E7D32]"
+            checked={soSelection.isSelected(so.id)}
+            onChange={() => soSelection.toggle(so.id)}
+            className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
           />
         </td>
         <td className={`${rowPad} ${UI_CONTRAST.docLink.primary} whitespace-nowrap`}>
@@ -1742,241 +1811,162 @@ export function OdooSalesView({
           !isReportMenu &&
           !isConfigMenu &&
           isOrderListMenu &&
-          selectedOrderList.length > 0 && (
+          soSelection.count > 0 && (
             <div className="flex flex-wrap items-center justify-center gap-1.5 flex-1">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] text-xs font-semibold">
-                <span>{selectedOrderList.length} dipilih</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedIds({});
-                    setShowTindakanMenu(false);
-                  }}
-                  title="Batalkan pilihan"
-                  className="hover:text-slate-900"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </span>
-
-              <button
-                type="button"
-                disabled={busyId === 'bulk-inv-so'}
-                onClick={async () => {
-                  await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
-                  setSelectedIds({});
-                }}
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
-              >
-                {busyId === 'bulk-inv-so' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{busyId === 'bulk-inv-so' ? 'Membuat Faktur...' : 'Buat Faktur'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(true)}
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-3.5 h-3.5 text-slate-600" />
-                <span>Cetak</span>
-              </button>
-
-              <div ref={tindakanMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowTindakanMenu((o) => !o)}
-                  className={`px-3 py-1.5 text-xs font-medium border rounded inline-flex items-center gap-1.5 transition-colors ${
-                    showTindakanMenu
-                      ? 'bg-slate-200/80 border-slate-400 text-slate-900'
-                      : 'bg-white border-slate-300 hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <Settings className="w-3.5 h-3.5 text-slate-700" />
-                  <span>Tindakan</span>
-                </button>
-
-                {showTindakanMenu && (
-                  <div className="absolute left-0 top-full mt-1 w-56 bg-white border border-slate-200 rounded-md shadow-xl py-1.5 z-50 text-xs text-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        setShowExportModal(true);
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Ekspor</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        exportQuickSpreadsheetCsv();
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
-                    >
-                      <Table2 className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Masukkan di spreadsheet</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setShowTindakanMenu(false);
-                        await onDuplicateSo(selectedOrderList.map((o) => o.id));
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"
-                    >
-                      <Copy className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Gandakan</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        setShowDeleteModal(true);
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-rose-50 flex items-center gap-2.5 text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                      <span>Hapus</span>
-                    </button>
-
-                    <div className="my-1 border-t border-slate-200" />
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setShowTindakanMenu(false);
-                        await onBulkCancelSo(selectedOrderList.map((o) => o.id));
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Batal
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setShowTindakanMenu(false);
-                        await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Buat faktur
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        setFollowerInput('');
-                        setShowFollowersModal(true);
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Tambahkan/Hapus Pengikut
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        const orderNums = selectedOrderList.map((o) => o.orderNumber).join(', ');
-                        setEmailSubject(`Penawaran & Order Maklon (${orderNums})`);
-                        setEmailBody(
-                          `Yth. Bapak/Ibu Pelanggan PT. Sentra Herbal Internasional,\n\nBerikut kami sampaikan rincian dokumen penjualan: ${orderNums}.\nSilakan tinjau dan konfirmasikan agar dapat segera kami jadwalkan.\n\nHormat kami,\n${salespersonName}`
-                        );
-                        setShowEmailModal(true);
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Kirim email
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setShowTindakanMenu(false);
-                        const readyIds = selectedOrderList
-                          .filter((o) => o.state === 'ready' || o.state === 'in_production')
-                          .map((o) => o.id);
-                        const draftIds = selectedOrderList
-                          .filter((o) => o.state === 'draft')
-                          .map((o) => o.id);
-                        if (draftIds.length > 0) {
-                          setQuotationSentIds((prev) => {
-                            const next = { ...prev };
-                            draftIds.forEach((id) => {
-                              next[id] = true;
-                            });
-                            return next;
-                          });
-                        }
-                        if (readyIds.length > 0) {
-                          await onBulkDeliverSo(readyIds);
-                        } else if (draftIds.length > 0) {
-                          onNotify(
-                            'ok',
-                            `${draftIds.length} penawaran ditandai sebagai Terkirim ke pelanggan.`
-                          );
-                        }
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Tandai sebagai Terkirim
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setShowTindakanMenu(false);
-                        const draftIds = selectedOrderList
-                          .filter((o) => o.state === 'draft')
-                          .map((o) => o.id);
-                        if (draftIds.length === 0) {
-                          onNotify('err', 'Pilih minimal satu Penawaran berstatus Draft untuk dikonfirmasi.');
-                          return;
-                        }
-                        await onBulkConfirmSo(draftIds);
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Konfirmasi Pesanan
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTindakanMenu(false);
-                        setClosedInvoicingIds((prev) => {
+              <OdooSelectionBar
+                count={soSelection.count}
+                onClear={soSelection.clear}
+                menuLabel="Tindakan"
+                primaryActions={[
+                  {
+                    id: 'bulk-invoice',
+                    label: busyId === 'bulk-inv-so' ? 'Membuat Faktur...' : 'Buat Faktur',
+                    disabled: busyId === 'bulk-inv-so',
+                    icon: busyId === 'bulk-inv-so' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : undefined,
+                    onClick: async () => {
+                      await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
+                      soSelection.clear();
+                    },
+                  },
+                ]}
+                printActions={[
+                  {
+                    id: 'print-so',
+                    label: 'Cetak',
+                    icon: <Printer className="w-3.5 h-3.5" />,
+                    onClick: () => setShowPrintModal(true),
+                  },
+                ]}
+                menuActions={[
+                  {
+                    id: 'export',
+                    label: 'Ekspor',
+                    icon: <Upload className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    onClick: () => setShowExportModal(true),
+                  },
+                  {
+                    id: 'spreadsheet-csv',
+                    label: 'Masukkan di spreadsheet',
+                    icon: <Table2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    onClick: exportQuickSpreadsheetCsv,
+                  },
+                  {
+                    id: 'duplicate',
+                    label: 'Gandakan',
+                    icon: <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    onClick: async () => {
+                      await onDuplicateSo(selectedOrderList.map((o) => o.id));
+                      soSelection.clear();
+                    },
+                  },
+                  {
+                    id: 'delete',
+                    label: 'Hapus',
+                    danger: true,
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    onClick: () => setShowDeleteModal(true),
+                  },
+                  {
+                    id: 'cancel',
+                    label: 'Batal',
+                    onClick: async () => {
+                      await onBulkCancelSo(selectedOrderList.map((o) => o.id));
+                      soSelection.clear();
+                    },
+                  },
+                  {
+                    id: 'create-invoice',
+                    label: 'Buat faktur',
+                    onClick: async () => {
+                      await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
+                      soSelection.clear();
+                    },
+                  },
+                  {
+                    id: 'followers',
+                    label: 'Tambahkan/Hapus Pengikut',
+                    onClick: () => {
+                      setFollowerInput('');
+                      setShowFollowersModal(true);
+                    },
+                  },
+                  {
+                    id: 'email',
+                    label: 'Kirim email',
+                    onClick: () => {
+                      const orderNums = selectedOrderList.map((o) => o.orderNumber).join(', ');
+                      setEmailSubject(`Penawaran & Order Maklon (${orderNums})`);
+                      setEmailBody(
+                        `Yth. Bapak/Ibu Pelanggan PT. Sentra Herbal Internasional,\n\nBerikut kami sampaikan rincian dokumen penjualan: ${orderNums}.\nSilakan tinjau dan konfirmasikan agar dapat segera kami jadwalkan.\n\nHormat kami,\n${salespersonName}`
+                      );
+                      setShowEmailModal(true);
+                    },
+                  },
+                  {
+                    id: 'mark-sent',
+                    label: 'Tandai sebagai Terkirim',
+                    onClick: async () => {
+                      const readyIds = selectedOrderList
+                        .filter((o) => o.state === 'ready' || o.state === 'in_production')
+                        .map((o) => o.id);
+                      const draftIds = selectedOrderList
+                        .filter((o) => o.state === 'draft')
+                        .map((o) => o.id);
+                      if (draftIds.length > 0) {
+                        setQuotationSentIds((prev) => {
                           const next = { ...prev };
-                          selectedOrderList.forEach((o) => {
-                            next[o.id] = true;
+                          draftIds.forEach((id) => {
+                            next[id] = true;
                           });
                           return next;
                         });
+                      }
+                      if (readyIds.length > 0) {
+                        await onBulkDeliverSo(readyIds);
+                      } else if (draftIds.length > 0) {
                         onNotify(
                           'ok',
-                          `Pemfakturan untuk ${selectedOrderList.length} order telah ditutup.`
+                          `${draftIds.length} penawaran ditandai sebagai Terkirim ke pelanggan.`
                         );
-                        setSelectedIds({});
-                      }}
-                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 pl-9"
-                    >
-                      Tutup Pemfakturan
-                    </button>
-                  </div>
-                )}
-              </div>
+                      }
+                      soSelection.clear();
+                    },
+                  },
+                  {
+                    id: 'confirm',
+                    label: 'Konfirmasi Pesanan',
+                    onClick: async () => {
+                      const draftIds = selectedOrderList
+                        .filter((o) => o.state === 'draft')
+                        .map((o) => o.id);
+                      if (draftIds.length === 0) {
+                        onNotify('err', 'Pilih minimal satu Penawaran berstatus Draft untuk dikonfirmasi.');
+                        return;
+                      }
+                      await onBulkConfirmSo(draftIds);
+                      soSelection.clear();
+                    },
+                  },
+                  {
+                    id: 'close-invoicing',
+                    label: 'Tutup Pemfakturan',
+                    onClick: () => {
+                      setClosedInvoicingIds((prev) => {
+                        const next = { ...prev };
+                        selectedOrderList.forEach((o) => {
+                          next[o.id] = true;
+                        });
+                        return next;
+                      });
+                      onNotify(
+                        'ok',
+                        `Pemfakturan untuk ${selectedOrderList.length} order telah ditutup.`
+                      );
+                      soSelection.clear();
+                    },
+                  },
+                ]}
+              />
             </div>
           )}
 
@@ -2730,10 +2720,12 @@ export function OdooSalesView({
                         <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
                           <th className="py-2.5 px-3.5 w-8 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
                             <input
+                              ref={headerCheckboxRef}
                               type="checkbox"
                               checked={allChecked}
                               onChange={toggleAllRows}
-                              className="rounded border-slate-300 dark:border-slate-600 accent-[#2E7D32]"
+                              aria-label="Pilih semua order di halaman ini"
+                              className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
                             />
                           </th>
                           <th className="py-2.5 px-3.5 whitespace-nowrap">Nomor</th>
@@ -2939,10 +2931,10 @@ export function OdooSalesView({
                                   <tr
                                     key={so.id}
                                     onClick={() => openForm(so)}
-                                    className={`cursor-pointer transition-colors ${
-                                      selectedIds[so.id]
-                                        ? 'bg-[#E6F4F5]/80 hover:bg-[#DDF0F2]'
-                                        : 'hover:bg-[#2E7D32]/5'
+                                    className={`group cursor-pointer transition-colors ${
+                                      soSelection.isSelected(so.id)
+                                        ? SELECTED_ROW_CLASS
+                                        : 'hover:bg-[#2E7D32]/5 dark:hover:bg-slate-800/70'
                                     }`}
                                   >
                                     {renderOrderRowCells(so)}
@@ -3883,13 +3875,19 @@ export function OdooSalesView({
         )}
       </div>
 
-      {/* Odoo Ekspor Data Modal */}
-      <OdooExportModal
+      {/* Odoo Unified Ekspor Data Modal */}
+      <OdooExportDialog<SalesOrder>
         isOpen={showExportModal}
-        orders={selectedOrderList}
-        data={data}
+        moduleKey="sales"
+        moduleLabel="Sales Order"
+        filePrefix="sale_order"
+        sheetName="Sales Orders"
+        fields={salesExportFields}
+        builtinTemplates={salesBuiltinTemplates}
+        legacyTemplateKeys={['shi_sales_export_templates_v1']}
+        rows={filteredOrders}
+        selectedRows={selectedOrderList}
         accentColor={accentColor}
-        activityNotes={activityNotes}
         onClose={() => setShowExportModal(false)}
         onExported={(msg) => onNotify('ok', msg)}
       />
@@ -3953,7 +3951,7 @@ export function OdooSalesView({
                     return;
                   }
                   await onDeleteSo(deletable);
-                  setSelectedIds({});
+                  soSelection.clear();
                 }}
                 className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               >
@@ -4048,7 +4046,7 @@ export function OdooSalesView({
                     'ok',
                     `Email penawaran untuk ${selectedOrderList.length} order dikirim & status diperbarui.`
                   );
-                  setSelectedIds({});
+                  soSelection.clear();
                 }}
                 className="px-4 py-1.5 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}

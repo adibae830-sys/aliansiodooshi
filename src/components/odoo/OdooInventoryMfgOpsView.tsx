@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Kanban,
   Layers,
   List,
@@ -26,6 +27,9 @@ import {
   type SearchGroupOption,
 } from './OdooSearchBar';
 import { SkeletonTable } from '../ui/Skeleton';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 
 interface OdooInventoryMfgOpsViewProps {
   data: ErpWorkspace;
@@ -320,7 +324,8 @@ export function OdooInventoryMfgOpsView({
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState<GroupByKey>('');
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'calendar' | 'activity'>('list');
-  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   // Popovers
@@ -607,20 +612,33 @@ export function OdooInventoryMfgOpsView({
     [filteredRows]
   );
 
-  const allChecked =
-    filteredRows.length > 0 && filteredRows.every((r) => selectedIds[r.id]);
+  const pageRowIds = useMemo(() => filteredRows.map((r) => r.id), [filteredRows]);
+  const mfgOpsSelection = useRowSelection<string>(pageRowIds, [
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+  ]);
+  const allChecked = mfgOpsSelection.isAllOnPage;
+  const toggleAllRows = mfgOpsSelection.togglePage;
+  const selectedMfgRows = useMemo(
+    () => filteredRows.filter((r) => mfgOpsSelection.selectedIds.has(r.id)),
+    [filteredRows, mfgOpsSelection.selectedIds]
+  );
 
-  const toggleAllRows = () => {
-    if (allChecked) {
-      setSelectedIds({});
-    } else {
-      const next: Record<string, boolean> = {};
-      filteredRows.forEach((r) => {
-        next[r.id] = true;
-      });
-      setSelectedIds(next);
-    }
-  };
+  const mfgOpsExportFields = useMemo<Array<ExportDialogField<UnifiedMfgRow>>>(
+    () => [
+      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (r) => r.reference },
+      { id: 'startDate', label: 'Mulai', defaultSelected: true, getter: (r) => r.start || '' },
+      { id: 'endDate', label: 'Akhir', defaultSelected: true, getter: (r) => r.end || '' },
+      { id: 'product', label: 'Produk', defaultSelected: true, getter: (r) => r.product },
+      { id: 'lot', label: 'Lot / Batch', defaultSelected: true, getter: (r) => r.lot || '' },
+      { id: 'bom', label: 'BoM', defaultSelected: true, getter: (r) => r.bomCode || '' },
+      { id: 'qty', label: 'Qty', defaultSelected: true, getter: (r) => Number(r.qty || 0) },
+      { id: 'status', label: 'Status', defaultSelected: true, getter: (r) => r.statusLabel },
+    ],
+    []
+  );
 
   const statusBadgeClass = (s: UnifiedMfgRow['statusKey']) => {
     if (s === 'done') return 'bg-emerald-100 text-emerald-800';
@@ -659,14 +677,29 @@ export function OdooInventoryMfgOpsView({
       {/* TOP CONTROL PANEL (Matches image__2__65cefe69.png & image__1__fb4cf62d.png) */}
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 relative">
-          <button
-            type="button"
-            onClick={() => setShowNewMoModal(true)}
-            className="px-3.5 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap"
-            style={{ backgroundColor: accentColor }}
-          >
-            Baru
-          </button>
+          {viewMode === 'list' && mfgOpsSelection.count > 0 ? (
+            <OdooSelectionBar
+              count={mfgOpsSelection.count}
+              onClear={mfgOpsSelection.clear}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor (XLSX / CSV)',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowExportModal(true),
+                },
+              ]}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowNewMoModal(true)}
+              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap"
+              style={{ backgroundColor: accentColor }}
+            >
+              Baru
+            </button>
+          )}
 
           <div className="flex items-center gap-1 relative">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
@@ -1159,7 +1192,11 @@ export function OdooInventoryMfgOpsView({
                               <tr
                                 key={row.id}
                                 onClick={() => onJumpToApp('manufacturing')}
-                                className="hover:bg-slate-50/90 cursor-pointer transition-colors"
+                                className={`cursor-pointer transition-colors ${
+                                  mfgOpsSelection.isSelected(row.id)
+                                    ? SELECTED_ROW_CLASS
+                                    : 'hover:bg-slate-50/90 dark:hover:bg-slate-800/70'
+                                }`}
                               >
                                 <td
                                   className="py-2.5 px-3 w-8"
@@ -1167,14 +1204,9 @@ export function OdooInventoryMfgOpsView({
                                 >
                                   <input
                                     type="checkbox"
-                                    checked={Boolean(selectedIds[row.id])}
-                                    onChange={() =>
-                                      setSelectedIds((prev) => ({
-                                        ...prev,
-                                        [row.id]: !prev[row.id],
-                                      }))
-                                    }
-                                    className="rounded border-slate-300 accent-[#714B67]"
+                                    checked={mfgOpsSelection.isSelected(row.id)}
+                                    onChange={() => mfgOpsSelection.toggle(row.id)}
+                                    className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
                                   />
                                 </td>
                                 {visibleCols.priority && (
@@ -1716,6 +1748,33 @@ export function OdooInventoryMfgOpsView({
           </div>
         </div>
       )}
+
+      {exportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<UnifiedMfgRow>
+        isOpen={showExportModal}
+        moduleKey="inventory"
+        moduleLabel="Operasi Manufaktur Gudang"
+        filePrefix="inventory_mfg_ops"
+        sheetName="Inventory Ops"
+        fields={mfgOpsExportFields}
+        rows={filteredRows}
+        selectedRows={selectedMfgRows}
+        accentColor={accentColor}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setExportNotice(msg)}
+      />
     </div>
   );
 }

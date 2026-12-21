@@ -31,6 +31,9 @@ import {
 import { CompanyAccountingConfig, ErpWorkspace, Invoice } from '../../types/erp';
 import { formatDate, formatDateTime, formatIDR, formatQty, formatTime, getStateLabel, INVOICE_STATE_LABEL } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 import {
   computeAgingFromWorkspace,
   computeBalanceSheetFromWorkspace,
@@ -401,6 +404,8 @@ export function OdooAccountingView({
   const yearPrefix = todayIso.slice(0, 4);
 
   const [search, setSearch] = useState('');
+  const [showMoveExportModal, setShowMoveExportModal] = useState(false);
+  const [moveExportNotice, setMoveExportNotice] = useState<string | null>(null);
   const [activeFilters, setActiveFilters] = useState<string[]>(
     subMenu === 'dashboard' ? ['favorite'] : []
   );
@@ -911,8 +916,39 @@ export function OdooAccountingView({
   const isPaymentMenu = subMenu === 'customer_payments' || subMenu === 'vendor_payments';
   const isJournalEntriesMenu = subMenu === 'journal_entries';
 
+  const moveListForMenu = useMemo(
+    () => getMoveListForMenu(),
+    [data.invoices, subMenu, search, activeFilters, customFilters, partnerMap, jeMap, language]
+  );
+  const movePageIds = useMemo(() => moveListForMenu.map((m) => m.id), [moveListForMenu]);
+  const accSelection = useRowSelection<number>(movePageIds, [
+    subMenu,
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+  ]);
+  const selectedMoves = useMemo(
+    () => moveListForMenu.filter((m) => accSelection.selectedIds.has(m.id)),
+    [moveListForMenu, accSelection.selectedIds]
+  );
+  const accountingExportFields = useMemo<Array<ExportDialogField<Invoice>>>(
+    () => [
+      { id: 'number', label: 'Nomor', defaultSelected: true, getter: (i) => i.invoiceNumber },
+      { id: 'partner', label: 'Mitra', defaultSelected: true, getter: (i) => partnerMap.get(i.partnerId)?.name || '-' },
+      { id: 'dueDate', label: 'Jatuh Tempo', defaultSelected: true, getter: (i) => i.dueDate || '' },
+      { id: 'description', label: 'Keterangan', defaultSelected: true, getter: (i) => i.description || '' },
+      { id: 'amount', label: 'Total', defaultSelected: true, getter: (i) => Number(i.amount || 0) },
+      { id: 'residual', label: 'Sisa Tagihan', defaultSelected: true, getter: (i) => Number(getInvoiceResidual(i) || 0) },
+      { id: 'state', label: 'Status', defaultSelected: true, getter: (i) => getStateLabel(INVOICE_STATE_LABEL, i.state, language).label },
+      { id: 'journal', label: 'Jurnal GL', getter: (i) => (i.journalEntryId ? jeMap.get(i.journalEntryId)?.entryNumber || '' : '') },
+      { id: 'tradingPoRef', label: 'Ref PO Trading', getter: (i) => i.tradingPoRef || '' },
+    ],
+    [partnerMap, jeMap, language]
+  );
+
   const groupedMoves = useMemo(() => {
-    const list = getMoveListForMenu();
+    const list = moveListForMenu;
     if (!groupBy) return [{ label: '', rows: list }];
     const map = new Map<string, Invoice[]>();
     list.forEach((inv) => {
@@ -1628,6 +1664,20 @@ export function OdooAccountingView({
                 </div>
               )}
             </div>
+          )}
+          {viewMode === 'list' && isInvoiceListMenu && accSelection.count > 0 && (
+            <OdooSelectionBar
+              count={accSelection.count}
+              onClear={accSelection.clear}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor (XLSX / CSV)',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowMoveExportModal(true),
+                },
+              ]}
+            />
           )}
         </div>
 
@@ -2368,6 +2418,15 @@ export function OdooAccountingView({
                 <table className="w-full text-left border-collapse">
                   <thead className="erp-sticky-thead">
                     <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      <th className="py-2.5 px-3 w-9">
+                        <input
+                          type="checkbox"
+                          checked={accSelection.isAllOnPage}
+                          onChange={accSelection.togglePage}
+                          aria-label="Pilih semua dokumen akuntansi"
+                          className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
+                        />
+                      </th>
                       <th className="py-2.5 px-4">Nomor &amp; Jurnal</th>
                       <th className="py-2.5 px-4">Mitra</th>
                       <th className="py-2.5 px-4">Keterangan</th>
@@ -2378,9 +2437,9 @@ export function OdooAccountingView({
                       <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                     {isLoading ? (
-                      <SkeletonTable bodyOnly rows={6} cols={8} />
+                      <SkeletonTable bodyOnly rows={6} cols={9} />
                     ) : (
                       <>
                     {groupedMoves.map((grp) => {
@@ -2390,7 +2449,7 @@ export function OdooAccountingView({
                         <Fragment key={grp.label || 'all'}>
                           {groupBy && (
                             <tr className="bg-slate-50/90 font-semibold text-slate-800">
-                              <td colSpan={8} className="py-2 px-4">
+                              <td colSpan={9} className="py-2 px-4">
                                 <div className="flex items-center justify-between">
                                   <button
                                     type="button"
@@ -2426,13 +2485,27 @@ export function OdooAccountingView({
                               const linkedJe = inv.journalEntryId
                                 ? jeMap.get(inv.journalEntryId)
                                 : undefined;
+                              const isSelected = accSelection.isSelected(inv.id);
                               return (
                                 <tr
                                   key={inv.id}
                                   onClick={() => openExistingForm(inv)}
-                                  className="hover:bg-slate-50 cursor-pointer"
+                                  className={`cursor-pointer transition-colors ${
+                                    isSelected
+                                      ? SELECTED_ROW_CLASS
+                                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                                  }`}
                                 >
-                                  <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
+                                  <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={() => accSelection.toggle(inv.id)}
+                                      aria-label={`Pilih ${inv.invoiceNumber}`}
+                                      className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] dark:text-teal-300">
                                     <div>{inv.invoiceNumber}</div>
                                     {inv.invoiceScope === 'shi_maklon_service' && (
                                       <div className="text-[10px] font-sans font-normal text-emerald-700">
@@ -5955,6 +6028,33 @@ export function OdooAccountingView({
           </div>
         </div>
       )}
+
+      {moveExportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{moveExportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setMoveExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<Invoice>
+        isOpen={showMoveExportModal}
+        moduleKey="accounting"
+        moduleLabel="Dokumen Akuntansi"
+        filePrefix="accounting_moves"
+        sheetName="Accounting"
+        fields={accountingExportFields}
+        rows={moveListForMenu}
+        selectedRows={selectedMoves}
+        accentColor={accentColor}
+        onClose={() => setShowMoveExportModal(false)}
+        onExported={(msg) => setMoveExportNotice(msg)}
+      />
     </div>
   );
 }

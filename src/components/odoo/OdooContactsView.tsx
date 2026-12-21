@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, Plus } from 'lucide-react';
+import { ChevronDown, Download, Plus } from 'lucide-react';
 import { ErpWorkspace, Partner } from '../../types/erp';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { SkeletonCards } from '../ui/Skeleton';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 
 export type ContactsSubMenu = 'all' | 'clients' | 'suppliers';
 
@@ -24,6 +27,9 @@ export function OdooContactsView({
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
   const toggleFilter = (key: string) => {
     setActiveFilters((prev) =>
@@ -91,6 +97,43 @@ export function OdooContactsView({
     });
   }, [data.partners, subMenu, search, activeFilters, customFilters]);
 
+  const pagePartnerIds = useMemo(() => filtered.map((p) => p.id), [filtered]);
+  const contactSelection = useRowSelection<number>(pagePartnerIds, [
+    subMenu,
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+  ]);
+  const selectedPartners = useMemo(
+    () => filtered.filter((p) => contactSelection.selectedIds.has(p.id)),
+    [filtered, contactSelection.selectedIds]
+  );
+
+  const contactExportFields = useMemo<Array<ExportDialogField<Partner>>>(
+    () => [
+      { id: 'name', label: 'Nama Kontak', defaultSelected: true, getter: (p) => p.name },
+      {
+        id: 'partnerType',
+        label: 'Tipe Mitra',
+        defaultSelected: true,
+        getter: (p) =>
+          p.partnerType === 'client'
+            ? 'Klien'
+            : p.partnerType === 'supplier'
+              ? 'Supplier'
+              : 'Klien & Supplier',
+      },
+      { id: 'city', label: 'Kota', defaultSelected: true, getter: (p) => p.city || '' },
+      { id: 'phone', label: 'Telepon', defaultSelected: true, getter: (p) => p.phone || '' },
+      { id: 'email', label: 'Email', defaultSelected: true, getter: (p) => p.email || '' },
+      { id: 'bpom', label: 'Prefix BPOM', defaultSelected: true, getter: (p) => p.bpomRegPrefix || '' },
+      { id: 'address', label: 'Alamat', getter: (p) => p.address || '' },
+      { id: 'notes', label: 'Catatan', getter: (p) => p.notes || '' },
+    ],
+    []
+  );
+
   const grouped = useMemo(() => {
     if (!groupBy) return [{ label: '', rows: filtered }];
     const map = new Map<string, Partner[]>();
@@ -124,18 +167,44 @@ export function OdooContactsView({
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenNewPartner}
-            disabled={isLoading}
-            className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" /> Baru
-          </button>
-          <span className="text-sm font-medium text-slate-900">
-            {subTitleMap[subMenu]}
-          </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {contactSelection.count > 0 ? (
+            <OdooSelectionBar
+              count={contactSelection.count}
+              onClear={contactSelection.clear}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowExportModal(true),
+                },
+              ]}
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onOpenNewPartner}
+                disabled={isLoading}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" /> Baru
+              </button>
+              <button
+                type="button"
+                disabled={isLoading || filtered.length === 0}
+                onClick={() => setShowExportModal(true)}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Ekspor</span>
+              </button>
+              <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                {subTitleMap[subMenu]}
+              </span>
+            </>
+          )}
         </div>
 
         <OdooSearchBar
@@ -223,39 +292,57 @@ export function OdooContactsView({
 
                   {!isCollapsed && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {grp.rows.map((p) => (
-                        <div
-                          key={p.id}
-                          className="bg-white border border-slate-200 rounded p-4 flex flex-col justify-between"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <h3 className="text-sm font-semibold text-slate-900 truncate">
-                                {p.name}
-                              </h3>
-                              <span className="text-[11px] font-medium text-[#017E84] shrink-0">
-                                {p.partnerType === 'client'
-                                  ? 'Klien'
-                                  : p.partnerType === 'supplier'
-                                    ? 'Supplier'
-                                    : 'Klien & Supplier'}
-                              </span>
+                      {grp.rows.map((p) => {
+                        const isSelected = contactSelection.isSelected(p.id);
+                        return (
+                          <div
+                            key={p.id}
+                            onClick={() => contactSelection.toggle(p.id)}
+                            className={`cursor-pointer rounded p-4 flex flex-col justify-between border transition-colors ${
+                              isSelected
+                                ? 'bg-[#E6F4F5]/75 dark:bg-teal-950/45 border-[#017E84]/60 dark:border-teal-400/50'
+                                : 'bg-white dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => contactSelection.toggle(p.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={`Pilih ${p.name}`}
+                                    className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84] shrink-0"
+                                  />
+                                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {p.name}
+                                  </h3>
+                                </div>
+                                <span className="text-[11px] font-medium text-[#017E84] dark:text-teal-300 shrink-0">
+                                  {p.partnerType === 'client'
+                                    ? 'Klien'
+                                    : p.partnerType === 'supplier'
+                                      ? 'Supplier'
+                                      : 'Klien & Supplier'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                {p.city || '-'}{' '}
+                                {p.bpomRegPrefix ? `· BPOM ${p.bpomRegPrefix}` : ''}
+                              </p>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 mt-2">
+                                {p.phone || '-'} · {p.email || '-'}
+                              </p>
                             </div>
-                            <p className="text-xs text-slate-500 mt-1">
-                              {p.city || '-'}{' '}
-                              {p.bpomRegPrefix ? `· BPOM ${p.bpomRegPrefix}` : ''}
-                            </p>
-                            <p className="text-xs text-slate-600 mt-2">
-                              {p.phone || '-'} · {p.email || '-'}
-                            </p>
+                            {p.notes && (
+                              <p className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                                {p.notes}
+                              </p>
+                            )}
                           </div>
-                          {p.notes && (
-                            <p className="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                              {p.notes}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -263,13 +350,40 @@ export function OdooContactsView({
             })}
 
             {filtered.length === 0 && (
-              <div className="bg-white border border-slate-200 rounded py-10 text-center text-xs text-slate-500">
-                Tidak ada kontak yang sesuai filter pencarian.
+              <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                Belum ada kontak yang sesuai filter pencarian.
               </div>
             )}
           </>
         )}
       </div>
+
+      {exportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<Partner>
+        isOpen={showExportModal}
+        moduleKey="contacts"
+        moduleLabel="Kontak"
+        filePrefix="contacts"
+        sheetName="Kontak"
+        fields={contactExportFields}
+        rows={filtered}
+        selectedRows={selectedPartners}
+        accentColor={accentColor}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setExportNotice(msg)}
+      />
     </div>
   );
 }

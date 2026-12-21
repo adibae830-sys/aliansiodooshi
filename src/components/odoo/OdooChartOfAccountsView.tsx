@@ -16,6 +16,9 @@ import {
 import { ChartAccount } from '../../types/erp';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { SkeletonTable } from '../ui/Skeleton';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 
 const ACCOUNT_TYPES = [
   'Bank dan Tunai',
@@ -132,7 +135,8 @@ export function OdooChartOfAccountsView({
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
 
   // Selection & inline editing
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editCode, setEditCode] = useState('');
   const [editName, setEditName] = useState('');
@@ -285,37 +289,37 @@ export function OdooChartOfAccountsView({
     setViewMode('form');
   };
 
-  const toggleSelectAll = () => {
-    const visibleIds = pageAccounts.map((a) => a.id);
-    const allChecked = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
-    if (allChecked) {
-      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
-    } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
-    }
-  };
+  const pageAccountIds = useMemo(() => pageAccounts.map((a) => a.id), [pageAccounts]);
+  const coaSelection = useRowSelection<number>(pageAccountIds, [
+    search,
+    selectedPrefix,
+    coaFilters,
+    customFilters,
+    groupBy,
+    page,
+  ]);
+  const selectedAccounts = useMemo(
+    () => filteredAccounts.filter((a) => coaSelection.selectedIds.has(a.id)),
+    [filteredAccounts, coaSelection.selectedIds]
+  );
 
-  const toggleRowCheck = (id: number) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+  const coaExportFields = useMemo<Array<ExportDialogField<ChartAccount>>>(
+    () => [
+      { id: 'code', label: 'Kode', defaultSelected: true, getter: (a) => a.code },
+      { id: 'name', label: 'Nama Akun', defaultSelected: true, getter: (a) => a.name },
+      { id: 'accountType', label: 'Jenis', defaultSelected: true, getter: (a) => a.accountType },
+      {
+        id: 'allowReconcile',
+        label: 'Rekonsiliasi Pembayaran',
+        defaultSelected: true,
+        getter: (a) => (a.allowReconcile ? 'Ya' : 'Tidak'),
+      },
+    ],
+    []
+  );
 
-  const handleExportCsv = () => {
-    const header = 'Kode,Nama Akun,Jenis,Rekonsiliasi Pembayaran';
-    const lines = filteredAccounts.map(
-      (a) =>
-        `"${a.code.replace(/"/g, '""')}","${a.name.replace(/"/g, '""')}","${a.accountType.replace(/"/g, '""')}",${a.allowReconcile ? 'Ya' : 'Tidak'}`
-    );
-    const blob = new Blob([[header, ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'bagan-akun-herbamaklon.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-    setShowActionMenu(false);
-  };
+  const toggleSelectAll = coaSelection.togglePage;
+  const toggleRowCheck = coaSelection.toggle;
 
   const parsedImportPreview = useMemo(() => parseImportText(importText), [importText]);
 
@@ -327,21 +331,38 @@ export function OdooChartOfAccountsView({
       {/* Control Panel matching Odoo Bagan Akun screenshot */}
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 relative">
-          <button
-            onClick={startCreateInline}
-            className="px-3 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap shrink-0"
-            style={{ backgroundColor: accentColor }}
-          >
-            Baru
-          </button>
+          {viewMode === 'list' && coaSelection.count > 0 ? (
+            <OdooSelectionBar
+              count={coaSelection.count}
+              onClear={coaSelection.clear}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor (XLSX / CSV)',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowExportModal(true),
+                },
+              ]}
+            />
+          ) : (
+            <>
+              <button
+                onClick={startCreateInline}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap shrink-0"
+                style={{ backgroundColor: accentColor }}
+              >
+                Baru
+              </button>
 
-          {viewMode === 'list' && (
-            <button
-              onClick={() => setShowImportModal(true)}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              Impor
-            </button>
+              {viewMode === 'list' && (
+                <button
+                  onClick={() => setShowImportModal(true)}
+                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                >
+                  Impor
+                </button>
+              )}
+            </>
           )}
 
           {viewMode === 'form' ? (
@@ -372,11 +393,14 @@ export function OdooChartOfAccountsView({
           {showActionMenu && (
             <div className="absolute left-0 top-full mt-1 w-48 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 text-xs">
               <button
-                onClick={handleExportCsv}
-                className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-2"
+                onClick={() => {
+                  setShowActionMenu(false);
+                  setShowExportModal(true);
+                }}
+                className="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
               >
-                <Download className="w-3.5 h-3.5 text-slate-500" />
-                Ekspor CSV ({filteredAccounts.length} akun)
+                <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                Ekspor Data ({coaSelection.count > 0 ? `${coaSelection.count} dipilih` : `${filteredAccounts.length} akun`})
               </button>
               <button
                 onClick={() => {
@@ -618,12 +642,9 @@ export function OdooChartOfAccountsView({
                   <th className="w-10 py-2.5 px-3">
                     <input
                       type="checkbox"
-                      checked={
-                        pageAccounts.length > 0 &&
-                        pageAccounts.every((a) => selectedIds.includes(a.id))
-                      }
+                      checked={coaSelection.isAllOnPage}
                       onChange={toggleSelectAll}
-                      className="rounded border-slate-300 accent-[#2E7D32] focus:ring-0"
+                      className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84] focus:ring-0"
                     />
                   </th>
                   <th className="w-36 py-2.5 px-3">Kode</th>
@@ -772,7 +793,7 @@ export function OdooChartOfAccountsView({
                     )}
                     {grp.rows.map((acc) => {
                       const isEditing = editingId === acc.id;
-                      const isChecked = selectedIds.includes(acc.id);
+                      const isChecked = coaSelection.isSelected(acc.id);
                       const isBankOrCash =
                         (isEditing ? editType : acc.accountType) === 'Bank dan Tunai';
 
@@ -781,8 +802,8 @@ export function OdooChartOfAccountsView({
                           key={acc.id}
                           className={`group transition-colors ${
                             isChecked || isEditing
-                              ? 'bg-[#E6F2F3]/70'
-                              : 'hover:bg-[#E6F2F3]/40'
+                              ? SELECTED_ROW_CLASS
+                              : 'hover:bg-[#E6F2F3]/40 dark:hover:bg-slate-800/70'
                           }`}
                         >
                           <td className="py-2 px-3">
@@ -1135,6 +1156,33 @@ export function OdooChartOfAccountsView({
           </div>
         </div>
       )}
+
+      {exportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<ChartAccount>
+        isOpen={showExportModal}
+        moduleKey="coa"
+        moduleLabel="Bagan Akun"
+        filePrefix="bagan_akun"
+        sheetName="Bagan Akun"
+        fields={coaExportFields}
+        rows={filteredAccounts}
+        selectedRows={selectedAccounts}
+        accentColor={accentColor}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setExportNotice(msg)}
+      />
     </div>
   );
 }

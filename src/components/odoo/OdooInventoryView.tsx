@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Loader2,
   Lock,
   MoreVertical,
@@ -17,7 +18,10 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
-import { ErpWorkspace } from '../../types/erp';
+import { ErpWorkspace, PurchaseRequest } from '../../types/erp';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 import {
   FG_TRANSFER_STATUS_LABEL,
   formatDate,
@@ -299,7 +303,9 @@ export function OdooInventoryView({
   const [prStatusFilter, setPrStatusFilter] = useState<
     'all' | 'pending_approval' | 'approved' | 'converted_to_po' | 'rejected'
   >('all');
-  const [selectedPrIds, setSelectedPrIds] = useState<number[]>([]);
+  const [showPrExportModal, setShowPrExportModal] = useState(false);
+  const [prExportNotice, setPrExportNotice] = useState<string | null>(null);
+  const [convertPrTargetIds, setConvertPrTargetIds] = useState<number[]>([]);
   const [convertPrModalOpen, setConvertPrModalOpen] = useState(false);
   const [convertSupplierId, setConvertSupplierId] = useState<number>(0);
   const [convertBuyerCompanyId, setConvertBuyerCompanyId] = useState<number>(0);
@@ -322,12 +328,7 @@ export function OdooInventoryView({
     setProductFormMode('list');
     setSelectedProductId(null);
     setSelectedPickingId(null);
-    setSelectedPrIds([]);
   }, [subMenu]);
-
-  useEffect(() => {
-    setSelectedPrIds([]);
-  }, [filterMoId]);
 
   const productMap = new Map(data.products.map((p) => [p.id, p]));
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
@@ -354,6 +355,90 @@ export function OdooInventoryView({
   const shiCompany = useMemo(
     () => companyCatalog.find((c) => c.companyRole === 'manufacturer_maklon'),
     [companyCatalog]
+  );
+
+  const filteredPrsForSelection = useMemo(() => {
+    const allPrs = data.purchaseRequests || [];
+    const scoped = filterMoId ? allPrs.filter((pr) => pr.sourceMoId === filterMoId) : allPrs;
+    return scoped.filter((pr) => {
+      if (prStatusFilter === 'pending_approval' && pr.approvalStatus !== 'pending_approval') return false;
+      if (prStatusFilter === 'approved' && (pr.approvalStatus !== 'approved' || Boolean(pr.convertedPoId))) return false;
+      if (prStatusFilter === 'converted_to_po' && !pr.convertedPoId && pr.approvalStatus !== 'converted_to_po') return false;
+      if (prStatusFilter === 'rejected' && pr.approvalStatus !== 'rejected') return false;
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      const comp = productMap.get(pr.componentId);
+      const moNum = pr.sourceMoId ? moMap.get(pr.sourceMoId)?.moNumber?.toLowerCase() || '' : '';
+      return (
+        pr.prNumber.toLowerCase().includes(q) ||
+        moNum.includes(q) ||
+        (comp?.name || pr.componentName || '').toLowerCase().includes(q) ||
+        (comp?.sku || '').toLowerCase().includes(q)
+      );
+    });
+  }, [data.purchaseRequests, data.products, data.manufacturingOrders, filterMoId, prStatusFilter, search]);
+
+  const selectablePrIds = useMemo(
+    () =>
+      filteredPrsForSelection
+        .filter((pr) => pr.approvalStatus === 'approved' && !pr.convertedPoId)
+        .map((pr) => pr.id),
+    [filteredPrsForSelection]
+  );
+
+  const prSelection = useRowSelection<number>(selectablePrIds, [
+    subMenu,
+    filterMoId,
+    prStatusFilter,
+    search,
+  ]);
+
+  const selectedPrRowsForExport = useMemo(
+    () => filteredPrsForSelection.filter((pr) => prSelection.selectedIds.has(pr.id)),
+    [filteredPrsForSelection, prSelection.selectedIds]
+  );
+
+  const prExportFields = useMemo<Array<ExportDialogField<PurchaseRequest>>>(
+    () => [
+      { id: 'prNumber', label: 'No. PR', defaultSelected: true, getter: (pr) => pr.prNumber },
+      {
+        id: 'sourceMo',
+        label: 'Ref. MO',
+        defaultSelected: true,
+        getter: (pr) => (pr.sourceMoId ? moMap.get(pr.sourceMoId)?.moNumber || '' : ''),
+      },
+      {
+        id: 'component',
+        label: 'Komponen / Bahan',
+        defaultSelected: true,
+        getter: (pr) => productMap.get(pr.componentId)?.name || pr.componentName || '',
+      },
+      {
+        id: 'requiredQty',
+        label: 'Kebutuhan',
+        defaultSelected: true,
+        getter: (pr) => Number(pr.requiredQty || 0),
+      },
+      {
+        id: 'availableQty',
+        label: 'Stok',
+        defaultSelected: true,
+        getter: (pr) => Number(pr.availableQty || 0),
+      },
+      {
+        id: 'shortageQty',
+        label: 'Shortage PR',
+        defaultSelected: true,
+        getter: (pr) => Number(pr.shortageQty || 0),
+      },
+      {
+        id: 'status',
+        label: 'Status',
+        defaultSelected: true,
+        getter: (pr) => PR_STATUS_LABEL[pr.approvalStatus]?.label || pr.approvalStatus,
+      },
+    ],
+    [data.manufacturingOrders, data.products]
   );
   const userNameMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -1865,8 +1950,8 @@ export function OdooInventoryView({
           );
           const allApprovedSelected =
             approvedSelectablePrs.length > 0 &&
-            approvedSelectablePrs.every((pr) => selectedPrIds.includes(pr.id));
-          const selectedPrObjects = allPrs.filter((pr) => selectedPrIds.includes(pr.id));
+            approvedSelectablePrs.every((pr) => prSelection.isSelected(pr.id));
+          const selectedPrObjects = allPrs.filter((pr) => prSelection.isSelected(pr.id));
           const supplierList = data.partners.filter(
             (p) => p.partnerType === 'supplier' || p.partnerType === 'both'
           );
@@ -1875,7 +1960,7 @@ export function OdooInventoryView({
 
           const openConvertPrModal = (prsToConvert: typeof allPrs) => {
             if (prsToConvert.length === 0) return;
-            setSelectedPrIds(prsToConvert.map((p) => p.id));
+            setConvertPrTargetIds(prsToConvert.map((p) => p.id));
             const firstBuyer =
               prsToConvert[0]?.buyerCompanyId ??
               prsToConvert[0]?.tradingOwnerId ??
@@ -1940,13 +2025,39 @@ export function OdooInventoryView({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {selectedPrIds.length > 0 && onConvertPrsToPo && (
+                  {prSelection.count > 0 ? (
+                    <OdooSelectionBar
+                      count={prSelection.count}
+                      onClear={prSelection.clear}
+                      primaryActions={
+                        onConvertPrsToPo
+                          ? [
+                              {
+                                id: 'convert-pr',
+                                label: `Konversi ${prSelection.count} PR → PO Trading`,
+                                onClick: () => openConvertPrModal(selectedPrObjects),
+                              },
+                            ]
+                          : []
+                      }
+                      menuActions={[
+                        {
+                          id: 'export-pr',
+                          label: 'Ekspor PR (XLSX / CSV)',
+                          icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                          onClick: () => setShowPrExportModal(true),
+                        },
+                      ]}
+                    />
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => openConvertPrModal(selectedPrObjects)}
-                      className="px-3 py-1.5 rounded bg-[#017E84] hover:bg-[#01666b] text-white font-semibold text-[11px]"
+                      disabled={filteredPrs.length === 0}
+                      onClick={() => setShowPrExportModal(true)}
+                      className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
-                      Konversi {selectedPrIds.length} PR → PO Trading
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Ekspor PR</span>
                     </button>
                   )}
                 </div>
@@ -1987,14 +2098,8 @@ export function OdooInventoryView({
                           type="checkbox"
                           checked={allApprovedSelected}
                           disabled={approvedSelectablePrs.length === 0}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedPrIds(approvedSelectablePrs.map((p) => p.id));
-                            } else {
-                              setSelectedPrIds([]);
-                            }
-                          }}
-                          className="rounded border-slate-300"
+                          onChange={() => prSelection.togglePage()}
+                          className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
                           title="Pilih semua PR yang sudah disetujui"
                         />
                       </th>
@@ -2029,28 +2134,27 @@ export function OdooInventoryView({
                         const physicalCo = companyMap.get(pr.physicalCompanyId ?? 0) || shiCompany;
                         const convertedPo = pr.convertedPoId ? poMap.get(pr.convertedPoId) : null;
                         const canSelect = pr.approvalStatus === 'approved' && !pr.convertedPoId;
-                        const isChecked = selectedPrIds.includes(pr.id);
+                        const isChecked = prSelection.isSelected(pr.id);
                         const st = PR_STATUS_LABEL[pr.approvalStatus] || {
                           label: pr.approvalStatus,
                           tone: 'text-slate-600',
                         };
                         return (
-                          <tr key={pr.id} className="hover:bg-slate-50">
+                          <tr
+                            key={pr.id}
+                            className={`transition-colors ${
+                              isChecked
+                                ? SELECTED_ROW_CLASS
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                            }`}
+                          >
                             <td className="py-2.5 px-3">
                               <input
                                 type="checkbox"
                                 disabled={!canSelect}
                                 checked={isChecked}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setSelectedPrIds((prev) =>
-                                      prev.includes(pr.id) ? prev : [...prev, pr.id]
-                                    );
-                                  } else {
-                                    setSelectedPrIds((prev) => prev.filter((id) => id !== pr.id));
-                                  }
-                                }}
-                                className="rounded border-slate-300 disabled:opacity-40"
+                                onChange={() => prSelection.toggle(pr.id)}
+                                className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84] disabled:opacity-40"
                               />
                             </td>
                             <td className="py-2.5 px-3 font-mono font-semibold text-[#017E84]">
@@ -2470,7 +2574,10 @@ export function OdooInventoryView({
                       disabled={busyId === 'convert-pr-to-po' || !convertSupplierId}
                       onClick={async () => {
                         const newPoId = await onConvertPrsToPo({
-                          prIds: selectedPrObjects.map((p) => p.id),
+                          prIds:
+                            convertPrTargetIds.length > 0
+                              ? convertPrTargetIds
+                              : selectedPrObjects.map((p) => p.id),
                           supplierId: convertSupplierId,
                           buyerCompanyId: convertBuyerCompanyId || null,
                           expectedDate: convertExpectedDate,
@@ -2482,7 +2589,8 @@ export function OdooInventoryView({
                           state: convertState,
                         });
                         if (newPoId) {
-                          setSelectedPrIds([]);
+                          prSelection.clear();
+                          setConvertPrTargetIds([]);
                           setConvertPrModalOpen(false);
                           onOpenPurchasePo?.(newPoId);
                         }
@@ -3112,6 +3220,33 @@ export function OdooInventoryView({
           </div>
         )}
       </div>
+
+      {prExportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{prExportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setPrExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<PurchaseRequest>
+        isOpen={showPrExportModal}
+        moduleKey="inventory"
+        moduleLabel="Purchase Request Shortage"
+        filePrefix="inventory_pr_shortage"
+        sheetName="PR Shortage"
+        fields={prExportFields}
+        rows={filteredPrsForSelection}
+        selectedRows={selectedPrRowsForExport}
+        accentColor={accentColor}
+        onClose={() => setShowPrExportModal(false)}
+        onExported={(msg) => setPrExportNotice(msg)}
+      />
     </div>
   );
 }

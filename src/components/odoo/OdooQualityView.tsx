@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -235,6 +238,8 @@ export function OdooQualityView({
   const [newReason, setNewReason] = useState({ name: '', category: 'Proses & Lab' });
 
   // Step 5 QC Incoming & Sorting decision modal state
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [decidingQc, setDecidingQc] = useState<QcInspectionRecord | null>(null);
   const [incomingDecision, setIncomingDecision] = useState<
     'passed_full' | 'passed_partial' | 'conditional_sort' | 'rejected_full'
@@ -462,32 +467,35 @@ export function OdooQualityView({
   const selectedCheck = quality.checks.find((c) => c.id === selectedCheckId) || null;
   const selectedAlert = quality.alerts.find((a) => a.id === selectedAlertId) || null;
 
-  const exportChecksCsv = () => {
-    const headers = ['Referensi', 'Judul', 'Produk', 'Lot', 'Dokumen', 'Operasi', 'Tipe Uji', 'Nilai', 'Satuan', 'Status', 'Tanggal'];
-    const rows = quality.checks.map((c) => [
-      c.reference,
-      c.title,
-      productMap.get(c.productId)?.name || '',
-      c.lotId ? lotMap.get(c.lotId)?.lotNumber || '' : '',
-      c.sourceDoc,
-      OP_LABELS[c.operationType] || c.operationType,
-      TEST_LABELS[c.testType] || c.testType,
-      c.measureValue ?? '',
-      c.uom,
-      CHECK_STATE_META[c.state]?.label || c.state,
-      c.checkedAt || c.createdAt,
-    ]);
-    const csv = [headers, ...rows]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Laporan-Kualitas-SHI-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const checkPageIds = useMemo(() => filteredChecks.map((c) => c.id), [filteredChecks]);
+  const checkSelection = useRowSelection<number>(checkPageIds, [
+    subMenu,
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+  ]);
+  const selectedChecks = useMemo(
+    () => filteredChecks.filter((c) => checkSelection.selectedIds.has(c.id)),
+    [filteredChecks, checkSelection.selectedIds]
+  );
+
+  const checkExportFields = useMemo<Array<ExportDialogField<QualityCheck>>>(
+    () => [
+      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (c) => c.reference },
+      { id: 'title', label: 'Judul', defaultSelected: true, getter: (c) => c.title },
+      { id: 'product', label: 'Produk', defaultSelected: true, getter: (c) => productMap.get(c.productId)?.name || '' },
+      { id: 'lot', label: 'Lot', defaultSelected: true, getter: (c) => (c.lotId ? lotMap.get(c.lotId)?.lotNumber || '' : '') },
+      { id: 'sourceDoc', label: 'Dokumen', defaultSelected: true, getter: (c) => c.sourceDoc },
+      { id: 'operationType', label: 'Operasi', defaultSelected: true, getter: (c) => OP_LABELS[c.operationType] || c.operationType },
+      { id: 'testType', label: 'Tipe Uji', defaultSelected: true, getter: (c) => TEST_LABELS[c.testType] || c.testType },
+      { id: 'measureValue', label: 'Nilai', defaultSelected: true, getter: (c) => c.measureValue ?? '' },
+      { id: 'uom', label: 'Satuan', defaultSelected: true, getter: (c) => c.uom },
+      { id: 'state', label: 'Status', defaultSelected: true, getter: (c) => CHECK_STATE_META[c.state]?.label || c.state },
+      { id: 'date', label: 'Tanggal', defaultSelected: true, getter: (c) => c.checkedAt || c.createdAt },
+    ],
+    [productMap, lotMap]
+  );
 
   return (
     <div className="min-h-[calc(100vh-48px)] relative z-10 flex flex-col">
@@ -1679,25 +1687,42 @@ export function OdooQualityView({
           ) : (
             <div className="flex-1 flex flex-col">
               <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setCreatingCheck(true)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Baru
-                  </button>
-                  <span className="text-sm font-semibold text-slate-800">Pemeriksaan Kualitas</span>
-                  <button
-                    type="button"
-                    disabled={busyId === 'sync-qc'}
-                    onClick={onSyncChecks}
-                    className="px-2.5 py-1 text-xs border border-slate-300 bg-white hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${busyId === 'sync-qc' ? 'animate-spin' : ''}`} />
-                    Sinkron MO/PO/DO
-                  </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  {checkViewMode === 'list' && checkSelection.count > 0 ? (
+                    <OdooSelectionBar
+                      count={checkSelection.count}
+                      onClear={checkSelection.clear}
+                      menuActions={[
+                        {
+                          id: 'export',
+                          label: 'Ekspor (XLSX / CSV)',
+                          icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                          onClick: () => setShowExportModal(true),
+                        },
+                      ]}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setCreatingCheck(true)}
+                        className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Baru
+                      </button>
+                      <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Pemeriksaan Kualitas</span>
+                      <button
+                        type="button"
+                        disabled={busyId === 'sync-qc'}
+                        onClick={onSyncChecks}
+                        className="px-2.5 py-1 text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 rounded text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${busyId === 'sync-qc' ? 'animate-spin' : ''}`} />
+                        Sinkron MO/PO/DO
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <OdooSearchBar
@@ -1768,6 +1793,15 @@ export function OdooQualityView({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead className="erp-sticky-thead">
                       <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        <th className="py-2.5 px-3 w-9">
+                          <input
+                            type="checkbox"
+                            checked={checkSelection.isAllOnPage}
+                            onChange={checkSelection.togglePage}
+                            aria-label="Pilih semua pemeriksaan kualitas"
+                            className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
+                          />
+                        </th>
                         <th className="py-2.5 px-4">Referensi</th>
                         <th className="py-2.5 px-4">Judul &amp; Titik Kontrol</th>
                         <th className="py-2.5 px-4">Produk</th>
@@ -1778,22 +1812,36 @@ export function OdooQualityView({
                         <th className="py-2.5 px-4">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {isLoading ? (
-                        <SkeletonTable bodyOnly rows={6} cols={8} />
+                        <SkeletonTable bodyOnly rows={6} cols={9} />
                       ) : (
                       <>
                       {filteredChecks.map((chk) => {
                         const prod = productMap.get(chk.productId);
                         const lot = chk.lotId ? lotMap.get(chk.lotId) : null;
                         const st = CHECK_STATE_META[chk.state] || CHECK_STATE_META.todo;
+                        const isSelected = checkSelection.isSelected(chk.id);
                         return (
                           <tr
                             key={chk.id}
                             onClick={() => openCheckSheet(chk)}
-                            className="hover:bg-slate-50 cursor-pointer"
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? SELECTED_ROW_CLASS
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                            }`}
                           >
-                            <td className="py-3 px-4 font-semibold text-slate-900 tabular-nums">
+                            <td className="py-3 px-3" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => checkSelection.toggle(chk.id)}
+                                aria-label={`Pilih ${chk.reference}`}
+                                className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
+                              />
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                               {chk.reference}
                             </td>
                             <td className="py-3 px-4 font-medium text-slate-800">{chk.title}</td>
@@ -2521,10 +2569,10 @@ export function OdooQualityView({
             </div>
             <button
               type="button"
-              onClick={exportChecksCsv}
-              className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              onClick={() => setShowExportModal(true)}
+              className="px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 rounded text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" /> Ekspor CSV
+              <Download className="w-3.5 h-3.5" /> Ekspor (XLSX / CSV)
             </button>
           </div>
 
@@ -3371,6 +3419,33 @@ export function OdooQualityView({
           )}
         </div>
       )}
+
+      {exportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<QualityCheck>
+        isOpen={showExportModal}
+        moduleKey="quality"
+        moduleLabel="Pemeriksaan Kualitas"
+        filePrefix="laporan_kualitas"
+        sheetName="Quality Checks"
+        fields={checkExportFields}
+        rows={filteredChecks}
+        selectedRows={selectedChecks}
+        accentColor={accentColor}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setExportNotice(msg)}
+      />
     </div>
   );
 }

@@ -82,6 +82,7 @@ __export(schema_exports, {
   moWorkordersRelations: () => moWorkordersRelations,
   partners: () => partners,
   payments: () => payments,
+  poMessages: () => poMessages,
   productionOutputs: () => productionOutputs,
   products: () => products,
   purchaseOrderLines: () => purchaseOrderLines,
@@ -114,7 +115,7 @@ __export(schema_exports, {
   workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, poMessages, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -1093,6 +1094,16 @@ var init_schema = __esm({
       taxRate: (0, import_pg_core.integer)("tax_rate").notNull().default(0),
       subtotal: (0, import_pg_core.integer)("subtotal").notNull().default(0),
       notes: (0, import_pg_core.text)("notes"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+    });
+    poMessages = (0, import_pg_core.pgTable)("po_messages", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      poId: (0, import_pg_core.integer)("po_id").references(() => purchaseOrders.id, { onDelete: "cascade" }).notNull(),
+      userId: (0, import_pg_core.integer)("user_id").references(() => users.id, { onDelete: "set null" }),
+      type: (0, import_pg_core.text)("type").notNull().default("note"),
+      body: (0, import_pg_core.text)("body").notNull().default(""),
+      trackingJson: (0, import_pg_core.text)("tracking_json"),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
     });
     clientMaterialReceipts = (0, import_pg_core.pgTable)("client_material_receipts", {
@@ -2094,7 +2105,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   }
   const hasMissingTahap8SplitMo = !moCols.has("responsible_name");
   const hasMissingPoPriority = !poCols.has("priority");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority) {
+  const hasMissingPoMessages = !existingTables.has("po_messages");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2250,12 +2262,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlPoPriority);
     }
+    if (hasMissingPoMessages) {
+      const sqlPoMessages = await readMigrationSqlFile("024_po_messages.sql");
+      if (!sqlPoMessages) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 024_po_messages.sql belum diterapkan di database. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlPoMessages);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -15736,6 +15758,275 @@ async function syncIntercompanyTxForMaklonPo(tx, po, actorUserId) {
   }).returning();
   return createdTx;
 }
+var PO_STATE_TRACKING_LABEL = {
+  rfq: "RFQ",
+  sent: "RFQ Sent",
+  to_approve: "To Approve",
+  ordered: "Purchase Order",
+  purchase: "Purchase Order",
+  received: "Received",
+  locked: "Locked",
+  cancelled: "Cancelled"
+};
+var VALID_PO_MESSAGE_TYPES = /* @__PURE__ */ new Set(["message", "note", "activity", "attachment"]);
+var MAX_PO_MESSAGE_BODY_LEN = 4e3;
+var poMessagesTableAvailableCache = null;
+function formatPoStateTrackingLabel(state) {
+  const key = String(state || "").trim().toLowerCase();
+  return PO_STATE_TRACKING_LABEL[key] || String(state || "-");
+}
+function sanitizeSafeAttachmentUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+async function isPoMessagesTableAvailable(txOrDb) {
+  if (poMessagesTableAvailableCache === true) return true;
+  try {
+    const res = await txOrDb.execute(import_drizzle_orm11.sql`SELECT to_regclass('public.po_messages') AS reg`);
+    const row = Array.isArray(res) ? res[0] : res?.rows?.[0];
+    const exists = Boolean(row?.reg);
+    if (exists) poMessagesTableAvailableCache = true;
+    return exists;
+  } catch {
+    return false;
+  }
+}
+async function writePoMessage(tx, entry) {
+  if (!entry.companyId || !Number.isInteger(Number(entry.companyId)) || Number(entry.companyId) <= 0) {
+    return null;
+  }
+  const available = await isPoMessagesTableAvailable(tx);
+  if (!available) return null;
+  const [row] = await tx.insert(poMessages).values({
+    companyId: Number(entry.companyId),
+    poId: entry.poId,
+    userId: entry.userId,
+    type: entry.type,
+    body: String(entry.body || "").slice(0, MAX_PO_MESSAGE_BODY_LEN),
+    trackingJson: entry.trackingJson ?? null
+  }).returning();
+  return row ?? null;
+}
+async function writePoStateTracking(tx, entry) {
+  if (!entry.oldState || entry.oldState === entry.newState) return null;
+  const oldLabel = formatPoStateTrackingLabel(entry.oldState);
+  const newLabel = formatPoStateTrackingLabel(entry.newState);
+  return writePoMessage(tx, {
+    companyId: entry.companyId,
+    poId: entry.poId,
+    userId: entry.userId,
+    type: "tracking",
+    body: `${oldLabel} -> ${newLabel} (Status)`,
+    trackingJson: JSON.stringify({
+      field: "Status",
+      oldValue: entry.oldState,
+      oldLabel,
+      newValue: entry.newState,
+      newLabel
+    })
+  });
+}
+async function writePoCreatedTracking(tx, entry) {
+  const newLabel = formatPoStateTrackingLabel(entry.state);
+  return writePoMessage(tx, {
+    companyId: entry.companyId,
+    poId: entry.poId,
+    userId: entry.userId,
+    type: "tracking",
+    body: `Purchase Order created (${newLabel})`,
+    trackingJson: JSON.stringify({
+      field: "Status",
+      oldValue: null,
+      oldLabel: null,
+      newValue: entry.state,
+      newLabel
+    })
+  });
+}
+function buildPoScopeCondition(userId, poId, companyId) {
+  return companyId ? (0, import_drizzle_orm11.and)(
+    (0, import_drizzle_orm11.eq)(purchaseOrders.id, poId),
+    (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId),
+    (0, import_drizzle_orm11.or)(
+      (0, import_drizzle_orm11.eq)(purchaseOrders.companyId, companyId),
+      (0, import_drizzle_orm11.eq)(purchaseOrders.buyerCompanyId, companyId),
+      (0, import_drizzle_orm11.eq)(purchaseOrders.physicalCompanyId, companyId),
+      (0, import_drizzle_orm11.eq)(purchaseOrders.createdByCompanyId, companyId),
+      (0, import_drizzle_orm11.eq)(purchaseOrders.intercompanyTargetCompanyId, companyId)
+    )
+  ) : (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId));
+}
+async function listPoMessages(userId, poId, ctx) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0) {
+    throw new Error("ID Purchase Order tidak valid.");
+  }
+  const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+  const [existing] = mcReady ? await db.select({ id: purchaseOrders.id }).from(purchaseOrders).where(poScopeWhere).limit(1) : await db.select({ id: purchaseOrders.id }).from(purchaseOrders).where(poScopeWhere).limit(1);
+  if (!existing) {
+    throw new Error("Purchase Order tidak ditemukan.");
+  }
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) return [];
+  const rows = await db.select({
+    id: poMessages.id,
+    companyId: poMessages.companyId,
+    poId: poMessages.poId,
+    userId: poMessages.userId,
+    authorName: users.displayName,
+    authorEmail: users.email,
+    type: poMessages.type,
+    body: poMessages.body,
+    trackingJson: poMessages.trackingJson,
+    createdAt: poMessages.createdAt
+  }).from(poMessages).leftJoin(users, (0, import_drizzle_orm11.eq)(poMessages.userId, users.id)).where((0, import_drizzle_orm11.eq)(poMessages.poId, existing.id)).orderBy((0, import_drizzle_orm11.desc)(poMessages.createdAt), (0, import_drizzle_orm11.desc)(poMessages.id));
+  return rows;
+}
+async function createPoMessage(userId, poId, input, ctx) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0) {
+    throw new Error("ID Purchase Order tidak valid.");
+  }
+  const rawType = String(input.type || "note").trim().toLowerCase();
+  if (!VALID_PO_MESSAGE_TYPES.has(rawType)) {
+    throw new Error("Tipe pesan chatter tidak valid.");
+  }
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) {
+    throw new Error("Tabel po_messages belum tersedia. Jalankan migrasi 024_po_messages.sql.");
+  }
+  return await db.transaction(async (tx) => {
+    const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+    const [existing] = await tx.select({ id: purchaseOrders.id, companyId: purchaseOrders.companyId }).from(purchaseOrders).where(poScopeWhere).limit(1);
+    if (!existing) {
+      throw new Error("Purchase Order tidak ditemukan.");
+    }
+    const effectiveCompanyId = companyId ?? existing.companyId;
+    if (!effectiveCompanyId) {
+      throw new Error("Konteks perusahaan aktif diperlukan untuk menulis pesan chatter.");
+    }
+    let body = String(input.body || "").trim();
+    let trackingJson = null;
+    if (rawType === "activity") {
+      const activityType = String(input.activityType || "To Do").trim().slice(0, 60) || "To Do";
+      const summary = String(input.summary || body).trim().slice(0, 240);
+      const dueDate = String(input.dueDate || "").trim().slice(0, 30);
+      if (!summary) {
+        throw new Error("Ringkasan aktivitas wajib diisi.");
+      }
+      if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        throw new Error("Format tanggal jatuh tempo aktivitas tidak valid (YYYY-MM-DD).");
+      }
+      body = body || summary;
+      trackingJson = JSON.stringify({
+        activityType,
+        summary,
+        dueDate: dueDate || null,
+        done: false,
+        doneAt: null
+      });
+    } else if (rawType === "attachment") {
+      const fileName = String(input.fileName || "").trim().slice(0, 200);
+      if (!fileName) {
+        throw new Error("Nama lampiran wajib diisi.");
+      }
+      const safeUrl = input.url ? sanitizeSafeAttachmentUrl(input.url) : null;
+      if (input.url && !safeUrl) {
+        throw new Error("URL lampiran harus diawali https://, http://, atau /.");
+      }
+      const mimeType = input.mimeType ? String(input.mimeType).trim().slice(0, 120) : null;
+      const size = typeof input.size === "number" && Number.isFinite(input.size) && input.size >= 0 ? Math.round(input.size) : null;
+      body = body || fileName;
+      trackingJson = JSON.stringify({
+        fileName,
+        url: safeUrl,
+        mimeType,
+        size
+      });
+    } else if (!body) {
+      throw new Error("Isi pesan atau catatan wajib diisi.");
+    }
+    const created = await writePoMessage(tx, {
+      companyId: effectiveCompanyId,
+      poId: existing.id,
+      userId: ctx?.actorUserId ?? userId,
+      type: rawType,
+      body,
+      trackingJson
+    });
+    if (!created) {
+      throw new Error("Gagal menyimpan pesan chatter PO.");
+    }
+    const [author] = created.userId ? await tx.select({ displayName: users.displayName, email: users.email }).from(users).where((0, import_drizzle_orm11.eq)(users.id, created.userId)).limit(1) : [];
+    return {
+      ...created,
+      authorName: author?.displayName ?? null,
+      authorEmail: author?.email ?? null
+    };
+  });
+}
+async function togglePoActivityDone(userId, poId, messageId, done, ctx) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0 || !Number.isInteger(messageId) || messageId <= 0) {
+    throw new Error("Parameter aktivitas tidak valid.");
+  }
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) {
+    throw new Error("Tabel po_messages belum tersedia. Jalankan migrasi 024_po_messages.sql.");
+  }
+  return await db.transaction(async (tx) => {
+    const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+    const [existingPo] = await tx.select({ id: purchaseOrders.id }).from(purchaseOrders).where(poScopeWhere).limit(1);
+    if (!existingPo) {
+      throw new Error("Purchase Order tidak ditemukan.");
+    }
+    const [msg] = await tx.select().from(poMessages).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(poMessages.id, messageId), (0, import_drizzle_orm11.eq)(poMessages.poId, existingPo.id))).limit(1);
+    if (!msg) {
+      throw new Error("Aktivitas chatter tidak ditemukan.");
+    }
+    if (msg.type !== "activity") {
+      throw new Error("Item ini bukan aktivitas yang dapat ditandai selesai.");
+    }
+    let meta = {};
+    try {
+      const parsed = msg.trackingJson ? JSON.parse(msg.trackingJson) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        meta = parsed;
+      }
+    } catch {
+      meta = {};
+    }
+    const nextTracking = JSON.stringify({
+      ...meta,
+      done: Boolean(done),
+      doneAt: done ? (/* @__PURE__ */ new Date()).toISOString() : null
+    });
+    const [updated] = await tx.update(poMessages).set({ trackingJson: nextTracking }).where((0, import_drizzle_orm11.eq)(poMessages.id, msg.id)).returning();
+    const [author] = updated.userId ? await tx.select({ displayName: users.displayName, email: users.email }).from(users).where((0, import_drizzle_orm11.eq)(users.id, updated.userId)).limit(1) : [];
+    return {
+      ...updated,
+      authorName: author?.displayName ?? null,
+      authorEmail: author?.email ?? null
+    };
+  });
+}
 async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
   try {
     const validStates = ["rfq", "sent", "ordered", "received", "locked", "cancelled"];
@@ -15774,6 +16065,15 @@ async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
       const [po] = mcReady ? await tx.update(purchaseOrders).set({ state: nextState }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning() : (await tx.update(purchaseOrders).set({ state: nextState }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning(LEGACY_PO_COLS)).map(normalizeLegacyPo);
       if (mcReady && po.poScope === "intercompany_maklon" && (nextState === "sent" || nextState === "ordered")) {
         await syncIntercompanyTxForMaklonPo(tx, po, ctx?.actorUserId ?? userId);
+      }
+      if (existing.state !== nextState) {
+        await writePoStateTracking(tx, {
+          companyId: companyId ?? po.companyId ?? null,
+          poId: po.id,
+          userId: ctx?.actorUserId ?? userId,
+          oldState: existing.state,
+          newState: nextState
+        });
       }
       await writeAuditLog(tx, {
         companyId: companyId ?? po.companyId ?? null,
@@ -16505,6 +16805,146 @@ async function createVendorBillFromPurchaseOrder(userId, poId, input, ctx) {
     );
   }
 }
+async function createVendorBillsBulkFromPurchaseOrders(userId, poIds, input, ctx) {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 200);
+  if (uniqueIds.length === 0) {
+    throw new Error("Pilih minimal satu Purchase Order.");
+  }
+  const mcReady = isMultiCompanySchemaReady();
+  if (!mcReady || !ctx?.companyId) {
+    throw new Error("Skema Multi-Company & konteks perusahaan Trading aktif diperlukan.");
+  }
+  if (ctx.companyRole !== "trading") {
+    throw new Error(
+      "Vendor Bill pembelian barang hanya dapat diterbitkan atas nama dan di entitas Trading."
+    );
+  }
+  const poRows = await db.select({ id: purchaseOrders.id, poNumber: purchaseOrders.poNumber }).from(purchaseOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.inArray)(purchaseOrders.id, uniqueIds), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId)));
+  const poNumberMap = new Map(poRows.map((p) => [p.id, p.poNumber]));
+  const results = [];
+  for (const poId of uniqueIds) {
+    const fallbackNum = poNumberMap.get(poId) || `PO #${poId}`;
+    try {
+      const bill = await createVendorBillFromPurchaseOrder(
+        userId,
+        poId,
+        { state: input?.state === "posted" ? "posted" : "draft" },
+        ctx
+      );
+      results.push({
+        poId,
+        poNumber: fallbackNum,
+        ok: true,
+        invoiceId: bill.id,
+        invoiceNumber: bill.invoiceNumber,
+        message: `Vendor Bill ${bill.invoiceNumber} berhasil dibuat.`
+      });
+    } catch (error) {
+      results.push({
+        poId,
+        poNumber: fallbackNum,
+        ok: false,
+        message: error instanceof Error ? error.message : "Gagal membuat Vendor Bill."
+      });
+    }
+  }
+  const createdCount = results.filter((r) => r.ok).length;
+  return {
+    createdCount,
+    failedCount: results.length - createdCount,
+    results
+  };
+}
+async function deletePurchaseOrdersBulk(userId, poIds, ctx) {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 200);
+  if (uniqueIds.length === 0) {
+    throw new Error("Pilih minimal satu Purchase Order untuk dihapus.");
+  }
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (mcReady && !companyId) {
+    throw new Error("Konteks perusahaan aktif diperlukan untuk menghapus Purchase Order.");
+  }
+  const results = [];
+  const deletedIds = [];
+  for (const poId of uniqueIds) {
+    try {
+      const outcome = await db.transaction(async (tx) => {
+        const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+        const [existing] = mcReady ? await tx.select().from(purchaseOrders).where(poScopeWhere).limit(1) : (await tx.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScopeWhere).limit(1)).map(
+          normalizeLegacyPo
+        );
+        if (!existing) {
+          return {
+            poNumber: `PO #${poId}`,
+            ok: false,
+            message: "PO tidak ditemukan atau di luar akses perusahaan aktif."
+          };
+        }
+        if (existing.poScope === "intercompany_maklon" && ctx?.companyRole === "manufacturer_maklon") {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: "PO Jasa Maklon dari Trading hanya dapat dihapus di perusahaan Trading."
+          };
+        }
+        if (existing.state !== "rfq" && existing.state !== "cancelled") {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: `Tidak dapat dihapus karena berstatus "${existing.state}". Hanya PO berstatus RFQ atau Cancelled yang boleh dihapus.`
+          };
+        }
+        const [deleted] = await tx.delete(purchaseOrders).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning({ id: purchaseOrders.id, poNumber: purchaseOrders.poNumber });
+        if (!deleted) {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: "PO gagal dihapus."
+          };
+        }
+        await writeAuditLog(tx, {
+          companyId: companyId ?? existing.companyId ?? null,
+          userId: ctx?.actorUserId ?? userId,
+          action: "delete_po",
+          entityType: "purchase_order",
+          entityId: existing.id,
+          summary: `Menghapus PO ${existing.poNumber} (state: ${existing.state})`,
+          beforeJson: JSON.stringify({
+            poNumber: existing.poNumber,
+            state: existing.state,
+            totalCost: existing.totalCost,
+            poScope: existing.poScope
+          })
+        });
+        return {
+          poNumber: existing.poNumber,
+          ok: true,
+          message: `PO ${existing.poNumber} berhasil dihapus.`
+        };
+      });
+      if (outcome.ok) deletedIds.push(poId);
+      results.push({ poId, ...outcome });
+    } catch (error) {
+      results.push({
+        poId,
+        poNumber: `PO #${poId}`,
+        ok: false,
+        message: error instanceof Error ? error.message : "PO tidak dapat dihapus karena masih terhubung ke dokumen lain."
+      });
+    }
+  }
+  return {
+    deletedIds,
+    deletedCount: deletedIds.length,
+    failedCount: results.length - deletedIds.length,
+    results
+  };
+}
 async function resolveNormalizedPoLines(tx, userId, input) {
   const rawLines = Array.isArray(input.lines) && input.lines.length > 0 ? input.lines : [
     {
@@ -16784,6 +17224,12 @@ async function createPurchaseOrder(userId, input, ctx) {
           deliveryLocationCode,
           sourcePrIds: normalizedPrIds
         })
+      });
+      await writePoCreatedTracking(tx, {
+        companyId: companyId ?? buyerCompanyId,
+        poId: created.id,
+        userId: ctx?.actorUserId ?? userId,
+        state: created.state
       });
       return created;
     });
@@ -17115,6 +17561,12 @@ async function createMaklonPoFromTradingSo(userId, soId, input, ctx) {
           state: createdPo.state,
           lineCount: resolved.normalizedLines.length
         })
+      });
+      await writePoCreatedTracking(tx, {
+        companyId: tradingCompanyId,
+        poId: createdPo.id,
+        userId: ctx.actorUserId ?? userId,
+        state: createdPo.state
       });
       return createdPo;
     });
@@ -19674,6 +20126,15 @@ async function createGoodsReceipt(userId, input, ctx) {
     const totalJustReceived = resolvedInputLines.reduce((s, l) => s + l.qtyReceived, 0);
     const isFullyReceived = totalPreviouslyReceived + totalJustReceived >= totalOrderedQty - 1e-3;
     const [updatedPo] = isFullyReceived ? await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, po.id)).returning() : [po];
+    if (isFullyReceived && po.state !== "received") {
+      await writePoStateTracking(tx, {
+        companyId: shiCompanyId,
+        poId: po.id,
+        userId: ctx.actorUserId ?? userId,
+        oldState: po.state,
+        newState: "received"
+      });
+    }
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
       userId: ctx.actorUserId ?? userId,
@@ -21464,6 +21925,12 @@ async function createSubcontractPoFromBom(userId, bomId, input, ctx) {
       entityId: po.id,
       summary: `PO Subkontrak ${po.poNumber} dari BoM ${bom.code} ke ${vendor.name} (${qty} unit)`
     });
+    await writePoCreatedTracking(tx, {
+      companyId: ctx.companyId,
+      poId: po.id,
+      userId: ctx.actorUserId ?? userId,
+      state: po.state
+    });
     return po;
   });
 }
@@ -21609,6 +22076,15 @@ async function receiveSubcontractPo(userId, poId, input, ctx) {
       notes: `Penerimaan produk jadi subkontrak ${po.poNumber} lot ${lotNumber}`
     });
     const [updatedPo] = await tx.update(purchaseOrders).set({ state: "received" }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, po.id)).returning();
+    if (po.state !== "received") {
+      await writePoStateTracking(tx, {
+        companyId: shiCompanyId,
+        poId: po.id,
+        userId: ctx.actorUserId ?? userId,
+        oldState: po.state,
+        newState: "received"
+      });
+    }
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
       userId: ctx.actorUserId ?? userId,
@@ -26881,9 +27357,477 @@ async function renderShippingLabelPdf(payload, logoBuf, template) {
     doc.end();
   });
 }
-async function renderStandardDocumentPdf(payload, logoBuf, template) {
+function drawStandardDocumentOnDoc(doc, payload, logoBuf, template, opts) {
+  const { marginTop, marginRight, marginLeft, reservedBottom } = opts;
+  const startPageIdx = (() => {
+    const r = doc.bufferedPageRange();
+    return r.start + r.count - 1;
+  })();
+  const leftX = marginLeft;
+  const rightX = doc.page.width - marginRight;
+  const contentWidth = rightX - leftX;
+  const pageBottomY = doc.page.height - reservedBottom - 18;
+  const isNarrowPage = contentWidth < 395;
+  const defTemplate = buildDefaultDocumentPrintTemplate(
+    payload.ownerCompany.id,
+    payload.templateDocType
+  );
+  const effectiveTpl = template ?? defTemplate;
+  const hdrCfg = effectiveTpl.headerConfig;
+  const ftrCfg = effectiveTpl.footerConfig;
+  const tblCfg = effectiveTpl.tableConfig;
+  const sigCfg = effectiveTpl.signatureConfig;
+  const typo = hdrCfg.typography;
+  const accentHex = resolveTemplateAccentHex(effectiveTpl, payload.accentHex);
+  const titleFontPt = isNarrowPage ? Math.min(typo.titleFontSize, 11.5) : typo.titleFontSize;
+  const bodyFontPt = isNarrowPage ? Math.min(typo.bodyFontSize, 7.5) : typo.bodyFontSize;
+  const tableFontPt = isNarrowPage ? Math.min(typo.tableFontSize, 7) : typo.tableFontSize;
+  const footerFontPt = isNarrowPage ? Math.min(typo.footerFontSize, 6.8) : typo.footerFontSize;
+  const payloadColMap = new Map(payload.columns.map((c) => [c.key, c]));
+  const tplCols = tblCfg.columns.length > 0 ? tblCfg.columns : defTemplate.tableConfig.columns;
+  const rawVisibleCols = [];
+  for (const cfgCol of tplCols) {
+    if (!cfgCol.visible) continue;
+    const baseCol = payloadColMap.get(cfgCol.key);
+    const layout = STANDARD_COLUMN_LAYOUT[cfgCol.key] ?? { width: 60, align: "left" };
+    rawVisibleCols.push({
+      key: cfgCol.key,
+      label: cfgCol.label?.trim() || baseCol?.label || cfgCol.key,
+      width: baseCol?.width ?? layout.width,
+      align: baseCol?.align ?? layout.align,
+      mono: baseCol?.mono ?? layout.mono
+    });
+  }
+  const activeColsSrc = rawVisibleCols.length > 0 ? rawVisibleCols : payload.columns.slice(0, 1);
+  const rawSumW = activeColsSrc.reduce((sum, c) => sum + c.width, 0) || 1;
+  let allocatedW = 0;
+  const activeColumns = activeColsSrc.map((col, idx) => {
+    if (idx === activeColsSrc.length - 1) {
+      return { ...col, width: Math.max(22, contentWidth - allocatedW) };
+    }
+    const scaled = Math.max(18, Math.round(col.width / rawSumW * contentWidth * 100) / 100);
+    allocatedW += scaled;
+    return { ...col, width: scaled };
+  });
+  const headerStartY = marginTop;
+  const logoSize = isNarrowPage ? 36 : 46;
+  let infoX = leftX;
+  if (hdrCfg.showLogo) {
+    if (logoBuf) {
+      try {
+        doc.image(logoBuf, leftX, headerStartY, {
+          fit: [logoSize, logoSize],
+          align: "center",
+          valign: "center"
+        });
+        infoX = leftX + logoSize + 10;
+      } catch {
+        infoX = leftX;
+      }
+    } else {
+      const badgeSize = isNarrowPage ? 34 : 42;
+      doc.save().roundedRect(leftX, headerStartY, badgeSize, badgeSize, 4).fillColor(accentHex).fill().fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(isNarrowPage ? 10 : 12).text(
+        sanitizePdfText(payload.ownerCompany.code || "ERP").slice(0, 4),
+        leftX,
+        headerStartY + (badgeSize / 2 - 5),
+        { width: badgeSize, align: "center" }
+      ).restore();
+      infoX = leftX + badgeSize + 10;
+    }
+  }
+  const qrSize = hdrCfg.showQrCode ? isNarrowPage ? 38 : 44 : 0;
+  const qrGap = qrSize > 0 ? 8 : 0;
+  const titleBoxW = isNarrowPage ? 140 : 195;
+  const rightReserveW = titleBoxW + qrSize + qrGap;
+  const companyInfoW = Math.max(95, rightX - rightReserveW - 10 - infoX);
+  let coY = headerStartY;
+  if (hdrCfg.showLegalName) {
+    const coLegal = sanitizePdfText(
+      payload.ownerCompany.legalName || payload.ownerCompany.shortName
+    );
+    doc.fillColor("#0F172A").font("Helvetica-Bold").fontSize(isNarrowPage ? 9.5 : 11.5).text(coLegal, infoX, coY, { width: companyInfoW });
+    coY = doc.y + 1.5;
+  }
+  doc.font("Helvetica").fontSize(isNarrowPage ? 7 : 8).fillColor("#475569");
+  if (hdrCfg.showAddress && payload.ownerCompany.address) {
+    doc.text(sanitizePdfText(payload.ownerCompany.address), infoX, coY, {
+      width: companyInfoW
+    });
+    coY = doc.y + 1;
+  }
+  const contactLine = [
+    hdrCfg.showPhone && payload.ownerCompany.phone ? `Tel: ${payload.ownerCompany.phone}` : null,
+    hdrCfg.showEmail && payload.ownerCompany.email ? payload.ownerCompany.email : null
+  ].filter(Boolean).join(" | ");
+  if (contactLine) {
+    doc.text(sanitizePdfText(contactLine), infoX, coY, { width: companyInfoW });
+    coY = doc.y + 1;
+  }
+  const regLine = [
+    hdrCfg.showNpwp && payload.ownerCompany.npwp ? `NPWP: ${payload.ownerCompany.npwp}` : null,
+    hdrCfg.showBpom && payload.ownerCompany.bpomFacilityCode ? `CPOBAB/BPOM: ${payload.ownerCompany.bpomFacilityCode}` : null
+  ].filter(Boolean).join(" | ");
+  if (regLine) {
+    doc.text(sanitizePdfText(regLine), infoX, coY, { width: companyInfoW });
+    coY = doc.y;
+  }
+  const titleX = rightX - qrSize - qrGap - titleBoxW;
+  let titleY = headerStartY;
+  doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.5).fillColor(accentHex).text(sanitizePdfText(payload.categoryLabel).toUpperCase(), titleX, titleY, {
+    width: titleBoxW,
+    align: typo.titleStyle.align || "right"
+  });
+  titleY = doc.y + 1.5;
+  doc.font(resolvePdfFont("Helvetica", typo.titleStyle)).fontSize(titleFontPt).fillColor("#0F172A").text(sanitizePdfText(payload.title), titleX, titleY, {
+    width: titleBoxW,
+    align: typo.titleStyle.align || "right",
+    underline: typo.titleStyle.underline
+  });
+  titleY = doc.y + 2;
+  doc.font("Courier-Bold").fontSize(isNarrowPage ? 8.5 : 10).fillColor("#1E293B").text(sanitizePdfText(payload.docNumber), titleX, titleY, {
+    width: titleBoxW,
+    align: typo.titleStyle.align || "right"
+  });
+  titleY = doc.y + 3;
+  if (payload.statusText) {
+    const statusStr = sanitizePdfText(payload.statusText).toUpperCase();
+    doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.2);
+    const pillW = Math.min(titleBoxW, Math.max(54, doc.widthOfString(statusStr) + 12));
+    const pillX = typo.titleStyle.align === "left" ? titleX : typo.titleStyle.align === "center" ? titleX + (titleBoxW - pillW) / 2 : titleX + titleBoxW - pillW;
+    doc.save().roundedRect(pillX, titleY, pillW, 15, 3).fillAndStroke("#F8FAFC", "#CBD5E1").fillColor("#334155").text(statusStr, pillX, titleY + 4, { width: pillW, align: "center" }).restore();
+    titleY += 18;
+  }
+  if (hdrCfg.showQrCode) {
+    drawQrCodeVector(
+      doc,
+      `${payload.ownerCompany.code}|${payload.docNumber}|${payload.templateDocType}`,
+      rightX - qrSize,
+      headerStartY,
+      qrSize
+    );
+  }
+  let y = Math.max(
+    coY,
+    titleY,
+    hdrCfg.showLogo ? headerStartY + logoSize : headerStartY,
+    hdrCfg.showQrCode ? headerStartY + qrSize : headerStartY
+  ) + 9;
+  doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.5).strokeColor(accentHex).stroke();
+  y += 10;
+  const gap = isNarrowPage ? 8 : 14;
+  const colW = (contentWidth - gap) / 2;
+  const leftCardX = leftX;
+  const rightCardX = leftX + colW + gap;
+  const metaLabelW = isNarrowPage ? 54 : 74;
+  const measureCardHeight = (lines, width) => {
+    let h = 22;
+    for (const ln of lines) {
+      doc.font(ln.mono ? "Courier" : resolvePdfFont("Helvetica", {
+        bold: ln.bold || typo.detailsStyle.bold,
+        italic: typo.detailsStyle.italic
+      })).fontSize(bodyFontPt);
+      const valH = doc.heightOfString(sanitizePdfText(ln.value || "-"), {
+        width: Math.max(40, width - metaLabelW - 18)
+      });
+      doc.font("Helvetica").fontSize(Math.max(6.5, bodyFontPt - 0.5));
+      const lblH = doc.heightOfString(sanitizePdfText(ln.label), { width: metaLabelW });
+      h += Math.max(valH, lblH) + 3;
+    }
+    return Math.max(h + 6, 52);
+  };
+  const cardH = Math.max(
+    measureCardHeight(payload.leftCardLines, colW),
+    measureCardHeight(payload.rightCardLines, colW)
+  );
+  const drawCard = (x, topY, width, height, cardTitle, lines) => {
+    doc.save().roundedRect(x, topY, width, height, 4).fillAndStroke("#F8FAFC", "#E2E8F0").restore();
+    doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.5).fillColor(accentHex).text(sanitizePdfText(cardTitle), x + 8, topY + 6, { width: width - 16 });
+    let cy = topY + 18;
+    for (const ln of lines) {
+      doc.font("Helvetica").fontSize(Math.max(6.5, bodyFontPt - 0.5)).fillColor("#64748B").text(sanitizePdfText(ln.label), x + 8, cy, { width: metaLabelW });
+      doc.font(
+        ln.mono ? "Courier-Bold" : resolvePdfFont("Helvetica", {
+          bold: Boolean(ln.bold || typo.detailsStyle.bold),
+          italic: typo.detailsStyle.italic
+        })
+      ).fontSize(bodyFontPt).fillColor("#0F172A").text(sanitizePdfText(ln.value || "-"), x + 8 + metaLabelW + 4, cy, {
+        width: Math.max(40, width - metaLabelW - 20),
+        align: typo.detailsStyle.align,
+        underline: typo.detailsStyle.underline
+      });
+      const usedH = Math.max(
+        doc.heightOfString(sanitizePdfText(ln.value || "-"), {
+          width: Math.max(40, width - metaLabelW - 20)
+        }),
+        9
+      );
+      cy += usedH + 3;
+    }
+  };
+  drawCard(leftCardX, y, colW, cardH, payload.leftCardTitle, payload.leftCardLines);
+  drawCard(rightCardX, y, colW, cardH, payload.rightCardTitle, payload.rightCardLines);
+  y += cardH + 10;
+  const expedition = resolveEffectiveExpedition(payload, effectiveTpl);
+  if (expedition) {
+    const expH = 24;
+    doc.save().roundedRect(leftX, y, contentWidth, expH, 3).fillAndStroke("#F0FDF4", "#CBD5E1").restore();
+    const parts = [
+      `${labelText(payload.lang, "Ekspedisi / Kurir", "Carrier")}: ${expedition.carrierName || "-"}`,
+      expedition.vehiclePlate ? `${labelText(payload.lang, "No. Polisi", "Plate")}: ${expedition.vehiclePlate}` : null,
+      expedition.driverName ? `${labelText(payload.lang, "Pengemudi", "Driver")}: ${expedition.driverName}` : null,
+      expedition.trackingNumber ? `Resi/AWB: ${expedition.trackingNumber}` : null
+    ].filter(Boolean);
+    doc.font("Helvetica-Bold").fontSize(Math.max(6.8, bodyFontPt - 0.8)).fillColor("#1E293B").text(sanitizePdfText(parts.join("   |   ")), leftX + 8, y + 7.5, {
+      width: contentWidth - 16,
+      lineBreak: false,
+      ellipsis: true
+    });
+    y += expH + 10;
+  } else {
+    y += 2;
+  }
+  const repeatHeader = tblCfg.repeatHeaderOnEveryPage !== false;
+  const drawTableHeader = (startY) => {
+    const hdrH = isNarrowPage ? 19 : 22;
+    doc.save().rect(leftX, startY, contentWidth, hdrH).fillColor(accentHex).fill().restore();
+    let cx = leftX;
+    doc.font("Helvetica-Bold").fontSize(tableFontPt).fillColor("#FFFFFF");
+    for (const col of activeColumns) {
+      doc.text(sanitizePdfText(col.label), cx + 3.5, startY + (hdrH - tableFontPt) / 2 - 1, {
+        width: Math.max(8, col.width - 7),
+        align: col.align || "left",
+        lineBreak: false,
+        ellipsis: true
+      });
+      cx += col.width;
+    }
+    return startY + hdrH;
+  };
+  y = drawTableHeader(y);
+  payload.rows.forEach((row, idx) => {
+    if (row.kind === "section" || row.kind === "note") {
+      const text2 = sanitizePdfText(row.cells.description || "");
+      doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(tableFontPt);
+      const textH = doc.heightOfString(text2, { width: contentWidth - 12 });
+      const rowH2 = Math.max(16, textH + 7);
+      if (y + rowH2 > pageBottomY) {
+        doc.addPage();
+        y = repeatHeader ? drawTableHeader(marginTop) : marginTop;
+      }
+      doc.save().rect(leftX, y, contentWidth, rowH2).fillAndStroke(row.kind === "section" ? "#F8FAFC" : "#FFFFFF", "#E2E8F0").restore();
+      doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(tableFontPt).fillColor(row.kind === "section" ? "#0F172A" : "#475569").text(text2, leftX + 6, y + 4, { width: contentWidth - 12 });
+      y += rowH2;
+      return;
+    }
+    let maxCellH = 10;
+    for (const col of activeColumns) {
+      const val = sanitizePdfText(row.cells[col.key] ?? "");
+      doc.font(col.mono ? "Courier" : "Helvetica").fontSize(tableFontPt);
+      const h = doc.heightOfString(val, { width: Math.max(8, col.width - 7) });
+      if (h > maxCellH) maxCellH = h;
+    }
+    const rowH = maxCellH + (isNarrowPage ? 7 : 9);
+    if (y + rowH > pageBottomY) {
+      doc.addPage();
+      y = repeatHeader ? drawTableHeader(marginTop) : marginTop;
+    }
+    const bg = idx % 2 === 1 ? "#FAFAFA" : "#FFFFFF";
+    doc.save().rect(leftX, y, contentWidth, rowH).fillAndStroke(bg, "#E2E8F0").restore();
+    let cx = leftX;
+    for (const col of activeColumns) {
+      const val = sanitizePdfText(row.cells[col.key] ?? "");
+      doc.font(col.mono ? "Courier" : "Helvetica").fontSize(tableFontPt).fillColor("#0F172A").text(val, cx + 3.5, y + (isNarrowPage ? 3.5 : 4.5), {
+        width: Math.max(8, col.width - 7),
+        align: col.align || "left"
+      });
+      cx += col.width;
+    }
+    y += rowH;
+  });
+  y += 10;
+  const colVisMap = new Map(tplCols.map((c) => [c.key, c.visible]));
+  const subtotalVisible = colVisMap.get("subtotal") ?? payload.templateDocType !== "customer_do";
+  const hasPriceColVisible = subtotalVisible || Boolean(colVisMap.get("unitPrice")) || Boolean(colVisMap.get("tax"));
+  const summaryLines = payload.templateDocType === "customer_do" ? (payload.summaryLines || []).filter((_, i) => i < 2 || subtotalVisible) : hasPriceColVisible ? payload.summaryLines || [] : [];
+  const effectiveBankBox = resolveEffectiveBankBox(payload, effectiveTpl);
+  const effectiveFooterNotes = [
+    ftrCfg.customNotes?.trim() ? ftrCfg.customNotes.trim() : null,
+    payload.footerNote?.trim() ? payload.footerNote.trim() : null
+  ].filter(Boolean).join("\n");
+  const activeSignatures = sigCfg.enabled === false ? [] : sigCfg.columns.filter((s) => s.visible).map((s) => s.label);
+  const summaryW = summaryLines.length > 0 ? isNarrowPage ? 155 : 210 : 0;
+  const leftInfoW = summaryW > 0 ? contentWidth - summaryW - 12 : contentWidth;
+  const summaryBoxH = summaryLines.length > 0 ? summaryLines.length * 16 + 12 : 0;
+  const showTotalKoliBox = ftrCfg.showTotalKoli;
+  let leftBlockH = 0;
+  if (showTotalKoliBox) leftBlockH += 30;
+  if (effectiveBankBox) leftBlockH += effectiveBankBox.dueDateText ? 70 : 60;
+  if (payload.notesText) {
+    doc.font(resolvePdfFont("Helvetica", typo.notesStyle)).fontSize(bodyFontPt);
+    leftBlockH += 16 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW }) + 6;
+  }
+  if (effectiveFooterNotes) {
+    doc.font(resolvePdfFont("Helvetica", typo.footerStyle)).fontSize(footerFontPt);
+    leftBlockH += doc.heightOfString(sanitizePdfText(effectiveFooterNotes), { width: leftInfoW }) + 6;
+  }
+  let maxSigLabelH = 12;
+  if (activeSignatures.length > 0) {
+    doc.font(resolvePdfFont("Helvetica", typo.signatureStyle)).fontSize(Math.max(7, bodyFontPt - 0.5));
+    const sigColW = contentWidth / activeSignatures.length;
+    for (const sigLabel of activeSignatures) {
+      const h = doc.heightOfString(sanitizePdfText(sigLabel), {
+        width: Math.max(20, sigColW - 12)
+      });
+      if (h > maxSigLabelH) maxSigLabelH = h;
+    }
+  }
+  const sigLineOffset = Math.max(42, maxSigLabelH + 24);
+  const sigBlockH = activeSignatures.length > 0 ? 20 + sigLineOffset + 16 : 0;
+  const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 8;
+  if (y + neededBottomH > pageBottomY) {
+    doc.addPage();
+    y = marginTop + 4;
+  }
+  const bottomStartY = y;
+  let ly = bottomStartY;
+  if (showTotalKoliBox) {
+    const koliVal = typeof payload.totalKoli === "number" && payload.totalKoli > 0 ? String(payload.totalKoli) : ftrCfg.defaultTotalKoli > 0 ? String(ftrCfg.defaultTotalKoli) : "______";
+    doc.save().roundedRect(leftX, ly, leftInfoW, 24, 3).fillAndStroke("#F0FDF4", "#CBD5E1").restore();
+    doc.font("Helvetica-Bold").fontSize(Math.max(7, bodyFontPt - 0.5)).fillColor("#0F172A").text(
+      sanitizePdfText(
+        `${labelText(payload.lang, "Total Kemasan", "Total Packages")} (${ftrCfg.koliUnitLabel || "Koli / Karton"}):  ${koliVal}`
+      ),
+      leftX + 8,
+      ly + 7.5,
+      { width: leftInfoW - 16 }
+    );
+    ly += 30;
+  }
+  if (effectiveBankBox) {
+    const bBoxH = effectiveBankBox.dueDateText ? 62 : 52;
+    doc.save().roundedRect(leftX, ly, leftInfoW, bBoxH, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
+    doc.font("Helvetica-Bold").fontSize(Math.max(6.5, bodyFontPt - 1)).fillColor(accentHex).text(sanitizePdfText(effectiveBankBox.title), leftX + 8, ly + 6, { width: leftInfoW - 16 });
+    doc.font("Helvetica-Bold").fontSize(bodyFontPt).fillColor("#0F172A").text(sanitizePdfText(effectiveBankBox.bankName), leftX + 8, ly + 17, {
+      width: leftInfoW - 16
+    });
+    doc.font("Courier-Bold").fontSize(bodyFontPt).fillColor("#0F172A").text(
+      sanitizePdfText(`${effectiveBankBox.accountNumber} (${effectiveBankBox.accountName})`),
+      leftX + 8,
+      ly + 28,
+      { width: leftInfoW - 16 }
+    );
+    if (effectiveBankBox.dueDateText) {
+      doc.font("Helvetica-Bold").fontSize(Math.max(6.5, bodyFontPt - 0.8)).fillColor("#B45309").text(
+        sanitizePdfText(
+          `${labelText(payload.lang, "Jatuh Tempo Pembayaran", "Payment Due Date")}: ${effectiveBankBox.dueDateText}`
+        ),
+        leftX + 8,
+        ly + 43,
+        { width: leftInfoW - 16 }
+      );
+    }
+    ly += bBoxH + 8;
+  }
+  if (payload.notesText) {
+    doc.font("Helvetica-Bold").fontSize(bodyFontPt).fillColor("#334155").text(sanitizePdfText(payload.notesTitle || "Catatan"), leftX, ly, { width: leftInfoW });
+    ly = doc.y + 2;
+    doc.font(resolvePdfFont("Helvetica", typo.notesStyle)).fontSize(bodyFontPt).fillColor("#475569").text(sanitizePdfText(payload.notesText), leftX, ly, {
+      width: leftInfoW,
+      align: typo.notesStyle.align,
+      underline: typo.notesStyle.underline
+    });
+    ly = doc.y + 6;
+  }
+  if (effectiveFooterNotes) {
+    doc.font(resolvePdfFont("Helvetica", typo.footerStyle)).fontSize(footerFontPt).fillColor("#64748B").text(sanitizePdfText(effectiveFooterNotes), leftX, ly, {
+      width: leftInfoW,
+      align: typo.footerStyle.align,
+      underline: typo.footerStyle.underline
+    });
+    ly = doc.y + 4;
+  }
+  let ry = bottomStartY;
+  if (summaryLines.length > 0) {
+    const sumX = rightX - summaryW;
+    doc.save().roundedRect(sumX, ry, summaryW, summaryBoxH, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
+    const sumLblW = isNarrowPage ? 72 : 98;
+    let sy = ry + 7;
+    for (const s of summaryLines) {
+      if (s.highlight) {
+        doc.moveTo(sumX + 8, sy - 2).lineTo(sumX + summaryW - 8, sy - 2).lineWidth(0.75).strokeColor("#CBD5E1").stroke();
+      }
+      doc.font(s.bold ? "Helvetica-Bold" : "Helvetica").fontSize(s.bold ? Math.max(7.5, bodyFontPt) : Math.max(7, bodyFontPt - 0.5)).fillColor(s.highlight ? "#0F172A" : "#334155").text(sanitizePdfText(s.label), sumX + 8, sy + 1, {
+        width: sumLblW,
+        align: "left"
+      });
+      doc.font(s.bold ? "Courier-Bold" : "Courier").fontSize(s.bold ? Math.max(7.5, bodyFontPt) : Math.max(7, bodyFontPt - 0.2)).fillColor(s.highlight ? accentHex : "#0F172A").text(sanitizePdfText(s.value), sumX + sumLblW + 8, sy + 1, {
+        width: Math.max(40, summaryW - sumLblW - 16),
+        align: "right"
+      });
+      sy += 16;
+    }
+    ry += summaryBoxH;
+  }
+  if (activeSignatures.length > 0) {
+    const sigY = Math.max(ly, ry) + 20;
+    const sigCount = activeSignatures.length;
+    const sigColW = contentWidth / sigCount;
+    activeSignatures.forEach((sigLabel, i) => {
+      const sx = leftX + i * sigColW;
+      doc.font(resolvePdfFont("Helvetica", typo.signatureStyle)).fontSize(Math.max(7, bodyFontPt - 0.5)).fillColor("#334155").text(sanitizePdfText(sigLabel), sx + 6, sigY, {
+        width: sigColW - 12,
+        align: typo.signatureStyle.align || "center",
+        underline: typo.signatureStyle.underline
+      });
+      doc.moveTo(sx + 16, sigY + sigLineOffset).lineTo(sx + sigColW - 16, sigY + sigLineOffset).lineWidth(0.75).strokeColor("#94A3B8").stroke();
+      doc.font("Helvetica").fontSize(Math.max(6.2, footerFontPt - 0.5)).fillColor("#64748B").text(
+        labelText(payload.lang, "( Nama & Tanggal )", "( Name & Date )"),
+        sx + 6,
+        sigY + sigLineOffset + 4,
+        {
+          width: sigColW - 12,
+          align: typo.signatureStyle.align || "center",
+          lineBreak: false
+        }
+      );
+    });
+  }
+  const range = doc.bufferedPageRange();
+  const endPageIdx = range.start + range.count;
+  const docPageCount = Math.max(1, endPageIdx - Math.max(range.start, startPageIdx));
+  const safeStart = Math.max(range.start, startPageIdx);
+  for (let i = safeStart; i < endPageIdx; i++) {
+    doc.switchToPage(i);
+    const prevBottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    const footerY = doc.page.height - reservedBottom + 8;
+    doc.moveTo(leftX, footerY - 6).lineTo(rightX, footerY - 6).lineWidth(0.5).strokeColor("#CBD5E1").stroke();
+    doc.font("Helvetica").fontSize(Math.max(6.5, footerFontPt)).fillColor("#64748B").text(
+      sanitizePdfText(`${payload.ownerCompany.legalName} \xB7 ${payload.docNumber}`),
+      leftX,
+      footerY,
+      { width: contentWidth - 105, align: "left", lineBreak: false, height: 14 }
+    );
+    if (ftrCfg.showPageNumber) {
+      const localIdx = i - safeStart + 1;
+      const pageLabel = payload.lang === "en" ? `Page ${localIdx} of ${docPageCount}` : `Halaman ${localIdx} dari ${docPageCount}`;
+      doc.text(pageLabel, rightX - 105, footerY, {
+        width: 105,
+        align: "right",
+        lineBreak: false,
+        height: 14
+      });
+    }
+    doc.page.margins.bottom = prevBottomMargin;
+  }
+}
+async function renderStandardDocumentPayloads(items, template, docTitle) {
+  if (items.length === 0) {
+    throw new DocumentPdfError("DOCUMENT_NOT_FOUND", 404, "Tidak ada dokumen untuk dicetak.");
+  }
   const PDFDocument = await loadPdfKit();
   return new Promise((resolve, reject) => {
+    const first = items[0].payload;
     const paperSize = template?.paperSize === "Letter" ? "LETTER" : template?.paperSize === "A5" ? "A5" : "A4";
     const orientation = template?.orientation === "landscape" ? "landscape" : "portrait";
     const marginTop = Math.round((template?.marginTopMm ?? 14) * MM_TO_PT);
@@ -26902,470 +27846,46 @@ async function renderStandardDocumentPdf(payload, logoBuf, template) {
       },
       bufferPages: true,
       info: {
-        Title: sanitizePdfText(`${payload.title} - ${payload.docNumber}`),
-        Author: sanitizePdfText(payload.ownerCompany.legalName),
-        Subject: sanitizePdfText(payload.docNumber)
+        Title: sanitizePdfText(docTitle || `${first.title} - ${first.docNumber}`),
+        Author: sanitizePdfText(first.ownerCompany.legalName),
+        Subject: sanitizePdfText(
+          items.length === 1 ? first.docNumber : `${items.length} Purchase Orders`
+        )
       }
     });
     const chunks = [];
     doc.on("data", (chunk) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", (err) => reject(err));
-    const leftX = marginLeft;
-    const rightX = doc.page.width - marginRight;
-    const contentWidth = rightX - leftX;
-    const pageBottomY = doc.page.height - reservedBottom - 18;
-    const isNarrowPage = contentWidth < 395;
-    const defTemplate = buildDefaultDocumentPrintTemplate(
-      payload.ownerCompany.id,
-      payload.templateDocType
-    );
-    const effectiveTpl = template ?? defTemplate;
-    const hdrCfg = effectiveTpl.headerConfig;
-    const ftrCfg = effectiveTpl.footerConfig;
-    const tblCfg = effectiveTpl.tableConfig;
-    const sigCfg = effectiveTpl.signatureConfig;
-    const typo = hdrCfg.typography;
-    const accentHex = resolveTemplateAccentHex(effectiveTpl, payload.accentHex);
-    const titleFontPt = isNarrowPage ? Math.min(typo.titleFontSize, 11.5) : typo.titleFontSize;
-    const bodyFontPt = isNarrowPage ? Math.min(typo.bodyFontSize, 7.5) : typo.bodyFontSize;
-    const tableFontPt = isNarrowPage ? Math.min(typo.tableFontSize, 7) : typo.tableFontSize;
-    const footerFontPt = isNarrowPage ? Math.min(typo.footerFontSize, 6.8) : typo.footerFontSize;
-    const payloadColMap = new Map(payload.columns.map((c) => [c.key, c]));
-    const tplCols = tblCfg.columns.length > 0 ? tblCfg.columns : defTemplate.tableConfig.columns;
-    const rawVisibleCols = [];
-    for (const cfgCol of tplCols) {
-      if (!cfgCol.visible) continue;
-      const baseCol = payloadColMap.get(cfgCol.key);
-      const layout = STANDARD_COLUMN_LAYOUT[cfgCol.key] ?? { width: 60, align: "left" };
-      rawVisibleCols.push({
-        key: cfgCol.key,
-        label: cfgCol.label?.trim() || baseCol?.label || cfgCol.key,
-        width: baseCol?.width ?? layout.width,
-        align: baseCol?.align ?? layout.align,
-        mono: baseCol?.mono ?? layout.mono
-      });
-    }
-    const activeColsSrc = rawVisibleCols.length > 0 ? rawVisibleCols : payload.columns.slice(0, 1);
-    const rawSumW = activeColsSrc.reduce((sum, c) => sum + c.width, 0) || 1;
-    let allocatedW = 0;
-    const activeColumns = activeColsSrc.map((col, idx) => {
-      if (idx === activeColsSrc.length - 1) {
-        return { ...col, width: Math.max(22, contentWidth - allocatedW) };
-      }
-      const scaled = Math.max(18, Math.round(col.width / rawSumW * contentWidth * 100) / 100);
-      allocatedW += scaled;
-      return { ...col, width: scaled };
-    });
-    const headerStartY = marginTop;
-    const logoSize = isNarrowPage ? 36 : 46;
-    let infoX = leftX;
-    if (hdrCfg.showLogo) {
-      if (logoBuf) {
-        try {
-          doc.image(logoBuf, leftX, headerStartY, {
-            fit: [logoSize, logoSize],
-            align: "center",
-            valign: "center"
+    try {
+      items.forEach((item, idx) => {
+        if (idx > 0) {
+          doc.addPage({
+            size: paperSize,
+            layout: orientation,
+            margins: {
+              top: marginTop,
+              bottom: 0,
+              left: marginLeft,
+              right: marginRight
+            }
           });
-          infoX = leftX + logoSize + 10;
-        } catch {
-          infoX = leftX;
         }
-      } else {
-        const badgeSize = isNarrowPage ? 34 : 42;
-        doc.save().roundedRect(leftX, headerStartY, badgeSize, badgeSize, 4).fillColor(accentHex).fill().fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(isNarrowPage ? 10 : 12).text(
-          sanitizePdfText(payload.ownerCompany.code || "ERP").slice(0, 4),
-          leftX,
-          headerStartY + (badgeSize / 2 - 5),
-          { width: badgeSize, align: "center" }
-        ).restore();
-        infoX = leftX + badgeSize + 10;
-      }
-    }
-    const qrSize = hdrCfg.showQrCode ? isNarrowPage ? 38 : 44 : 0;
-    const qrGap = qrSize > 0 ? 8 : 0;
-    const titleBoxW = isNarrowPage ? 140 : 195;
-    const rightReserveW = titleBoxW + qrSize + qrGap;
-    const companyInfoW = Math.max(95, rightX - rightReserveW - 10 - infoX);
-    let coY = headerStartY;
-    if (hdrCfg.showLegalName) {
-      const coLegal = sanitizePdfText(
-        payload.ownerCompany.legalName || payload.ownerCompany.shortName
-      );
-      doc.fillColor("#0F172A").font("Helvetica-Bold").fontSize(isNarrowPage ? 9.5 : 11.5).text(coLegal, infoX, coY, { width: companyInfoW });
-      coY = doc.y + 1.5;
-    }
-    doc.font("Helvetica").fontSize(isNarrowPage ? 7 : 8).fillColor("#475569");
-    if (hdrCfg.showAddress && payload.ownerCompany.address) {
-      doc.text(sanitizePdfText(payload.ownerCompany.address), infoX, coY, {
-        width: companyInfoW
+        drawStandardDocumentOnDoc(doc, item.payload, item.logoBuf, template, {
+          marginTop,
+          marginRight,
+          marginLeft,
+          reservedBottom
+        });
       });
-      coY = doc.y + 1;
+      doc.end();
+    } catch (err) {
+      reject(err);
     }
-    const contactLine = [
-      hdrCfg.showPhone && payload.ownerCompany.phone ? `Tel: ${payload.ownerCompany.phone}` : null,
-      hdrCfg.showEmail && payload.ownerCompany.email ? payload.ownerCompany.email : null
-    ].filter(Boolean).join(" | ");
-    if (contactLine) {
-      doc.text(sanitizePdfText(contactLine), infoX, coY, { width: companyInfoW });
-      coY = doc.y + 1;
-    }
-    const regLine = [
-      hdrCfg.showNpwp && payload.ownerCompany.npwp ? `NPWP: ${payload.ownerCompany.npwp}` : null,
-      hdrCfg.showBpom && payload.ownerCompany.bpomFacilityCode ? `CPOBAB/BPOM: ${payload.ownerCompany.bpomFacilityCode}` : null
-    ].filter(Boolean).join(" | ");
-    if (regLine) {
-      doc.text(sanitizePdfText(regLine), infoX, coY, { width: companyInfoW });
-      coY = doc.y;
-    }
-    const titleX = rightX - qrSize - qrGap - titleBoxW;
-    let titleY = headerStartY;
-    doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.5).fillColor(accentHex).text(sanitizePdfText(payload.categoryLabel).toUpperCase(), titleX, titleY, {
-      width: titleBoxW,
-      align: typo.titleStyle.align || "right"
-    });
-    titleY = doc.y + 1.5;
-    doc.font(resolvePdfFont("Helvetica", typo.titleStyle)).fontSize(titleFontPt).fillColor("#0F172A").text(sanitizePdfText(payload.title), titleX, titleY, {
-      width: titleBoxW,
-      align: typo.titleStyle.align || "right",
-      underline: typo.titleStyle.underline
-    });
-    titleY = doc.y + 2;
-    doc.font("Courier-Bold").fontSize(isNarrowPage ? 8.5 : 10).fillColor("#1E293B").text(sanitizePdfText(payload.docNumber), titleX, titleY, {
-      width: titleBoxW,
-      align: typo.titleStyle.align || "right"
-    });
-    titleY = doc.y + 3;
-    if (payload.statusText) {
-      const statusStr = sanitizePdfText(payload.statusText).toUpperCase();
-      doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.2);
-      const pillW = Math.min(titleBoxW, Math.max(54, doc.widthOfString(statusStr) + 12));
-      const pillX = typo.titleStyle.align === "left" ? titleX : typo.titleStyle.align === "center" ? titleX + (titleBoxW - pillW) / 2 : titleX + titleBoxW - pillW;
-      doc.save().roundedRect(pillX, titleY, pillW, 15, 3).fillAndStroke("#F8FAFC", "#CBD5E1").fillColor("#334155").text(statusStr, pillX, titleY + 4, { width: pillW, align: "center" }).restore();
-      titleY += 18;
-    }
-    if (hdrCfg.showQrCode) {
-      drawQrCodeVector(
-        doc,
-        `${payload.ownerCompany.code}|${payload.docNumber}|${payload.templateDocType}`,
-        rightX - qrSize,
-        headerStartY,
-        qrSize
-      );
-    }
-    let y = Math.max(
-      coY,
-      titleY,
-      hdrCfg.showLogo ? headerStartY + logoSize : headerStartY,
-      hdrCfg.showQrCode ? headerStartY + qrSize : headerStartY
-    ) + 9;
-    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.5).strokeColor(accentHex).stroke();
-    y += 10;
-    const gap = isNarrowPage ? 8 : 14;
-    const colW = (contentWidth - gap) / 2;
-    const leftCardX = leftX;
-    const rightCardX = leftX + colW + gap;
-    const metaLabelW = isNarrowPage ? 54 : 74;
-    const measureCardHeight = (lines, width) => {
-      let h = 22;
-      for (const ln of lines) {
-        doc.font(ln.mono ? "Courier" : resolvePdfFont("Helvetica", {
-          bold: ln.bold || typo.detailsStyle.bold,
-          italic: typo.detailsStyle.italic
-        })).fontSize(bodyFontPt);
-        const valH = doc.heightOfString(sanitizePdfText(ln.value || "-"), {
-          width: Math.max(40, width - metaLabelW - 18)
-        });
-        doc.font("Helvetica").fontSize(Math.max(6.5, bodyFontPt - 0.5));
-        const lblH = doc.heightOfString(sanitizePdfText(ln.label), { width: metaLabelW });
-        h += Math.max(valH, lblH) + 3;
-      }
-      return Math.max(h + 6, 52);
-    };
-    const cardH = Math.max(
-      measureCardHeight(payload.leftCardLines, colW),
-      measureCardHeight(payload.rightCardLines, colW)
-    );
-    const drawCard = (x, topY, width, height, cardTitle, lines) => {
-      doc.save().roundedRect(x, topY, width, height, 4).fillAndStroke("#F8FAFC", "#E2E8F0").restore();
-      doc.font("Helvetica-Bold").fontSize(isNarrowPage ? 6.5 : 7.5).fillColor(accentHex).text(sanitizePdfText(cardTitle), x + 8, topY + 6, { width: width - 16 });
-      let cy = topY + 18;
-      for (const ln of lines) {
-        doc.font("Helvetica").fontSize(Math.max(6.5, bodyFontPt - 0.5)).fillColor("#64748B").text(sanitizePdfText(ln.label), x + 8, cy, { width: metaLabelW });
-        doc.font(
-          ln.mono ? "Courier-Bold" : resolvePdfFont("Helvetica", {
-            bold: Boolean(ln.bold || typo.detailsStyle.bold),
-            italic: typo.detailsStyle.italic
-          })
-        ).fontSize(bodyFontPt).fillColor("#0F172A").text(sanitizePdfText(ln.value || "-"), x + 8 + metaLabelW + 4, cy, {
-          width: Math.max(40, width - metaLabelW - 20),
-          align: typo.detailsStyle.align,
-          underline: typo.detailsStyle.underline
-        });
-        const usedH = Math.max(
-          doc.heightOfString(sanitizePdfText(ln.value || "-"), {
-            width: Math.max(40, width - metaLabelW - 20)
-          }),
-          9
-        );
-        cy += usedH + 3;
-      }
-    };
-    drawCard(leftCardX, y, colW, cardH, payload.leftCardTitle, payload.leftCardLines);
-    drawCard(rightCardX, y, colW, cardH, payload.rightCardTitle, payload.rightCardLines);
-    y += cardH + 10;
-    const expedition = resolveEffectiveExpedition(payload, effectiveTpl);
-    if (expedition) {
-      const expH = 24;
-      doc.save().roundedRect(leftX, y, contentWidth, expH, 3).fillAndStroke("#F0FDF4", "#CBD5E1").restore();
-      const parts = [
-        `${labelText(payload.lang, "Ekspedisi / Kurir", "Carrier")}: ${expedition.carrierName || "-"}`,
-        expedition.vehiclePlate ? `${labelText(payload.lang, "No. Polisi", "Plate")}: ${expedition.vehiclePlate}` : null,
-        expedition.driverName ? `${labelText(payload.lang, "Pengemudi", "Driver")}: ${expedition.driverName}` : null,
-        expedition.trackingNumber ? `Resi/AWB: ${expedition.trackingNumber}` : null
-      ].filter(Boolean);
-      doc.font("Helvetica-Bold").fontSize(Math.max(6.8, bodyFontPt - 0.8)).fillColor("#1E293B").text(sanitizePdfText(parts.join("   |   ")), leftX + 8, y + 7.5, {
-        width: contentWidth - 16,
-        lineBreak: false,
-        ellipsis: true
-      });
-      y += expH + 10;
-    } else {
-      y += 2;
-    }
-    const repeatHeader = tblCfg.repeatHeaderOnEveryPage !== false;
-    const drawTableHeader = (startY) => {
-      const hdrH = isNarrowPage ? 19 : 22;
-      doc.save().rect(leftX, startY, contentWidth, hdrH).fillColor(accentHex).fill().restore();
-      let cx = leftX;
-      doc.font("Helvetica-Bold").fontSize(tableFontPt).fillColor("#FFFFFF");
-      for (const col of activeColumns) {
-        doc.text(sanitizePdfText(col.label), cx + 3.5, startY + (hdrH - tableFontPt) / 2 - 1, {
-          width: Math.max(8, col.width - 7),
-          align: col.align || "left",
-          lineBreak: false,
-          ellipsis: true
-        });
-        cx += col.width;
-      }
-      return startY + hdrH;
-    };
-    y = drawTableHeader(y);
-    payload.rows.forEach((row, idx) => {
-      if (row.kind === "section" || row.kind === "note") {
-        const text2 = sanitizePdfText(row.cells.description || "");
-        doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(tableFontPt);
-        const textH = doc.heightOfString(text2, { width: contentWidth - 12 });
-        const rowH2 = Math.max(16, textH + 7);
-        if (y + rowH2 > pageBottomY) {
-          doc.addPage();
-          y = repeatHeader ? drawTableHeader(marginTop) : marginTop;
-        }
-        doc.save().rect(leftX, y, contentWidth, rowH2).fillAndStroke(row.kind === "section" ? "#F8FAFC" : "#FFFFFF", "#E2E8F0").restore();
-        doc.font(row.kind === "section" ? "Helvetica-Bold" : "Helvetica-Oblique").fontSize(tableFontPt).fillColor(row.kind === "section" ? "#0F172A" : "#475569").text(text2, leftX + 6, y + 4, { width: contentWidth - 12 });
-        y += rowH2;
-        return;
-      }
-      let maxCellH = 10;
-      for (const col of activeColumns) {
-        const val = sanitizePdfText(row.cells[col.key] ?? "");
-        doc.font(col.mono ? "Courier" : "Helvetica").fontSize(tableFontPt);
-        const h = doc.heightOfString(val, { width: Math.max(8, col.width - 7) });
-        if (h > maxCellH) maxCellH = h;
-      }
-      const rowH = maxCellH + (isNarrowPage ? 7 : 9);
-      if (y + rowH > pageBottomY) {
-        doc.addPage();
-        y = repeatHeader ? drawTableHeader(marginTop) : marginTop;
-      }
-      const bg = idx % 2 === 1 ? "#FAFAFA" : "#FFFFFF";
-      doc.save().rect(leftX, y, contentWidth, rowH).fillAndStroke(bg, "#E2E8F0").restore();
-      let cx = leftX;
-      for (const col of activeColumns) {
-        const val = sanitizePdfText(row.cells[col.key] ?? "");
-        doc.font(col.mono ? "Courier" : "Helvetica").fontSize(tableFontPt).fillColor("#0F172A").text(val, cx + 3.5, y + (isNarrowPage ? 3.5 : 4.5), {
-          width: Math.max(8, col.width - 7),
-          align: col.align || "left"
-        });
-        cx += col.width;
-      }
-      y += rowH;
-    });
-    y += 10;
-    const colVisMap = new Map(tplCols.map((c) => [c.key, c.visible]));
-    const subtotalVisible = colVisMap.get("subtotal") ?? payload.templateDocType !== "customer_do";
-    const hasPriceColVisible = subtotalVisible || Boolean(colVisMap.get("unitPrice")) || Boolean(colVisMap.get("tax"));
-    const summaryLines = payload.templateDocType === "customer_do" ? (payload.summaryLines || []).filter((_, i) => i < 2 || subtotalVisible) : hasPriceColVisible ? payload.summaryLines || [] : [];
-    const effectiveBankBox = resolveEffectiveBankBox(payload, effectiveTpl);
-    const effectiveFooterNotes = [
-      ftrCfg.customNotes?.trim() ? ftrCfg.customNotes.trim() : null,
-      payload.footerNote?.trim() ? payload.footerNote.trim() : null
-    ].filter(Boolean).join("\n");
-    const activeSignatures = sigCfg.enabled === false ? [] : sigCfg.columns.filter((s) => s.visible).map((s) => s.label);
-    const summaryW = summaryLines.length > 0 ? isNarrowPage ? 155 : 210 : 0;
-    const leftInfoW = summaryW > 0 ? contentWidth - summaryW - 12 : contentWidth;
-    const summaryBoxH = summaryLines.length > 0 ? summaryLines.length * 16 + 12 : 0;
-    const showTotalKoliBox = ftrCfg.showTotalKoli;
-    let leftBlockH = 0;
-    if (showTotalKoliBox) leftBlockH += 30;
-    if (effectiveBankBox) leftBlockH += effectiveBankBox.dueDateText ? 70 : 60;
-    if (payload.notesText) {
-      doc.font(resolvePdfFont("Helvetica", typo.notesStyle)).fontSize(bodyFontPt);
-      leftBlockH += 16 + doc.heightOfString(sanitizePdfText(payload.notesText), { width: leftInfoW }) + 6;
-    }
-    if (effectiveFooterNotes) {
-      doc.font(resolvePdfFont("Helvetica", typo.footerStyle)).fontSize(footerFontPt);
-      leftBlockH += doc.heightOfString(sanitizePdfText(effectiveFooterNotes), { width: leftInfoW }) + 6;
-    }
-    let maxSigLabelH = 12;
-    if (activeSignatures.length > 0) {
-      doc.font(resolvePdfFont("Helvetica", typo.signatureStyle)).fontSize(Math.max(7, bodyFontPt - 0.5));
-      const sigColW = contentWidth / activeSignatures.length;
-      for (const sigLabel of activeSignatures) {
-        const h = doc.heightOfString(sanitizePdfText(sigLabel), {
-          width: Math.max(20, sigColW - 12)
-        });
-        if (h > maxSigLabelH) maxSigLabelH = h;
-      }
-    }
-    const sigLineOffset = Math.max(42, maxSigLabelH + 24);
-    const sigBlockH = activeSignatures.length > 0 ? 20 + sigLineOffset + 16 : 0;
-    const neededBottomH = Math.max(summaryBoxH, leftBlockH) + sigBlockH + 8;
-    if (y + neededBottomH > pageBottomY) {
-      doc.addPage();
-      y = marginTop + 4;
-    }
-    const bottomStartY = y;
-    let ly = bottomStartY;
-    if (showTotalKoliBox) {
-      const koliVal = typeof payload.totalKoli === "number" && payload.totalKoli > 0 ? String(payload.totalKoli) : ftrCfg.defaultTotalKoli > 0 ? String(ftrCfg.defaultTotalKoli) : "______";
-      doc.save().roundedRect(leftX, ly, leftInfoW, 24, 3).fillAndStroke("#F0FDF4", "#CBD5E1").restore();
-      doc.font("Helvetica-Bold").fontSize(Math.max(7, bodyFontPt - 0.5)).fillColor("#0F172A").text(
-        sanitizePdfText(
-          `${labelText(payload.lang, "Total Kemasan", "Total Packages")} (${ftrCfg.koliUnitLabel || "Koli / Karton"}):  ${koliVal}`
-        ),
-        leftX + 8,
-        ly + 7.5,
-        { width: leftInfoW - 16 }
-      );
-      ly += 30;
-    }
-    if (effectiveBankBox) {
-      const bBoxH = effectiveBankBox.dueDateText ? 62 : 52;
-      doc.save().roundedRect(leftX, ly, leftInfoW, bBoxH, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
-      doc.font("Helvetica-Bold").fontSize(Math.max(6.5, bodyFontPt - 1)).fillColor(accentHex).text(sanitizePdfText(effectiveBankBox.title), leftX + 8, ly + 6, { width: leftInfoW - 16 });
-      doc.font("Helvetica-Bold").fontSize(bodyFontPt).fillColor("#0F172A").text(sanitizePdfText(effectiveBankBox.bankName), leftX + 8, ly + 17, {
-        width: leftInfoW - 16
-      });
-      doc.font("Courier-Bold").fontSize(bodyFontPt).fillColor("#0F172A").text(
-        sanitizePdfText(`${effectiveBankBox.accountNumber} (${effectiveBankBox.accountName})`),
-        leftX + 8,
-        ly + 28,
-        { width: leftInfoW - 16 }
-      );
-      if (effectiveBankBox.dueDateText) {
-        doc.font("Helvetica-Bold").fontSize(Math.max(6.5, bodyFontPt - 0.8)).fillColor("#B45309").text(
-          sanitizePdfText(
-            `${labelText(payload.lang, "Jatuh Tempo Pembayaran", "Payment Due Date")}: ${effectiveBankBox.dueDateText}`
-          ),
-          leftX + 8,
-          ly + 43,
-          { width: leftInfoW - 16 }
-        );
-      }
-      ly += bBoxH + 8;
-    }
-    if (payload.notesText) {
-      doc.font("Helvetica-Bold").fontSize(bodyFontPt).fillColor("#334155").text(sanitizePdfText(payload.notesTitle || "Catatan"), leftX, ly, { width: leftInfoW });
-      ly = doc.y + 2;
-      doc.font(resolvePdfFont("Helvetica", typo.notesStyle)).fontSize(bodyFontPt).fillColor("#475569").text(sanitizePdfText(payload.notesText), leftX, ly, {
-        width: leftInfoW,
-        align: typo.notesStyle.align,
-        underline: typo.notesStyle.underline
-      });
-      ly = doc.y + 6;
-    }
-    if (effectiveFooterNotes) {
-      doc.font(resolvePdfFont("Helvetica", typo.footerStyle)).fontSize(footerFontPt).fillColor("#64748B").text(sanitizePdfText(effectiveFooterNotes), leftX, ly, {
-        width: leftInfoW,
-        align: typo.footerStyle.align,
-        underline: typo.footerStyle.underline
-      });
-      ly = doc.y + 4;
-    }
-    let ry = bottomStartY;
-    if (summaryLines.length > 0) {
-      const sumX = rightX - summaryW;
-      doc.save().roundedRect(sumX, ry, summaryW, summaryBoxH, 4).fillAndStroke("#F8FAFC", "#CBD5E1").restore();
-      const sumLblW = isNarrowPage ? 72 : 98;
-      let sy = ry + 7;
-      for (const s of summaryLines) {
-        if (s.highlight) {
-          doc.moveTo(sumX + 8, sy - 2).lineTo(sumX + summaryW - 8, sy - 2).lineWidth(0.75).strokeColor("#CBD5E1").stroke();
-        }
-        doc.font(s.bold ? "Helvetica-Bold" : "Helvetica").fontSize(s.bold ? Math.max(7.5, bodyFontPt) : Math.max(7, bodyFontPt - 0.5)).fillColor(s.highlight ? "#0F172A" : "#334155").text(sanitizePdfText(s.label), sumX + 8, sy + 1, {
-          width: sumLblW,
-          align: "left"
-        });
-        doc.font(s.bold ? "Courier-Bold" : "Courier").fontSize(s.bold ? Math.max(7.5, bodyFontPt) : Math.max(7, bodyFontPt - 0.2)).fillColor(s.highlight ? accentHex : "#0F172A").text(sanitizePdfText(s.value), sumX + sumLblW + 8, sy + 1, {
-          width: Math.max(40, summaryW - sumLblW - 16),
-          align: "right"
-        });
-        sy += 16;
-      }
-      ry += summaryBoxH;
-    }
-    if (activeSignatures.length > 0) {
-      const sigY = Math.max(ly, ry) + 20;
-      const sigCount = activeSignatures.length;
-      const sigColW = contentWidth / sigCount;
-      activeSignatures.forEach((sigLabel, i) => {
-        const sx = leftX + i * sigColW;
-        doc.font(resolvePdfFont("Helvetica", typo.signatureStyle)).fontSize(Math.max(7, bodyFontPt - 0.5)).fillColor("#334155").text(sanitizePdfText(sigLabel), sx + 6, sigY, {
-          width: sigColW - 12,
-          align: typo.signatureStyle.align || "center",
-          underline: typo.signatureStyle.underline
-        });
-        doc.moveTo(sx + 16, sigY + sigLineOffset).lineTo(sx + sigColW - 16, sigY + sigLineOffset).lineWidth(0.75).strokeColor("#94A3B8").stroke();
-        doc.font("Helvetica").fontSize(Math.max(6.2, footerFontPt - 0.5)).fillColor("#64748B").text(
-          labelText(payload.lang, "( Nama & Tanggal )", "( Name & Date )"),
-          sx + 6,
-          sigY + sigLineOffset + 4,
-          {
-            width: sigColW - 12,
-            align: typo.signatureStyle.align || "center",
-            lineBreak: false
-          }
-        );
-      });
-    }
-    const range = doc.bufferedPageRange();
-    for (let i = range.start; i < range.start + range.count; i++) {
-      doc.switchToPage(i);
-      const prevBottomMargin = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      const footerY = doc.page.height - reservedBottom + 8;
-      doc.moveTo(leftX, footerY - 6).lineTo(rightX, footerY - 6).lineWidth(0.5).strokeColor("#CBD5E1").stroke();
-      doc.font("Helvetica").fontSize(Math.max(6.5, footerFontPt)).fillColor("#64748B").text(
-        sanitizePdfText(`${payload.ownerCompany.legalName} \xB7 ${payload.docNumber}`),
-        leftX,
-        footerY,
-        { width: contentWidth - 105, align: "left", lineBreak: false, height: 14 }
-      );
-      if (ftrCfg.showPageNumber) {
-        const pageLabel = payload.lang === "en" ? `Page ${i + 1} of ${range.count}` : `Halaman ${i + 1} dari ${range.count}`;
-        doc.text(pageLabel, rightX - 105, footerY, {
-          width: 105,
-          align: "right",
-          lineBreak: false,
-          height: 14
-        });
-      }
-      doc.page.margins.bottom = prevBottomMargin;
-    }
-    doc.end();
   });
+}
+async function renderStandardDocumentPdf(payload, logoBuf, template) {
+  return renderStandardDocumentPayloads([{ payload, logoBuf }], template);
 }
 async function renderPdfByTemplate(payload, logoBuf, template) {
   if (template.paperSize === "Label_100x100" || payload.templateDocType === "shipping_label") {
@@ -27427,6 +27947,71 @@ async function generateDocumentPdf(type, id, ctx) {
     filename: payload.filename,
     docNumber: payload.docNumber,
     ownerCompanyCode: payload.ownerCompany.code
+  };
+}
+async function generateCombinedPurchaseOrderPdf(poIds, variant, ctx) {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 100);
+  if (uniqueIds.length === 0) {
+    throw new DocumentPdfError(
+      "INVALID_DOCUMENT_ID",
+      400,
+      "Pilih minimal satu Purchase Order untuk dicetak."
+    );
+  }
+  const fmtCfg = {
+    language: ctx.preferences.language === "en" ? "en" : "id",
+    numberFormat: ctx.preferences.numberFormat === "en-US" || ctx.preferences.numberFormat === "space" ? ctx.preferences.numberFormat : "id-ID",
+    dateFormat: ctx.preferences.dateFormat === "YYYY-MM-DD" || ctx.preferences.dateFormat === "DD MMM YYYY" ? ctx.preferences.dateFormat : "DD/MM/YYYY"
+  };
+  const payloads = [];
+  for (const id of uniqueIds) {
+    const p = await buildPurchaseOrderPayload(id, ctx, fmtCfg);
+    if (variant === "rfq") {
+      p.title = "REQUEST FOR QUOTATION (RFQ)";
+      p.categoryLabel = labelText(
+        fmtCfg.language,
+        "PERMINTAAN PENAWARAN",
+        "REQUEST FOR QUOTATION"
+      );
+    }
+    payloads.push(p);
+  }
+  const firstOwner = payloads[0].ownerCompany;
+  const template = await getDocumentPrintTemplateForPdf(
+    firstOwner.id,
+    ctx.activeCompany.id,
+    "purchase_order"
+  );
+  const logoCache = /* @__PURE__ */ new Map();
+  const items = [];
+  for (const p of payloads) {
+    let logoBuf = null;
+    if (template.headerConfig.showLogo && p.ownerCompany.logoUrl) {
+      if (!logoCache.has(p.ownerCompany.logoUrl)) {
+        logoCache.set(
+          p.ownerCompany.logoUrl,
+          await fetchCompanyLogoBuffer(p.ownerCompany.logoUrl)
+        );
+      }
+      logoBuf = logoCache.get(p.ownerCompany.logoUrl) ?? null;
+    }
+    items.push({ payload: p, logoBuf });
+  }
+  const label = variant === "rfq" ? "Request_for_Quotation" : "Purchase_Orders";
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const filename = payloads.length === 1 ? `${variant === "rfq" ? "RFQ_" : ""}${payloads[0].filename}` : `${sanitizeFilename(label)}_${payloads.length}_PO_${stamp}.pdf`;
+  const buffer = await renderStandardDocumentPayloads(
+    items,
+    template,
+    `${label.replace(/_/g, " ")} (${payloads.length})`
+  );
+  return {
+    buffer,
+    filename,
+    count: payloads.length,
+    ownerCompanyCode: firstOwner.code
   };
 }
 async function generateTemplateTestPdf(documentType, ctx, draftInput) {
@@ -30179,6 +30764,113 @@ function createApiApp() {
     })
   );
   app.post(
+    "/api/purchase-orders/bulk-bills",
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ["trading"] }),
+    (req, res, next) => {
+      const targetState = String(req.body?.state || "draft");
+      const actionKey = targetState === "posted" ? "post_invoice" : "create_draft";
+      return requirePermission("invoicing", actionKey, 0, {
+        requireCrossCompanyFinanceIfHomeShi: true
+      })(req, res, next);
+    },
+    withCompanyContext(async (req, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res.status(400).json({ error: "Pilih minimal satu Purchase Order." });
+        }
+        const state = req.body?.state === "posted" ? "posted" : "draft";
+        const summary = await createVendorBillsBulkFromPurchaseOrders(
+          req.workspaceUserId,
+          poIds,
+          { state },
+          getMutationCtx(req)
+        );
+        res.status(200).json(summary);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menerbitkan Vendor Bill massal.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/purchase-orders/bulk-delete",
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: "purchase", action: "cancel" },
+      { module: "purchase", action: "edit_po" },
+      { module: "purchase", action: "create_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res.status(400).json({ error: "Pilih minimal satu Purchase Order." });
+        }
+        const summary = await deletePurchaseOrdersBulk(
+          req.workspaceUserId,
+          poIds,
+          getMutationCtx(req)
+        );
+        res.status(200).json(summary);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menghapus Purchase Order.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/purchase-orders/bulk-pdf",
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res.status(400).json({ error: "Pilih minimal satu Purchase Order untuk dicetak." });
+        }
+        const variant = req.body?.variant === "rfq" ? "rfq" : "purchase_order";
+        const prefs = await getUserPreferences(req.dbUser.id);
+        const result = await generateCombinedPurchaseOrderPdf(poIds, variant, {
+          workspaceUserId: req.workspaceUserId,
+          actorUserId: req.dbUser.id,
+          activeCompany: req.activeCompany,
+          allowedCompanies: req.allowedCompanies ?? [req.activeCompany],
+          allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany.id],
+          userRole: req.dbUser.role,
+          preferences: {
+            language: prefs.language,
+            numberFormat: prefs.numberFormat,
+            dateFormat: prefs.dateFormat
+          }
+        });
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${result.filename}"`
+        );
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Document-Count", String(result.count));
+        res.setHeader("X-Document-Owner-Company", result.ownerCompanyCode);
+        return res.status(200).send(result.buffer);
+      } catch (error) {
+        if (error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message
+          });
+        }
+        const msg = error instanceof Error ? error.message : "Gagal membuat PDF gabungan PO.";
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+  app.post(
     "/api/purchase-orders/:id/create-bill",
     requireAuth,
     requireCompanyContext({ allowedCompanyRoles: ["trading"] }),
@@ -30277,6 +30969,97 @@ function createApiApp() {
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memperbarui prioritas PO.";
         res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.get(
+    "/api/purchase-orders/:id/messages",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("purchase", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "ID Purchase Order tidak valid." });
+        }
+        const rows = await listPoMessages(req.workspaceUserId, poId, getMutationCtx(req));
+        res.json({ messages: rows });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memuat riwayat chatter PO.";
+        res.status(msg.includes("tidak ditemukan") ? 404 : 400).json({ error: msg });
+      }
+    })
+  );
+  app.post(
+    "/api/purchase-orders/:id/messages",
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: "purchase", action: "edit_po" },
+      { module: "purchase", action: "create_po" },
+      { module: "purchase", action: "confirm_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "ID Purchase Order tidak valid." });
+        }
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const created = await createPoMessage(
+          req.workspaceUserId,
+          poId,
+          {
+            type: typeof body.type === "string" ? body.type : void 0,
+            body: typeof body.body === "string" ? body.body : void 0,
+            activityType: typeof body.activityType === "string" ? body.activityType : void 0,
+            dueDate: typeof body.dueDate === "string" ? body.dueDate : void 0,
+            summary: typeof body.summary === "string" ? body.summary : void 0,
+            fileName: typeof body.fileName === "string" ? body.fileName : void 0,
+            url: typeof body.url === "string" ? body.url : void 0,
+            mimeType: typeof body.mimeType === "string" ? body.mimeType : void 0,
+            size: typeof body.size === "number" ? body.size : void 0
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json({ message: created });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal menyimpan pesan chatter PO.";
+        res.status(msg.includes("tidak ditemukan") ? 404 : 400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/purchase-orders/:id/messages/:msgId",
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: "purchase", action: "edit_po" },
+      { module: "purchase", action: "create_po" },
+      { module: "purchase", action: "confirm_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        const msgId = Number(req.params.msgId);
+        if (!Number.isInteger(poId) || poId <= 0 || !Number.isInteger(msgId) || msgId <= 0) {
+          return res.status(400).json({ error: "ID Purchase Order atau pesan tidak valid." });
+        }
+        if (typeof req.body?.done !== "boolean") {
+          return res.status(400).json({ error: "Nilai done wajib berupa boolean." });
+        }
+        const updated = await togglePoActivityDone(
+          req.workspaceUserId,
+          poId,
+          msgId,
+          req.body.done,
+          getMutationCtx(req)
+        );
+        res.json({ message: updated });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui aktivitas chatter PO.";
+        res.status(msg.includes("tidak ditemukan") ? 404 : 400).json({ error: msg });
       }
     })
   );

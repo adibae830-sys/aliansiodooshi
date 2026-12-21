@@ -46,6 +46,9 @@ import {
   ManufacturingPlanningView,
   NewManufacturingOrderModal,
 } from './ManufacturingSubViews';
+import { useRowSelection } from '../../lib/useRowSelection';
+import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
 
 export type ManufacturingSubMenu =
   | 'operations'
@@ -435,8 +438,10 @@ export function OdooManufacturingView({
   const [groupBy, setGroupBy] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
-  // List table UX state (checkboxes, stars, pagination, column settings, options menu, create modal)
-  const [selectedMoIds, setSelectedMoIds] = useState<Record<number, boolean>>({});
+  // List table UX state (stars, pagination, column settings, options menu, create modal)
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const moHeaderCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [starredMoIds, setStarredMoIds] = useState<Record<number, boolean>>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_MO_STARS_KEY);
@@ -604,7 +609,6 @@ export function OdooManufacturingView({
     setCollapsedGroups({});
     setSearch('');
     setCurrentPage(1);
-    setSelectedMoIds({});
   }, [subMenu, initialMoId]);
 
   const partnerMap = new Map(data.partners.map((p) => [p.id, p]));
@@ -713,74 +717,100 @@ export function OdooManufacturingView({
     [filteredMos]
   );
 
-  const visibleMoIds = paginatedMos.map((m) => m.id);
-  const allPageSelected =
-    visibleMoIds.length > 0 && visibleMoIds.every((id) => selectedMoIds[id]);
-  const selectedCount = Object.values(selectedMoIds).filter(Boolean).length;
+  const visibleMoIds = useMemo(() => paginatedMos.map((m) => m.id), [paginatedMos]);
+  const moSelection = useRowSelection<number>(visibleMoIds, [
+    subMenu,
+    search,
+    activeFilters,
+    customFilters,
+    groupBy,
+    safePage,
+  ]);
+  const allPageSelected = moSelection.isAllOnPage;
+  const selectedCount = moSelection.count;
+  const toggleSelectAllOnPage = moSelection.togglePage;
 
-  const toggleSelectAllOnPage = () => {
-    if (allPageSelected) {
-      setSelectedMoIds((prev) => {
-        const next = { ...prev };
-        visibleMoIds.forEach((id) => delete next[id]);
-        return next;
-      });
-    } else {
-      setSelectedMoIds((prev) => {
-        const next = { ...prev };
-        visibleMoIds.forEach((id) => {
-          next[id] = true;
-        });
-        return next;
-      });
+  useEffect(() => {
+    if (moHeaderCheckboxRef.current) {
+      moHeaderCheckboxRef.current.indeterminate = moSelection.isSomeOnPage;
     }
-  };
+  }, [moSelection.isSomeOnPage]);
 
-  const handleExportCsv = () => {
-    const headers = [
-      'Referensi',
-      'Mulai',
-      'Produk',
-      'Aktivitas Berikutnya',
-      'Sumber',
-      'Status Komponen',
-      'Kuantitas',
-      'Unit',
-      'Status',
-    ];
-    const escapeCell = (val: string | number) => {
-      const str = String(val ?? '');
-      return `"${str.replace(/"/g, '""')}"`;
-    };
-    const rows = filteredMos.map((mo) => {
-      const prod = productMap.get(mo.productId);
-      const comp = getMoComponentPresentation(mo.materialStatus);
-      const st = getMoStatusPresentation(mo.stage);
-      return [
-        mo.moNumber,
-        mo.scheduledDate,
-        prod?.sku ? `${prod.sku} • ${prod.name}` : prod?.name || '',
-        deriveMoNextActivity(mo, data),
-        formatMoSource(mo, soMap, partnerMap, data),
-        comp.label,
-        Number(mo.qtyToProduce || 0),
-        prod?.uom || 'Unit',
-        st.label,
-      ]
-        .map(escapeCell)
-        .join(',');
-    });
-    const csvContent = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `manufacturing-orders-${todayIso}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
+  const selectedMos = useMemo(
+    () => filteredMos.filter((m) => moSelection.selectedIds.has(m.id)),
+    [filteredMos, moSelection.selectedIds]
+  );
+
+  const moExportFields = useMemo<Array<ExportDialogField<ManufacturingOrder>>>(
+    () => [
+      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (mo) => mo.moNumber },
+      { id: 'startDate', label: 'Mulai', defaultSelected: true, getter: (mo) => mo.scheduledDate || '' },
+      {
+        id: 'product',
+        label: 'Produk',
+        defaultSelected: true,
+        getter: (mo) => {
+          const prod = productMap.get(mo.productId);
+          return prod?.sku ? `${prod.sku} • ${prod.name}` : prod?.name || '';
+        },
+      },
+      {
+        id: 'nextActivity',
+        label: 'Aktivitas Berikutnya',
+        defaultSelected: true,
+        getter: (mo) => deriveMoNextActivity(mo, data),
+      },
+      {
+        id: 'source',
+        label: 'Sumber',
+        defaultSelected: true,
+        getter: (mo) => formatMoSource(mo, soMap, partnerMap, data),
+      },
+      {
+        id: 'componentStatus',
+        label: 'Status Komponen',
+        defaultSelected: true,
+        getter: (mo) => getMoComponentPresentation(mo.materialStatus).label,
+      },
+      {
+        id: 'qty',
+        label: 'Kuantitas',
+        defaultSelected: true,
+        getter: (mo) => Number(mo.qtyToProduce || 0),
+      },
+      {
+        id: 'unit',
+        label: 'Unit',
+        defaultSelected: true,
+        getter: (mo) => productMap.get(mo.productId)?.uom || 'Unit',
+      },
+      {
+        id: 'status',
+        label: 'Status',
+        defaultSelected: true,
+        getter: (mo) => getMoStatusPresentation(mo.stage).label,
+      },
+      {
+        id: 'batchLot',
+        label: 'Lot / Batch',
+        getter: (mo) => mo.batchLotNumber || '',
+      },
+      {
+        id: 'bomCode',
+        label: 'Kode BoM',
+        getter: (mo) => (mo.bomId ? bomMap.get(mo.bomId)?.code || '' : ''),
+      },
+      {
+        id: 'clientName',
+        label: 'Klien / Brand',
+        getter: (mo) => {
+          const so = mo.salesOrderId ? soMap.get(mo.salesOrderId) : undefined;
+          return so ? partnerMap.get(so.clientId)?.name || '' : '';
+        },
+      },
+    ],
+    [data, productMap, soMap, partnerMap, bomMap]
+  );
 
   const groupedMos = useMemo(() => {
     const sourceRows = groupBy ? filteredMos : paginatedMos;
@@ -1065,6 +1095,20 @@ export function OdooManufacturingView({
               <Plus className="w-3.5 h-3.5" /> Baru
             </button>
           )}
+          {subMenu === 'operations' && viewMode === 'list' && selectedCount > 0 && (
+            <OdooSelectionBar
+              count={selectedCount}
+              onClear={moSelection.clear}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor (XLSX / CSV)',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowExportModal(true),
+                },
+              ]}
+            />
+          )}
           {canCreateMo && subMenu === 'bom' && (
             <button
               type="button"
@@ -1144,12 +1188,12 @@ export function OdooManufacturingView({
                       type="button"
                       onClick={() => {
                         setOptionsMenuOpen(false);
-                        handleExportCsv();
+                        setShowExportModal(true);
                       }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 flex items-center gap-2"
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
                     >
-                      <Download className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Export CSV ({filteredMos.length} MO)</span>
+                      <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Ekspor Data ({selectedCount > 0 ? `${selectedCount} dipilih` : `${filteredMos.length} MO`})</span>
                     </button>
                     <button
                       type="button"
@@ -1427,11 +1471,12 @@ export function OdooManufacturingView({
                         <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                           <th className="py-2.5 pl-4 pr-2 w-9">
                             <input
+                              ref={moHeaderCheckboxRef}
                               type="checkbox"
                               aria-label="Pilih semua Manufacturing Order di halaman ini"
                               checked={allPageSelected}
                               onChange={toggleSelectAllOnPage}
-                              className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2E7D32] cursor-pointer"
+                              className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
                             />
                           </th>
                           <th className="py-2.5 px-2 w-8" title="Favorit" />
@@ -1630,33 +1675,32 @@ export function OdooManufacturingView({
                                       Boolean(mo.scheduledDate) &&
                                       mo.scheduledDate < todayIso;
                                     const isStarred = Boolean(starredMoIds[mo.id]);
-                                    const isChecked = Boolean(selectedMoIds[mo.id]);
+                                    const isChecked = moSelection.isSelected(mo.id);
 
                                     return (
                                       <tr
                                         key={mo.id}
                                         onClick={() => openMoForm(mo)}
-                                        className={`cursor-pointer transition-colors ${
+                                        className={`group cursor-pointer transition-colors ${
                                           isChecked
-                                            ? 'bg-emerald-50/90'
-                                            : 'hover:bg-slate-50/80'
+                                            ? SELECTED_ROW_CLASS
+                                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/70'
                                         }`}
                                       >
                                         <td
-                                          className="py-2.5 pl-4 pr-2 w-9"
+                                          className={`py-2.5 pl-4 pr-2 w-9 sticky left-0 z-10 ${
+                                            isChecked
+                                              ? SELECTED_STICKY_CELL_CLASS
+                                              : 'bg-white dark:bg-slate-900/95'
+                                          }`}
                                           onClick={(e) => e.stopPropagation()}
                                         >
                                           <input
                                             type="checkbox"
                                             aria-label={`Pilih ${mo.moNumber}`}
                                             checked={isChecked}
-                                            onChange={() =>
-                                              setSelectedMoIds((prev) => ({
-                                                ...prev,
-                                                [mo.id]: !prev[mo.id],
-                                              }))
-                                            }
-                                            className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2E7D32] cursor-pointer"
+                                            onChange={() => moSelection.toggle(mo.id)}
+                                            className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
                                           />
                                         </td>
                                         <td
@@ -1828,8 +1872,8 @@ export function OdooManufacturingView({
                     {selectedCount > 0 && (
                       <button
                         type="button"
-                        onClick={() => setSelectedMoIds({})}
-                        className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#2E7D32] font-medium hover:bg-emerald-100"
+                        onClick={moSelection.clear}
+                        className="px-2 py-0.5 rounded border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] dark:border-teal-400/50 dark:bg-teal-950/60 dark:text-teal-200 font-medium hover:bg-[#d5ecee] dark:hover:bg-teal-900/70"
                       >
                         {selectedCount} dipilih · Batal pilih
                       </button>
@@ -3663,6 +3707,33 @@ export function OdooManufacturingView({
         productMap={productMap}
         onClose={() => setNewMoModalOpen(false)}
         onOpenNewBom={onOpenNewBom}
+      />
+
+      {exportNotice && (
+        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-emerald-700 dark:text-emerald-300 font-semibold"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      <OdooExportDialog<ManufacturingOrder>
+        isOpen={showExportModal}
+        moduleKey="manufacturing"
+        moduleLabel="Manufacturing Order"
+        filePrefix="manufacturing_orders"
+        sheetName="Manufacturing Orders"
+        fields={moExportFields}
+        rows={filteredMos}
+        selectedRows={selectedMos}
+        accentColor={accentColor}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setExportNotice(msg)}
       />
     </div>
   );

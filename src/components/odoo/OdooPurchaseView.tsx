@@ -56,7 +56,9 @@ import {
   PurchaseOrderPayload,
 } from './OdooPurchaseFormSheet';
 import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
-import { OdooPurchaseExportModal } from './OdooPurchaseExportModal';
+import { OdooExportDialog, ExportDialogField } from './OdooExportDialog';
+import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -320,13 +322,7 @@ export function OdooPurchaseView({
   );
   const [rfqDateSort, setRfqDateSort] = useState<'none' | 'desc' | 'asc'>('none');
 
-  // Row selection & bulk actions (Odoo 19 style)
-  const [selectedPoIds, setSelectedPoIds] = useState<Set<number>>(() => new Set());
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
-  const printMenuRef = useRef<HTMLDivElement | null>(null);
-  const actionMenuRef = useRef<HTMLDivElement | null>(null);
-  const [showPrintMenu, setShowPrintMenu] = useState(false);
-  const [showActionMenu, setShowActionMenu] = useState(false);
   const [bulkBusy, setBulkBusy] = useState<'bills' | 'delete' | 'pdf_po' | 'pdf_rfq' | null>(null);
   const [bulkNotice, setBulkNotice] = useState<{
     tone: 'success' | 'error';
@@ -842,12 +838,8 @@ export function OdooPurchaseView({
     [filteredPos, pageStartIdx, pageEndIdx]
   );
 
-  // Reset row selection whenever filters, search, sort, groupBy, subMenu, or page changes
-  useEffect(() => {
-    setSelectedPoIds(new Set());
-    setShowPrintMenu(false);
-    setShowActionMenu(false);
-  }, [
+  const pagePoIds = useMemo(() => pagedPos.map((po) => po.id), [pagedPos]);
+  const poSelection = useRowSelection<number>(pagePoIds, [
     search,
     activeFilters,
     customFilters,
@@ -858,32 +850,9 @@ export function OdooPurchaseView({
     safePage,
     subMenu,
   ]);
-
-  // Close dropdown menus on outside click
-  useEffect(() => {
-    if (!showPrintMenu && !showActionMenu) return;
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (showPrintMenu && printMenuRef.current && !printMenuRef.current.contains(target)) {
-        setShowPrintMenu(false);
-      }
-      if (showActionMenu && actionMenuRef.current && !actionMenuRef.current.contains(target)) {
-        setShowActionMenu(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [showPrintMenu, showActionMenu]);
-
-  const pagePoIds = useMemo(() => pagedPos.map((po) => po.id), [pagedPos]);
-  const selectedOnPageCount = useMemo(
-    () => pagePoIds.reduce((cnt, id) => cnt + (selectedPoIds.has(id) ? 1 : 0), 0),
-    [pagePoIds, selectedPoIds]
-  );
-  const allOnPageSelected =
-    pagePoIds.length > 0 && selectedOnPageCount === pagePoIds.length;
-  const someOnPageSelected =
-    selectedOnPageCount > 0 && selectedOnPageCount < pagePoIds.length;
+  const selectedPoIds = poSelection.selectedIds;
+  const allOnPageSelected = poSelection.isAllOnPage;
+  const someOnPageSelected = poSelection.isSomeOnPage;
 
   useEffect(() => {
     if (headerCheckboxRef.current) {
@@ -895,34 +864,10 @@ export function OdooPurchaseView({
     () => data.purchaseOrders.filter((po) => selectedPoIds.has(po.id)),
     [data.purchaseOrders, selectedPoIds]
   );
-  const selectedCount = selectedPoIds.size;
-
-  const toggleSelectAllOnPage = () => {
-    setSelectedPoIds((prev) => {
-      const next = new Set(prev);
-      if (allOnPageSelected) {
-        for (const id of pagePoIds) next.delete(id);
-      } else {
-        for (const id of pagePoIds) next.add(id);
-      }
-      return next;
-    });
-  };
-
-  const toggleSelectPo = (poId: number) => {
-    setSelectedPoIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(poId)) next.delete(poId);
-      else next.add(poId);
-      return next;
-    });
-  };
-
-  const clearPoSelection = () => {
-    setSelectedPoIds(new Set());
-    setShowPrintMenu(false);
-    setShowActionMenu(false);
-  };
+  const selectedCount = poSelection.count;
+  const toggleSelectAllOnPage = poSelection.togglePage;
+  const toggleSelectPo = poSelection.toggle;
+  const clearPoSelection = poSelection.clear;
 
   const deletableSelectedPos = useMemo(
     () =>
@@ -945,11 +890,30 @@ export function OdooPurchaseView({
     [selectedPos, isShiCompany]
   );
 
-  const exportTargetPos = selectedCount > 0 ? selectedPos : filteredPos;
-  const exportModeLabel =
-    selectedCount > 0
-      ? `Mengekspor ${selectedCount} baris yang dipilih`
-      : `Mengekspor semua hasil filter`;
+  const poExportFields = useMemo<Array<ExportDialogField<PurchaseOrder>>>(
+    () => [
+      { id: 'priority', label: 'Priority', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'priority') },
+      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'reference') },
+      { id: 'vendor', label: 'Vendor', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'vendor') },
+      { id: 'company', label: 'Perusahaan', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'company') },
+      { id: 'buyer', label: 'Pembeli', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'buyer') },
+      { id: 'rfqDate', label: 'Tanggal RFQ', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'rfqDate') },
+      { id: 'deadline', label: 'Deadline', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'deadline') },
+      { id: 'sourceDoc', label: 'Dokumen Sumber', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'sourceDoc') },
+      { id: 'total', label: 'Total', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'total') },
+      { id: 'status', label: 'Status', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'status') },
+      { id: 'vendorRef', label: 'Vendor Reference', getter: (po) => resolvePoExportValue(po, 'vendorRef') },
+      { id: 'vendorPhone', label: 'No. Telepon Vendor', getter: (po) => resolvePoExportValue(po, 'vendorPhone') },
+      { id: 'untaxed', label: 'Untaxed', getter: (po) => resolvePoExportValue(po, 'untaxed') },
+      { id: 'hasBackorder', label: 'Have Backorder', getter: (po) => resolvePoExportValue(po, 'hasBackorder') },
+      { id: 'billingStatus', label: 'Billing Status', getter: (po) => resolvePoExportValue(po, 'billingStatus') },
+      { id: 'activity', label: 'Aktivitas / Ringkasan Item', getter: (po) => resolvePoExportValue(po, 'activity') },
+      { id: 'qty', label: 'Total Qty', getter: (po) => resolvePoExportValue(po, 'qty') },
+      { id: 'shippingAddress', label: 'Alamat Pengiriman', getter: (po) => resolvePoExportValue(po, 'shippingAddress') },
+      { id: 'notes', label: 'Catatan', getter: (po) => resolvePoExportValue(po, 'notes') },
+    ],
+    [partnerMap, companyMap, productMap, poLinesByPoId, buyerName, data.invoices, data.stockMoves]
+  );
 
   const whatsAppVendorGroups = useMemo(() => {
     const map = new Map<
@@ -1073,7 +1037,6 @@ export function OdooPurchaseView({
   };
 
   const handleBulkPrint = async (variant: 'purchase_order' | 'rfq') => {
-    setShowPrintMenu(false);
     if (!onBulkPrintPosPdf || selectedPos.length === 0) return;
     setBulkBusy(variant === 'rfq' ? 'pdf_rfq' : 'pdf_po');
     setBulkNotice(null);
@@ -1128,11 +1091,7 @@ export function OdooPurchaseView({
       const res = await onBulkDeletePos(selectedPos.map((p) => p.id));
       setShowDeleteConfirmModal(false);
       if (res.deletedCount > 0) {
-        setSelectedPoIds((prev) => {
-          const next = new Set(prev);
-          for (const id of res.deletedIds) next.delete(id);
-          return next;
-        });
+        poSelection.clear();
       }
       setBulkResultModal({
         title: 'Ringkasan Hapus Purchase Order',
@@ -1385,130 +1344,63 @@ export function OdooPurchaseView({
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {isOrderMenu && viewMode === 'list' && selectedCount > 0 ? (
-            <>
-              {/* Selected Count Badge (click to deselect) */}
-              <button
-                type="button"
-                onClick={clearPoSelection}
-                title="Klik untuk membatalkan pilihan"
-                className="px-2.5 py-1.5 text-xs font-semibold rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <span className="tabular-nums">{selectedCount} dipilih</span>
-                <X className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Create Bills */}
-              <button
-                type="button"
-                disabled={bulkBusy !== null || !onBulkCreateVendorBills}
-                onClick={handleBulkCreateBills}
-                className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
-                style={{ backgroundColor: accentColor }}
-              >
-                {bulkBusy === 'bills' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Receipt className="w-3.5 h-3.5" />
-                )}
-                <span>Buat Tagihan</span>
-              </button>
-
-              {/* Print Dropdown */}
-              <div className="relative" ref={printMenuRef}>
-                <button
-                  type="button"
-                  disabled={bulkBusy !== null || !onBulkPrintPosPdf}
-                  onClick={() => {
-                    setShowActionMenu(false);
-                    setShowPrintMenu((p) => !p);
-                  }}
-                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
-                >
-                  {bulkBusy === 'pdf_po' || bulkBusy === 'pdf_rfq' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Printer className="w-3.5 h-3.5" />
-                  )}
-                  <span>Cetak</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-                {showPrintMenu && (
-                  <div className="absolute left-0 top-full mt-1 w-52 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-40 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleBulkPrint('purchase_order')}
-                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Purchase Order</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleBulkPrint('rfq')}
-                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Request for Quotation</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Action Dropdown */}
-              <div className="relative" ref={actionMenuRef}>
-                <button
-                  type="button"
-                  disabled={bulkBusy !== null}
-                  onClick={() => {
-                    setShowPrintMenu(false);
-                    setShowActionMenu((p) => !p);
-                  }}
-                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
-                >
-                  <span>Aksi</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-                {showActionMenu && (
-                  <div className="absolute left-0 top-full mt-1 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-40 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowActionMenu(false);
-                        setShowExportModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                    >
-                      <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Ekspor</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowActionMenu(false);
-                        setShowWhatsAppModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Pesan WhatsApp</span>
-                    </button>
-                    <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
-                    <button
-                      type="button"
-                      disabled={!onBulkDeletePos}
-                      onClick={() => {
-                        setShowActionMenu(false);
-                        setShowDeleteConfirmModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 disabled:opacity-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
+            <OdooSelectionBar
+              count={selectedCount}
+              onClear={clearPoSelection}
+              disabled={bulkBusy !== null}
+              primaryActions={[
+                {
+                  id: 'bulk-bills',
+                  label: bulkBusy === 'bills' ? 'Membuat Tagihan...' : 'Buat Tagihan',
+                  disabled: !onBulkCreateVendorBills,
+                  icon:
+                    bulkBusy === 'bills' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Receipt className="w-3.5 h-3.5" />
+                    ),
+                  onClick: handleBulkCreateBills,
+                },
+              ]}
+              printActions={[
+                {
+                  id: 'print-po',
+                  label: 'Purchase Order',
+                  disabled: !onBulkPrintPosPdf,
+                  icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => handleBulkPrint('purchase_order'),
+                },
+                {
+                  id: 'print-rfq',
+                  label: 'Request for Quotation',
+                  disabled: !onBulkPrintPosPdf,
+                  icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => handleBulkPrint('rfq'),
+                },
+              ]}
+              menuActions={[
+                {
+                  id: 'export',
+                  label: 'Ekspor',
+                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                  onClick: () => setShowExportModal(true),
+                },
+                {
+                  id: 'whatsapp',
+                  label: 'Pesan WhatsApp',
+                  icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
+                  onClick: () => setShowWhatsAppModal(true),
+                },
+                {
+                  id: 'delete',
+                  label: 'Hapus',
+                  danger: true,
+                  disabled: !onBulkDeletePos,
+                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                  onClick: () => setShowDeleteConfirmModal(true),
+                },
+              ]}
+            />
           ) : (
             <>
               {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
@@ -2228,16 +2120,16 @@ export function OdooPurchaseView({
                                   <tr
                                     key={po.id}
                                     onClick={() => openFormForPo(po)}
-                                    className={`cursor-pointer transition-colors ${
+                                    className={`group cursor-pointer transition-colors ${
                                       isSelected
-                                        ? 'bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/45'
+                                        ? SELECTED_ROW_CLASS
                                         : 'hover:bg-[#E6F2F3]/40 dark:hover:bg-slate-800/70'
                                     }`}
                                   >
                                     <td
                                       className={`py-2.5 px-3 sticky left-0 z-10 ${
                                         isSelected
-                                          ? 'bg-emerald-50 dark:bg-emerald-950/60'
+                                          ? SELECTED_STICKY_CELL_CLASS
                                           : 'bg-white dark:bg-slate-900/95'
                                       }`}
                                       onClick={(e) => e.stopPropagation()}
@@ -3797,13 +3689,18 @@ export function OdooPurchaseView({
         </div>
       )}
 
-      {/* ODOO 19 PO EXPORT MODAL */}
-      <OdooPurchaseExportModal
+      {/* ODOO UNIFIED EXPORT MODAL */}
+      <OdooExportDialog<PurchaseOrder>
         isOpen={showExportModal}
-        orders={exportTargetPos}
-        selectionModeLabel={exportModeLabel}
+        moduleKey="purchase"
+        moduleLabel="Purchase Order"
+        filePrefix="purchase_orders"
+        sheetName="Purchase Orders"
+        fields={poExportFields}
+        legacyTemplateKeys={['shi_po_export_templates_v1']}
+        rows={filteredPos}
+        selectedRows={selectedPos}
         accentColor={accentColor}
-        resolveValue={resolvePoExportValue}
         onClose={() => setShowExportModal(false)}
         onExported={(msg) => setBulkNotice({ tone: 'success', text: msg })}
       />
