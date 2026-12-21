@@ -1074,6 +1074,7 @@ var init_schema = __esm({
       unitCost: (0, import_pg_core.integer)("unit_cost").notNull(),
       totalCost: (0, import_pg_core.integer)("total_cost").notNull(),
       state: (0, import_pg_core.text)("state").notNull().default("rfq"),
+      priority: (0, import_pg_core.boolean)("priority").notNull().default(false),
       expectedDate: (0, import_pg_core.text)("expected_date").notNull(),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
     });
@@ -2092,7 +2093,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
     }
   }
   const hasMissingTahap8SplitMo = !moCols.has("responsible_name");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo) {
+  const hasMissingPoPriority = !poCols.has("priority");
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2238,12 +2240,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlTahap8);
     }
+    if (hasMissingPoPriority) {
+      const sqlPoPriority = await readMigrationSqlFile("023_purchase_order_priority.sql");
+      if (!sqlPoPriority) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 023_purchase_order_priority.sql belum diterapkan di database. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlPoPriority);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -4136,7 +4148,8 @@ function normalizeLegacyPo(row) {
     deliveryLocationCode: null,
     shippingAddress: null,
     vendorRef: null,
-    notes: null
+    notes: null,
+    priority: false
   };
 }
 function normalizeLegacyCmr(row) {
@@ -12162,7 +12175,7 @@ function resolveWorkspaceDataNeeds(modules, tables) {
     reorderRules: needTable("reorderRules", "inventory", "manufacturing", "purchase"),
     fgReceiptTransfers: needTable("fgReceiptTransfers", "inventory", "manufacturing"),
     intercompanyTransactions: needTable("intercompanyTransactions", "invoicing"),
-    auditLogs: needTable("auditLogs", "settings", "manufacturing"),
+    auditLogs: needTable("auditLogs", "settings", "manufacturing", "purchase"),
     warehouses: needTable("warehouses", "purchase", "inventory", "manufacturing"),
     warehouseLocations: needTable("warehouseLocations", "purchase", "inventory", "manufacturing"),
     componentPickingRequests: needTable("componentPickingRequests", "inventory", "manufacturing", "shopfloor"),
@@ -12171,7 +12184,7 @@ function resolveWorkspaceDataNeeds(modules, tables) {
     materialReturns: needTable("materialReturns", "inventory", "manufacturing"),
     materialReturnLines: needTable("materialReturnLines", "inventory", "manufacturing"),
     goodsReceipts: needTable("goodsReceipts", "purchase", "inventory", "quality", "manufacturing"),
-    goodsReceiptLines: needTable("goodsReceiptLines", "inventory", "quality", "manufacturing"),
+    goodsReceiptLines: needTable("goodsReceiptLines", "purchase", "inventory", "quality", "manufacturing"),
     qcInspections: needTable("qcInspections", "inventory", "quality"),
     qcSortingRecords: needTable("qcSortingRecords", "inventory", "quality"),
     rejectRecords: needTable("rejectRecords", "purchase", "inventory"),
@@ -15725,7 +15738,7 @@ async function syncIntercompanyTxForMaklonPo(tx, po, actorUserId) {
 }
 async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
   try {
-    const validStates = ["rfq", "sent", "ordered", "received", "cancelled"];
+    const validStates = ["rfq", "sent", "ordered", "received", "locked", "cancelled"];
     if (!validStates.includes(nextState)) {
       throw new Error("Status Purchase Order tidak valid.");
     }
@@ -15755,6 +15768,9 @@ async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
           "PO Jasa Maklon dari Trading hanya dapat dibaca oleh PT SHI; ubah status di company Trading."
         );
       }
+      if (nextState === "locked" && existing.state !== "ordered" && existing.state !== "received") {
+        throw new Error("Hanya Purchase Order yang sudah dikonfirmasi atau diterima yang dapat dikunci.");
+      }
       const [po] = mcReady ? await tx.update(purchaseOrders).set({ state: nextState }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning() : (await tx.update(purchaseOrders).set({ state: nextState }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning(LEGACY_PO_COLS)).map(normalizeLegacyPo);
       if (mcReady && po.poScope === "intercompany_maklon" && (nextState === "sent" || nextState === "ordered")) {
         await syncIntercompanyTxForMaklonPo(tx, po, ctx?.actorUserId ?? userId);
@@ -15762,10 +15778,11 @@ async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
       await writeAuditLog(tx, {
         companyId: companyId ?? po.companyId ?? null,
         userId: ctx?.actorUserId ?? userId,
-        action: nextState === "ordered" ? "confirm_po" : nextState === "sent" ? "send_po" : nextState === "cancelled" ? "cancel_po" : "update_po_state",
+        action: nextState === "locked" ? "lock_po" : existing.state === "locked" && (nextState === "ordered" || nextState === "received") ? "unlock_po" : nextState === "ordered" ? "confirm_po" : nextState === "sent" ? "send_po" : nextState === "cancelled" ? "cancel_po" : "update_po_state",
         entityType: "purchase_order",
         entityId: po.id,
-        summary: `Mengubah status PO ${po.poNumber} menjadi ${nextState}`,
+        summary: nextState === "locked" ? `Mengunci PO ${po.poNumber}` : existing.state === "locked" ? `Membuka kunci PO ${po.poNumber} menjadi ${nextState}` : `Mengubah status PO ${po.poNumber} menjadi ${nextState}`,
+        beforeJson: JSON.stringify({ state: existing.state }),
         afterJson: JSON.stringify({
           poNumber: po.poNumber,
           state: nextState,
@@ -15779,6 +15796,55 @@ async function updatePurchaseOrderState(userId, poId, nextState, ctx) {
     console.error("Database query failed in updatePurchaseOrderState:", error);
     throw new Error(
       error instanceof Error ? error.message : "Gagal memperbarui status Purchase Order.",
+      { cause: error }
+    );
+  }
+}
+async function updatePurchaseOrderPriority(userId, poId, priority, ctx) {
+  try {
+    const mcReady = isMultiCompanySchemaReady();
+    if (!mcReady) {
+      throw new Error(
+        "Kolom priority belum tersedia di database. Jalankan migrasi 023_purchase_order_priority.sql."
+      );
+    }
+    const companyId = ctx?.companyId ?? null;
+    return await db.transaction(async (tx) => {
+      const poScopeWhere = companyId ? (0, import_drizzle_orm11.and)(
+        (0, import_drizzle_orm11.eq)(purchaseOrders.id, poId),
+        (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId),
+        (0, import_drizzle_orm11.or)(
+          (0, import_drizzle_orm11.eq)(purchaseOrders.companyId, companyId),
+          (0, import_drizzle_orm11.eq)(purchaseOrders.buyerCompanyId, companyId),
+          (0, import_drizzle_orm11.eq)(purchaseOrders.physicalCompanyId, companyId),
+          (0, import_drizzle_orm11.eq)(purchaseOrders.createdByCompanyId, companyId),
+          (0, import_drizzle_orm11.eq)(purchaseOrders.intercompanyTargetCompanyId, companyId)
+        )
+      ) : (0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId));
+      const [existing] = await tx.select().from(purchaseOrders).where(poScopeWhere);
+      if (!existing) throw new Error("Purchase Order tidak ditemukan.");
+      if (existing.poScope === "intercompany_maklon" && ctx?.companyRole === "manufacturer_maklon") {
+        throw new Error(
+          "PO Jasa Maklon dari Trading hanya dapat dibaca oleh PT SHI; ubah prioritas di company Trading."
+        );
+      }
+      const [po] = await tx.update(purchaseOrders).set({ priority: Boolean(priority) }).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, existing.id)).returning();
+      await writeAuditLog(tx, {
+        companyId: companyId ?? po.companyId ?? null,
+        userId: ctx?.actorUserId ?? userId,
+        action: "toggle_po_priority",
+        entityType: "purchase_order",
+        entityId: po.id,
+        summary: `${priority ? "Menandai" : "Menghapus"} prioritas PO ${po.poNumber}`,
+        beforeJson: JSON.stringify({ priority: existing.priority }),
+        afterJson: JSON.stringify({ poNumber: po.poNumber, priority: po.priority })
+      });
+      return po;
+    });
+  } catch (error) {
+    console.error("Database query failed in updatePurchaseOrderPriority:", error);
+    throw new Error(
+      error instanceof Error ? error.message : "Gagal memperbarui prioritas Purchase Order.",
       { cause: error }
     );
   }
@@ -16351,7 +16417,7 @@ async function createVendorBillFromPurchaseOrder(userId, poId, input, ctx) {
           "PO Jasa Maklon antar perusahaan ditagih melalui Faktur Jasa Maklon SHI, bukan Vendor Bill vendor eksternal."
         );
       }
-      if (po.state !== "ordered" && po.state !== "received") {
+      if (po.state !== "ordered" && po.state !== "received" && po.state !== "locked") {
         throw new Error(
           `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum membuat Vendor Bill.`
         );
@@ -24953,6 +25019,7 @@ var PO_STATE_LABEL = {
   sent: { label: "PPw Dikirim", labelEn: "RFQ Sent", tone: "text-sky-700 dark:text-sky-300" },
   ordered: { label: "Order Pembelian", labelEn: "Purchase Order", tone: "text-emerald-700 dark:text-emerald-300" },
   received: { label: "Diterima", labelEn: "Received", tone: "text-emerald-800 dark:text-emerald-300" },
+  locked: { label: "Locked", labelEn: "Locked", tone: "text-slate-700 dark:text-slate-200" },
   cancelled: { label: "Dibatalkan", labelEn: "Cancelled", tone: "text-slate-500 dark:text-slate-400" }
 };
 var INVOICE_STATE_LABEL = {
@@ -30179,6 +30246,36 @@ function createApiApp() {
         res.json(result);
       } catch (error) {
         const msg = error instanceof Error ? error.message : "Gagal memperbarui PO.";
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+  app.patch(
+    "/api/purchase-orders/:id/priority",
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: "purchase", action: "edit_po" },
+      { module: "purchase", action: "create_po" }
+    ]),
+    withCompanyContext(async (req, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: "ID Purchase Order tidak valid." });
+        }
+        if (typeof req.body?.priority !== "boolean") {
+          return res.status(400).json({ error: "Nilai prioritas wajib berupa boolean." });
+        }
+        const result = await updatePurchaseOrderPriority(
+          req.workspaceUserId,
+          poId,
+          req.body.priority,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Gagal memperbarui prioritas PO.";
         res.status(400).json({ error: msg });
       }
     })

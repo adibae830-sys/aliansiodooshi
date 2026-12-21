@@ -6050,7 +6050,7 @@ export async function updatePurchaseOrderState(
   ctx?: ErpMutationContext
 ) {
   try {
-    const validStates = ['rfq', 'sent', 'ordered', 'received', 'cancelled'];
+    const validStates = ['rfq', 'sent', 'ordered', 'received', 'locked', 'cancelled'];
     if (!validStates.includes(nextState)) {
       throw new Error('Status Purchase Order tidak valid.');
     }
@@ -6091,6 +6091,10 @@ export async function updatePurchaseOrderState(
         );
       }
 
+      if (nextState === 'locked' && existing.state !== 'ordered' && existing.state !== 'received') {
+        throw new Error('Hanya Purchase Order yang sudah dikonfirmasi atau diterima yang dapat dikunci.');
+      }
+
       const [po] = mcReady
         ? await tx
             .update(purchaseOrders)
@@ -6117,16 +6121,26 @@ export async function updatePurchaseOrderState(
         companyId: companyId ?? po.companyId ?? null,
         userId: ctx?.actorUserId ?? userId,
         action:
-          nextState === 'ordered'
-            ? 'confirm_po'
-            : nextState === 'sent'
-              ? 'send_po'
-              : nextState === 'cancelled'
-                ? 'cancel_po'
-                : 'update_po_state',
+          nextState === 'locked'
+            ? 'lock_po'
+            : existing.state === 'locked' && (nextState === 'ordered' || nextState === 'received')
+              ? 'unlock_po'
+              : nextState === 'ordered'
+                ? 'confirm_po'
+                : nextState === 'sent'
+                  ? 'send_po'
+                  : nextState === 'cancelled'
+                    ? 'cancel_po'
+                    : 'update_po_state',
         entityType: 'purchase_order',
         entityId: po.id,
-        summary: `Mengubah status PO ${po.poNumber} menjadi ${nextState}`,
+        summary:
+          nextState === 'locked'
+            ? `Mengunci PO ${po.poNumber}`
+            : existing.state === 'locked'
+              ? `Membuka kunci PO ${po.poNumber} menjadi ${nextState}`
+              : `Mengubah status PO ${po.poNumber} menjadi ${nextState}`,
+        beforeJson: JSON.stringify({ state: existing.state }),
         afterJson: JSON.stringify({
           poNumber: po.poNumber,
           state: nextState,
@@ -7080,7 +7094,7 @@ export async function createVendorBillFromPurchaseOrder(
           'PO Jasa Maklon antar perusahaan ditagih melalui Faktur Jasa Maklon SHI, bukan Vendor Bill vendor eksternal.'
         );
       }
-      if (po.state !== 'ordered' && po.state !== 'received') {
+      if (po.state !== 'ordered' && po.state !== 'received' && po.state !== 'locked') {
         throw new Error(
           `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum membuat Vendor Bill.`
         );

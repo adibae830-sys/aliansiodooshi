@@ -573,6 +573,7 @@ export const PO_STATE_LABEL: Record<string, StateLabelEntry> = {
   sent: { label: 'PPw Dikirim', labelEn: 'RFQ Sent', tone: 'text-sky-700 dark:text-sky-300' },
   ordered: { label: 'Order Pembelian', labelEn: 'Purchase Order', tone: 'text-emerald-700 dark:text-emerald-300' },
   received: { label: 'Diterima', labelEn: 'Received', tone: 'text-emerald-800 dark:text-emerald-300' },
+  locked: { label: 'Locked', labelEn: 'Locked', tone: 'text-slate-700 dark:text-slate-200' },
   cancelled: { label: 'Dibatalkan', labelEn: 'Cancelled', tone: 'text-slate-500 dark:text-slate-400' },
 };
 

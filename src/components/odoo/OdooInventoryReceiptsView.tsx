@@ -69,6 +69,9 @@ interface OdooInventoryReceiptsViewProps {
       notes?: string;
     }
   ) => Promise<void>;
+  initialSearch?: string | null;
+  initialFilterBackorder?: boolean;
+  onConsumeJumpReceipt?: () => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -233,6 +236,9 @@ export function OdooInventoryReceiptsView({
   onValidateInternalDo,
   onCreateCustomerDo,
   onUpdateCustomerDoTracking,
+  initialSearch,
+  initialFilterBackorder,
+  onConsumeJumpReceipt,
   onJumpToApp,
 }: OdooInventoryReceiptsViewProps) {
   useI18n();
@@ -331,6 +337,19 @@ export function OdooInventoryReceiptsView({
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'calendar' | 'activity'>('list');
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!isDelivery && (initialSearch || initialFilterBackorder)) {
+      if (initialSearch) setSearch(initialSearch);
+      if (initialFilterBackorder) {
+        setActiveFilters(['backorder']);
+      } else {
+        setActiveFilters([]);
+      }
+      setViewMode('list');
+      onConsumeJumpReceipt?.();
+    }
+  }, [isDelivery, initialSearch, initialFilterBackorder]);
 
   // Popovers
   const [showColMenu, setShowColMenu] = useState(false);
@@ -491,16 +510,85 @@ export function OdooInventoryReceiptsView({
       });
     });
 
+    const grByPoMap = new Map<number, typeof data.goodsReceipts>();
+    (data.goodsReceipts || []).forEach((gr) => {
+      const list = grByPoMap.get(gr.poId) || [];
+      list.push(gr);
+      grByPoMap.set(gr.poId, list);
+    });
+    const grLinesByGrId = new Map<number, NonNullable<typeof data.goodsReceiptLines>>();
+    (data.goodsReceiptLines || []).forEach((l) => {
+      const list = grLinesByGrId.get(l.goodsReceiptId) || [];
+      list.push(l);
+      grLinesByGrId.set(l.goodsReceiptId, list);
+    });
+
     data.purchaseOrders
       .filter((po) => po.state !== 'cancelled')
       .forEach((po) => {
         const sup = partnerMap.get(po.supplierId);
         const prod = po.productId ? productMap.get(po.productId) : undefined;
         const sched = po.expectedDate || todayIso;
+        const poGrs = (grByPoMap.get(po.id) || []).sort(
+          (a, b) => (a.receivedDate || '').localeCompare(b.receivedDate || '') || a.id - b.id
+        );
+
+        if (poGrs.length > 0) {
+          poGrs.forEach((gr, idx) => {
+            const gLines = grLinesByGrId.get(gr.id) || [];
+            const qtyOrderedSum = gLines.reduce((s, l) => s + Number(l.qtyOrderedRef || 0), 0);
+            const qtyReceivedSum = gLines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0);
+            const isBackorder =
+              idx > 0 ||
+              gr.status === 'rejected' ||
+              gr.status === 'quarantined' ||
+              (qtyOrderedSum > 0 && qtyReceivedSum < qtyOrderedSum);
+            const status: UnifiedReceiptRow['status'] =
+              gr.status === 'completed'
+                ? 'done'
+                : gr.status === 'qc_pending' || gr.status === 'qc_in_progress'
+                  ? 'ready'
+                  : gr.status === 'draft'
+                    ? 'draft'
+                    : 'waiting';
+            rows.push({
+              id: `gr-${gr.id}`,
+              kind: 'po',
+              rawId: po.id,
+              reference: gr.grNumber,
+              contact: sup?.name || 'Vendor',
+              responsible: userName,
+              productName: prod?.name || 'Bahan Baku',
+              qtyDisplay: `${formatQty(qtyReceivedSum || Number(po.qty || 0))} ${prod?.uom || 'Unit'}`,
+              scheduledDate: gr.receivedDate || sched,
+              availability: gr.status === 'completed' ? 'Tersedia' : gr.status,
+              deadline: sched,
+              effectiveDate: gr.receivedDate || '-',
+              sourceDoc: po.poNumber,
+              backorderOf: isBackorder ? po.poNumber : '-',
+              operationType: 'Penerimaan Pembelian Pabrik',
+              country: sup?.city || 'Indonesia',
+              property: 'Stok Pabrik (Factory)',
+              status,
+              statusLabel:
+                status === 'done'
+                  ? 'Selesai'
+                  : status === 'ready'
+                    ? 'Siap'
+                    : status === 'draft'
+                      ? 'Draft'
+                      : 'Menunggu',
+              canValidate: gr.status !== 'completed',
+              isWarning: status !== 'done' && sched < todayIso,
+            });
+          });
+          return;
+        }
+
         const status: UnifiedReceiptRow['status'] =
           po.state === 'received'
             ? 'done'
-            : po.state === 'ordered'
+            : po.state === 'ordered' || po.state === 'locked'
               ? 'ready'
               : po.state === 'rfq'
                 ? 'draft'
@@ -519,7 +607,7 @@ export function OdooInventoryReceiptsView({
           availability:
             po.state === 'received'
               ? 'Tersedia'
-              : po.state === 'ordered'
+              : po.state === 'ordered' || po.state === 'locked'
                 ? 'Siap Diterima'
                 : 'Draft RFQ',
           deadline: sched,
@@ -549,6 +637,8 @@ export function OdooInventoryReceiptsView({
     data.salesOrders,
     data.clientMaterialReceipts,
     data.purchaseOrders,
+    data.goodsReceipts,
+    data.goodsReceiptLines,
     moMap,
     moBySoMap,
     partnerMap,

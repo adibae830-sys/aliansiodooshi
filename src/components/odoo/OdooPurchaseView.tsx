@@ -89,6 +89,7 @@ interface OdooPurchaseViewProps {
   onCreateVendorBillFromPo?: (poId: number, state?: 'draft' | 'posted') => Promise<number | void>;
   onOpenVendorBills?: () => void;
   onOpenSalesOrder?: (soId: number) => void;
+  onOpenReceipts?: (poNumber: string, backorderOnly?: boolean) => boolean | void;
   onOpenReceiveCmr: (receiptId: number) => void;
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
   onRejectPr?: (prId: number, notes?: string) => Promise<void>;
@@ -207,6 +208,7 @@ export function OdooPurchaseView({
   onCreateVendorBillFromPo,
   onOpenVendorBills,
   onOpenSalesOrder,
+  onOpenReceipts,
   onOpenReceiveCmr,
   onApprovePr,
   onRejectPr,
@@ -593,7 +595,7 @@ export function OdooPurchaseView({
           'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300',
       };
     }
-    if (po.state === 'received' || po.state === 'ordered') {
+    if (po.state === 'received' || po.state === 'ordered' || po.state === 'locked') {
       return {
         label: 'To Bill',
         toneClass:
@@ -654,7 +656,7 @@ export function OdooPurchaseView({
 
   const filteredPosBase = data.purchaseOrders.filter((po) => {
     if (subMenu === 'po' && activeFilters.includes('ordered_or_done')) {
-      if (po.state !== 'ordered' && po.state !== 'received') return false;
+      if (po.state !== 'ordered' && po.state !== 'received' && po.state !== 'locked') return false;
     }
 
     for (const fk of activeFilters) {
@@ -1862,9 +1864,11 @@ export function OdooPurchaseView({
                                                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300'
                                                   : po.state === 'received'
                                                     ? 'bg-green-50 border-green-200 text-green-800 dark:bg-emerald-500/20 dark:border-emerald-400/35 dark:text-emerald-200'
-                                                    : po.state === 'cancelled'
-                                                      ? 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300'
-                                                      : `bg-slate-100 border-slate-200 dark:bg-slate-700/60 dark:border-slate-600 ${st.tone}`
+                                                    : po.state === 'locked'
+                                                      ? 'bg-purple-50 border-purple-200 text-purple-800 dark:bg-purple-500/20 dark:border-purple-400/35 dark:text-purple-200'
+                                                      : po.state === 'cancelled'
+                                                        ? 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300'
+                                                        : `bg-slate-100 border-slate-200 dark:bg-slate-700/60 dark:border-slate-600 ${st.tone}`
                                           }`}
                                         >
                                           {st.label}
@@ -2073,6 +2077,7 @@ export function OdooPurchaseView({
                   onCreateVendorBillFromPo={onCreateVendorBillFromPo}
                   onOpenVendorBills={onOpenVendorBills}
                   onOpenSalesOrder={onOpenSalesOrder}
+                  onOpenReceipts={onOpenReceipts}
                   onJumpToApp={onJumpToApp}
                 />
               </div>

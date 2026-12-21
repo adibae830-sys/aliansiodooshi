@@ -930,6 +930,8 @@ export default function App() {
   const [jumpPoId, setJumpPoId] = useState<number | null>(null);
   const [jumpInventoryMoId, setJumpInventoryMoId] = useState<number | null>(null);
   const [jumpPurchaseMoId, setJumpPurchaseMoId] = useState<number | null>(null);
+  const [jumpReceiptSearch, setJumpReceiptSearch] = useState<string | null>(null);
+  const [jumpReceiptBackorder, setJumpReceiptBackorder] = useState(false);
   const [workspace, setWorkspace] = useState<ErpWorkspace | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -4277,6 +4279,12 @@ export default function App() {
               }}
               filterMoId={jumpInventoryMoId}
               onClearFilterMoId={() => setJumpInventoryMoId(null)}
+              jumpReceiptSearch={jumpReceiptSearch}
+              jumpReceiptBackorder={jumpReceiptBackorder}
+              onConsumeJumpReceipt={() => {
+                setJumpReceiptSearch(null);
+                setJumpReceiptBackorder(false);
+              }}
               onCreateStockScrap={(payload) =>
                 runAction(
                   `scrap-lot-${payload.lotId}`,
@@ -4416,12 +4424,16 @@ export default function App() {
                       body: JSON.stringify({ state }),
                     }),
                   state === 'ordered'
-                    ? 'Order Pembelian (SPB) dikonfirmasi.'
+                    ? 'Order Pembelian (SPB) dikonfirmasi / dibuka kembali.'
                     : state === 'sent'
                       ? 'Permintaan Penawaran (PPw) dikirim ke vendor.'
-                      : state === 'cancelled'
-                        ? 'Dokumen pembelian dibatalkan.'
-                        : 'Status pembelian diperbarui.'
+                      : state === 'locked'
+                        ? 'Purchase Order dikunci (Locked).'
+                        : state === 'received'
+                          ? 'Purchase Order dibuka kembali.'
+                          : state === 'cancelled'
+                            ? 'Dokumen pembelian dibatalkan.'
+                            : 'Status pembelian diperbarui.'
                 )
               }
               onTogglePoPriority={(poId, priority) =>
@@ -4464,6 +4476,17 @@ export default function App() {
               onCreateProduct={handleCreateProduct}
               onUpdateProduct={handleUpdateProduct}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
+              onOpenReceipts={(poNumber, backorderOnly) => {
+                if (!canAccessApp('inventory')) {
+                  return false;
+                }
+                setJumpReceiptSearch(poNumber);
+                setJumpReceiptBackorder(Boolean(backorderOnly));
+                setSubMenuMap((prev) => ({ ...prev, inventory: 'receipts' }));
+                setActiveApp('inventory');
+                setLastApp('inventory');
+                return true;
+              }}
               onJumpToApp={selectApp}
               jumpPoId={jumpPoId}
               onConsumeJumpPoId={() => setJumpPoId(null)}

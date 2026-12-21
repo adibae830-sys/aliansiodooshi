@@ -172,6 +172,9 @@ interface OdooInventoryViewProps {
   onJumpToMo?: (moId: number) => void;
   filterMoId?: number | null;
   onClearFilterMoId?: () => void;
+  jumpReceiptSearch?: string | null;
+  jumpReceiptBackorder?: boolean;
+  onConsumeJumpReceipt?: () => void;
   onCreateStockScrap?: (payload: {
     lotId: number;
     qty: number;
@@ -266,6 +269,9 @@ export function OdooInventoryView({
   onJumpToMo,
   filterMoId,
   onClearFilterMoId,
+  jumpReceiptSearch,
+  jumpReceiptBackorder,
+  onConsumeJumpReceipt,
   onCreateStockScrap,
   onCreateMoUnbuild,
   onUpsertReorderRule,
@@ -710,6 +716,9 @@ export function OdooInventoryView({
         onValidateInternalDo={onValidateInternalDo}
         onCreateCustomerDo={onCreateCustomerDo}
         onUpdateCustomerDoTracking={onUpdateCustomerDoTracking}
+        initialSearch={subMenu === 'receipts' ? jumpReceiptSearch : null}
+        initialFilterBackorder={subMenu === 'receipts' ? jumpReceiptBackorder : false}
+        onConsumeJumpReceipt={onConsumeJumpReceipt}
         onJumpToApp={onJumpToApp}
       />
     );
