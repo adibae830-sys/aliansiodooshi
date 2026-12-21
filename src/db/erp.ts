@@ -7624,6 +7624,199 @@ export async function createVendorBillFromPurchaseOrder(
   }
 }
 
+export async function createVendorBillsBulkFromPurchaseOrders(
+  userId: number,
+  poIds: number[],
+  input?: { state?: 'draft' | 'posted' },
+  ctx?: ErpMutationContext
+) {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 200);
+  if (uniqueIds.length === 0) {
+    throw new Error('Pilih minimal satu Purchase Order.');
+  }
+
+  const mcReady = isMultiCompanySchemaReady();
+  if (!mcReady || !ctx?.companyId) {
+    throw new Error('Skema Multi-Company & konteks perusahaan Trading aktif diperlukan.');
+  }
+  if (ctx.companyRole !== 'trading') {
+    throw new Error(
+      'Vendor Bill pembelian barang hanya dapat diterbitkan atas nama dan di entitas Trading.'
+    );
+  }
+
+  const poRows = await db
+    .select({ id: purchaseOrders.id, poNumber: purchaseOrders.poNumber })
+    .from(purchaseOrders)
+    .where(and(inArray(purchaseOrders.id, uniqueIds), eq(purchaseOrders.userId, userId)));
+  const poNumberMap = new Map(poRows.map((p) => [p.id, p.poNumber]));
+
+  const results: Array<{
+    poId: number;
+    poNumber: string;
+    ok: boolean;
+    invoiceId?: number;
+    invoiceNumber?: string;
+    message: string;
+  }> = [];
+
+  for (const poId of uniqueIds) {
+    const fallbackNum = poNumberMap.get(poId) || `PO #${poId}`;
+    try {
+      const bill = await createVendorBillFromPurchaseOrder(
+        userId,
+        poId,
+        { state: input?.state === 'posted' ? 'posted' : 'draft' },
+        ctx
+      );
+      results.push({
+        poId,
+        poNumber: fallbackNum,
+        ok: true,
+        invoiceId: bill.id,
+        invoiceNumber: bill.invoiceNumber,
+        message: `Vendor Bill ${bill.invoiceNumber} berhasil dibuat.`,
+      });
+    } catch (error) {
+      results.push({
+        poId,
+        poNumber: fallbackNum,
+        ok: false,
+        message: error instanceof Error ? error.message : 'Gagal membuat Vendor Bill.',
+      });
+    }
+  }
+
+  const createdCount = results.filter((r) => r.ok).length;
+  return {
+    createdCount,
+    failedCount: results.length - createdCount,
+    results,
+  };
+}
+
+export async function deletePurchaseOrdersBulk(
+  userId: number,
+  poIds: number[],
+  ctx?: ErpMutationContext
+) {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 200);
+  if (uniqueIds.length === 0) {
+    throw new Error('Pilih minimal satu Purchase Order untuk dihapus.');
+  }
+
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (mcReady && !companyId) {
+    throw new Error('Konteks perusahaan aktif diperlukan untuk menghapus Purchase Order.');
+  }
+
+  const results: Array<{
+    poId: number;
+    poNumber: string;
+    ok: boolean;
+    message: string;
+  }> = [];
+  const deletedIds: number[] = [];
+
+  for (const poId of uniqueIds) {
+    try {
+      const outcome = await db.transaction(async (tx) => {
+        const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+        const [existing] = mcReady
+          ? await tx.select().from(purchaseOrders).where(poScopeWhere).limit(1)
+          : (await tx.select(LEGACY_PO_COLS).from(purchaseOrders).where(poScopeWhere).limit(1)).map(
+              normalizeLegacyPo
+            );
+        if (!existing) {
+          return {
+            poNumber: `PO #${poId}`,
+            ok: false,
+            message: 'PO tidak ditemukan atau di luar akses perusahaan aktif.',
+          };
+        }
+
+        if (
+          existing.poScope === 'intercompany_maklon' &&
+          ctx?.companyRole === 'manufacturer_maklon'
+        ) {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: 'PO Jasa Maklon dari Trading hanya dapat dihapus di perusahaan Trading.',
+          };
+        }
+
+        if (existing.state !== 'rfq' && existing.state !== 'cancelled') {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: `Tidak dapat dihapus karena berstatus "${existing.state}". Hanya PO berstatus RFQ atau Cancelled yang boleh dihapus.`,
+          };
+        }
+
+        const [deleted] = await tx
+          .delete(purchaseOrders)
+          .where(eq(purchaseOrders.id, existing.id))
+          .returning({ id: purchaseOrders.id, poNumber: purchaseOrders.poNumber });
+
+        if (!deleted) {
+          return {
+            poNumber: existing.poNumber,
+            ok: false,
+            message: 'PO gagal dihapus.',
+          };
+        }
+
+        await writeAuditLog(tx, {
+          companyId: companyId ?? existing.companyId ?? null,
+          userId: ctx?.actorUserId ?? userId,
+          action: 'delete_po',
+          entityType: 'purchase_order',
+          entityId: existing.id,
+          summary: `Menghapus PO ${existing.poNumber} (state: ${existing.state})`,
+          beforeJson: JSON.stringify({
+            poNumber: existing.poNumber,
+            state: existing.state,
+            totalCost: existing.totalCost,
+            poScope: existing.poScope,
+          }),
+        });
+
+        return {
+          poNumber: existing.poNumber,
+          ok: true,
+          message: `PO ${existing.poNumber} berhasil dihapus.`,
+        };
+      });
+
+      if (outcome.ok) deletedIds.push(poId);
+      results.push({ poId, ...outcome });
+    } catch (error) {
+      results.push({
+        poId,
+        poNumber: `PO #${poId}`,
+        ok: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'PO tidak dapat dihapus karena masih terhubung ke dokumen lain.',
+      });
+    }
+  }
+
+  return {
+    deletedIds,
+    deletedCount: deletedIds.length,
+    failedCount: results.length - deletedIds.length,
+    results,
+  };
+}
+
 export interface PurchaseOrderLineInput {
   productId?: number | null;
   sourceSoLineId?: number | null;

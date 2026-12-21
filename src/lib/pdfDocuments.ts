@@ -2658,60 +2658,35 @@ async function renderShippingLabelPdf(
   });
 }
 
-async function renderStandardDocumentPdf(
+function drawStandardDocumentOnDoc(
+  doc: InstanceType<typeof PDFDocumentType>,
   payload: PdfRenderPayload,
   logoBuf: Buffer | null,
-  template?: DocumentPrintTemplateConfig
-): Promise<Buffer> {
-  const PDFDocument = await loadPdfKit();
-  return new Promise((resolve, reject) => {
-    const paperSize =
-      template?.paperSize === 'Letter'
-        ? 'LETTER'
-        : template?.paperSize === 'A5'
-          ? 'A5'
-          : 'A4';
-    const orientation = template?.orientation === 'landscape' ? 'landscape' : 'portrait';
-    const marginTop = Math.round((template?.marginTopMm ?? 14) * MM_TO_PT);
-    const marginRight = Math.round((template?.marginRightMm ?? 14) * MM_TO_PT);
-    const marginBottom = Math.round((template?.marginBottomMm ?? 18) * MM_TO_PT);
-    const marginLeft = Math.round((template?.marginLeftMm ?? 14) * MM_TO_PT);
+  template: DocumentPrintTemplateConfig | undefined,
+  opts: {
+    marginTop: number;
+    marginRight: number;
+    marginLeft: number;
+    reservedBottom: number;
+  }
+): void {
+  const { marginTop, marginRight, marginLeft, reservedBottom } = opts;
+  const startPageIdx = (() => {
+    const r = doc.bufferedPageRange();
+    return r.start + r.count - 1;
+  })();
 
-    const reservedBottom = Math.max(marginBottom, 34);
+  const leftX = marginLeft;
+  const rightX = doc.page.width - marginRight;
+  const contentWidth = rightX - leftX;
+  const pageBottomY = doc.page.height - reservedBottom - 18;
+  const isNarrowPage = contentWidth < 395; // A5 portrait
 
-    const doc = new PDFDocument({
-      size: paperSize,
-      layout: orientation,
-      margins: {
-        top: marginTop,
-        bottom: 0,
-        left: marginLeft,
-        right: marginRight,
-      },
-      bufferPages: true,
-      info: {
-        Title: sanitizePdfText(`${payload.title} - ${payload.docNumber}`),
-        Author: sanitizePdfText(payload.ownerCompany.legalName),
-        Subject: sanitizePdfText(payload.docNumber),
-      },
-    });
-
-    const chunks: Buffer[] = [];
-    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', (err: Error) => reject(err));
-
-    const leftX = marginLeft;
-    const rightX = doc.page.width - marginRight;
-    const contentWidth = rightX - leftX;
-    const pageBottomY = doc.page.height - reservedBottom - 18;
-    const isNarrowPage = contentWidth < 395; // A5 portrait
-
-    const defTemplate = buildDefaultDocumentPrintTemplate(
-      payload.ownerCompany.id,
-      payload.templateDocType
-    );
-    const effectiveTpl = template ?? defTemplate;
+  const defTemplate = buildDefaultDocumentPrintTemplate(
+    payload.ownerCompany.id,
+    payload.templateDocType
+  );
+  const effectiveTpl = template ?? defTemplate;
     const hdrCfg = effectiveTpl.headerConfig;
     const ftrCfg = effectiveTpl.footerConfig;
     const tblCfg = effectiveTpl.tableConfig;
@@ -3409,10 +3384,13 @@ async function renderStandardDocumentPdf(
     }
 
     // =========================================================================
-    // 5. PAGE FOOTER ON EVERY BUFFERED PAGE
+    // 5. PAGE FOOTER ON PAGES BELONGING TO THIS DOCUMENT
     // =========================================================================
     const range = doc.bufferedPageRange();
-    for (let i = range.start; i < range.start + range.count; i++) {
+    const endPageIdx = range.start + range.count;
+    const docPageCount = Math.max(1, endPageIdx - Math.max(range.start, startPageIdx));
+    const safeStart = Math.max(range.start, startPageIdx);
+    for (let i = safeStart; i < endPageIdx; i++) {
       doc.switchToPage(i);
       const prevBottomMargin = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;
@@ -3434,10 +3412,11 @@ async function renderStandardDocumentPdf(
           { width: contentWidth - 105, align: 'left', lineBreak: false, height: 14 }
         );
       if (ftrCfg.showPageNumber) {
+        const localIdx = i - safeStart + 1;
         const pageLabel =
           payload.lang === 'en'
-            ? `Page ${i + 1} of ${range.count}`
-            : `Halaman ${i + 1} dari ${range.count}`;
+            ? `Page ${localIdx} of ${docPageCount}`
+            : `Halaman ${localIdx} dari ${docPageCount}`;
         doc.text(pageLabel, rightX - 105, footerY, {
           width: 105,
           align: 'right',
@@ -3447,9 +3426,90 @@ async function renderStandardDocumentPdf(
       }
       doc.page.margins.bottom = prevBottomMargin;
     }
+}
 
-    doc.end();
+async function renderStandardDocumentPayloads(
+  items: Array<{ payload: PdfRenderPayload; logoBuf: Buffer | null }>,
+  template?: DocumentPrintTemplateConfig,
+  docTitle?: string
+): Promise<Buffer> {
+  if (items.length === 0) {
+    throw new DocumentPdfError('DOCUMENT_NOT_FOUND', 404, 'Tidak ada dokumen untuk dicetak.');
+  }
+  const PDFDocument = await loadPdfKit();
+  return new Promise((resolve, reject) => {
+    const first = items[0].payload;
+    const paperSize =
+      template?.paperSize === 'Letter'
+        ? 'LETTER'
+        : template?.paperSize === 'A5'
+          ? 'A5'
+          : 'A4';
+    const orientation = template?.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const marginTop = Math.round((template?.marginTopMm ?? 14) * MM_TO_PT);
+    const marginRight = Math.round((template?.marginRightMm ?? 14) * MM_TO_PT);
+    const marginBottom = Math.round((template?.marginBottomMm ?? 18) * MM_TO_PT);
+    const marginLeft = Math.round((template?.marginLeftMm ?? 14) * MM_TO_PT);
+    const reservedBottom = Math.max(marginBottom, 34);
+
+    const doc = new PDFDocument({
+      size: paperSize,
+      layout: orientation,
+      margins: {
+        top: marginTop,
+        bottom: 0,
+        left: marginLeft,
+        right: marginRight,
+      },
+      bufferPages: true,
+      info: {
+        Title: sanitizePdfText(docTitle || `${first.title} - ${first.docNumber}`),
+        Author: sanitizePdfText(first.ownerCompany.legalName),
+        Subject: sanitizePdfText(
+          items.length === 1 ? first.docNumber : `${items.length} Purchase Orders`
+        ),
+      },
+    });
+
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', (err: Error) => reject(err));
+
+    try {
+      items.forEach((item, idx) => {
+        if (idx > 0) {
+          doc.addPage({
+            size: paperSize,
+            layout: orientation,
+            margins: {
+              top: marginTop,
+              bottom: 0,
+              left: marginLeft,
+              right: marginRight,
+            },
+          });
+        }
+        drawStandardDocumentOnDoc(doc, item.payload, item.logoBuf, template, {
+          marginTop,
+          marginRight,
+          marginLeft,
+          reservedBottom,
+        });
+      });
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
   });
+}
+
+async function renderStandardDocumentPdf(
+  payload: PdfRenderPayload,
+  logoBuf: Buffer | null,
+  template?: DocumentPrintTemplateConfig
+): Promise<Buffer> {
+  return renderStandardDocumentPayloads([{ payload, logoBuf }], template);
 }
 
 export async function renderPdfByTemplate(
@@ -3542,6 +3602,97 @@ export async function generateDocumentPdf(
     filename: payload.filename,
     docNumber: payload.docNumber,
     ownerCompanyCode: payload.ownerCompany.code,
+  };
+}
+
+export async function generateCombinedPurchaseOrderPdf(
+  poIds: number[],
+  variant: 'purchase_order' | 'rfq',
+  ctx: DocumentPdfRequestContext
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  count: number;
+  ownerCompanyCode: string;
+}> {
+  const uniqueIds = Array.from(
+    new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 100);
+  if (uniqueIds.length === 0) {
+    throw new DocumentPdfError(
+      'INVALID_DOCUMENT_ID',
+      400,
+      'Pilih minimal satu Purchase Order untuk dicetak.'
+    );
+  }
+
+  const fmtCfg: ActiveFormattingConfig = {
+    language: ctx.preferences.language === 'en' ? 'en' : 'id',
+    numberFormat:
+      ctx.preferences.numberFormat === 'en-US' || ctx.preferences.numberFormat === 'space'
+        ? ctx.preferences.numberFormat
+        : 'id-ID',
+    dateFormat:
+      ctx.preferences.dateFormat === 'YYYY-MM-DD' ||
+      ctx.preferences.dateFormat === 'DD MMM YYYY'
+        ? ctx.preferences.dateFormat
+        : 'DD/MM/YYYY',
+  };
+
+  const payloads: PdfRenderPayload[] = [];
+  for (const id of uniqueIds) {
+    const p = await buildPurchaseOrderPayload(id, ctx, fmtCfg);
+    if (variant === 'rfq') {
+      p.title = 'REQUEST FOR QUOTATION (RFQ)';
+      p.categoryLabel = labelText(
+        fmtCfg.language,
+        'PERMINTAAN PENAWARAN',
+        'REQUEST FOR QUOTATION'
+      );
+    }
+    payloads.push(p);
+  }
+
+  const firstOwner = payloads[0].ownerCompany;
+  const template = await getDocumentPrintTemplateForPdf(
+    firstOwner.id,
+    ctx.activeCompany.id,
+    'purchase_order'
+  );
+  const logoCache = new Map<string, Buffer | null>();
+  const items: Array<{ payload: PdfRenderPayload; logoBuf: Buffer | null }> = [];
+  for (const p of payloads) {
+    let logoBuf: Buffer | null = null;
+    if (template.headerConfig.showLogo && p.ownerCompany.logoUrl) {
+      if (!logoCache.has(p.ownerCompany.logoUrl)) {
+        logoCache.set(
+          p.ownerCompany.logoUrl,
+          await fetchCompanyLogoBuffer(p.ownerCompany.logoUrl)
+        );
+      }
+      logoBuf = logoCache.get(p.ownerCompany.logoUrl) ?? null;
+    }
+    items.push({ payload: p, logoBuf });
+  }
+
+  const label = variant === 'rfq' ? 'Request_for_Quotation' : 'Purchase_Orders';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename =
+    payloads.length === 1
+      ? `${variant === 'rfq' ? 'RFQ_' : ''}${payloads[0].filename}`
+      : `${sanitizeFilename(label)}_${payloads.length}_PO_${stamp}.pdf`;
+
+  const buffer = await renderStandardDocumentPayloads(
+    items,
+    template,
+    `${label.replace(/_/g, ' ')} (${payloads.length})`
+  );
+
+  return {
+    buffer,
+    filename,
+    count: payloads.length,
+    ownerCompanyCode: firstOwner.code,
   };
 }
 

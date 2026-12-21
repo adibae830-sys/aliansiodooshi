@@ -85,6 +85,8 @@ import {
   createSalesOrder,
   createShiSalesOrderFromIntercompanyPo,
   createVendorBillFromPurchaseOrder,
+  createVendorBillsBulkFromPurchaseOrders,
+  deletePurchaseOrdersBulk,
   listPoMessages,
   createPoMessage,
   togglePoActivityDone,
@@ -217,6 +219,7 @@ import {
 } from '../db/preferences.ts';
 import {
   DocumentPdfError,
+  generateCombinedPurchaseOrderPdf,
   generateDocumentPdf,
   generateTemplateTestPdf,
   PrintableDocumentType,
@@ -3036,6 +3039,129 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Order.';
         res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/bulk-bills',
+    requireAuth,
+    requireCompanyContext({ allowedCompanyRoles: ['trading'] }),
+    (req: AuthRequest, res, next) => {
+      const targetState = String(req.body?.state || 'draft');
+      const actionKey = targetState === 'posted' ? 'post_invoice' : 'create_draft';
+      return requirePermission('invoicing', actionKey, 0, {
+        requireCrossCompanyFinanceIfHomeShi: true,
+      })(req, res, next);
+    },
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res.status(400).json({ error: 'Pilih minimal satu Purchase Order.' });
+        }
+        const state = req.body?.state === 'posted' ? 'posted' : 'draft';
+        const summary = await createVendorBillsBulkFromPurchaseOrders(
+          req.workspaceUserId!,
+          poIds,
+          { state },
+          getMutationCtx(req)
+        );
+        res.status(200).json(summary);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal menerbitkan Vendor Bill massal.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/bulk-delete',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'cancel' },
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'purchase', action: 'create_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res.status(400).json({ error: 'Pilih minimal satu Purchase Order.' });
+        }
+        const summary = await deletePurchaseOrdersBulk(
+          req.workspaceUserId!,
+          poIds,
+          getMutationCtx(req)
+        );
+        res.status(200).json(summary);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error ? error.message : 'Gagal menghapus Purchase Order.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/bulk-pdf',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.poIds) ? req.body.poIds : [];
+        const poIds = rawIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0);
+        if (poIds.length === 0) {
+          return res
+            .status(400)
+            .json({ error: 'Pilih minimal satu Purchase Order untuk dicetak.' });
+        }
+        const variant = req.body?.variant === 'rfq' ? 'rfq' : 'purchase_order';
+        const prefs = await getUserPreferences(req.dbUser!.id);
+        const result = await generateCombinedPurchaseOrderPdf(poIds, variant, {
+          workspaceUserId: req.workspaceUserId!,
+          actorUserId: req.dbUser!.id,
+          activeCompany: req.activeCompany!,
+          allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
+          allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
+          userRole: req.dbUser!.role,
+          preferences: {
+            language: prefs.language,
+            numberFormat: prefs.numberFormat,
+            dateFormat: prefs.dateFormat,
+          },
+        });
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${result.filename}"`
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Document-Count', String(result.count));
+        res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        return res.status(200).send(result.buffer);
+      } catch (error: unknown) {
+        if (error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat PDF gabungan PO.';
+        return res.status(500).json({ error: msg });
       }
     })
   );

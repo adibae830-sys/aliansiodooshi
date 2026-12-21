@@ -13,7 +13,13 @@ import {
 import { useAuth } from './context/AuthContext';
 import { ShiLoginScreen } from './components/ShiLoginScreen';
 import { ShiPendingApprovalScreen } from './components/ShiPendingApprovalScreen';
-import { apiRequest, apiUploadBinary, isDebugPerfEnabled, logDebugPerf } from './lib/api';
+import {
+  apiDownloadBlob,
+  apiRequest,
+  apiUploadBinary,
+  isDebugPerfEnabled,
+  logDebugPerf,
+} from './lib/api';
 import { applyPreferencesToDocument } from './lib/preferencesTheme';
 import { I18nProvider, translate, translateMenuText } from './lib/i18n';
 import {
@@ -4491,6 +4497,89 @@ export default function App() {
                   }
                 );
                 return res?.message ?? null;
+              }}
+              onBulkCreateVendorBills={async (poIds, state = 'draft') => {
+                const res = await apiRequest<{
+                  createdCount: number;
+                  failedCount: number;
+                  results: Array<{
+                    poId: number;
+                    poNumber: string;
+                    ok: boolean;
+                    invoiceId?: number;
+                    invoiceNumber?: string;
+                    message: string;
+                  }>;
+                }>('/api/purchase-orders/bulk-bills', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify({ poIds, state }),
+                });
+                if (res.createdCount > 0) {
+                  await loadWorkspace({
+                    tables: ['purchaseOrders', 'invoices'],
+                    background: true,
+                    merge: true,
+                    silent: true,
+                  });
+                }
+                return res;
+              }}
+              onBulkDeletePos={async (poIds) => {
+                const res = await apiRequest<{
+                  deletedIds: number[];
+                  deletedCount: number;
+                  failedCount: number;
+                  results: Array<{
+                    poId: number;
+                    poNumber: string;
+                    ok: boolean;
+                    message: string;
+                  }>;
+                }>('/api/purchase-orders/bulk-delete', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify({ poIds }),
+                });
+                if (res.deletedCount > 0) {
+                  setWorkspace((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          purchaseOrders: prev.purchaseOrders.filter(
+                            (po) => !res.deletedIds.includes(po.id)
+                          ),
+                        }
+                      : prev
+                  );
+                  await loadWorkspace({
+                    tables: ['purchaseOrders'],
+                    background: true,
+                    merge: true,
+                    silent: true,
+                  });
+                }
+                return res;
+              }}
+              onBulkPrintPosPdf={async (poIds, variant) => {
+                const { blob, filename } = await apiDownloadBlob(
+                  '/api/purchase-orders/bulk-pdf',
+                  getToken,
+                  {
+                    method: 'POST',
+                    body: JSON.stringify({ poIds, variant }),
+                  }
+                );
+                const fallbackName =
+                  variant === 'rfq'
+                    ? `Request_for_Quotation_${poIds.length}_PO.pdf`
+                    : `Purchase_Orders_${poIds.length}_PO.pdf`;
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename || fallbackName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
               onReceivePo={(poId) =>
                 runAction(

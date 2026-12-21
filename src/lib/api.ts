@@ -113,3 +113,41 @@ export async function apiUploadBinary<T>(
   }
   return data as T;
 }
+
+export async function apiDownloadBlob(
+  path: string,
+  getToken: () => Promise<string | null>,
+  options?: RequestInit
+): Promise<{ blob: Blob; filename: string | null }> {
+  const token = await getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(activeCompanyHeaderId ? { 'X-Company-Id': String(activeCompanyHeaderId) } : {}),
+    ...(selectedCompanyHeaderIds.length > 0
+      ? { 'X-Company-Ids': selectedCompanyHeaderIds.join(',') }
+      : {}),
+    ...((options?.headers as Record<string, string>) || {}),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, {
+    ...options,
+    credentials: 'include',
+    headers,
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || `Gagal mengunduh file (${res.status})`);
+  }
+
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="([^"]+)"/i) || cd.match(/filename=([^;]+)/i);
+  const filename = match ? match[1].trim() : null;
+  const blob = await res.blob();
+  return { blob, filename };
+}

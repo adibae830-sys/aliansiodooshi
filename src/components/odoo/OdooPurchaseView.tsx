@@ -1,25 +1,33 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   BarChart3,
   Building2,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
+  Download,
+  ExternalLink,
   Factory,
   FileText,
   LayoutGrid,
   List,
   Loader2,
   Lock,
+  MessageCircle,
   MoreVertical,
+  Printer,
+  Receipt,
   SlidersHorizontal,
   Star,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -48,6 +56,7 @@ import {
   PurchaseOrderPayload,
 } from './OdooPurchaseFormSheet';
 import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
+import { OdooPurchaseExportModal } from './OdooPurchaseExportModal';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -99,6 +108,36 @@ interface OdooPurchaseViewProps {
     messageId: number,
     done: boolean
   ) => Promise<PoMessage | null>;
+  onBulkCreateVendorBills?: (
+    poIds: number[],
+    state?: 'draft' | 'posted'
+  ) => Promise<{
+    createdCount: number;
+    failedCount: number;
+    results: Array<{
+      poId: number;
+      poNumber: string;
+      ok: boolean;
+      invoiceId?: number;
+      invoiceNumber?: string;
+      message: string;
+    }>;
+  }>;
+  onBulkDeletePos?: (poIds: number[]) => Promise<{
+    deletedIds: number[];
+    deletedCount: number;
+    failedCount: number;
+    results: Array<{
+      poId: number;
+      poNumber: string;
+      ok: boolean;
+      message: string;
+    }>;
+  }>;
+  onBulkPrintPosPdf?: (
+    poIds: number[],
+    variant: 'purchase_order' | 'rfq'
+  ) => Promise<void>;
   onOpenReceiveCmr: (receiptId: number) => void;
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
   onRejectPr?: (prId: number, notes?: string) => Promise<void>;
@@ -221,6 +260,9 @@ export function OdooPurchaseView({
   onLoadPoMessages,
   onCreatePoMessage,
   onTogglePoActivity,
+  onBulkCreateVendorBills,
+  onBulkDeletePos,
+  onBulkPrintPosPdf,
   onOpenReceiveCmr,
   onApprovePr,
   onRejectPr,
@@ -277,6 +319,32 @@ export function OdooPurchaseView({
     loadSavedPoCols()
   );
   const [rfqDateSort, setRfqDateSort] = useState<'none' | 'desc' | 'asc'>('none');
+
+  // Row selection & bulk actions (Odoo 19 style)
+  const [selectedPoIds, setSelectedPoIds] = useState<Set<number>>(() => new Set());
+  const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const printMenuRef = useRef<HTMLDivElement | null>(null);
+  const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const [showPrintMenu, setShowPrintMenu] = useState(false);
+  const [showActionMenu, setShowActionMenu] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState<'bills' | 'delete' | 'pdf_po' | 'pdf_rfq' | null>(null);
+  const [bulkNotice, setBulkNotice] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
+  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [bulkResultModal, setBulkResultModal] = useState<{
+    title: string;
+    summary: string;
+    results: Array<{
+      poId: number;
+      poNumber: string;
+      ok: boolean;
+      message: string;
+    }>;
+  } | null>(null);
 
   const togglePoCol = (key: PoColKey) => {
     setColVisibility((prev) => {
@@ -774,6 +842,314 @@ export function OdooPurchaseView({
     [filteredPos, pageStartIdx, pageEndIdx]
   );
 
+  // Reset row selection whenever filters, search, sort, groupBy, subMenu, or page changes
+  useEffect(() => {
+    setSelectedPoIds(new Set());
+    setShowPrintMenu(false);
+    setShowActionMenu(false);
+  }, [
+    search,
+    activeFilters,
+    customFilters,
+    kpiScope,
+    kpiFilter,
+    rfqDateSort,
+    groupBy,
+    safePage,
+    subMenu,
+  ]);
+
+  // Close dropdown menus on outside click
+  useEffect(() => {
+    if (!showPrintMenu && !showActionMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (showPrintMenu && printMenuRef.current && !printMenuRef.current.contains(target)) {
+        setShowPrintMenu(false);
+      }
+      if (showActionMenu && actionMenuRef.current && !actionMenuRef.current.contains(target)) {
+        setShowActionMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showPrintMenu, showActionMenu]);
+
+  const pagePoIds = useMemo(() => pagedPos.map((po) => po.id), [pagedPos]);
+  const selectedOnPageCount = useMemo(
+    () => pagePoIds.reduce((cnt, id) => cnt + (selectedPoIds.has(id) ? 1 : 0), 0),
+    [pagePoIds, selectedPoIds]
+  );
+  const allOnPageSelected =
+    pagePoIds.length > 0 && selectedOnPageCount === pagePoIds.length;
+  const someOnPageSelected =
+    selectedOnPageCount > 0 && selectedOnPageCount < pagePoIds.length;
+
+  useEffect(() => {
+    if (headerCheckboxRef.current) {
+      headerCheckboxRef.current.indeterminate = someOnPageSelected;
+    }
+  }, [someOnPageSelected]);
+
+  const selectedPos = useMemo(
+    () => data.purchaseOrders.filter((po) => selectedPoIds.has(po.id)),
+    [data.purchaseOrders, selectedPoIds]
+  );
+  const selectedCount = selectedPoIds.size;
+
+  const toggleSelectAllOnPage = () => {
+    setSelectedPoIds((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        for (const id of pagePoIds) next.delete(id);
+      } else {
+        for (const id of pagePoIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectPo = (poId: number) => {
+    setSelectedPoIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(poId)) next.delete(poId);
+      else next.add(poId);
+      return next;
+    });
+  };
+
+  const clearPoSelection = () => {
+    setSelectedPoIds(new Set());
+    setShowPrintMenu(false);
+    setShowActionMenu(false);
+  };
+
+  const deletableSelectedPos = useMemo(
+    () =>
+      selectedPos.filter(
+        (po) =>
+          (po.state === 'rfq' || po.state === 'cancelled') &&
+          !(isShiCompany && po.poScope === 'intercompany_maklon')
+      ),
+    [selectedPos, isShiCompany]
+  );
+  const nonDeletableSelectedPos = useMemo(
+    () =>
+      selectedPos.filter(
+        (po) =>
+          !(
+            (po.state === 'rfq' || po.state === 'cancelled') &&
+            !(isShiCompany && po.poScope === 'intercompany_maklon')
+          )
+      ),
+    [selectedPos, isShiCompany]
+  );
+
+  const exportTargetPos = selectedCount > 0 ? selectedPos : filteredPos;
+  const exportModeLabel =
+    selectedCount > 0
+      ? `Mengekspor ${selectedCount} baris yang dipilih`
+      : `Mengekspor semua hasil filter`;
+
+  const whatsAppVendorGroups = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        vendorId: number;
+        vendorName: string;
+        rawPhone: string | null;
+        waDigits: string | null;
+        poNumbers: string[];
+        totalAmount: number;
+        href: string | null;
+      }
+    >();
+    const normalizeWaPhone = (raw: string | null | undefined): string | null => {
+      if (!raw) return null;
+      const digits = String(raw).replace(/\D/g, '');
+      if (digits.length < 8) return null;
+      if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+      if (digits.startsWith('62')) return digits;
+      if (digits.startsWith('8')) return `62${digits}`;
+      return digits;
+    };
+
+    for (const po of selectedPos) {
+      const vendor = partnerMap.get(po.supplierId);
+      const existing = map.get(po.supplierId);
+      if (existing) {
+        existing.poNumbers.push(po.poNumber);
+        existing.totalAmount += po.totalCost;
+      } else {
+        const waDigits = normalizeWaPhone(vendor?.phone);
+        map.set(po.supplierId, {
+          vendorId: po.supplierId,
+          vendorName: vendor?.name || `Vendor #${po.supplierId}`,
+          rawPhone: vendor?.phone || null,
+          waDigits,
+          poNumbers: [po.poNumber],
+          totalAmount: po.totalCost,
+          href: null,
+        });
+      }
+    }
+
+    const activeCoName =
+      data.activeCompany?.legalName ||
+      data.activeCompany?.shortName ||
+      'Tim Pengadaan';
+    return Array.from(map.values()).map((grp) => {
+      if (!grp.waDigits) return grp;
+      const poListText = grp.poNumbers.join(', ');
+      const msg = [
+        `Halo ${grp.vendorName},`,
+        ``,
+        `Kami dari ${activeCoName} ingin menindaklanjuti dokumen pembelian berikut:`,
+        `Nomor PO/RFQ: ${poListText}`,
+        `Total Estimasi: ${formatIDR(grp.totalAmount)}`,
+        ``,
+        `Mohon konfirmasi ketersediaan dan jadwal pengirimannya. Terima kasih.`,
+      ].join('\n');
+      return {
+        ...grp,
+        href: `https://wa.me/${grp.waDigits}?text=${encodeURIComponent(msg)}`,
+      };
+    });
+  }, [selectedPos, partnerMap, data.activeCompany]);
+
+  const resolvePoExportValue = (po: PurchaseOrder, fieldId: string): string | number => {
+    const supplier = partnerMap.get(po.supplierId);
+    const buyerCo = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
+    const prod = po.productId ? productMap.get(po.productId) : undefined;
+    const poLines = poLinesByPoId.get(po.id) || [];
+    const firstLineDesc = prod?.name || poLines[0]?.description || 'Item PO';
+    const firstLineUom = prod?.uom || poLines[0]?.uom || 'Unit';
+    const stLabel = PO_STATE_LABEL[po.state]?.label || po.state;
+
+    switch (fieldId) {
+      case 'priority':
+        return po.priority ? 'Ya' : 'Tidak';
+      case 'reference':
+        return po.poNumber;
+      case 'vendor':
+        return supplier?.name || '-';
+      case 'vendorPhone':
+        return supplier?.phone || '-';
+      case 'company':
+        return buyerCo?.shortName || buyerCo?.code || '-';
+      case 'buyer':
+        return buyerCo ? buyerCo.shortName : buyerName;
+      case 'rfqDate':
+        return po.createdAt ? formatDate(po.createdAt) : '-';
+      case 'deadline':
+        return po.expectedDate ? formatDate(po.expectedDate) : '-';
+      case 'sourceDoc':
+        return getPoSourceDocs(po);
+      case 'total':
+        return Number(po.totalCost || 0);
+      case 'status':
+        return stLabel;
+      case 'vendorRef':
+        return po.vendorRef || '-';
+      case 'untaxed':
+        return Number(getPoUntaxed(po) || 0);
+      case 'hasBackorder':
+        return getPoHasBackorder(po) ? 'Ya' : 'Tidak';
+      case 'billingStatus':
+        return getPoBillingStatus(po).label;
+      case 'activity':
+        return poLines.length > 1
+          ? `${poLines[0].description} (+${poLines.length - 1} item)`
+          : `${firstLineDesc} (${formatQty(po.qty)} ${firstLineUom})`;
+      case 'qty':
+        return Number(po.qty || 0);
+      case 'shippingAddress':
+        return po.shippingAddress || '-';
+      case 'notes':
+        return po.notes || '-';
+      default:
+        return '';
+    }
+  };
+
+  const handleBulkPrint = async (variant: 'purchase_order' | 'rfq') => {
+    setShowPrintMenu(false);
+    if (!onBulkPrintPosPdf || selectedPos.length === 0) return;
+    setBulkBusy(variant === 'rfq' ? 'pdf_rfq' : 'pdf_po');
+    setBulkNotice(null);
+    try {
+      await onBulkPrintPosPdf(
+        selectedPos.map((p) => p.id),
+        variant
+      );
+      setBulkNotice({
+        tone: 'success',
+        text: `PDF gabungan ${variant === 'rfq' ? 'Request for Quotation' : 'Purchase Order'} (${selectedPos.length} dokumen) berhasil diunduh.`,
+      });
+    } catch (err) {
+      setBulkNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membuat PDF gabungan PO.',
+      });
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const handleBulkCreateBills = async () => {
+    if (!onBulkCreateVendorBills || selectedPos.length === 0) return;
+    setBulkBusy('bills');
+    setBulkNotice(null);
+    try {
+      const res = await onBulkCreateVendorBills(
+        selectedPos.map((p) => p.id),
+        'draft'
+      );
+      setBulkResultModal({
+        title: 'Ringkasan Buat Tagihan (Vendor Bills)',
+        summary: `${res.createdCount} berhasil, ${res.failedCount} gagal / dilewati dari ${res.results.length} PO.`,
+        results: res.results,
+      });
+    } catch (err) {
+      setBulkNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membuat tagihan massal.',
+      });
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!onBulkDeletePos || selectedPos.length === 0) return;
+    setBulkBusy('delete');
+    setBulkNotice(null);
+    try {
+      const res = await onBulkDeletePos(selectedPos.map((p) => p.id));
+      setShowDeleteConfirmModal(false);
+      if (res.deletedCount > 0) {
+        setSelectedPoIds((prev) => {
+          const next = new Set(prev);
+          for (const id of res.deletedIds) next.delete(id);
+          return next;
+        });
+      }
+      setBulkResultModal({
+        title: 'Ringkasan Hapus Purchase Order',
+        summary: `${res.deletedCount} dihapus, ${res.failedCount} gagal / dilewati dari ${res.results.length} PO.`,
+        results: res.results,
+      });
+    } catch (err) {
+      setShowDeleteConfirmModal(false);
+      setBulkNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menghapus Purchase Order.',
+      });
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
   const visiblePoColCount =
     2 + PO_COL_OPTIONS.reduce((count, opt) => count + (colVisibility[opt.key] ? 1 : 0), 0);
 
@@ -1007,34 +1383,176 @@ export function OdooPurchaseView({
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       {/* Control Panel matching Odoo Purchase Screenshots */}
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
-            <button
-              onClick={() => {
-                if (subMenu === 'products') {
-                  setSelectedProductId(null);
-                  setProductFormMode('new');
-                } else if (subMenu === 'vendors') onOpenNewPartner();
-                else openNewRfq();
-              }}
-              className={`px-3 py-1.5 text-xs font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'form'
-                  ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
-                  : 'text-white'
-              }`}
-              style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
-            >
-              Baru
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isOrderMenu && viewMode === 'list' && selectedCount > 0 ? (
+            <>
+              {/* Selected Count Badge (click to deselect) */}
+              <button
+                type="button"
+                onClick={clearPoSelection}
+                title="Klik untuk membatalkan pilihan"
+                className="px-2.5 py-1.5 text-xs font-semibold rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span className="tabular-nums">{selectedCount} dipilih</span>
+                <X className="w-3.5 h-3.5" />
+              </button>
 
-          {isOrderMenu && viewMode !== 'form' && (
-            <button
-              onClick={() => setShowUploadModal(true)}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              Unggah
-            </button>
+              {/* Create Bills */}
+              <button
+                type="button"
+                disabled={bulkBusy !== null || !onBulkCreateVendorBills}
+                onClick={handleBulkCreateBills}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                style={{ backgroundColor: accentColor }}
+              >
+                {bulkBusy === 'bills' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Receipt className="w-3.5 h-3.5" />
+                )}
+                <span>Buat Tagihan</span>
+              </button>
+
+              {/* Print Dropdown */}
+              <div className="relative" ref={printMenuRef}>
+                <button
+                  type="button"
+                  disabled={bulkBusy !== null || !onBulkPrintPosPdf}
+                  onClick={() => {
+                    setShowActionMenu(false);
+                    setShowPrintMenu((p) => !p);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {bulkBusy === 'pdf_po' || bulkBusy === 'pdf_rfq' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5" />
+                  )}
+                  <span>Cetak</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+                {showPrintMenu && (
+                  <div className="absolute left-0 top-full mt-1 w-52 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-40 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleBulkPrint('purchase_order')}
+                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Purchase Order</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBulkPrint('rfq')}
+                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Request for Quotation</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Action Dropdown */}
+              <div className="relative" ref={actionMenuRef}>
+                <button
+                  type="button"
+                  disabled={bulkBusy !== null}
+                  onClick={() => {
+                    setShowPrintMenu(false);
+                    setShowActionMenu((p) => !p);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <span>Aksi</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+                {showActionMenu && (
+                  <div className="absolute left-0 top-full mt-1 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md shadow-lg py-1 z-40 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        setShowExportModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Ekspor</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        setShowWhatsAppModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Pesan WhatsApp</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                    <button
+                      type="button"
+                      disabled={!onBulkDeletePos}
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        setShowDeleteConfirmModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
+                <button
+                  onClick={() => {
+                    if (subMenu === 'products') {
+                      setSelectedProductId(null);
+                      setProductFormMode('new');
+                    } else if (subMenu === 'vendors') onOpenNewPartner();
+                    else openNewRfq();
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
+                    viewMode === 'form'
+                      ? 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      : 'text-white'
+                  }`}
+                  style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
+                >
+                  Baru
+                </button>
+              )}
+
+              {isOrderMenu && viewMode !== 'form' && (
+                <>
+                  <button
+                    onClick={() => setShowUploadModal(true)}
+                    className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                  >
+                    Unggah
+                  </button>
+                  {viewMode === 'list' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowExportModal(true)}
+                      title="Ekspor semua hasil filter"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Ekspor</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </>
           )}
 
           {viewMode === 'form' && isOrderMenu ? (
@@ -1520,7 +2038,14 @@ export function OdooPurchaseView({
                     <thead className="erp-sticky-thead">
                       <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[12px] font-semibold text-slate-800 dark:text-slate-100">
                         <th className="w-10 py-2.5 px-3 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
-                          <input type="checkbox" className="rounded border-slate-300 dark:border-slate-600" />
+                          <input
+                            ref={headerCheckboxRef}
+                            type="checkbox"
+                            checked={allOnPageSelected}
+                            onChange={toggleSelectAllOnPage}
+                            aria-label="Pilih semua PO di halaman ini"
+                            className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600"
+                          />
                         </th>
                         {colVisibility.priority && (
                           <th className="w-10 py-2.5 px-2 text-center" title="Priority">
@@ -1698,19 +2223,31 @@ export function OdooPurchaseView({
                                 const isLate =
                                   po.state !== 'received' && po.expectedDate < todayIso;
 
+                                const isSelected = selectedPoIds.has(po.id);
                                 return (
                                   <tr
                                     key={po.id}
                                     onClick={() => openFormForPo(po)}
-                                    className="hover:bg-[#E6F2F3]/40 dark:hover:bg-slate-800/70 cursor-pointer transition-colors"
+                                    className={`cursor-pointer transition-colors ${
+                                      isSelected
+                                        ? 'bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/45'
+                                        : 'hover:bg-[#E6F2F3]/40 dark:hover:bg-slate-800/70'
+                                    }`}
                                   >
                                     <td
-                                      className="py-2.5 px-3"
+                                      className={`py-2.5 px-3 sticky left-0 z-10 ${
+                                        isSelected
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/60'
+                                          : 'bg-white dark:bg-slate-900/95'
+                                      }`}
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       <input
                                         type="checkbox"
-                                        className="rounded border-slate-300 dark:border-slate-600"
+                                        checked={isSelected}
+                                        onChange={() => toggleSelectPo(po.id)}
+                                        aria-label={`Pilih ${po.poNumber}`}
+                                        className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600"
                                       />
                                     </td>
                                     {colVisibility.priority && (
@@ -3228,6 +3765,288 @@ export function OdooPurchaseView({
                 style={{ backgroundColor: accentColor }}
               >
                 Buat RFQ Manual
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE BULK NOTICE TOAST */}
+      {bulkNotice && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 max-w-md px-4 py-2.5 rounded-md shadow-lg border text-xs flex items-start gap-2 ${
+            bulkNotice.tone === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/90 border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200'
+          }`}
+        >
+          {bulkNotice.tone === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span className="flex-1">{bulkNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setBulkNotice(null)}
+            className="opacity-70 hover:opacity-100 shrink-0"
+            aria-label="Tutup notifikasi"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* ODOO 19 PO EXPORT MODAL */}
+      <OdooPurchaseExportModal
+        isOpen={showExportModal}
+        orders={exportTargetPos}
+        selectionModeLabel={exportModeLabel}
+        accentColor={accentColor}
+        resolveValue={resolvePoExportValue}
+        onClose={() => setShowExportModal(false)}
+        onExported={(msg) => setBulkNotice({ tone: 'success', text: msg })}
+      />
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {showDeleteConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowDeleteConfirmModal(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
+                <Trash2 className="w-4 h-4" />
+                <h3 className="text-sm font-semibold">Konfirmasi Hapus Purchase Order</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirmModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
+              <p className="text-slate-600 dark:text-slate-300">
+                Hanya PO berstatus <strong>RFQ</strong> atau <strong>Cancelled</strong> yang dapat
+                dihapus sesuai aturan perusahaan (RLS). PO yang sudah <strong>Ordered</strong> /{' '}
+                <strong>Received</strong> / <strong>Locked</strong> akan dilewati secara otomatis.
+              </p>
+
+              <div className="rounded border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
+                <div className="font-semibold text-emerald-800 dark:text-emerald-300">
+                  Akan dihapus ({deletableSelectedPos.length})
+                </div>
+                {deletableSelectedPos.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Belum ada PO terpilih yang berstatus RFQ atau Cancelled.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {deletableSelectedPos.map((po) => (
+                      <span
+                        key={po.id}
+                        className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-500/35 font-mono text-[11px] text-slate-800 dark:text-slate-100"
+                      >
+                        {po.poNumber} ({PO_STATE_LABEL[po.state]?.label || po.state})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {nonDeletableSelectedPos.length > 0 && (
+                <div className="rounded border border-amber-200 dark:border-amber-500/35 bg-amber-50/60 dark:bg-amber-950/30 p-3 space-y-1">
+                  <div className="font-semibold text-amber-800 dark:text-amber-300">
+                    Akan dilewati ({nonDeletableSelectedPos.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {nonDeletableSelectedPos.map((po) => (
+                      <span
+                        key={po.id}
+                        className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-500/35 font-mono text-[11px] text-slate-700 dark:text-slate-200"
+                      >
+                        {po.poNumber} ({PO_STATE_LABEL[po.state]?.label || po.state})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirmModal(false)}
+                className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy === 'delete' || deletableSelectedPos.length === 0}
+                onClick={handleConfirmBulkDelete}
+                className="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {bulkBusy === 'delete' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Hapus ({deletableSelectedPos.length})</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WHATSAPP GROUPED BY VENDOR MODAL */}
+      {showWhatsAppModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowWhatsAppModal(false)}
+        >
+          <div
+            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                <MessageCircle className="w-4 h-4" />
+                <h3 className="text-sm font-semibold">Kirim Pesan WhatsApp ke Vendor</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWhatsAppModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 max-h-[60vh] overflow-y-auto">
+              <p className="text-slate-600 dark:text-slate-300">
+                PO dikelompokkan per vendor (satu vendor = satu pesan gabungan nomor PO).
+              </p>
+              {whatsAppVendorGroups.map((grp) => (
+                <div
+                  key={grp.vendorId}
+                  className="p-3 rounded border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      {grp.vendorName}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                      PO: {grp.poNumbers.join(', ')}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Total: {formatIDR(grp.totalAmount)} · Telp:{' '}
+                      {grp.rawPhone || 'Belum tersedia'}
+                    </div>
+                  </div>
+                  {grp.href ? (
+                    <a
+                      href={grp.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <span>Buka WA</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded border border-amber-200 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-[11px] shrink-0">
+                      Nomor belum valid
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowWhatsAppModal(false)}
+                className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK ACTION RESULT SUMMARY MODAL (Bills / Delete) */}
+      {bulkResultModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setBulkResultModal(null)}
+        >
+          <div
+            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {bulkResultModal.title}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {bulkResultModal.summary}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkResultModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 max-h-[60vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {bulkResultModal.results.map((r) => (
+                <div key={`${r.poId}-${r.poNumber}`} className="py-2 flex items-start gap-2.5">
+                  {r.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 mr-2">
+                      {r.poNumber}
+                    </span>
+                    <span
+                      className={
+                        r.ok
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-rose-700 dark:text-rose-300'
+                      }
+                    >
+                      {r.message}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex justify-end gap-2">
+              {bulkResultModal.title.includes('Tagihan') && onOpenVendorBills && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkResultModal(null);
+                    onOpenVendorBills();
+                  }}
+                  className="px-3.5 py-1.5 rounded text-white font-semibold"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  Lihat Tagihan Vendor
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBulkResultModal(null)}
+                className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
+              >
+                Tutup
               </button>
             </div>
           </div>
