@@ -46,6 +46,8 @@ import {
   CustomFilterRule as SharedCustomFilterRule,
   OdooSearchBar,
 } from './OdooSearchBar';
+import { getMaklonQueueSummary } from '../../lib/tradingMaklonPos';
+import { MaklonDrawerTab, TradingMaklonPoQueue } from './TradingMaklonPoQueue';
 
 export type SalesSubMenu =
   | 'quotations'
@@ -620,14 +622,52 @@ export function OdooSalesView({
   }, [data.allCompanies, data.companies]);
 
   const isShiCompany = data.activeCompany?.companyRole === 'manufacturer_maklon';
-  const incomingMaklonPos = useMemo(() => {
-    if (!isShiCompany) return [];
-    return data.purchaseOrders.filter(
-      (po) =>
-        po.poScope === 'intercompany_maklon' &&
-        (po.state === 'sent' || po.state === 'ordered')
+  const [maklonDrawerOpen, setMaklonDrawerOpen] = useState(false);
+  const [maklonDrawerTab, setMaklonDrawerTab] = useState<MaklonDrawerTab>('unprocessed');
+  const [maklonBannerDismissed, setMaklonBannerDismissed] = useState(false);
+  const [optimisticProcessedPoIds, setOptimisticProcessedPoIds] = useState<number[]>([]);
+  const [reviewedMaklonPoIds, setReviewedMaklonPoIds] = useState<number[]>([]);
+
+  const maklonQueue = useMemo(() => {
+    if (!isShiCompany) {
+      return {
+        unprocessed: [],
+        processed: [],
+        unprocessedCount: 0,
+        processedCount: 0,
+      };
+    }
+    return getMaklonQueueSummary(
+      data.purchaseOrders,
+      data.salesOrders,
+      optimisticProcessedPoIds
     );
-  }, [isShiCompany, data.purchaseOrders]);
+  }, [isShiCompany, data.purchaseOrders, data.salesOrders, optimisticProcessedPoIds]);
+
+  const unprocessedMaklonPos = maklonQueue.unprocessed;
+  const processedMaklonPos = maklonQueue.processed;
+  const unprocessedMaklonCount = maklonQueue.unprocessedCount;
+
+  const hasNewMaklonItems = useMemo(() => {
+    if (unprocessedMaklonPos.length === 0) return false;
+    const reviewedSet = new Set(reviewedMaklonPoIds);
+    return unprocessedMaklonPos.some((po) => !reviewedSet.has(po.id));
+  }, [unprocessedMaklonPos, reviewedMaklonPoIds]);
+
+  const handleMaklonDrawerOpenChange = (open: boolean) => {
+    setMaklonDrawerOpen(open);
+    if (open && unprocessedMaklonPos.length > 0) {
+      setReviewedMaklonPoIds((prev) => {
+        const next = new Set(prev);
+        unprocessedMaklonPos.forEach((po) => next.add(po.id));
+        return Array.from(next);
+      });
+    }
+  };
+
+  const handleMaklonPoProcessed = (poId: number) => {
+    setOptimisticProcessedPoIds((prev) => (prev.includes(poId) ? prev : [...prev, poId]));
+  };
 
   const selectedSo: SalesOrder | null =
     selectedSoId !== null
@@ -2635,114 +2675,50 @@ export function OdooSalesView({
                           </span>
                         </div>
                       </div>
+                      {isShiCompany && !isLoading && unprocessedMaklonCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMaklonDrawerTab('unprocessed');
+                            handleMaklonDrawerOpenChange(true);
+                          }}
+                          className="px-2.5 py-1.5 rounded-md bg-teal-50 border border-teal-200 hover:bg-teal-100 transition-colors text-left"
+                        >
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
+                            PO Maklon Masuk
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-teal-900 flex items-center gap-1.5">
+                            <span>{unprocessedMaklonCount} belum diproses</span>
+                          </div>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {/* Antrean PO Jasa Maklon Masuk dari Trading (PT SHI) */}
-                {isShiCompany && incomingMaklonPos.length > 0 && (
-                  <div className="mx-4 mb-3 bg-[#E6F2F3]/75 border border-[#017E84]/35 rounded-md p-3.5 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Factory className="w-4 h-4 text-[#017E84]" />
-                        <h3 className="text-xs font-bold text-slate-900">
-                          PO Jasa Maklon Masuk dari Trading ({incomingMaklonPos.length})
-                        </h3>
-                      </div>
-                      <span className="text-[11px] text-[#017E84] font-medium">
-                        Terima PO Trading → Buat Draft SO Jasa Maklon PT SHI
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-                      {incomingMaklonPos.map((po) => {
-                        const buyerCo = po.buyerCompanyId
-                          ? companyMap.get(po.buyerCompanyId)
-                          : undefined;
-                        const poLines = (data.purchaseOrderLines || []).filter(
-                          (l) => l.purchaseOrderId === po.id
-                        );
-                        const itemSummary =
-                          poLines.length > 0
-                            ? poLines
-                                .map(
-                                  (l) =>
-                                    `${l.description} (${formatQty(Number(l.qtyOrdered))} ${l.uom})`
-                                )
-                                .join(', ')
-                            : `${productMap.get(po.productId ?? 0)?.name || 'Jasa Maklon'} (${formatQty(Number(po.qty))})`;
-                        const existingShiSo = data.salesOrders.find(
-                          (s) => s.sourceIntercompanyPoId === po.id && s.state !== 'cancelled'
-                        );
-                        return (
-                          <div
-                            key={po.id}
-                            className="bg-white border border-slate-200 rounded px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="px-1.5 py-0.5 rounded bg-teal-700 text-white text-[10px] font-bold uppercase inline-flex items-center gap-1">
-                                  <Building2 className="w-2.5 h-2.5" />
-                                  {buyerCo?.code || 'TRD'}
-                                </span>
-                                <span className="font-mono font-bold text-[#017E84]">
-                                  {po.poNumber}
-                                </span>
-                                <span className="text-slate-400">·</span>
-                                <span className="text-slate-600 truncate">
-                                  {buyerCo?.legalName || 'Trading Company'}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-slate-700 truncate">
-                                {itemSummary}
-                              </div>
-                              <div className="text-[11px] text-slate-500 font-mono">
-                                Target: {po.expectedDate} · Nilai: {formatIDR(po.totalCost)}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {onOpenPurchaseOrder && (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenPurchaseOrder(po.id)}
-                                  className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
-                                >
-                                  Lihat PO
-                                </button>
-                              )}
-                              {existingShiSo ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openForm(existingShiSo)}
-                                  className="px-3 py-1.5 text-[11px] font-semibold bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded whitespace-nowrap"
-                                >
-                                  Buka SO SHI ({existingShiSo.orderNumber})
-                                </button>
-                              ) : (
-                                onCreateShiSoFromPo && (
-                                  <button
-                                    type="button"
-                                    disabled={busyId === `shi-so-from-po-${po.id}`}
-                                    onClick={() => onCreateShiSoFromPo(po.id)}
-                                    className="px-3 py-1.5 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
-                                    style={{ backgroundColor: accentColor }}
-                                  >
-                                    {busyId === `shi-so-from-po-${po.id}` && (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    )}
-                                    <span>
-                                      {busyId === `shi-so-from-po-${po.id}`
-                                        ? 'Membuat SO...'
-                                        : 'Buat SO Maklon SHI'}
-                                    </span>
-                                  </button>
-                                )
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                {/* Antrean PO Jasa Maklon Masuk dari Trading (Compact Collapsible Banner + Drawer) */}
+                {isShiCompany && !isLoading && (
+                  <TradingMaklonPoQueue
+                    unprocessedPos={unprocessedMaklonPos}
+                    processedPos={processedMaklonPos}
+                    purchaseOrderLines={data.purchaseOrderLines || []}
+                    salesOrders={data.salesOrders}
+                    companyMap={companyMap}
+                    productMap={productMap}
+                    accentColor={accentColor}
+                    busyId={busyId}
+                    drawerOpen={maklonDrawerOpen}
+                    onDrawerOpenChange={handleMaklonDrawerOpenChange}
+                    activeTab={maklonDrawerTab}
+                    onActiveTabChange={setMaklonDrawerTab}
+                    dismissed={maklonBannerDismissed}
+                    onDismiss={() => setMaklonBannerDismissed(true)}
+                    hasNewItems={hasNewMaklonItems}
+                    onOpenPurchaseOrder={onOpenPurchaseOrder}
+                    onCreateShiSoFromPo={onCreateShiSoFromPo}
+                    onOpenSalesOrder={(so) => openForm(so)}
+                    onPoProcessed={handleMaklonPoProcessed}
+                  />
                 )}
 
                 {/* Full-Width Edge-to-Edge Sales Table matching image_a5a229b2.png */}
