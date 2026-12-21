@@ -58,6 +58,7 @@ import { ProductFormPayload } from './components/odoo/OdooProductFormSheet';
 import { ErpModals, ModalKind } from './components/ErpModals';
 import { ErpActionsProvider } from './context/ErpActionsContext';
 import { SkeletonAppShell, SkeletonStat, SkeletonTable } from './components/ui/Skeleton';
+import { OrbitLoadingPill } from './components/ui/OrbitLoadingPill';
 
 const APP_TITLES: Record<OdooAppKey, string> = {
   home: 'Aplikasi',
@@ -2421,14 +2422,15 @@ export default function App() {
               style={{ backgroundColor: accentColor }}
             />
           </div>
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed top-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none bg-slate-900/90 text-white px-3.5 py-1.5 rounded-full shadow-lg text-xs font-medium inline-flex items-center gap-2 border border-white/10"
-          >
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-            <span>{tApp('common.processing')}</span>
-          </div>
+          <OrbitLoadingPill
+            company={currentCompany}
+            logoUrl={navbarLogoSrc}
+            accentColor={accentColor}
+            label={tApp('common.processing')}
+            subtitle={companyBrandName}
+            variant="auto"
+            positioning="fixed"
+          />
         </>
       )}
 

@@ -381,3 +381,108 @@ html[data-resolved-theme="dark"] svg line[stroke="#e2e8f0"],
 html[data-resolved-theme="dark"] svg line[stroke="#cbd5e1"] {
   stroke: #2a3b4d;
 }
+
+/* ============================================================================
+   ORBIT SWOOSH PULSE LOADING PILL (GPU-accelerated, zero heavy dependencies)
+   ============================================================================ */
+
+@keyframes orbit-swoosh-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-swoosh-dash {
+  0% {
+    stroke-dasharray: 18 96;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 56 58;
+    stroke-dashoffset: -28;
+  }
+  100% {
+    stroke-dasharray: 18 96;
+    stroke-dashoffset: -114;
+  }
+}
+
+@keyframes orbit-logo-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.22;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.42;
+  }
+}
+
+@keyframes orbit-progress-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.orbit-swoosh-spin {
+  transform-origin: center;
+  animation: orbit-swoosh-spin 1.65s linear infinite;
+  will-change: transform;
+}
+
+.orbit-swoosh-dash {
+  animation: orbit-swoosh-dash 2.1s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.orbit-logo-pulse {
+  animation: orbit-logo-pulse 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.orbit-progress-indeterminate {
+  animation: orbit-progress-indeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+/* Auto-theme glassmorphic surface adapting to html[data-resolved-theme="dark"] */
+.orbit-pill-auto {
+  background-color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(226, 232, 240, 0.85);
+  color: #0f172a;
+}
+
+html[data-resolved-theme="dark"] .orbit-pill-auto {
+  background-color: rgba(15, 23, 34, 0.84) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-resolved-theme="dark"] .orbit-pill-auto .orbit-pill-subtitle {
+  color: #94a3b8 !important;
+}
+
+html[data-resolved-theme="dark"] .orbit-pill-auto .orbit-pill-track {
+  background-color: rgba(148, 163, 184, 0.2) !important;
+}
+
+html[data-resolved-theme="dark"] .orbit-pill-auto .orbit-pill-logo-well {
+  background-color: rgba(15, 23, 42, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-swoosh-spin,
+  .orbit-swoosh-dash,
+  .orbit-logo-pulse,
+  .orbit-progress-indeterminate {
+    animation: none !important;
+  }
+}
+

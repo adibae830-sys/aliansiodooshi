@@ -33,6 +33,7 @@ import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { UserAccessManagementPanel } from './UserAccessManagementPanel';
 import { useI18n } from '../../lib/i18n';
 import { SkeletonTable } from '../ui/Skeleton';
+import { OrbitLoadingPillDemo } from '../ui/OrbitLoadingPillDemo';
 
 export type SettingsSubMenu =
   | 'general'
@@ -2610,6 +2611,11 @@ export function OdooSettingsView({
                   })}
                 </div>
               </div>
+
+              <OrbitLoadingPillDemo
+                companies={data.allCompanies || (activeCompany ? [activeCompany] : [])}
+                activeAccentColor={accentColor}
+              />
             </div>
           )}
 
