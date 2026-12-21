@@ -13,6 +13,7 @@ import {
 import { CompanyProfile, RegisteredCompanyUser } from '../../types/erp';
 import type { SettingsSubMenu, UserCompanyAssignmentDraft } from './OdooSettingsView';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
+import { SkeletonCards } from '../ui/Skeleton';
 
 export interface RolePresetMeta {
   label: string;
@@ -229,6 +230,7 @@ interface UserAccessManagementPanelProps {
   appLabels: Record<string, string>;
   accentColor: string;
   busyId: string | null;
+  isLoading?: boolean;
   jobDeskPresets: Record<string, RolePresetMeta>;
   getDefaultActionsForRole: (role: string, isTrading: boolean) => Record<string, string[]>;
   userDrafts: Record<number, { role: string; department: string; allowedModules: string[] }>;
@@ -271,6 +273,7 @@ export function UserAccessManagementPanel({
   appLabels,
   accentColor,
   busyId,
+  isLoading = false,
   jobDeskPresets,
   getDefaultActionsForRole,
   userDrafts,
@@ -755,6 +758,10 @@ export function UserAccessManagementPanel({
         />
 
         <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5">
+          {isLoading ? (
+            <SkeletonCards count={4} columnsClassName="grid-cols-1" />
+          ) : (
+            <>
           {filteredUsers.map((u) => {
             const isSelected = selectedUser?.id === u.id;
             const uName =
@@ -838,6 +845,8 @@ export function UserAccessManagementPanel({
               resetLabel="Reset Pencarian"
               className="border border-dashed border-slate-200 rounded-lg"
             />
+          )}
+            </>
           )}
         </div>
       </section>

@@ -41,6 +41,7 @@ import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooExportModal } from './OdooExportModal';
 import { OdooSalesSubViews } from './OdooSalesSubViews';
+import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import {
   CustomFilterRule as SharedCustomFilterRule,
   OdooSearchBar,
@@ -76,6 +77,7 @@ interface OdooSalesViewProps {
   data: ErpWorkspace;
   subMenu: SalesSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onCreateSo: (payload: SalesOrderPayload, confirmAfter?: boolean) => Promise<number | void>;
   onUpdateDraftSo: (soId: number, payload: SalesOrderPayload) => Promise<void>;
   onCancelSo: (soId: number) => Promise<void>;
@@ -320,6 +322,7 @@ export function OdooSalesView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onCreateSo,
   onUpdateDraftSo,
   onCancelSo,
@@ -2911,6 +2914,10 @@ export function OdooSalesView({
                       </thead>
 
                       <tbody className="divide-y divide-slate-100 text-xs">
+                        {isLoading ? (
+                          <SkeletonTable bodyOnly rows={6} cols={visibleColCount + 1} />
+                        ) : (
+                        <>
                         {groupedOrders.map((grp) => {
                           const isCollapsed = Boolean(collapsedGroups[grp.groupLabel]);
                           const grpSum = grp.rows.reduce((acc, s) => acc + s.totalAmount, 0);
@@ -2968,7 +2975,7 @@ export function OdooSalesView({
                           );
                         })}
 
-                        {filteredOrders.length === 0 && (
+                        {!isLoading && filteredOrders.length === 0 && (
                           <tr>
                             <td
                               colSpan={visibleColCount + 1}
@@ -2992,6 +2999,8 @@ export function OdooSalesView({
                               )}
                             </td>
                           </tr>
+                        )}
+                        </>
                         )}
                       </tbody>
 
@@ -3037,6 +3046,9 @@ export function OdooSalesView({
             )}
 
             {viewMode === 'kanban' && (
+              isLoading ? (
+                <SkeletonCards count={8} columnsClassName="grid-cols-1 md:grid-cols-4" />
+              ) : (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 {SO_STEPS.map((col) => {
                   const items = filteredOrders.filter((s) =>
@@ -3090,6 +3102,7 @@ export function OdooSalesView({
                   );
                 })}
               </div>
+              )
             )}
 
             {viewMode === 'map' && (
@@ -3170,7 +3183,9 @@ export function OdooSalesView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {Array.from(
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={4} />
+                    ) : Array.from(
                       filteredOrders
                         .reduce((map, so) => {
                           const prev = map.get(so.clientId) || {

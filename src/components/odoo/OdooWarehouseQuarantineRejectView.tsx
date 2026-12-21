@@ -23,6 +23,7 @@ import {
 } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
+import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 
 export interface CreateGoodsReceiptPayload {
   poId: number;
@@ -42,6 +43,7 @@ export interface CreateGoodsReceiptPayload {
 interface OdooWarehouseQuarantineRejectViewProps {
   data: ErpWorkspace;
   busyId: string | null;
+  isLoading?: boolean;
   onCreateGoodsReceipt: (payload: CreateGoodsReceiptPayload) => Promise<void>;
   onCreateQcFromGr: (grId: number, notes?: string) => Promise<void>;
   onSubmitSorting: (
@@ -83,6 +85,7 @@ interface GrLineDraft {
 export function OdooWarehouseQuarantineRejectView({
   data,
   busyId,
+  isLoading = false,
   onCreateGoodsReceipt,
   onCreateQcFromGr,
   onSubmitSorting,
@@ -465,6 +468,10 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
+                <SkeletonTable bodyOnly rows={5} cols={7} />
+              ) : (
+                <>
               {filteredGoodsReceipts.map((gr) => {
                 const po = poMap.get(gr.poId);
                 const sup = partnerMap.get(gr.supplierId);
@@ -573,6 +580,8 @@ export function OdooWarehouseQuarantineRejectView({
                   </td>
                 </tr>
               )}
+                </>
+              )}
             </tbody>
           </table>
         </div>
@@ -603,6 +612,10 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
+                <SkeletonTable bodyOnly rows={5} cols={7} />
+              ) : (
+                <>
               {filteredSortingRecords.map((sr) => {
                 const prod = productMap.get(sr.productId);
                 const qtyTotal = Number(sr.qtyToSort || 0);
@@ -730,6 +743,8 @@ export function OdooWarehouseQuarantineRejectView({
                   </td>
                 </tr>
               )}
+                </>
+              )}
             </tbody>
           </table>
         </div>
@@ -761,6 +776,10 @@ export function OdooWarehouseQuarantineRejectView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
+                <SkeletonTable bodyOnly rows={5} cols={8} />
+              ) : (
+                <>
               {filteredIncomingQcs.map((qc) => {
                 const prod = productMap.get(qc.productId);
                 const gr = qc.grId ? grMap.get(qc.grId) : null;
@@ -854,6 +873,8 @@ export function OdooWarehouseQuarantineRejectView({
                   </td>
                 </tr>
               )}
+                </>
+              )}
             </tbody>
           </table>
         </div>
@@ -905,6 +926,10 @@ export function OdooWarehouseQuarantineRejectView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={5} cols={6} />
+                ) : (
+                  <>
                 {filteredRejects.map((rej) => {
                   const prod = productMap.get(rej.productId);
                   const ownerCo = rej.ownerCompanyId ? companyMap.get(rej.ownerCompanyId) : null;
@@ -959,6 +984,8 @@ export function OdooWarehouseQuarantineRejectView({
                     </td>
                   </tr>
                 )}
+                  </>
+                )}
               </tbody>
             </table>
           </div>
@@ -980,6 +1007,12 @@ export function OdooWarehouseQuarantineRejectView({
             </button>
           </div>
           <div className="divide-y divide-slate-200 text-xs">
+            {isLoading ? (
+              <div className="p-4">
+                <SkeletonCards count={2} columnsClassName="grid-cols-1" />
+              </div>
+            ) : (
+              <>
             {filteredVendorReturns.map((vr) => {
               const po = poMap.get(vr.poId);
               const sup = partnerMap.get(vr.supplierId);
@@ -1123,6 +1156,8 @@ export function OdooWarehouseQuarantineRejectView({
                 onReset={() => setSearch('')}
                 resetLabel="Reset Pencarian"
               />
+            )}
+              </>
             )}
           </div>
         </div>

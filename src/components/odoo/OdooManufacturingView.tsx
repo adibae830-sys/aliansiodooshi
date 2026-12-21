@@ -31,6 +31,7 @@ import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet
 import { SalesOrderPayload } from './OdooSalesFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { ManufacturingOrderDetailView } from './ManufacturingOrderDetailView';
+import { SkeletonCards, SkeletonForm, SkeletonStat, SkeletonTable } from '../ui/Skeleton';
 import {
   deriveMoNextActivity,
   formatMoSource,
@@ -58,6 +59,7 @@ interface OdooManufacturingViewProps {
   data: ErpWorkspace;
   subMenu: ManufacturingSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   initialMoId?: number | null;
   onChangeSubMenu?: (sub: ManufacturingSubMenu) => void;
   onOpenNewBom: () => void;
@@ -351,6 +353,7 @@ export function OdooManufacturingView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   initialMoId,
   onChangeSubMenu,
   onOpenNewBom,
@@ -957,6 +960,14 @@ export function OdooManufacturingView({
   const pageStartItem = filteredMos.length === 0 ? 0 : (safePage - 1) * MO_PAGE_SIZE + 1;
   const pageEndItem = Math.min(safePage * MO_PAGE_SIZE, filteredMos.length);
 
+  if (subMenu === 'operations' && viewMode === 'form' && !selectedMo && isLoading) {
+    return (
+      <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent p-4 sm:p-6">
+        <SkeletonForm fields={8} />
+      </div>
+    );
+  }
+
   if (subMenu === 'operations' && viewMode === 'form' && selectedMo) {
     return (
       <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
@@ -1529,7 +1540,9 @@ export function OdooManufacturingView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
-                        {filteredMos.length === 0 ? (
+                        {isLoading ? (
+                          <SkeletonTable bodyOnly rows={6} cols={activeColumnCount} />
+                        ) : filteredMos.length === 0 ? (
                           <tr>
                             <td colSpan={activeColumnCount} className="py-12 px-6 text-center">
                               <div className="max-w-md mx-auto space-y-3">
@@ -1861,6 +1874,9 @@ export function OdooManufacturingView({
             )}
 
             {viewMode === 'kanban' && (
+              isLoading ? (
+                <SkeletonCards count={6} columnsClassName="grid-cols-1 md:grid-cols-3 xl:grid-cols-6" />
+              ) : (
               <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3 w-full">
                 {MO_STAGES.map((col) => {
                   const items = filteredMos.filter((m) => m.stage === col.key);
@@ -1909,6 +1925,7 @@ export function OdooManufacturingView({
                   );
                 })}
               </div>
+              )
             )}
 
             {viewMode === 'calendar' && (
@@ -1919,6 +1936,7 @@ export function OdooManufacturingView({
                 soMap={soMap}
                 data={data}
                 todayIso={todayIso}
+                isLoading={isLoading}
                 onOpenMo={openMoForm}
               />
             )}
@@ -1928,7 +1946,7 @@ export function OdooManufacturingView({
             )}
 
             {viewMode === 'graph' && (
-              <ManufacturingGraphView mos={filteredMos} productMap={productMap} />
+              <ManufacturingGraphView mos={filteredMos} productMap={productMap} isLoading={isLoading} />
             )}
 
             {viewMode === 'activity' && (
@@ -1939,6 +1957,7 @@ export function OdooManufacturingView({
                 soMap={soMap}
                 data={data}
                 todayIso={todayIso}
+                isLoading={isLoading}
                 onOpenMo={openMoForm}
               />
             )}
@@ -2093,7 +2112,9 @@ export function OdooManufacturingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {groupedBoms.map((grp) => (
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={6} cols={9} />
+                      ) : groupedBoms.map((grp) => (
                         <Fragment key={grp.label || 'all'}>
                           {groupBy && (
                             <tr className="bg-slate-50/90 font-semibold text-slate-800">
@@ -3280,7 +3301,9 @@ export function OdooManufacturingView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {groupedProducts.map((grp) => (
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={6} cols={5} />
+                  ) : groupedProducts.map((grp) => (
                     <Fragment key={grp.label || 'all'}>
                       {groupBy && (
                         <tr className="bg-slate-50/90 font-semibold text-slate-800">
@@ -3449,6 +3472,9 @@ export function OdooManufacturingView({
                 </div>
               </div>
 
+              {isLoading ? (
+                <SkeletonStat count={4} />
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-lg p-5">
                   <p className="text-xs text-slate-500">MO Terfilter</p>
@@ -3475,6 +3501,7 @@ export function OdooManufacturingView({
                   </p>
                 </div>
               </div>
+              )}
 
               {/* Tabel Yield per BoM */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -3500,7 +3527,9 @@ export function OdooManufacturingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {yieldByBomRows.length === 0 ? (
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={5} cols={7} />
+                      ) : yieldByBomRows.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
                             Tidak ada data MO pada filter ini.
@@ -3565,7 +3594,9 @@ export function OdooManufacturingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredReportMos.slice(0, 50).map((m) => {
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={5} cols={7} />
+                      ) : filteredReportMos.slice(0, 50).map((m) => {
                         const prod = productMap.get(m.productId);
                         const isLate =
                           m.stage !== 'done' &&
@@ -3607,7 +3638,7 @@ export function OdooManufacturingView({
                 </div>
               </div>
 
-              <ManufacturingGraphView mos={filteredReportMos} productMap={productMap} />
+              <ManufacturingGraphView mos={filteredReportMos} productMap={productMap} isLoading={isLoading} />
               <ManufacturingPivotView mos={filteredReportMos} productMap={productMap} />
             </div>
           );
@@ -3617,6 +3648,7 @@ export function OdooManufacturingView({
           <ManufacturingConfigView
             data={data}
             busyId={busyId}
+            isLoading={isLoading}
             onCreateWorkcenter={onCreateWorkcenter}
             onUpdateWorkcenter={onUpdateWorkcenter}
             onSwitchSubMenu={onChangeSubMenu}

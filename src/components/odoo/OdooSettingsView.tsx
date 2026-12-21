@@ -32,6 +32,7 @@ import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPane
 import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { UserAccessManagementPanel } from './UserAccessManagementPanel';
 import { useI18n } from '../../lib/i18n';
+import { SkeletonTable } from '../ui/Skeleton';
 
 export type SettingsSubMenu =
   | 'general'
@@ -57,6 +58,7 @@ interface OdooSettingsViewProps {
   data: ErpWorkspace;
   subMenu: SettingsSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onChangeSubMenu: (sub: SettingsSubMenu) => void;
   onSaveSettings: (payload: Record<string, unknown>) => Promise<void>;
   onCreateMember: (payload: {
@@ -497,6 +499,7 @@ export function OdooSettingsView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onChangeSubMenu,
   onSaveSettings,
   onCreateMember,
@@ -1954,6 +1957,10 @@ export function OdooSettingsView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
+                        {isLoading || loadingSequences ? (
+                          <SkeletonTable bodyOnly rows={5} cols={7} />
+                        ) : (
+                          <>
                         {sequences.map((seq) => {
                           const d = sequenceDrafts[seq.id] || {
                             prefix: seq.prefix,
@@ -2061,6 +2068,8 @@ export function OdooSettingsView({
                               Belum ada urutan nomor dokumen terdaftar untuk perusahaan ini.
                             </td>
                           </tr>
+                        )}
+                          </>
                         )}
                       </tbody>
                     </table>
@@ -2312,6 +2321,7 @@ export function OdooSettingsView({
                 appLabels={appLabels}
                 accentColor={accentColor}
                 busyId={busyId}
+                isLoading={isLoading}
                 jobDeskPresets={JOB_DESK_PRESETS}
                 getDefaultActionsForRole={getClientDefaultActionsForRole}
                 userDrafts={userDrafts}

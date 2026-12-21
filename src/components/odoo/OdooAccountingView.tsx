@@ -45,6 +45,7 @@ import { OdooChartOfAccountsView } from './OdooChartOfAccountsView';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import { SkeletonTable } from '../ui/Skeleton';
 
 export type AccountingSubMenu =
   | 'dashboard'
@@ -137,6 +138,7 @@ interface OdooAccountingViewProps {
   data: ErpWorkspace;
   subMenu: AccountingSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onChangeSubMenu: (sub: AccountingSubMenu) => void;
   onCreateInvoice: (payload: CreateInvoicePayload) => Promise<void>;
   onUpdateInvoiceState: (invoiceId: number, state: string) => Promise<void>;
@@ -364,6 +366,7 @@ export function OdooAccountingView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onChangeSubMenu,
   onCreateInvoice,
   onUpdateInvoiceState,
@@ -1113,6 +1116,7 @@ export function OdooAccountingView({
         accounts={data.accounts}
         accentColor={accentColor}
         busyId={busyId}
+        isLoading={isLoading}
         onCreateAccount={onCreateAccount}
         onUpdateAccount={onUpdateAccount}
         onImportAccounts={onImportAccounts}
@@ -2375,6 +2379,10 @@ export function OdooAccountingView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={6} cols={8} />
+                    ) : (
+                      <>
                     {groupedMoves.map((grp) => {
                       const isCollapsed = Boolean(collapsedGroups[grp.label]);
                       const grpSum = grp.rows.reduce((s, x) => s + x.amount, 0);
@@ -2517,6 +2525,8 @@ export function OdooAccountingView({
                         </td>
                       </tr>
                     )}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2573,6 +2583,10 @@ export function OdooAccountingView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={6} cols={9} />
+                    ) : (
+                      <>
                     {filteredPayments.map((pay) => {
                       const partner = pay.partnerId ? partnerMap.get(pay.partnerId) : undefined;
                       const inv = pay.invoiceId
@@ -2647,6 +2661,8 @@ export function OdooAccountingView({
                         </td>
                       </tr>
                     )}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2672,6 +2688,10 @@ export function OdooAccountingView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={6} cols={8} />
+                  ) : (
+                    <>
                   {filteredJournalEntries.map((je) => {
                     const j = je.journalId ? journalMap.get(je.journalId) : undefined;
                     const isExpanded = expandedJeId === je.id;
@@ -2816,6 +2836,8 @@ export function OdooAccountingView({
                         Belum ada Entri Jurnal di Buku Besar perusahaan ini. Posting faktur/tagihan atau buat Jurnal Manual.
                       </td>
                     </tr>
+                  )}
+                    </>
                   )}
                 </tbody>
               </table>
@@ -4328,6 +4350,10 @@ export function OdooAccountingView({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
+                          {isLoading ? (
+                            <SkeletonTable bodyOnly rows={5} cols={7} />
+                          ) : (
+                            <>
                           {aging.rows.map((r) => (
                             <Fragment key={r.partnerId}>
                               <tr className="font-medium bg-slate-50/40">
@@ -4381,6 +4407,8 @@ export function OdooAccountingView({
                                 Tidak ada saldo terbuka per {reportDateTo}.
                               </td>
                             </tr>
+                          )}
+                            </>
                           )}
                         </tbody>
                         <tfoot>

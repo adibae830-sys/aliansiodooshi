@@ -2,18 +2,21 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
 import { ErpWorkspace, Partner } from '../../types/erp';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import { SkeletonCards } from '../ui/Skeleton';
 
 export type ContactsSubMenu = 'all' | 'clients' | 'suppliers';
 
 interface OdooContactsViewProps {
   data: ErpWorkspace;
   subMenu: ContactsSubMenu;
+  isLoading?: boolean;
   onOpenNewPartner: () => void;
 }
 
 export function OdooContactsView({
   data,
   subMenu,
+  isLoading = false,
   onOpenNewPartner,
 }: OdooContactsViewProps) {
   const [search, setSearch] = useState('');
@@ -125,7 +128,8 @@ export function OdooContactsView({
           <button
             type="button"
             onClick={onOpenNewPartner}
-            className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            disabled={isLoading}
+            className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" /> Baru
           </button>
@@ -187,77 +191,83 @@ export function OdooContactsView({
       </div>
 
       <div className="p-4 sm:p-5 space-y-4">
-        {grouped.map((grp) => {
-          const isCollapsed = Boolean(collapsedGroups[grp.label]);
-          return (
-            <div key={grp.label || 'all'} className="space-y-3">
-              {groupBy && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCollapsedGroups((prev) => ({
-                      ...prev,
-                      [grp.label]: !prev[grp.label],
-                    }))
-                  }
-                  className="flex items-center gap-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded px-3 py-1.5"
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      isCollapsed ? '-rotate-90' : ''
-                    }`}
-                  />
-                  <span>
-                    {grp.label} ({grp.rows.length})
-                  </span>
-                </button>
-              )}
-
-              {!isCollapsed && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {grp.rows.map((p) => (
-                    <div
-                      key={p.id}
-                      className="bg-white border border-slate-200 rounded p-4 flex flex-col justify-between"
+        {isLoading ? (
+          <SkeletonCards count={6} columnsClassName="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" />
+        ) : (
+          <>
+            {grouped.map((grp) => {
+              const isCollapsed = Boolean(collapsedGroups[grp.label]);
+              return (
+                <div key={grp.label || 'all'} className="space-y-3">
+                  {groupBy && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedGroups((prev) => ({
+                          ...prev,
+                          [grp.label]: !prev[grp.label],
+                        }))
+                      }
+                      className="flex items-center gap-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded px-3 py-1.5"
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-sm font-semibold text-slate-900 truncate">
-                            {p.name}
-                          </h3>
-                          <span className="text-[11px] font-medium text-[#017E84] shrink-0">
-                            {p.partnerType === 'client'
-                              ? 'Klien'
-                              : p.partnerType === 'supplier'
-                                ? 'Supplier'
-                                : 'Klien & Supplier'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-1">
-                          {p.city || '-'}{' '}
-                          {p.bpomRegPrefix ? `· BPOM ${p.bpomRegPrefix}` : ''}
-                        </p>
-                        <p className="text-xs text-slate-600 mt-2">
-                          {p.phone || '-'} · {p.email || '-'}
-                        </p>
-                      </div>
-                      {p.notes && (
-                        <p className="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                          {p.notes}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          isCollapsed ? '-rotate-90' : ''
+                        }`}
+                      />
+                      <span>
+                        {grp.label} ({grp.rows.length})
+                      </span>
+                    </button>
+                  )}
 
-        {filtered.length === 0 && (
-          <div className="bg-white border border-slate-200 rounded py-10 text-center text-xs text-slate-500">
-            Tidak ada kontak yang sesuai filter pencarian.
-          </div>
+                  {!isCollapsed && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {grp.rows.map((p) => (
+                        <div
+                          key={p.id}
+                          className="bg-white border border-slate-200 rounded p-4 flex flex-col justify-between"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-sm font-semibold text-slate-900 truncate">
+                                {p.name}
+                              </h3>
+                              <span className="text-[11px] font-medium text-[#017E84] shrink-0">
+                                {p.partnerType === 'client'
+                                  ? 'Klien'
+                                  : p.partnerType === 'supplier'
+                                    ? 'Supplier'
+                                    : 'Klien & Supplier'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1">
+                              {p.city || '-'}{' '}
+                              {p.bpomRegPrefix ? `· BPOM ${p.bpomRegPrefix}` : ''}
+                            </p>
+                            <p className="text-xs text-slate-600 mt-2">
+                              {p.phone || '-'} · {p.email || '-'}
+                            </p>
+                          </div>
+                          {p.notes && (
+                            <p className="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+                              {p.notes}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {filtered.length === 0 && (
+              <div className="bg-white border border-slate-200 rounded py-10 text-center text-xs text-slate-500">
+                Tidak ada kontak yang sesuai filter pencarian.
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

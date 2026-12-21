@@ -29,6 +29,7 @@ import { formatDate, formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } f
 import { useErpActions } from '../../context/ErpActionsContext';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
+import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 
 export const MR_STAGE_ORDER = [
   { key: 'draft', label: 'Draft', fullLabel: 'Draft (PPIC)' },
@@ -234,6 +235,7 @@ export function ManufacturingCalendarView({
   soMap,
   data,
   todayIso,
+  isLoading = false,
   onOpenMo,
 }: {
   mos: ManufacturingOrder[];
@@ -242,6 +244,7 @@ export function ManufacturingCalendarView({
   soMap: Map<number, SalesOrder>;
   data: ErpWorkspace;
   todayIso: string;
+  isLoading?: boolean;
   onOpenMo: (mo: ManufacturingOrder) => void;
 }) {
   const groupedByDate = useMemo(() => {
@@ -257,6 +260,10 @@ export function ManufacturingCalendarView({
     });
     return Array.from(map.entries());
   }, [mos]);
+
+  if (isLoading) {
+    return <SkeletonCards count={6} columnsClassName="grid-cols-1 md:grid-cols-2 lg:grid-cols-3" />;
+  }
 
   if (mos.length === 0) {
     return (
@@ -523,9 +530,11 @@ export function ManufacturingPivotView({
 export function ManufacturingGraphView({
   mos,
   productMap,
+  isLoading = false,
 }: {
   mos: ManufacturingOrder[];
   productMap: Map<number, Product>;
+  isLoading?: boolean;
 }) {
   const stageStats = useMemo(() => {
     const groups = [
@@ -622,7 +631,9 @@ export function ManufacturingGraphView({
           </div>
         </div>
         <div className="space-y-3">
-          {topProducts.length === 0 ? (
+          {isLoading ? (
+            <SkeletonTable rows={4} cols={2} />
+          ) : topProducts.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
               Tidak ada data produk untuk ditampilkan.
             </div>
@@ -663,6 +674,7 @@ export function ManufacturingActivityView({
   soMap,
   data,
   todayIso,
+  isLoading = false,
   onOpenMo,
 }: {
   mos: ManufacturingOrder[];
@@ -671,6 +683,7 @@ export function ManufacturingActivityView({
   soMap: Map<number, SalesOrder>;
   data: ErpWorkspace;
   todayIso: string;
+  isLoading?: boolean;
   onOpenMo: (mo: ManufacturingOrder) => void;
 }) {
   const activeQueue = useMemo(() => {
@@ -694,7 +707,11 @@ export function ManufacturingActivityView({
         </span>
       </div>
       <div className="divide-y divide-slate-100">
-        {activeQueue.length === 0 ? (
+        {isLoading ? (
+          <div className="p-4">
+            <SkeletonTable rows={5} cols={4} />
+          </div>
+        ) : activeQueue.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
             Tidak ada aktivitas produksi pada filter aktif.
           </div>
@@ -838,6 +855,7 @@ export function ManufacturingPlanningView({
 export function ManufacturingConfigView({
   data,
   busyId,
+  isLoading = false,
   onCreateWorkcenter,
   onUpdateWorkcenter,
   onSwitchSubMenu,
@@ -845,6 +863,7 @@ export function ManufacturingConfigView({
 }: {
   data: ErpWorkspace;
   busyId?: string | null;
+  isLoading?: boolean;
   onCreateWorkcenter?: (payload: {
     code: string;
     name: string;
@@ -1152,6 +1171,9 @@ export function ManufacturingConfigView({
           </form>
         )}
 
+        {isLoading ? (
+          <SkeletonCards count={3} columnsClassName="grid-cols-1 md:grid-cols-3" />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {filteredWcRows.map((wc) => {
             const activeWoCount = (data.moWorkorders || []).filter(
@@ -1239,6 +1261,7 @@ export function ManufacturingConfigView({
             </div>
           )}
         </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

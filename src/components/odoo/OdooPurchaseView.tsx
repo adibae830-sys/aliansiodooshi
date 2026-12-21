@@ -34,6 +34,7 @@ import {
   PR_STATUS_LABEL,
   VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
+import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import {
@@ -61,6 +62,7 @@ interface OdooPurchaseViewProps {
   data: ErpWorkspace;
   subMenu: PurchaseSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   jumpPoId?: number | null;
   onConsumeJumpPoId?: () => void;
   onChangeSubMenu: (sub: PurchaseSubMenu) => void;
@@ -113,6 +115,7 @@ export function OdooPurchaseView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   jumpPoId,
   onConsumeJumpPoId,
   onChangeSubMenu,
@@ -1087,7 +1090,9 @@ export function OdooPurchaseView({
                     </thead>
 
                     <tbody className="divide-y divide-slate-100">
-                      {groupedPos.map((grp) => {
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={6} cols={9} />
+                      ) : groupedPos.map((grp) => {
                         const isCollapsed = Boolean(collapsedGroups[grp.label]);
                         const grpSum = grp.rows.reduce((s, p) => s + p.totalCost, 0);
                         return (
@@ -1328,7 +1333,7 @@ export function OdooPurchaseView({
                     </tbody>
                   </table>
 
-                  {filteredPos.length === 0 && (
+                  {!isLoading && filteredPos.length === 0 && (
                     <div className="py-16 px-6 text-center max-w-md mx-auto">
                       <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                       <h3 className="text-sm font-bold text-slate-900">
@@ -1353,6 +1358,11 @@ export function OdooPurchaseView({
             )}
 
             {viewMode === 'kanban' && (
+              isLoading ? (
+                <div className="p-4 sm:p-5">
+                  <SkeletonCards count={8} columnsClassName="grid-cols-1 md:grid-cols-4" />
+                </div>
+              ) : (
               <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-4 gap-4">
                 {PO_COLUMNS.map((col) => {
                   const items = filteredPos.filter((p) => p.state === col.key);
@@ -1401,6 +1411,7 @@ export function OdooPurchaseView({
                   );
                 })}
               </div>
+              )
             )}
 
             {viewMode === 'form' && (isCreatingNew || selectedPo) && (
@@ -1555,7 +1566,9 @@ export function OdooPurchaseView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {Array.from(
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={7} />
+                    ) : Array.from(
                       filteredCmrs
                         .reduce((map, cmr) => {
                           const key =
@@ -1769,7 +1782,9 @@ export function OdooPurchaseView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredPrs.length === 0 ? (
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={11} />
+                    ) : filteredPrs.length === 0 ? (
                       <tr>
                         <td colSpan={11} className="py-10 text-center text-slate-500">
                           {filterMoId

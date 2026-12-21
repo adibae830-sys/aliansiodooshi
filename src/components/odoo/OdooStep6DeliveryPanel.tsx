@@ -21,6 +21,7 @@ import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
+import { SkeletonTable } from '../ui/Skeleton';
 
 export interface CreateDiPayload {
   salesOrderId: number;
@@ -63,6 +64,7 @@ export interface CreateCustomerDoPayload {
 interface OdooStep6DeliveryPanelProps {
   data: ErpWorkspace;
   busyId: string | null;
+  isLoading?: boolean;
   onCreateDi?: (payload: CreateDiPayload) => Promise<void>;
   onSendDi?: (diId: number, autoCreateInternalDo?: boolean) => Promise<void>;
   onCreateInternalDo?: (payload: {
@@ -119,6 +121,7 @@ const TRACKING_STATUS_TEXT: Record<string, string> = {
 export function OdooStep6DeliveryPanel({
   data,
   busyId,
+  isLoading = false,
   onCreateDi,
   onSendDi,
   onCreateInternalDo,
@@ -574,6 +577,10 @@ export function OdooStep6DeliveryPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={5} cols={8} />
+                  ) : (
+                    <>
                   {filteredFgLots.map((lot: StockLot, idx) => {
                     const prod = productMap.get(lot.productId);
                     const ownerCo = lot.ownerCompanyId ? companyMap.get(lot.ownerCompanyId) : null;
@@ -630,6 +637,8 @@ export function OdooStep6DeliveryPanel({
                         />
                       </td>
                     </tr>
+                  )}
+                    </>
                   )}
                 </tbody>
               </table>
@@ -758,6 +767,10 @@ export function OdooStep6DeliveryPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={5} cols={6} />
+                ) : (
+                  <>
                 {filteredDis.map((di: DeliveryInstruction) => {
                   const so = soMap.get(di.salesOrderId);
                   const cust = di.customerId ? partnerMap.get(di.customerId) : undefined;
@@ -880,6 +893,8 @@ export function OdooStep6DeliveryPanel({
                     </td>
                   </tr>
                 )}
+                  </>
+                )}
               </tbody>
             </table>
           </div>
@@ -905,6 +920,10 @@ export function OdooStep6DeliveryPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={5} cols={7} />
+                ) : (
+                  <>
                 {filteredInternalDos.map((intDo) => {
                   const so = soMap.get(intDo.salesOrderId);
                   const di = intDo.deliveryInstructionId
@@ -1037,6 +1056,8 @@ export function OdooStep6DeliveryPanel({
                     </td>
                   </tr>
                 )}
+                  </>
+                )}
               </tbody>
             </table>
           </div>
@@ -1069,6 +1090,10 @@ export function OdooStep6DeliveryPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={5} cols={6} />
+                ) : (
+                  <>
                 {tradingReadyInternalDos
                   .filter((d) => {
                     if (!q) return true;
@@ -1151,6 +1176,8 @@ export function OdooStep6DeliveryPanel({
                     </td>
                   </tr>
                 )}
+                  </>
+                )}
               </tbody>
             </table>
           </div>
@@ -1177,6 +1204,10 @@ export function OdooStep6DeliveryPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={5} cols={8} />
+                ) : (
+                  <>
                 {filteredCustDos.map((cdo: CustomerDeliveryOrder) => {
                   const trdSo = cdo.tradingSalesOrderId
                     ? soMap.get(cdo.tradingSalesOrderId)
@@ -1294,6 +1325,8 @@ export function OdooStep6DeliveryPanel({
                       />
                     </td>
                   </tr>
+                )}
+                  </>
                 )}
               </tbody>
             </table>

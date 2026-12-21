@@ -57,6 +57,7 @@ import { LandingPageOption } from './components/odoo/PersonalSettingsPanel';
 import { ProductFormPayload } from './components/odoo/OdooProductFormSheet';
 import { ErpModals, ModalKind } from './components/ErpModals';
 import { ErpActionsProvider } from './context/ErpActionsContext';
+import { SkeletonAppShell, SkeletonStat, SkeletonTable } from './components/ui/Skeleton';
 
 const APP_TITLES: Record<OdooAppKey, string> = {
   home: 'Aplikasi',
@@ -934,6 +935,8 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [moduleLoading, setModuleLoading] = useState<Set<OdooAppKey>>(() => new Set());
+  const [loadedModulesVersion, setLoadedModulesVersion] = useState(0);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
   const [homeLogoFailed, setHomeLogoFailed] = useState(false);
@@ -1268,11 +1271,13 @@ export default function App() {
           const prevEntry = workspaceCacheRef.current.get(scopeKey);
           workspaceCacheRef.current.clear();
           loadedModulesByScopeRef.current.clear();
+          setLoadedModulesVersion((v) => v + 1);
           if (prevEntry && !options.resetCurrentModules) {
             workspaceCacheRef.current.set(scopeKey, prevEntry);
           }
         } else if (options?.resetCurrentModules && !useTables) {
           loadedModulesByScopeRef.current.delete(scopeKey);
+          setLoadedModulesVersion((v) => v + 1);
         }
 
         const responseScopeKey = buildScopeKey(
@@ -1302,6 +1307,7 @@ export default function App() {
             mods.forEach((k) => modSet.add(k));
           }
           loadedModulesByScopeRef.current.set(effectiveScopeKey, modSet);
+          setLoadedModulesVersion((v) => v + 1);
         }
 
         setWorkspace(merged);
@@ -1486,6 +1492,8 @@ export default function App() {
       setPreviewPreferences(null);
       workspaceCacheRef.current.clear();
       loadedModulesByScopeRef.current.clear();
+      setModuleLoading(new Set());
+      setLoadedModulesVersion((v) => v + 1);
       setWorkspace(null);
       setActiveApp('home');
     }
@@ -1535,22 +1543,45 @@ export default function App() {
     ) {
       return;
     }
+    const targetApp = activeApp;
     let cancelled = false;
-    setBusyId(`load-${activeApp}`);
+    setModuleLoading((prev) => {
+      if (prev.has(targetApp)) return prev;
+      const next = new Set(prev);
+      next.add(targetApp);
+      return next;
+    });
     void loadWorkspace({
-      modules: [activeApp],
+      modules: [targetApp],
       targetScopeKey: activeScopeKey,
       silent: true,
       merge: true,
     }).finally(() => {
       if (!cancelled) {
-        setBusyId((curr) => (curr === `load-${activeApp}` ? null : curr));
+        setModuleLoading((prev) => {
+          if (!prev.has(targetApp)) return prev;
+          const next = new Set(prev);
+          next.delete(targetApp);
+          return next;
+        });
       }
     });
     return () => {
       cancelled = true;
     };
   }, [activeApp, activeScopeKey, user, isAccountApproved, workspace, canAccessApp, loadWorkspace]);
+
+  const isModuleLoading = useCallback(
+    (mod: OdooAppKey): boolean => {
+      if (!user || !isAccountApproved || !workspace || !activeScopeKey) return true;
+      const loadedSet = loadedModulesByScopeRef.current.get(activeScopeKey);
+      if (loadedSet?.has(mod)) return false;
+      return moduleLoading.has(mod) || !loadedSet?.has(mod);
+    },
+    // loadedModulesVersion triggers re-evaluation when loadedModulesByScopeRef updates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, isAccountApproved, workspace, activeScopeKey, moduleLoading, loadedModulesVersion]
+  );
 
   const runAction = async (
     busyKey: string,
@@ -1888,9 +1919,7 @@ export default function App() {
         numberFormat={activePreferences.numberFormat}
         dateFormat={activePreferences.dateFormat}
       >
-        <div className="min-h-screen bg-[#E8F1EA] flex items-center justify-center">
-          <div className="text-xs font-medium text-[#2E7D32]">{tApp('common.loadingSystem')}</div>
-        </div>
+        <SkeletonAppShell message={tApp('common.loadingSystem')} />
       </I18nProvider>
     );
   }
@@ -2381,7 +2410,7 @@ export default function App() {
       )}
 
       {/* Global Instant Action Feedback Bar & Floating Status Pill */}
-      {busyId !== null && (
+      {busyId !== null && !busyId.startsWith('load-') && (
         <>
           <div
             className="fixed top-0 left-0 right-0 h-[3px] z-50 overflow-hidden bg-emerald-100"
@@ -2458,7 +2487,14 @@ export default function App() {
       )}
 
       {loadingData && !workspace ? (
-        <div className="p-8 text-center text-xs text-slate-500">{tApp('common.loading')}</div>
+        <div className="p-5 space-y-4 max-w-[1400px] w-full mx-auto">
+          <div className="flex items-center justify-between gap-3" aria-hidden="true">
+            <div className="h-6 w-44 rounded bg-slate-200 animate-pulse motion-reduce:animate-none" />
+            <div className="h-8 w-64 max-w-[45%] rounded bg-slate-200 animate-pulse motion-reduce:animate-none" />
+          </div>
+          <SkeletonStat count={4} />
+          <SkeletonTable rows={6} cols={5} />
+        </div>
       ) : workspace ? (
         <ErpActionsProvider
           value={{
@@ -2619,6 +2655,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.sales as SalesSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('sales')}
               onCreateSo={async (payload, confirmAfter) => {
                 setBusyId('save-so');
                 const debugPerf = isDebugPerfEnabled();
@@ -3013,6 +3050,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.manufacturing as ManufacturingSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('manufacturing')}
               initialMoId={jumpMoId}
               onChangeSubMenu={(sub) => setAppSubMenu('manufacturing', sub)}
               onOpenNewBom={() => setModal({ type: 'new_bom' })}
@@ -3711,6 +3749,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.quality as QualitySubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('quality')}
               onChangeSubMenu={(sub) => setAppSubMenu('quality', sub)}
               onCreateControlPoint={(payload) =>
                 runAction(
@@ -3857,6 +3896,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.shopfloor as ShopFloorSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('shopfloor')}
               onJumpToApp={selectApp}
               onAdvanceStage={(moId, nextStage, qcNotes) =>
                 runAction(
@@ -3879,6 +3919,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.inventory as InventorySubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('inventory')}
               onChangeSubMenu={(sub) => setAppSubMenu('inventory', sub)}
               onCreateProduct={handleCreateProduct}
               onUpdateProduct={handleUpdateProduct}
@@ -4315,6 +4356,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.purchase as PurchaseSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('purchase')}
               onChangeSubMenu={(sub) => setAppSubMenu('purchase', sub)}
               onCreatePo={async (payload) => {
                 setBusyId('save-po');
@@ -4599,6 +4641,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.invoicing as AccountingSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('invoicing')}
               onChangeSubMenu={(sub) => setAppSubMenu('invoicing', sub)}
               onCreateInvoice={(payload) =>
                 runAction(
@@ -4830,6 +4873,7 @@ export default function App() {
             <OdooContactsView
               data={workspace}
               subMenu={subMenuMap.contacts as ContactsSubMenu}
+              isLoading={isModuleLoading('contacts')}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
             />
           )}
@@ -4839,6 +4883,7 @@ export default function App() {
               data={workspace}
               subMenu={subMenuMap.settings as SettingsSubMenu}
               busyId={busyId}
+              isLoading={isModuleLoading('settings')}
               onChangeSubMenu={(sub) => setAppSubMenu('settings', sub)}
               onSaveSettings={(payload) =>
                 runAction(

@@ -43,6 +43,7 @@ import {
   PickInternalDoPayload,
 } from './OdooStep6DeliveryPanel';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import { SkeletonTable } from '../ui/Skeleton';
 
 export type InventorySubMenu =
   | 'overview'
@@ -74,6 +75,7 @@ interface OdooInventoryViewProps {
   data: ErpWorkspace;
   subMenu: InventorySubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onChangeSubMenu: (sub: InventorySubMenu) => void;
   onCreateProduct: (payload: ProductFormPayload) => Promise<number | void>;
   onUpdateProduct: (productId: number, payload: ProductFormPayload) => Promise<void>;
@@ -228,6 +230,7 @@ export function OdooInventoryView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onChangeSubMenu,
   onCreateProduct,
   onUpdateProduct,
@@ -695,6 +698,7 @@ export function OdooInventoryView({
         mode={subMenu}
         data={data}
         busyId={busyId}
+        isLoading={isLoading}
         onOpenReceiveCmr={onOpenReceiveCmr}
         onReceivePo={onReceivePo}
         onDeliverSo={onDeliverSo}
@@ -716,6 +720,7 @@ export function OdooInventoryView({
       <OdooInventoryMfgOpsView
         data={data}
         busyId={busyId}
+        isLoading={isLoading}
         onCreateMoUnbuild={onCreateMoUnbuild}
         onJumpToApp={onJumpToApp}
       />
@@ -982,6 +987,7 @@ export function OdooInventoryView({
             <OdooWarehouseQuarantineRejectView
               data={data}
               busyId={busyId}
+              isLoading={isLoading}
               onCreateGoodsReceipt={onCreateGoodsReceipt}
               onCreateQcFromGr={onCreateQcFromGr}
               onSubmitSorting={onSubmitWarehouseSorting}
@@ -1133,6 +1139,10 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={6} />
+                    ) : (
+                      <>
                     {visiblePickings.map((pk) => {
                       const mo = moMap.get(pk.moId);
                       const ownerCompany = pk.ownerCompanyId
@@ -1254,6 +1264,8 @@ export function OdooInventoryView({
                         </td>
                       </tr>
                     )}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1285,6 +1297,10 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={8} />
+                    ) : (
+                      <>
                     {visibleFgTransfers.map((fgt) => {
                       const mo = moMap.get(fgt.moId);
                       const prod = productMap.get(fgt.productId);
@@ -1417,6 +1433,8 @@ export function OdooInventoryView({
                         </td>
                       </tr>
                     )}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1447,6 +1465,10 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={7} />
+                    ) : (
+                      <>
                     {visibleMaterialReturns.map((mr) => {
                       const mo = moMap.get(mr.moId);
                       const ownerCompany = companyMap.get(mr.ownerCompanyId);
@@ -1543,6 +1565,8 @@ export function OdooInventoryView({
                         </td>
                       </tr>
                     )}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1566,7 +1590,9 @@ export function OdooInventoryView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {groupedLots.map((grp) => (
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={6} cols={6} />
+                ) : groupedLots.map((grp) => (
                   <Fragment key={grp.label || 'all'}>
                     {groupBy && (
                       <tr className="bg-slate-50/90 font-semibold text-slate-800">
@@ -1748,7 +1774,9 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {(data.stockScraps || []).length === 0 ? (
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={8} />
+                    ) : (data.stockScraps || []).length === 0 ? (
                       <tr>
                         <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
                           Belum ada riwayat pembuangan stok tercatat.
@@ -1974,7 +2002,9 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredPrs.length === 0 ? (
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={11} />
+                    ) : filteredPrs.length === 0 ? (
                       <tr>
                         <td colSpan={11} className="py-8 text-center text-slate-500">
                           {filterMoId
@@ -2510,7 +2540,9 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {groupedLots.map((grp) => (
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={6} cols={9} />
+                    ) : groupedLots.map((grp) => (
                       <Fragment key={grp.label || 'all'}>
                         {groupBy && (
                           <tr className="bg-slate-50/90 font-semibold text-slate-800">
@@ -2706,6 +2738,10 @@ export function OdooInventoryView({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
+                          {isLoading ? (
+                            <SkeletonTable bodyOnly rows={5} cols={7} />
+                          ) : (
+                            <>
                           {stockMoves
                             .filter((sm) => {
                               if (!search.trim()) return true;
@@ -2756,6 +2792,8 @@ export function OdooInventoryView({
                                 Belum ada catatan di stock_moves untuk perusahaan aktif.
                               </td>
                             </tr>
+                          )}
+                            </>
                           )}
                         </tbody>
                       </table>
@@ -2821,6 +2859,10 @@ export function OdooInventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={6} />
+                    ) : (
+                      <>
                     {materialReturns.map((mr) => {
                       const mo = moMap.get(mr.moId);
                       const ownerCompany = companyMap.get(mr.ownerCompanyId);
@@ -2864,6 +2906,8 @@ export function OdooInventoryView({
                           Belum ada data retur material.
                         </td>
                       </tr>
+                    )}
+                      </>
                     )}
                   </tbody>
                 </table>

@@ -4,6 +4,7 @@ import { ErpWorkspace } from '../../types/erp';
 import { formatQty, MO_MATERIAL_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
+import { SkeletonCards } from '../ui/Skeleton';
 
 export type ShopFloorSubMenu =
   | 'all'
@@ -15,6 +16,7 @@ interface OdooShopFloorViewProps {
   data: ErpWorkspace;
   subMenu: ShopFloorSubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onAdvanceStage: (moId: number, nextStage: string, qcNotes?: string) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
@@ -50,6 +52,7 @@ export function OdooShopFloorView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onAdvanceStage,
   onJumpToApp,
 }: OdooShopFloorViewProps) {
@@ -95,6 +98,11 @@ export function OdooShopFloorView({
           Mode Hanya Baca (Perusahaan Trading — eksekusi lantai produksi dikelola oleh PT SHI).
         </div>
       )}
+      {isLoading ? (
+        <div className="p-4 sm:p-6">
+          <SkeletonCards count={6} columnsClassName="grid-cols-1 md:grid-cols-2 lg:grid-cols-3" />
+        </div>
+      ) : (
       <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeMos.map((mo) => {
           const prod = productMap.get(mo.productId);
@@ -242,6 +250,7 @@ export function OdooShopFloorView({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

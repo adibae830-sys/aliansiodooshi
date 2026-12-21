@@ -25,10 +25,12 @@ import {
   type SearchFilterOption,
   type SearchGroupOption,
 } from './OdooSearchBar';
+import { SkeletonTable } from '../ui/Skeleton';
 
 interface OdooInventoryMfgOpsViewProps {
   data: ErpWorkspace;
   busyId?: string | null;
+  isLoading?: boolean;
   onCreateMoUnbuild?: (payload: {
     moId?: number | null;
     productId: number;
@@ -234,6 +236,7 @@ export function OdooInventoryMfgOpsView({
   busyId,
   onCreateMoUnbuild,
   onJumpToApp,
+  isLoading = false,
 }: OdooInventoryMfgOpsViewProps) {
   const actions = useErpActions();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -1129,7 +1132,11 @@ export function OdooInventoryMfgOpsView({
                   </tr>
                 </thead>
 
-                {filteredRows.length > 0 && (
+                {isLoading ? (
+                  <tbody className="divide-y divide-slate-100">
+                    <SkeletonTable bodyOnly rows={6} cols={10} />
+                  </tbody>
+                ) : filteredRows.length > 0 && (
                   <tbody className="divide-y divide-slate-100">
                     {groupedRows.map((grp) => {
                       const isCollapsed = Boolean(collapsedGroups[grp.groupLabel]);
@@ -1359,7 +1366,7 @@ export function OdooInventoryMfgOpsView({
             </div>
 
             {/* EMPTY STATE */}
-            {filteredRows.length === 0 && (
+            {!isLoading && filteredRows.length === 0 && (
               activeFilters.length > 0 || customFilters.length > 0 || search.trim() ? (
                 <div className="flex-1 flex items-center justify-center py-14">
                   <OdooSearchEmptyState

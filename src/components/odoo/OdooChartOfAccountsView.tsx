@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ChartAccount } from '../../types/erp';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+import { SkeletonTable } from '../ui/Skeleton';
 
 const ACCOUNT_TYPES = [
   'Bank dan Tunai',
@@ -44,6 +45,7 @@ interface OdooChartOfAccountsViewProps {
   accounts: ChartAccount[];
   accentColor: string;
   busyId: string | null;
+  isLoading?: boolean;
   onCreateAccount: (payload: {
     code: string;
     name: string;
@@ -114,6 +116,7 @@ export function OdooChartOfAccountsView({
   accounts,
   accentColor,
   busyId,
+  isLoading = false,
   onCreateAccount,
   onUpdateAccount,
   onImportAccounts,
@@ -663,6 +666,10 @@ export function OdooChartOfAccountsView({
               </thead>
 
               <tbody className="divide-y divide-slate-200/75">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={8} cols={6} />
+                ) : (
+                  <>
                 {isCreatingInline && (
                   <tr className="bg-[#E6F2F3]/50">
                     <td className="py-2 px-3" />
@@ -940,6 +947,8 @@ export function OdooChartOfAccountsView({
                       Tidak ada akun yang cocok dengan filter atau pencarian.
                     </td>
                   </tr>
+                )}
+                  </>
                 )}
               </tbody>
             </table>

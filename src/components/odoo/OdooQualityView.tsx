@@ -33,6 +33,7 @@ import {
   QC_INCOMING_DECISION_LABEL,
   QC_WORKFLOW_STATUS_LABEL,
 } from '../../lib/format';
+import { SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
@@ -54,6 +55,7 @@ interface OdooQualityViewProps {
   data: ErpWorkspace;
   subMenu: QualitySubMenu;
   busyId: string | null;
+  isLoading?: boolean;
   onChangeSubMenu: (sub: QualitySubMenu) => void;
   onCreateControlPoint: (payload: Partial<QualityControlPoint>) => Promise<void>;
   onUpdateControlPoint: (qcpId: number, patch: Partial<QualityControlPoint>) => Promise<void>;
@@ -149,6 +151,7 @@ export function OdooQualityView({
   data,
   subMenu,
   busyId,
+  isLoading = false,
   onChangeSubMenu,
   onCreateControlPoint,
   onUpdateControlPoint,
@@ -664,7 +667,9 @@ export function OdooQualityView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {quality.checks.slice(0, 6).map((chk) => {
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={4} />
+                    ) : quality.checks.slice(0, 6).map((chk) => {
                       const prod = productMap.get(chk.productId);
                       const st = CHECK_STATE_META[chk.state] || CHECK_STATE_META.todo;
                       return (
@@ -1119,6 +1124,10 @@ export function OdooQualityView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {isLoading ? (
+                      <SkeletonTable bodyOnly rows={5} cols={7} />
+                    ) : (
+                    <>
                     {filteredQcps.map((qcp) => {
                       const prod = qcp.productId ? productMap.get(qcp.productId) : null;
                       return (
@@ -1160,12 +1169,14 @@ export function OdooQualityView({
                         </tr>
                       );
                     })}
-                    {filteredQcps.length === 0 && (
+                    {!isLoading && filteredQcps.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-10 text-center text-slate-500">
                           Tidak ada Titik Kontrol Kualitas yang sesuai filter.
                         </td>
                       </tr>
+                    )}
+                    </>
                     )}
                   </tbody>
                 </table>
@@ -1768,6 +1779,10 @@ export function OdooQualityView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={6} cols={8} />
+                      ) : (
+                      <>
                       {filteredChecks.map((chk) => {
                         const prod = productMap.get(chk.productId);
                         const lot = chk.lotId ? lotMap.get(chk.lotId) : null;
@@ -1801,12 +1816,14 @@ export function OdooQualityView({
                           </tr>
                         );
                       })}
-                      {filteredChecks.length === 0 && (
+                      {!isLoading && filteredChecks.length === 0 && (
                         <tr>
                           <td colSpan={8} className="py-10 text-center text-slate-500">
                             Tidak ada pemeriksaan kualitas yang sesuai pencarian atau filter.
                           </td>
                         </tr>
+                      )}
+                      </>
                       )}
                     </tbody>
                   </table>
@@ -2317,7 +2334,9 @@ export function OdooQualityView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredAlerts.map((al) => (
+                      {isLoading ? (
+                        <SkeletonTable bodyOnly rows={5} cols={6} />
+                      ) : filteredAlerts.map((al) => (
                         <tr
                           key={al.id}
                           onClick={() => openAlertSheet(al)}
@@ -2400,6 +2419,10 @@ export function OdooQualityView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {isLoading ? (
+                  <SkeletonTable bodyOnly rows={6} cols={8} />
+                ) : (
+                <>
                 {filteredLots.map((lot: StockLot) => {
                   const prod = productMap.get(lot.productId);
                   const owner = lot.ownerPartnerId
@@ -2465,12 +2488,14 @@ export function OdooQualityView({
                     </tr>
                   );
                 })}
-                {filteredLots.length === 0 && (
+                {!isLoading && filteredLots.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-10 text-center text-slate-500">
                       Tidak ada data lot yang cocok.
                     </td>
                   </tr>
+                )}
+                </>
                 )}
               </tbody>
             </table>
@@ -2919,7 +2944,9 @@ export function OdooQualityView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {incomingQcList.map((qc) => {
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={5} cols={8} />
+                  ) : incomingQcList.map((qc) => {
                     const prod = productMap.get(qc.productId);
                     const gr = qc.grId ? grMap.get(qc.grId) : null;
                     const po = qc.poId ? poMap.get(qc.poId) : null;
@@ -3043,7 +3070,9 @@ export function OdooQualityView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(data.qcSortingRecords || []).map((sr) => {
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={5} cols={7} />
+                  ) : (data.qcSortingRecords || []).map((sr) => {
                     const prod = productMap.get(sr.productId);
                     const totalSort = Number(sr.qtyToSort || 0);
                     const ov = sortConfirmOverrides[sr.id] || {

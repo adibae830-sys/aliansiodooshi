@@ -31,11 +31,13 @@ import {
   OdooStep6DeliveryPanel,
   PickInternalDoPayload,
 } from './OdooStep6DeliveryPanel';
+import { SkeletonTable } from '../ui/Skeleton';
 
 interface OdooInventoryReceiptsViewProps {
   mode?: 'receipts' | 'deliveries';
   data: ErpWorkspace;
   busyId: string | null;
+  isLoading?: boolean;
   onOpenReceiveCmr: (receiptId: number) => void;
   onReceivePo: (poId: number) => Promise<void>;
   onDeliverSo?: (soId: number, qtyDelivered?: number) => Promise<void>;
@@ -219,6 +221,7 @@ export function OdooInventoryReceiptsView({
   mode = 'receipts',
   data,
   busyId,
+  isLoading = false,
   onOpenReceiveCmr,
   onReceivePo,
   onDeliverSo,
@@ -925,6 +928,7 @@ export function OdooInventoryReceiptsView({
         <OdooStep6DeliveryPanel
           data={data}
           busyId={busyId}
+          isLoading={isLoading}
           onCreateDi={onCreateDi}
           onSendDi={onSendDi}
           onCreateInternalDo={onCreateInternalDo}
@@ -1247,7 +1251,11 @@ export function OdooInventoryReceiptsView({
                   </tr>
                 </thead>
 
-                {filteredRows.length > 0 && (
+                {isLoading ? (
+                  <tbody className="divide-y divide-slate-100">
+                    <SkeletonTable bodyOnly rows={6} cols={9} />
+                  </tbody>
+                ) : filteredRows.length > 0 && (
                   <tbody className="divide-y divide-slate-100">
                     {groupedRows.map((grp) => {
                       const isCollapsed = Boolean(collapsedGroups[grp.groupLabel]);
@@ -1280,7 +1288,7 @@ export function OdooInventoryReceiptsView({
             </div>
 
             {/* EMPTY STATE */}
-            {filteredRows.length === 0 && (
+            {!isLoading && filteredRows.length === 0 && (
               activeFilters.length > 0 || customFilters.length > 0 || search.trim() ? (
                 <div className="flex-1 flex items-center justify-center py-14">
                   <OdooSearchEmptyState
