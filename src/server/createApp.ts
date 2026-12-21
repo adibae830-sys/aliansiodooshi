@@ -112,6 +112,7 @@ import {
   updatePurchaseOrder,
   updateStockLotAdjustment,
   updateInvoiceState,
+  updatePurchaseOrderPriority,
   updatePurchaseOrderState,
   updateVendorReturnPurchasingStage,
   validateMoCompletion,
@@ -3108,6 +3109,37 @@ export function createApiApp(): express.Express {
         res.json(result);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui PO.';
+        res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/purchase-orders/:id/priority',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'purchase', action: 'create_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
+        }
+        if (typeof req.body?.priority !== 'boolean') {
+          return res.status(400).json({ error: 'Nilai prioritas wajib berupa boolean.' });
+        }
+        const result = await updatePurchaseOrderPriority(
+          req.workspaceUserId!,
+          poId,
+          req.body.priority,
+          getMutationCtx(req)
+        );
+        res.json(result);
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui prioritas PO.';
         res.status(400).json({ error: msg });
       }
     })

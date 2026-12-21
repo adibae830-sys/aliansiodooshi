@@ -458,6 +458,7 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   }
 
   const hasMissingTahap8SplitMo = !moCols.has('responsible_name');
+  const hasMissingPoPriority = !poCols.has('priority');
 
   if (
     !hasMissingV2 &&
@@ -473,7 +474,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap5BomTypes &&
     !hasMissingTahap6ScrapUnbuildReorder &&
     !hasMissingTahap7ManualLotExpiry &&
-    !hasMissingTahap8SplitMo
+    !hasMissingTahap8SplitMo &&
+    !hasMissingPoPriority
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -635,6 +637,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlTahap8);
     }
+    if (hasMissingPoPriority) {
+      const sqlPoPriority = await readMigrationSqlFile('023_purchase_order_priority.sql');
+      if (!sqlPoPriority) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 023_purchase_order_priority.sql belum diterapkan di database. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlPoPriority);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -666,7 +679,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                               ? 'Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda.'
                               : hasMissingTahap7ManualLotExpiry
                                 ? 'Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.'
-                                : 'Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.';
+                                : hasMissingTahap8SplitMo
+                                  ? 'Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.'
+                                  : 'Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

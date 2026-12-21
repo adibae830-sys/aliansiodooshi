@@ -259,7 +259,7 @@ export function resolveWorkspaceDataNeeds(modules?: string[], tables?: string[])
     reorderRules: needTable('reorderRules', 'inventory', 'manufacturing', 'purchase'),
     fgReceiptTransfers: needTable('fgReceiptTransfers', 'inventory', 'manufacturing'),
     intercompanyTransactions: needTable('intercompanyTransactions', 'invoicing'),
-    auditLogs: needTable('auditLogs', 'settings', 'manufacturing'),
+    auditLogs: needTable('auditLogs', 'settings', 'manufacturing', 'purchase'),
     warehouses: needTable('warehouses', 'purchase', 'inventory', 'manufacturing'),
     warehouseLocations: needTable('warehouseLocations', 'purchase', 'inventory', 'manufacturing'),
     componentPickingRequests: needTable('componentPickingRequests', 'inventory', 'manufacturing', 'shopfloor'),
@@ -268,7 +268,7 @@ export function resolveWorkspaceDataNeeds(modules?: string[], tables?: string[])
     materialReturns: needTable('materialReturns', 'inventory', 'manufacturing'),
     materialReturnLines: needTable('materialReturnLines', 'inventory', 'manufacturing'),
     goodsReceipts: needTable('goodsReceipts', 'purchase', 'inventory', 'quality', 'manufacturing'),
-    goodsReceiptLines: needTable('goodsReceiptLines', 'inventory', 'quality', 'manufacturing'),
+    goodsReceiptLines: needTable('goodsReceiptLines', 'purchase', 'inventory', 'quality', 'manufacturing'),
     qcInspections: needTable('qcInspections', 'inventory', 'quality'),
     qcSortingRecords: needTable('qcSortingRecords', 'inventory', 'quality'),
     rejectRecords: needTable('rejectRecords', 'purchase', 'inventory'),
@@ -6141,6 +6141,76 @@ export async function updatePurchaseOrderState(
     console.error('Database query failed in updatePurchaseOrderState:', error);
     throw new Error(
       error instanceof Error ? error.message : 'Gagal memperbarui status Purchase Order.',
+      { cause: error }
+    );
+  }
+}
+
+export async function updatePurchaseOrderPriority(
+  userId: number,
+  poId: number,
+  priority: boolean,
+  ctx?: ErpMutationContext
+) {
+  try {
+    const mcReady = isMultiCompanySchemaReady();
+    if (!mcReady) {
+      throw new Error(
+        'Kolom priority belum tersedia di database. Jalankan migrasi 023_purchase_order_priority.sql.'
+      );
+    }
+    const companyId = ctx?.companyId ?? null;
+
+    return await db.transaction(async (tx) => {
+      const poScopeWhere = companyId
+        ? and(
+            eq(purchaseOrders.id, poId),
+            eq(purchaseOrders.userId, userId),
+            or(
+              eq(purchaseOrders.companyId, companyId),
+              eq(purchaseOrders.buyerCompanyId, companyId),
+              eq(purchaseOrders.physicalCompanyId, companyId),
+              eq(purchaseOrders.createdByCompanyId, companyId),
+              eq(purchaseOrders.intercompanyTargetCompanyId, companyId)
+            )
+          )
+        : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
+
+      const [existing] = await tx.select().from(purchaseOrders).where(poScopeWhere);
+      if (!existing) throw new Error('Purchase Order tidak ditemukan.');
+
+      if (
+        existing.poScope === 'intercompany_maklon' &&
+        ctx?.companyRole === 'manufacturer_maklon'
+      ) {
+        throw new Error(
+          'PO Jasa Maklon dari Trading hanya dapat dibaca oleh PT SHI; ubah prioritas di company Trading.'
+        );
+      }
+
+      const [po] = await tx
+        .update(purchaseOrders)
+        .set({ priority: Boolean(priority) })
+        .where(eq(purchaseOrders.id, existing.id))
+        .returning();
+
+      await writeAuditLog(tx, {
+        companyId: companyId ?? po.companyId ?? null,
+        userId: ctx?.actorUserId ?? userId,
+        action: 'toggle_po_priority',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        summary: `${priority ? 'Menandai' : 'Menghapus'} prioritas PO ${po.poNumber}`,
+        beforeJson: JSON.stringify({ priority: existing.priority }),
+        afterJson: JSON.stringify({ poNumber: po.poNumber, priority: po.priority }),
+      });
+
+      return po;
+    });
+  } catch (error) {
+    console.error('Database query failed in updatePurchaseOrderPriority:', error);
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal memperbarui prioritas Purchase Order.',
       { cause: error }
     );
   }

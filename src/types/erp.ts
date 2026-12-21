@@ -667,6 +667,7 @@ export interface PurchaseOrder {
   id: number;
   userId: number;
   companyId?: number | null;
+  createdByUserId?: number | null;
   buyerCompanyId?: number | null;
   ownerCompanyId?: number | null;
   physicalCompanyId?: number | null;
@@ -688,6 +689,7 @@ export interface PurchaseOrder {
   unitCost: number;
   totalCost: number;
   state: 'rfq' | 'sent' | 'ordered' | 'received' | 'cancelled' | string;
+  priority?: boolean;
   expectedDate: string;
   createdAt?: string | null;
 }

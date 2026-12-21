@@ -340,6 +340,7 @@ export function normalizeLegacyPo(
     shippingAddress: null,
     vendorRef: null,
     notes: null,
+    priority: false,
   };
 }
 

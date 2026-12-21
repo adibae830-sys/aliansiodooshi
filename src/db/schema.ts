@@ -1185,6 +1185,7 @@ export const purchaseOrders = pgTable('purchase_orders', {
   unitCost: integer('unit_cost').notNull(),
   totalCost: integer('total_cost').notNull(),
   state: text('state').notNull().default('rfq'),
+  priority: boolean('priority').notNull().default(false),
   expectedDate: text('expected_date').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });

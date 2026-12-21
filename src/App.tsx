@@ -4424,6 +4424,32 @@ export default function App() {
                         : 'Status pembelian diperbarui.'
                 )
               }
+              onTogglePoPriority={(poId, priority) =>
+                runAction(
+                  `priority-po-${poId}`,
+                  () =>
+                    apiRequest(`/api/purchase-orders/${poId}/priority`, getToken, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ priority }),
+                    }),
+                  priority ? 'PO ditandai prioritas.' : 'Tanda prioritas PO dihapus.',
+                  { tables: ['purchaseOrders'] },
+                  {
+                    onSuccess: () => {
+                      setWorkspace((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              purchaseOrders: prev.purchaseOrders.map((po) =>
+                                po.id === poId ? { ...po, priority } : po
+                              ),
+                            }
+                          : prev
+                      );
+                    },
+                  }
+                )
+              }
               onReceivePo={(poId) =>
                 runAction(
                   `receive-po-${poId}`,
