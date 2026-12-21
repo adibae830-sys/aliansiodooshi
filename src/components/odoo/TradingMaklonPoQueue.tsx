@@ -19,6 +19,7 @@ import type {
 } from '../../types/erp';
 import { formatIDR, formatQty, SO_STATE_LABEL } from '../../lib/format';
 import { findLinkedSoForPo } from '../../lib/tradingMaklonPos';
+import { UI_CONTRAST } from '../../lib/uiContrastTokens';
 
 export type MaklonDrawerTab = 'unprocessed' | 'history';
 
@@ -138,10 +139,10 @@ export function TradingMaklonPoQueue({
               role="dialog"
               aria-modal="true"
               aria-label="Antrean PO Jasa Maklon Masuk dari Trading"
-              className="relative z-10 w-full max-w-xl bg-white border-l border-slate-200 shadow-2xl h-full flex flex-col text-xs"
+              className="relative z-10 w-full max-w-xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl h-full flex flex-col text-xs"
             >
               {/* Drawer Header */}
-              <div className="px-4 py-3.5 border-b border-slate-200 bg-slate-50/90 flex items-center justify-between gap-3 shrink-0">
+              <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/90 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
                     className="w-8 h-8 rounded-md flex items-center justify-center shrink-0 text-white"
@@ -150,10 +151,10 @@ export function TradingMaklonPoQueue({
                     <Factory className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-slate-900 truncate">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                       PO Jasa Maklon Masuk dari Trading
                     </h3>
-                    <p className="text-[11px] text-slate-500 truncate">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-300 truncate">
                       {unprocessedCount > 0
                         ? `${unprocessedCount} PO belum diproses menjadi Draft SO PT SHI`
                         : 'Seluruh PO Jasa Maklon sudah diproses'}
@@ -255,10 +256,10 @@ export function TradingMaklonPoQueue({
                                   <Building2 className="w-2.5 h-2.5" />
                                   {buyerCo?.code || 'TRD'}
                                 </span>
-                                <span className="font-mono font-bold text-[#017E84]">
+                                <span className={UI_CONTRAST.docLink.tealBadge}>
                                   {po.poNumber}
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/35 text-[10px] font-semibold">
                                   Belum Diproses
                                 </span>
                               </div>
@@ -407,11 +408,11 @@ export function TradingMaklonPoQueue({
         <div
           role="region"
           aria-label="Antrean PO Jasa Maklon Masuk dari Trading"
-          className="mx-4 mb-2.5 bg-teal-50/90 border border-teal-200/90 rounded-md px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs"
+          className="mx-4 mb-2.5 bg-teal-50/90 border border-teal-200/90 dark:bg-emerald-950/60 dark:border-emerald-500/40 rounded-md px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Factory className="w-4 h-4 text-[#017E84] shrink-0" />
-            <span className="font-semibold text-slate-900 truncate">
+            <Factory className="w-4 h-4 text-[#017E84] dark:text-emerald-300 shrink-0" />
+            <span className="font-semibold text-slate-900 dark:text-emerald-100 truncate">
               PO Jasa Maklon Masuk dari Trading ({unprocessedCount} Belum Diproses)
             </span>
             {hasNewItems && (

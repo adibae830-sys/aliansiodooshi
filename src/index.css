@@ -223,6 +223,13 @@ html[data-resolved-theme="dark"] .bg-\[\#E6F4F5\]:not([class*="dark:bg-"]) {
   background-color: rgba(20, 184, 166, 0.14);
 }
 
+html[data-resolved-theme="dark"] .bg-\[\#FDECE2\]:not([class*="dark:bg-"]),
+html[data-resolved-theme="dark"] .bg-\[\#EFEAFB\]:not([class*="dark:bg-"]),
+html[data-resolved-theme="dark"] .bg-\[\#DDF2F5\]:not([class*="dark:bg-"]) {
+  background-color: rgba(30, 41, 59, 0.9);
+  border-color: #334155;
+}
+
 html[data-resolved-theme="dark"] .hover\:bg-slate-50:hover:not([class*="dark:hover:bg-"]),
 html[data-resolved-theme="dark"] .hover\:bg-slate-50\/70:hover:not([class*="dark:hover:bg-"]),
 html[data-resolved-theme="dark"] .hover\:bg-slate-100:hover:not([class*="dark:hover:bg-"]),

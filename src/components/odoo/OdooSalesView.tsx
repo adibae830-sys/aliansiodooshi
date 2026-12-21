@@ -42,6 +42,7 @@ import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet
 import { OdooExportModal } from './OdooExportModal';
 import { OdooSalesSubViews } from './OdooSalesSubViews';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
+import { UI_CONTRAST } from '../../lib/uiContrastTokens';
 import {
   CustomFilterRule as SharedCustomFilterRule,
   OdooSearchBar,
@@ -1318,11 +1319,11 @@ export function OdooSalesView({
             className="rounded border-slate-300 accent-[#2E7D32]"
           />
         </td>
-        <td className={`${rowPad} font-mono font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap`}>
+        <td className={`${rowPad} ${UI_CONTRAST.docLink.primary} whitespace-nowrap`}>
           <div className="inline-flex items-center gap-1.5">
             <span>{so.orderNumber}</span>
             {so.tradingPoRef && (
-              <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200/70 text-teal-800 dark:bg-teal-500/20 dark:border-teal-500/35 dark:text-teal-300 text-[10px] font-medium">
+              <span className={UI_CONTRAST.docLink.tealBadge}>
                 {so.tradingPoRef}
               </span>
             )}
@@ -2553,21 +2554,21 @@ export function OdooSalesView({
               <div className="flex-1 flex flex-col w-full">
                 {/* Odoo Sales Summary Strip matching image_a5a229b2.png */}
                 {(data.appSettings?.showSalesSummary ?? true) && (
-                  <div className="px-4 py-2.5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="px-4 py-2.5 bg-white dark:bg-slate-900/75 border-b border-slate-200/70 dark:border-slate-700/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() => toggleQuickKpiCard('to_confirm')}
-                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                        className={`${UI_CONTRAST.kpiCard.base} ${
                           activeFilters.includes('to_confirm')
-                            ? 'bg-orange-100 border-orange-400'
-                            : 'bg-[#FDECE2] border-orange-200/80 hover:border-orange-300'
+                            ? UI_CONTRAST.kpiCard.amber.active
+                            : UI_CONTRAST.kpiCard.amber.idle
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-amber-900">
+                        <div className={UI_CONTRAST.kpiCard.amber.value}>
                           {countToConfirm}
                         </div>
-                        <div className="text-[11px] font-medium text-amber-950">
+                        <div className={UI_CONTRAST.kpiCard.amber.label}>
                           Untuk Dikonfirmasi
                         </div>
                       </button>
@@ -2575,16 +2576,16 @@ export function OdooSalesView({
                       <button
                         type="button"
                         onClick={() => toggleQuickKpiCard('to_deliver')}
-                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                        className={`${UI_CONTRAST.kpiCard.base} ${
                           activeFilters.includes('to_deliver')
-                            ? 'bg-violet-100 border-violet-400'
-                            : 'bg-[#EFEAFB] border-violet-200/80 hover:border-violet-300'
+                            ? UI_CONTRAST.kpiCard.indigo.active
+                            : UI_CONTRAST.kpiCard.indigo.idle
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-violet-900">
+                        <div className={UI_CONTRAST.kpiCard.indigo.value}>
                           {countToDeliver}
                         </div>
-                        <div className="text-[11px] font-medium text-violet-950">
+                        <div className={UI_CONTRAST.kpiCard.indigo.label}>
                           Untuk Dikirim
                         </div>
                       </button>
@@ -2592,38 +2593,38 @@ export function OdooSalesView({
                       <button
                         type="button"
                         onClick={() => toggleQuickKpiCard('to_invoice')}
-                        className={`px-6 py-2 rounded border text-center transition-colors ${
+                        className={`${UI_CONTRAST.kpiCard.base} ${
                           activeFilters.includes('to_invoice')
-                            ? 'bg-cyan-100 border-cyan-400'
-                            : 'bg-[#DDF2F5] border-cyan-200/80 hover:border-cyan-300'
+                            ? UI_CONTRAST.kpiCard.emerald.active
+                            : UI_CONTRAST.kpiCard.emerald.idle
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-[#017E84]">
+                        <div className={UI_CONTRAST.kpiCard.emerald.value}>
                           {countToInvoice}
                         </div>
-                        <div className="text-[11px] font-medium text-teal-950">
+                        <div className={UI_CONTRAST.kpiCard.emerald.label}>
                           Siap Difakturkan
                         </div>
                       </button>
                     </div>
 
                     {/* Right KPI Box matching image_f51d7ab5.png */}
-                    <div className="bg-white border border-slate-200 rounded px-4 py-2 flex items-center gap-5 text-xs">
+                    <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex items-center gap-5 text-xs`}>
                       <div
                         ref={kpiMenuRef}
-                        className="relative border-r border-slate-200 pr-4"
+                        className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
                       >
                         <button
                           type="button"
                           onClick={() => setShowKpiRangeMenu((o) => !o)}
-                          className="flex items-center gap-1.5 text-slate-700 font-medium hover:text-[#2E7D32]"
+                          className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300"
                         >
-                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>{kpiRangeLabel}</span>
                           <ChevronDown className="w-3 h-3 text-slate-400" />
                         </button>
                         {showKpiRangeMenu && (
-                          <div className="absolute left-0 top-full mt-2 w-40 bg-white border border-slate-200 rounded shadow-lg py-1 z-40">
+                          <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
                             {(
                               [
                                 { id: '7d', label: '7 hari terakhir' },
@@ -2639,10 +2640,10 @@ export function OdooSalesView({
                                   setKpiRange(opt.id);
                                   setShowKpiRangeMenu(false);
                                 }}
-                                className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center justify-between ${
+                                className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
                                   kpiRange === opt.id
-                                    ? 'text-[#2E7D32] font-semibold'
-                                    : 'text-slate-700'
+                                    ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
+                                    : 'text-slate-700 dark:text-slate-200'
                                 }`}
                               >
                                 <span>{opt.label}</span>
@@ -2654,23 +2655,23 @@ export function OdooSalesView({
                       </div>
 
                       <div>
-                        <div className="text-[11px] text-slate-500 font-medium">
+                        <div className={UI_CONTRAST.kpiCard.neutral.label}>
                           Order Penjualan
                         </div>
-                        <div className="font-mono tabular-nums font-bold text-slate-900">
+                        <div className={UI_CONTRAST.kpiCard.neutral.value}>
                           {kpiSalesCount}{' '}
-                          <span className="text-[10px] font-normal text-slate-400">
+                          <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
                             {kpiSalesCount === 0 ? 'N/A' : 'order'}
                           </span>
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-500 font-medium">
+                        <div className={UI_CONTRAST.kpiCard.neutral.label}>
                           Pendapatan Penjualan
                         </div>
-                        <div className="font-mono tabular-nums font-bold text-slate-900">
+                        <div className={UI_CONTRAST.kpiCard.neutral.value}>
                           {formatIDR(kpiSalesRevenue)}{' '}
-                          <span className="text-[10px] font-normal text-slate-400">
+                          <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
                             {kpiSalesRevenue === 0 ? 'N/A' : ''}
                           </span>
                         </div>
@@ -2682,12 +2683,12 @@ export function OdooSalesView({
                             setMaklonDrawerTab('unprocessed');
                             handleMaklonDrawerOpenChange(true);
                           }}
-                          className="px-2.5 py-1.5 rounded-md bg-teal-50 border border-teal-200 hover:bg-teal-100 transition-colors text-left"
+                          className={UI_CONTRAST.summaryChip.emerald.container}
                         >
-                          <div className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
+                          <div className={UI_CONTRAST.summaryChip.emerald.title}>
                             PO Maklon Masuk
                           </div>
-                          <div className="font-mono tabular-nums font-bold text-teal-900 flex items-center gap-1.5">
+                          <div className={`${UI_CONTRAST.summaryChip.emerald.value} flex items-center gap-1.5`}>
                             <span>{unprocessedMaklonCount} belum diproses</span>
                           </div>
                         </button>
@@ -2983,7 +2984,7 @@ export function OdooSalesView({
                       {/* Bottom Total Sum Footer Row matching image_a5a229b2.png */}
                       {filteredOrders.length > 0 && visibleCols.total && (
                         <tfoot className="erp-sticky-tfoot">
-                          <tr className="border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs">
+                          <tr className={UI_CONTRAST.tableFooter.row}>
                             <td className="py-2.5 px-3.5" />
                             <td className="py-2.5 px-3.5" />
                             {visibleCols.orderDate && <td className="py-2.5 px-3.5" />}
@@ -3003,7 +3004,7 @@ export function OdooSalesView({
                                   return (
                                     <td
                                       key={col.key}
-                                      className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap"
+                                      className={UI_CONTRAST.tableFooter.totalCell}
                                     >
                                       {formatIDR(filteredTotalSum)}
                                     </td>
