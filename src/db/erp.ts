@@ -82,6 +82,7 @@ import {
   moWorkorders,
   partners,
   payments,
+  poMessages,
   productionOutputs,
   products,
   purchaseOrderLines,
@@ -6043,6 +6044,404 @@ async function syncIntercompanyTxForMaklonPo(
   return createdTx;
 }
 
+const PO_STATE_TRACKING_LABEL: Record<string, string> = {
+  rfq: 'RFQ',
+  sent: 'RFQ Sent',
+  to_approve: 'To Approve',
+  ordered: 'Purchase Order',
+  purchase: 'Purchase Order',
+  received: 'Received',
+  locked: 'Locked',
+  cancelled: 'Cancelled',
+};
+
+const VALID_PO_MESSAGE_TYPES = new Set(['message', 'note', 'activity', 'attachment']);
+const MAX_PO_MESSAGE_BODY_LEN = 4000;
+let poMessagesTableAvailableCache: boolean | null = null;
+
+function formatPoStateTrackingLabel(state: string | null | undefined): string {
+  const key = String(state || '').trim().toLowerCase();
+  return PO_STATE_TRACKING_LABEL[key] || String(state || '-');
+}
+
+function sanitizeSafeAttachmentUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function isPoMessagesTableAvailable(txOrDb: any): Promise<boolean> {
+  if (poMessagesTableAvailableCache === true) return true;
+  try {
+    const res = await txOrDb.execute(sql`SELECT to_regclass('public.po_messages') AS reg`);
+    const row = Array.isArray(res) ? res[0] : (res as { rows?: Array<{ reg?: unknown }> })?.rows?.[0];
+    const exists = Boolean(row?.reg);
+    if (exists) poMessagesTableAvailableCache = true;
+    return exists;
+  } catch {
+    return false;
+  }
+}
+
+async function writePoMessage(
+  tx: any,
+  entry: {
+    companyId: number | null | undefined;
+    poId: number;
+    userId: number | null;
+    type: 'message' | 'note' | 'activity' | 'tracking' | 'attachment';
+    body: string;
+    trackingJson?: string | null;
+  }
+) {
+  if (!entry.companyId || !Number.isInteger(Number(entry.companyId)) || Number(entry.companyId) <= 0) {
+    return null;
+  }
+  const available = await isPoMessagesTableAvailable(tx);
+  if (!available) return null;
+
+  const [row] = await tx
+    .insert(poMessages)
+    .values({
+      companyId: Number(entry.companyId),
+      poId: entry.poId,
+      userId: entry.userId,
+      type: entry.type,
+      body: String(entry.body || '').slice(0, MAX_PO_MESSAGE_BODY_LEN),
+      trackingJson: entry.trackingJson ?? null,
+    })
+    .returning();
+  return row ?? null;
+}
+
+async function writePoStateTracking(
+  tx: any,
+  entry: {
+    companyId: number | null | undefined;
+    poId: number;
+    userId: number | null;
+    oldState: string | null | undefined;
+    newState: string;
+  }
+) {
+  if (!entry.oldState || entry.oldState === entry.newState) return null;
+  const oldLabel = formatPoStateTrackingLabel(entry.oldState);
+  const newLabel = formatPoStateTrackingLabel(entry.newState);
+  return writePoMessage(tx, {
+    companyId: entry.companyId,
+    poId: entry.poId,
+    userId: entry.userId,
+    type: 'tracking',
+    body: `${oldLabel} -> ${newLabel} (Status)`,
+    trackingJson: JSON.stringify({
+      field: 'Status',
+      oldValue: entry.oldState,
+      oldLabel,
+      newValue: entry.newState,
+      newLabel,
+    }),
+  });
+}
+
+async function writePoCreatedTracking(
+  tx: any,
+  entry: {
+    companyId: number | null | undefined;
+    poId: number;
+    userId: number | null;
+    state: string;
+  }
+) {
+  const newLabel = formatPoStateTrackingLabel(entry.state);
+  return writePoMessage(tx, {
+    companyId: entry.companyId,
+    poId: entry.poId,
+    userId: entry.userId,
+    type: 'tracking',
+    body: `Purchase Order created (${newLabel})`,
+    trackingJson: JSON.stringify({
+      field: 'Status',
+      oldValue: null,
+      oldLabel: null,
+      newValue: entry.state,
+      newLabel,
+    }),
+  });
+}
+
+function buildPoScopeCondition(userId: number, poId: number, companyId: number | null) {
+  return companyId
+    ? and(
+        eq(purchaseOrders.id, poId),
+        eq(purchaseOrders.userId, userId),
+        or(
+          eq(purchaseOrders.companyId, companyId),
+          eq(purchaseOrders.buyerCompanyId, companyId),
+          eq(purchaseOrders.physicalCompanyId, companyId),
+          eq(purchaseOrders.createdByCompanyId, companyId),
+          eq(purchaseOrders.intercompanyTargetCompanyId, companyId)
+        )
+      )
+    : and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId));
+}
+
+export async function listPoMessages(
+  userId: number,
+  poId: number,
+  ctx?: ErpMutationContext
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0) {
+    throw new Error('ID Purchase Order tidak valid.');
+  }
+
+  const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+  const [existing] = mcReady
+    ? await db.select({ id: purchaseOrders.id }).from(purchaseOrders).where(poScopeWhere).limit(1)
+    : await db.select({ id: purchaseOrders.id }).from(purchaseOrders).where(poScopeWhere).limit(1);
+  if (!existing) {
+    throw new Error('Purchase Order tidak ditemukan.');
+  }
+
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) return [];
+
+  const rows = await db
+    .select({
+      id: poMessages.id,
+      companyId: poMessages.companyId,
+      poId: poMessages.poId,
+      userId: poMessages.userId,
+      authorName: users.displayName,
+      authorEmail: users.email,
+      type: poMessages.type,
+      body: poMessages.body,
+      trackingJson: poMessages.trackingJson,
+      createdAt: poMessages.createdAt,
+    })
+    .from(poMessages)
+    .leftJoin(users, eq(poMessages.userId, users.id))
+    .where(eq(poMessages.poId, existing.id))
+    .orderBy(desc(poMessages.createdAt), desc(poMessages.id));
+
+  return rows;
+}
+
+export async function createPoMessage(
+  userId: number,
+  poId: number,
+  input: {
+    type?: string;
+    body?: string;
+    activityType?: string;
+    dueDate?: string;
+    summary?: string;
+    fileName?: string;
+    url?: string;
+    mimeType?: string;
+    size?: number;
+  },
+  ctx?: ErpMutationContext
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0) {
+    throw new Error('ID Purchase Order tidak valid.');
+  }
+
+  const rawType = String(input.type || 'note').trim().toLowerCase();
+  if (!VALID_PO_MESSAGE_TYPES.has(rawType)) {
+    throw new Error('Tipe pesan chatter tidak valid.');
+  }
+
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) {
+    throw new Error('Tabel po_messages belum tersedia. Jalankan migrasi 024_po_messages.sql.');
+  }
+
+  return await db.transaction(async (tx) => {
+    const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+    const [existing] = await tx
+      .select({ id: purchaseOrders.id, companyId: purchaseOrders.companyId })
+      .from(purchaseOrders)
+      .where(poScopeWhere)
+      .limit(1);
+    if (!existing) {
+      throw new Error('Purchase Order tidak ditemukan.');
+    }
+
+    const effectiveCompanyId = companyId ?? existing.companyId;
+    if (!effectiveCompanyId) {
+      throw new Error('Konteks perusahaan aktif diperlukan untuk menulis pesan chatter.');
+    }
+
+    let body = String(input.body || '').trim();
+    let trackingJson: string | null = null;
+
+    if (rawType === 'activity') {
+      const activityType = String(input.activityType || 'To Do').trim().slice(0, 60) || 'To Do';
+      const summary = String(input.summary || body).trim().slice(0, 240);
+      const dueDate = String(input.dueDate || '').trim().slice(0, 30);
+      if (!summary) {
+        throw new Error('Ringkasan aktivitas wajib diisi.');
+      }
+      if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        throw new Error('Format tanggal jatuh tempo aktivitas tidak valid (YYYY-MM-DD).');
+      }
+      body = body || summary;
+      trackingJson = JSON.stringify({
+        activityType,
+        summary,
+        dueDate: dueDate || null,
+        done: false,
+        doneAt: null,
+      });
+    } else if (rawType === 'attachment') {
+      const fileName = String(input.fileName || '').trim().slice(0, 200);
+      if (!fileName) {
+        throw new Error('Nama lampiran wajib diisi.');
+      }
+      const safeUrl = input.url ? sanitizeSafeAttachmentUrl(input.url) : null;
+      if (input.url && !safeUrl) {
+        throw new Error('URL lampiran harus diawali https://, http://, atau /.');
+      }
+      const mimeType = input.mimeType ? String(input.mimeType).trim().slice(0, 120) : null;
+      const size =
+        typeof input.size === 'number' && Number.isFinite(input.size) && input.size >= 0
+          ? Math.round(input.size)
+          : null;
+      body = body || fileName;
+      trackingJson = JSON.stringify({
+        fileName,
+        url: safeUrl,
+        mimeType,
+        size,
+      });
+    } else if (!body) {
+      throw new Error('Isi pesan atau catatan wajib diisi.');
+    }
+
+    const created = await writePoMessage(tx, {
+      companyId: effectiveCompanyId,
+      poId: existing.id,
+      userId: ctx?.actorUserId ?? userId,
+      type: rawType as 'message' | 'note' | 'activity' | 'attachment',
+      body,
+      trackingJson,
+    });
+    if (!created) {
+      throw new Error('Gagal menyimpan pesan chatter PO.');
+    }
+
+    const [author] = created.userId
+      ? await tx
+          .select({ displayName: users.displayName, email: users.email })
+          .from(users)
+          .where(eq(users.id, created.userId))
+          .limit(1)
+      : [];
+
+    return {
+      ...created,
+      authorName: author?.displayName ?? null,
+      authorEmail: author?.email ?? null,
+    };
+  });
+}
+
+export async function togglePoActivityDone(
+  userId: number,
+  poId: number,
+  messageId: number,
+  done: boolean,
+  ctx?: ErpMutationContext
+) {
+  const mcReady = isMultiCompanySchemaReady();
+  const companyId = mcReady ? ctx?.companyId ?? null : null;
+  if (!Number.isInteger(poId) || poId <= 0 || !Number.isInteger(messageId) || messageId <= 0) {
+    throw new Error('Parameter aktivitas tidak valid.');
+  }
+
+  const available = await isPoMessagesTableAvailable(db);
+  if (!available) {
+    throw new Error('Tabel po_messages belum tersedia. Jalankan migrasi 024_po_messages.sql.');
+  }
+
+  return await db.transaction(async (tx) => {
+    const poScopeWhere = buildPoScopeCondition(userId, poId, companyId);
+    const [existingPo] = await tx
+      .select({ id: purchaseOrders.id })
+      .from(purchaseOrders)
+      .where(poScopeWhere)
+      .limit(1);
+    if (!existingPo) {
+      throw new Error('Purchase Order tidak ditemukan.');
+    }
+
+    const [msg] = await tx
+      .select()
+      .from(poMessages)
+      .where(and(eq(poMessages.id, messageId), eq(poMessages.poId, existingPo.id)))
+      .limit(1);
+    if (!msg) {
+      throw new Error('Aktivitas chatter tidak ditemukan.');
+    }
+    if (msg.type !== 'activity') {
+      throw new Error('Item ini bukan aktivitas yang dapat ditandai selesai.');
+    }
+
+    let meta: Record<string, unknown> = {};
+    try {
+      const parsed = msg.trackingJson ? JSON.parse(msg.trackingJson) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        meta = parsed as Record<string, unknown>;
+      }
+    } catch {
+      meta = {};
+    }
+
+    const nextTracking = JSON.stringify({
+      ...meta,
+      done: Boolean(done),
+      doneAt: done ? new Date().toISOString() : null,
+    });
+
+    const [updated] = await tx
+      .update(poMessages)
+      .set({ trackingJson: nextTracking })
+      .where(eq(poMessages.id, msg.id))
+      .returning();
+
+    const [author] = updated.userId
+      ? await tx
+          .select({ displayName: users.displayName, email: users.email })
+          .from(users)
+          .where(eq(users.id, updated.userId))
+          .limit(1)
+      : [];
+
+    return {
+      ...updated,
+      authorName: author?.displayName ?? null,
+      authorEmail: author?.email ?? null,
+    };
+  });
+}
+
 export async function updatePurchaseOrderState(
   userId: number,
   poId: number,
@@ -6115,6 +6514,16 @@ export async function updatePurchaseOrderState(
         (nextState === 'sent' || nextState === 'ordered')
       ) {
         await syncIntercompanyTxForMaklonPo(tx, po, ctx?.actorUserId ?? userId);
+      }
+
+      if (existing.state !== nextState) {
+        await writePoStateTracking(tx, {
+          companyId: companyId ?? po.companyId ?? null,
+          poId: po.id,
+          userId: ctx?.actorUserId ?? userId,
+          oldState: existing.state,
+          newState: nextState,
+        });
       }
 
       await writeAuditLog(tx, {
@@ -7683,6 +8092,13 @@ export async function createPurchaseOrder(
         }),
       });
 
+      await writePoCreatedTracking(tx, {
+        companyId: companyId ?? buyerCompanyId,
+        poId: created.id,
+        userId: ctx?.actorUserId ?? userId,
+        state: created.state,
+      });
+
       return created;
     });
   } catch (error) {
@@ -8185,6 +8601,13 @@ export async function createMaklonPoFromTradingSo(
           state: createdPo.state,
           lineCount: resolved.normalizedLines.length,
         }),
+      });
+
+      await writePoCreatedTracking(tx, {
+        companyId: tradingCompanyId,
+        poId: createdPo.id,
+        userId: ctx.actorUserId ?? userId,
+        state: createdPo.state,
       });
 
       return createdPo;
@@ -11964,6 +12387,16 @@ export async function createGoodsReceipt(
           .returning()
       : [po];
 
+    if (isFullyReceived && po.state !== 'received') {
+      await writePoStateTracking(tx, {
+        companyId: shiCompanyId,
+        poId: po.id,
+        userId: ctx.actorUserId ?? userId,
+        oldState: po.state,
+        newState: 'received',
+      });
+    }
+
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
       userId: ctx.actorUserId ?? userId,
@@ -14713,6 +15146,13 @@ export async function createSubcontractPoFromBom(
       summary: `PO Subkontrak ${po.poNumber} dari BoM ${bom.code} ke ${vendor.name} (${qty} unit)`,
     });
 
+    await writePoCreatedTracking(tx, {
+      companyId: ctx.companyId!,
+      poId: po.id,
+      userId: ctx.actorUserId ?? userId,
+      state: po.state,
+    });
+
     return po;
   });
 }
@@ -14919,6 +15359,16 @@ export async function receiveSubcontractPo(
       .set({ state: 'received' })
       .where(eq(purchaseOrders.id, po.id))
       .returning();
+
+    if (po.state !== 'received') {
+      await writePoStateTracking(tx, {
+        companyId: shiCompanyId,
+        poId: po.id,
+        userId: ctx.actorUserId ?? userId,
+        oldState: po.state,
+        newState: 'received',
+      });
+    }
 
     await writeAuditLog(tx, {
       companyId: shiCompanyId,

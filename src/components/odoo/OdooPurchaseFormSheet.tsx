@@ -17,10 +17,11 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { ErpWorkspace, GoodsReceipt, PurchaseOrder } from '../../types/erp';
+import { ErpWorkspace, GoodsReceipt, PoMessage, PurchaseOrder } from '../../types/erp';
 import { formatDate, formatIDR, formatQty, PO_STATE_LABEL } from '../../lib/format';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
+import { CreatePoMessagePayload, OdooPurchaseChatter } from './OdooPurchaseChatter';
 
 export interface PurchaseOrderLinePayload {
   productId: number | null;
@@ -81,6 +82,13 @@ interface OdooPurchaseFormSheetProps {
   onOpenVendorBills?: () => void;
   onOpenSalesOrder?: (soId: number) => void;
   onOpenReceipts?: (poNumber: string, backorderOnly?: boolean) => boolean | void;
+  onLoadPoMessages?: (poId: number) => Promise<PoMessage[]>;
+  onCreatePoMessage?: (poId: number, payload: CreatePoMessagePayload) => Promise<PoMessage | null>;
+  onTogglePoActivity?: (
+    poId: number,
+    messageId: number,
+    done: boolean
+  ) => Promise<PoMessage | null>;
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
@@ -139,6 +147,9 @@ export function OdooPurchaseFormSheet({
   onOpenVendorBills,
   onOpenSalesOrder,
   onOpenReceipts,
+  onLoadPoMessages,
+  onCreatePoMessage,
+  onTogglePoActivity,
   onJumpToApp,
 }: OdooPurchaseFormSheetProps) {
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
@@ -250,10 +261,6 @@ export function OdooPurchaseFormSheet({
 
   const [relatedModal, setRelatedModal] = useState<'receipts' | 'backorders' | null>(null);
 
-  const [chatterMode, setChatterMode] = useState<'msg' | 'note' | null>(null);
-  const [chatterInput, setChatterInput] = useState('');
-  const [chatterLogs, setChatterLogs] = useState<Array<{ author: string; text: string }>>([]);
-
   useEffect(() => {
     if (isNew) {
       const defSup = supplierOptions[0]?.id || 0;
@@ -314,7 +321,6 @@ export function OdooPurchaseFormSheet({
       setSourceSalesOrderId(null);
       setVendorRef('');
       setNotes(initialDraft?.notes || '');
-      setChatterLogs([]);
     } else if (selectedPo) {
       const scope =
         (selectedPo.poScope as
@@ -773,8 +779,10 @@ export function OdooPurchaseFormSheet({
   const modalRows = relatedModal === 'backorders' ? poBackorders : poGoodsReceipts;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-3">
-      {/* Action Bar + Odoo Statusbar */}
+    <>
+      <div className="max-w-[1440px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
+        <div className="min-w-0 space-y-3">
+          {/* Action Bar + Odoo Statusbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {isNew ? (
@@ -1908,78 +1916,20 @@ export function OdooPurchaseFormSheet({
           </div>
         )}
       </div>
+      </div>
 
-      {/* Chatter Section matching Odoo */}
-      <div className="pt-2 space-y-3">
-        <div className="flex items-center gap-2 text-xs">
-          <button
-            type="button"
-            onClick={() => setChatterMode(chatterMode === 'msg' ? null : 'msg')}
-            className="px-3 py-1.5 font-semibold text-white rounded"
-            style={{ backgroundColor: accentColor }}
-          >
-            Send message
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatterMode(chatterMode === 'note' ? null : 'note')}
-            className="px-3 py-1.5 font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-50 dark:hover:bg-slate-700"
-          >
-            Log note
-          </button>
-        </div>
-
-        {chatterMode && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded p-3 space-y-2 text-xs">
-            <textarea
-              rows={2}
-              value={chatterInput}
-              onChange={(e) => setChatterInput(e.target.value)}
-              placeholder={
-                chatterMode === 'msg'
-                  ? 'Tulis pesan untuk supplier...'
-                  : 'Catat log internal tim pengadaan...'
-              }
-              className="w-full p-2 border border-slate-300 dark:border-slate-600 bg-transparent text-slate-900 dark:text-slate-100 rounded focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!chatterInput.trim()) return;
-                setChatterLogs((prev) => [
-                  { author: buyerName, text: chatterInput.trim() },
-                  ...prev,
-                ]);
-                setChatterInput('');
-                setChatterMode(null);
-              }}
-              className="px-3 py-1 text-white font-semibold rounded"
-              style={{ backgroundColor: accentColor }}
-            >
-              Post
-            </button>
-          </div>
-        )}
-
-        <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
-          {chatterLogs.map((log, i) => (
-            <div
-              key={i}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-4 py-2.5 text-slate-800 dark:text-slate-200"
-            >
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {log.author}:{' '}
-              </span>
-              <span>{log.text}</span>
-            </div>
-          ))}
-          <div className="px-1 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{buyerName}</span> ·{' '}
-            {isNew
-              ? 'Creating a new Request for Quotation'
-              : `Document ${selectedPo?.poNumber} (${PO_STATE_LABEL[selectedPo?.state || 'rfq']?.labelEn || selectedPo?.state})`}
-          </div>
-        </div>
+        {/* Right-side persistent Chatter Panel */}
+        <OdooPurchaseChatter
+          poId={isNew ? null : selectedPo?.id ?? null}
+          poNumber={selectedPo?.poNumber ?? null}
+          poState={selectedPo?.state ?? null}
+          isNew={isNew}
+          accentColor={accentColor}
+          currentAuthorName={buyerName}
+          onLoadMessages={onLoadPoMessages}
+          onCreateMessage={onCreatePoMessage}
+          onToggleActivity={onTogglePoActivity}
+        />
       </div>
 
       {/* Inline Fallback Modal for Receipt / Back Orders list */}
@@ -2061,6 +2011,6 @@ export function OdooPurchaseFormSheet({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

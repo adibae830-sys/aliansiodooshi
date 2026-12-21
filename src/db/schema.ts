@@ -1214,6 +1214,21 @@ export const purchaseOrderLines = pgTable('purchase_order_lines', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const poMessages = pgTable('po_messages', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  poId: integer('po_id')
+    .references(() => purchaseOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  type: text('type').notNull().default('note'),
+  body: text('body').notNull().default(''),
+  trackingJson: text('tracking_json'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 export const clientMaterialReceipts = pgTable('client_material_receipts', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')

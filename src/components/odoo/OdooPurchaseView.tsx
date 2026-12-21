@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   ErpWorkspace,
+  PoMessage,
   PurchaseOrder,
   PurchaseOrderLine,
   SalesOrder,
@@ -46,6 +47,7 @@ import {
   PurchaseOrderLinePayload,
   PurchaseOrderPayload,
 } from './OdooPurchaseFormSheet';
+import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -90,6 +92,13 @@ interface OdooPurchaseViewProps {
   onOpenVendorBills?: () => void;
   onOpenSalesOrder?: (soId: number) => void;
   onOpenReceipts?: (poNumber: string, backorderOnly?: boolean) => boolean | void;
+  onLoadPoMessages?: (poId: number) => Promise<PoMessage[]>;
+  onCreatePoMessage?: (poId: number, payload: CreatePoMessagePayload) => Promise<PoMessage | null>;
+  onTogglePoActivity?: (
+    poId: number,
+    messageId: number,
+    done: boolean
+  ) => Promise<PoMessage | null>;
   onOpenReceiveCmr: (receiptId: number) => void;
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
   onRejectPr?: (prId: number, notes?: string) => Promise<void>;
@@ -209,6 +218,9 @@ export function OdooPurchaseView({
   onOpenVendorBills,
   onOpenSalesOrder,
   onOpenReceipts,
+  onLoadPoMessages,
+  onCreatePoMessage,
+  onTogglePoActivity,
   onOpenReceiveCmr,
   onApprovePr,
   onRejectPr,
@@ -2078,6 +2090,9 @@ export function OdooPurchaseView({
                   onOpenVendorBills={onOpenVendorBills}
                   onOpenSalesOrder={onOpenSalesOrder}
                   onOpenReceipts={onOpenReceipts}
+                  onLoadPoMessages={onLoadPoMessages}
+                  onCreatePoMessage={onCreatePoMessage}
+                  onTogglePoActivity={onTogglePoActivity}
                   onJumpToApp={onJumpToApp}
                 />
               </div>

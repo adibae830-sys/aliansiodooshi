@@ -694,6 +694,19 @@ export interface PurchaseOrder {
   createdAt?: string | null;
 }
 
+export interface PoMessage {
+  id: number;
+  companyId: number;
+  poId: number;
+  userId: number | null;
+  authorName?: string | null;
+  authorEmail?: string | null;
+  type: 'message' | 'note' | 'activity' | 'tracking' | 'attachment' | string;
+  body: string;
+  trackingJson?: string | null;
+  createdAt?: string | null;
+}
+
 export interface IntercompanyTransaction {
   id: number;
   icNumber: string;

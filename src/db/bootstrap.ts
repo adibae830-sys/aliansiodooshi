@@ -459,6 +459,7 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
 
   const hasMissingTahap8SplitMo = !moCols.has('responsible_name');
   const hasMissingPoPriority = !poCols.has('priority');
+  const hasMissingPoMessages = !existingTables.has('po_messages');
 
   if (
     !hasMissingV2 &&
@@ -475,7 +476,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap6ScrapUnbuildReorder &&
     !hasMissingTahap7ManualLotExpiry &&
     !hasMissingTahap8SplitMo &&
-    !hasMissingPoPriority
+    !hasMissingPoPriority &&
+    !hasMissingPoMessages
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -648,6 +650,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlPoPriority);
     }
+    if (hasMissingPoMessages) {
+      const sqlPoMessages = await readMigrationSqlFile('024_po_messages.sql');
+      if (!sqlPoMessages) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 024_po_messages.sql belum diterapkan di database. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlPoMessages);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -681,7 +694,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                 ? 'Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda.'
                                 : hasMissingTahap8SplitMo
                                   ? 'Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.'
-                                  : 'Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.';
+                                  : hasMissingPoPriority
+                                    ? 'Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.'
+                                    : 'Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }

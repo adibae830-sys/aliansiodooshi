@@ -85,6 +85,9 @@ import {
   createSalesOrder,
   createShiSalesOrderFromIntercompanyPo,
   createVendorBillFromPurchaseOrder,
+  listPoMessages,
+  createPoMessage,
+  togglePoActivityDone,
   decideQcIncoming,
   deleteSalesOrder,
   deliverSalesOrder,
@@ -3141,6 +3144,100 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memperbarui prioritas PO.';
         res.status(400).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/purchase-orders/:id/messages',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('purchase', 'view'),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
+        }
+        const rows = await listPoMessages(req.workspaceUserId!, poId, getMutationCtx(req));
+        res.json({ messages: rows });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memuat riwayat chatter PO.';
+        res.status(msg.includes('tidak ditemukan') ? 404 : 400).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/purchase-orders/:id/messages',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'purchase', action: 'create_po' },
+      { module: 'purchase', action: 'confirm_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        if (!Number.isInteger(poId) || poId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Order tidak valid.' });
+        }
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const created = await createPoMessage(
+          req.workspaceUserId!,
+          poId,
+          {
+            type: typeof body.type === 'string' ? body.type : undefined,
+            body: typeof body.body === 'string' ? body.body : undefined,
+            activityType: typeof body.activityType === 'string' ? body.activityType : undefined,
+            dueDate: typeof body.dueDate === 'string' ? body.dueDate : undefined,
+            summary: typeof body.summary === 'string' ? body.summary : undefined,
+            fileName: typeof body.fileName === 'string' ? body.fileName : undefined,
+            url: typeof body.url === 'string' ? body.url : undefined,
+            mimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+            size: typeof body.size === 'number' ? body.size : undefined,
+          },
+          getMutationCtx(req)
+        );
+        res.status(201).json({ message: created });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal menyimpan pesan chatter PO.';
+        res.status(msg.includes('tidak ditemukan') ? 404 : 400).json({ error: msg });
+      }
+    })
+  );
+
+  app.patch(
+    '/api/purchase-orders/:id/messages/:msgId',
+    requireAuth,
+    requireCompanyContext(),
+    requireAnyPermission([
+      { module: 'purchase', action: 'edit_po' },
+      { module: 'purchase', action: 'create_po' },
+      { module: 'purchase', action: 'confirm_po' },
+    ]),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const poId = Number(req.params.id);
+        const msgId = Number(req.params.msgId);
+        if (!Number.isInteger(poId) || poId <= 0 || !Number.isInteger(msgId) || msgId <= 0) {
+          return res.status(400).json({ error: 'ID Purchase Order atau pesan tidak valid.' });
+        }
+        if (typeof req.body?.done !== 'boolean') {
+          return res.status(400).json({ error: 'Nilai done wajib berupa boolean.' });
+        }
+        const updated = await togglePoActivityDone(
+          req.workspaceUserId!,
+          poId,
+          msgId,
+          req.body.done,
+          getMutationCtx(req)
+        );
+        res.json({ message: updated });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui aktivitas chatter PO.';
+        res.status(msg.includes('tidak ditemukan') ? 404 : 400).json({ error: msg });
       }
     })
   );

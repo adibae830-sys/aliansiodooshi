@@ -20,6 +20,7 @@ import {
   CompanyProfile,
   CompanySequence,
   ErpWorkspace,
+  PoMessage,
   PreferenceLandingPage,
   UserPreferences,
 } from './types/erp';
@@ -4462,6 +4463,35 @@ export default function App() {
                   }
                 )
               }
+              onLoadPoMessages={async (poId) => {
+                const res = await apiRequest<{ messages: PoMessage[] }>(
+                  `/api/purchase-orders/${poId}/messages`,
+                  getToken
+                );
+                return Array.isArray(res?.messages) ? res.messages : [];
+              }}
+              onCreatePoMessage={async (poId, payload) => {
+                const res = await apiRequest<{ message: PoMessage }>(
+                  `/api/purchase-orders/${poId}/messages`,
+                  getToken,
+                  {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  }
+                );
+                return res?.message ?? null;
+              }}
+              onTogglePoActivity={async (poId, messageId, done) => {
+                const res = await apiRequest<{ message: PoMessage }>(
+                  `/api/purchase-orders/${poId}/messages/${messageId}`,
+                  getToken,
+                  {
+                    method: 'PATCH',
+                    body: JSON.stringify({ done }),
+                  }
+                );
+                return res?.message ?? null;
+              }}
               onReceivePo={(poId) =>
                 runAction(
                   `receive-po-${poId}`,
