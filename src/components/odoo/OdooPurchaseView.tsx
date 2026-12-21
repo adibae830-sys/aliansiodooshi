@@ -1,5 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BarChart3,
   Building2,
   Calendar,
@@ -179,8 +182,10 @@ export function OdooPurchaseView({
   // Column configurator
   const [showColMenu, setShowColMenu] = useState(false);
   const [showBuyerCol, setShowBuyerCol] = useState(true);
+  const [showRfqDateCol, setShowRfqDateCol] = useState(true);
   const [showDeadlineCol, setShowDeadlineCol] = useState(true);
   const [showActivityCol, setShowActivityCol] = useState(true);
+  const [rfqDateSort, setRfqDateSort] = useState<'none' | 'desc' | 'asc'>('none');
 
   // Upload RFQ modal
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -220,6 +225,7 @@ export function OdooPurchaseView({
     setCustomFilters([]);
     setGroupBy('');
     setSearch('');
+    setRfqDateSort('none');
   }, [subMenu]);
 
   useEffect(() => {
@@ -305,6 +311,27 @@ export function OdooPurchaseView({
   const monthPrefix = todayIso.slice(0, 7);
   const yearPrefix = todayIso.slice(0, 4);
 
+  const getPoRfqDateIso = (po: PurchaseOrder): string | null => {
+    if (!po.createdAt) return null;
+    const raw = String(po.createdAt).trim();
+    if (!raw) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return null;
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const getPoRfqTimestamp = (po: PurchaseOrder): number | null => {
+    if (!po.createdAt) return null;
+    const raw = String(po.createdAt).trim();
+    if (!raw) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+  };
+
   const togglePoFilter = (fk: string) => {
     setKpiFilter('all');
     setActiveFilters((prev) =>
@@ -312,7 +339,11 @@ export function OdooPurchaseView({
     );
   };
 
-  const filteredPos = data.purchaseOrders.filter((po) => {
+  const toggleRfqDateSort = () => {
+    setRfqDateSort((prev) => (prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none'));
+  };
+
+  const filteredPosBase = data.purchaseOrders.filter((po) => {
     if (subMenu === 'po' && activeFilters.includes('ordered_or_done')) {
       if (po.state !== 'ordered' && po.state !== 'received') return false;
     }
@@ -340,6 +371,13 @@ export function OdooPurchaseView({
       if (fk === 'date_7d' && po.expectedDate < sevenDaysAgo) return false;
       if (fk === 'date_month' && !po.expectedDate.startsWith(monthPrefix)) return false;
       if (fk === 'date_year' && !po.expectedDate.startsWith(yearPrefix)) return false;
+      if (fk === 'rfq_today' || fk === 'rfq_7d' || fk === 'rfq_month') {
+        const rfqIso = getPoRfqDateIso(po);
+        if (!rfqIso) return false;
+        if (fk === 'rfq_today' && rfqIso !== todayIso) return false;
+        if (fk === 'rfq_7d' && rfqIso < sevenDaysAgo) return false;
+        if (fk === 'rfq_month' && !rfqIso.startsWith(monthPrefix)) return false;
+      }
     }
 
     if (kpiFilter === 'rfq' && po.state !== 'rfq') return false;
@@ -391,6 +429,25 @@ export function OdooPurchaseView({
       (po.vendorRef || '').toLowerCase().includes(q)
     );
   });
+
+  const filteredPos = useMemo(() => {
+    if (rfqDateSort === 'none') return filteredPosBase;
+    return [...filteredPosBase].sort((a, b) => {
+      const ta = getPoRfqTimestamp(a);
+      const tb = getPoRfqTimestamp(b);
+      if (ta === null && tb === null) return b.id - a.id;
+      if (ta === null) return 1;
+      if (tb === null) return -1;
+      return rfqDateSort === 'asc' ? ta - tb : tb - ta;
+    });
+  }, [filteredPosBase, rfqDateSort]);
+
+  const visiblePoColCount =
+    6 +
+    (showBuyerCol ? 1 : 0) +
+    (showRfqDateCol ? 1 : 0) +
+    (showDeadlineCol ? 1 : 0) +
+    (showActivityCol ? 1 : 0);
 
   const groupedPos = useMemo(() => {
     if (!groupBy) return [{ label: '', rows: filteredPos }];
@@ -698,6 +755,15 @@ export function OdooPurchaseView({
                       { key: 'unacked', label: 'Tidak Diakui' },
                     ],
                     [
+                      {
+                        key: 'rfq_date',
+                        label: 'Tanggal RFQ',
+                        children: [
+                          { key: 'rfq_today', label: 'Hari Ini' },
+                          { key: 'rfq_7d', label: '7 Hari Terakhir' },
+                          { key: 'rfq_month', label: 'Bulan Ini' },
+                        ],
+                      },
                       {
                         key: 'order_date',
                         label: 'Tanggal Order',
@@ -1044,6 +1110,31 @@ export function OdooPurchaseView({
                         <th className="py-2.5 px-3">Referensi</th>
                         <th className="py-2.5 px-3">Vendor</th>
                         {showBuyerCol && <th className="py-2.5 px-3">Pembeli</th>}
+                        {showRfqDateCol && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={toggleRfqDateSort}
+                              title={
+                                rfqDateSort === 'none'
+                                  ? 'Urutkan berdasarkan Tanggal RFQ (Terbaru dulu)'
+                                  : rfqDateSort === 'desc'
+                                    ? 'Urutkan berdasarkan Tanggal RFQ (Terlama dulu)'
+                                    : 'Reset urutan Tanggal RFQ'
+                              }
+                              className="inline-flex items-center gap-1 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
+                            >
+                              <span>Tanggal RFQ</span>
+                              {rfqDateSort === 'desc' ? (
+                                <ArrowDown className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                              ) : rfqDateSort === 'asc' ? (
+                                <ArrowUp className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                              ) : (
+                                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                              )}
+                            </button>
+                          </th>
+                        )}
                         {showDeadlineCol && <th className="py-2.5 px-3">Deadline Order</th>}
                         {showActivityCol && <th className="py-2.5 px-3">Aktivitas</th>}
                         <th className="py-2.5 px-3 text-right">Total</th>
@@ -1051,15 +1142,15 @@ export function OdooPurchaseView({
                         <th className="w-10 py-2.5 px-3 text-right relative">
                           <button
                             onClick={() => setShowColMenu((p) => !p)}
-                            className="p-1 text-slate-600 hover:text-slate-900 rounded hover:bg-slate-100"
+                            className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                             title="Atur Kolom"
                           >
                             <SlidersHorizontal className="w-3.5 h-3.5" />
                           </button>
 
                           {showColMenu && (
-                            <div className="absolute right-3 top-full mt-1 w-44 bg-white border border-slate-200 rounded shadow-lg p-2 z-30 text-left font-normal">
-                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 rounded cursor-pointer">
+                            <div className="absolute right-3 top-full mt-1 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg p-2 z-30 text-left font-normal text-slate-700 dark:text-slate-200">
+                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={showBuyerCol}
@@ -1067,7 +1158,15 @@ export function OdooPurchaseView({
                                 />
                                 Pembeli
                               </label>
-                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 rounded cursor-pointer">
+                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={showRfqDateCol}
+                                  onChange={(e) => setShowRfqDateCol(e.target.checked)}
+                                />
+                                Tanggal RFQ
+                              </label>
+                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={showDeadlineCol}
@@ -1075,7 +1174,7 @@ export function OdooPurchaseView({
                                 />
                                 Deadline Order
                               </label>
-                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 rounded cursor-pointer">
+                              <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={showActivityCol}
@@ -1091,7 +1190,7 @@ export function OdooPurchaseView({
 
                     <tbody className="divide-y divide-slate-100">
                       {isLoading ? (
-                        <SkeletonTable bodyOnly rows={6} cols={9} />
+                        <SkeletonTable bodyOnly rows={6} cols={visiblePoColCount} />
                       ) : groupedPos.map((grp) => {
                         const isCollapsed = Boolean(collapsedGroups[grp.label]);
                         const grpSum = grp.rows.reduce((s, p) => s + p.totalCost, 0);
@@ -1099,7 +1198,7 @@ export function OdooPurchaseView({
                           <Fragment key={grp.label || 'all'}>
                             {groupBy && (
                               <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
-                                <td colSpan={9} className="py-2 px-3">
+                                <td colSpan={visiblePoColCount} className="py-2 px-3">
                                   <div className="flex items-center justify-between">
                                     <button
                                       type="button"
@@ -1187,6 +1286,11 @@ export function OdooPurchaseView({
                                             {buyerCo ? buyerCo.shortName : buyerName}
                                           </span>
                                         </div>
+                                      </td>
+                                    )}
+                                    {showRfqDateCol && (
+                                      <td className="py-2.5 px-3 font-mono whitespace-nowrap text-slate-600 dark:text-slate-300">
+                                        {po.createdAt ? formatDate(po.createdAt) : '-'}
                                       </td>
                                     )}
                                     {showDeadlineCol && (

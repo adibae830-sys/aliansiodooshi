@@ -689,6 +689,7 @@ export interface PurchaseOrder {
   totalCost: number;
   state: 'rfq' | 'sent' | 'ordered' | 'received' | 'cancelled' | string;
   expectedDate: string;
+  createdAt?: string | null;
 }
 
 export interface IntercompanyTransaction {
