@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { PoMessage } from '../../types/erp';
 import { formatDate } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 
 export interface CreatePoMessagePayload {
   type: 'message' | 'note' | 'activity' | 'attachment';
@@ -45,6 +46,15 @@ interface OdooPurchaseChatterProps {
 type ComposerMode = 'message' | 'note' | 'activity' | 'attachment' | null;
 
 const ACTIVITY_TYPES = ['To Do', 'Call', 'Email', 'Follow Up', 'Vendor Review', 'Meeting'];
+
+const ACTIVITY_TYPE_LABEL_KEY: Record<string, string> = {
+  'To Do': 'purchase.chatter.actTypeToDo',
+  Call: 'purchase.chatter.actTypeCall',
+  Email: 'purchase.chatter.actTypeEmail',
+  'Follow Up': 'purchase.chatter.actTypeFollowUp',
+  'Vendor Review': 'purchase.chatter.actTypeVendorReview',
+  Meeting: 'purchase.chatter.actTypeMeeting',
+};
 
 function getSafeHref(url: unknown): string | null {
   if (typeof url !== 'string') return null;
@@ -75,7 +85,10 @@ function parseJsonObject(raw: string | null | undefined): Record<string, unknown
   }
 }
 
-function formatMessageTime(raw: string | null | undefined): string {
+function formatMessageTime(
+  raw: string | null | undefined,
+  t: (key: string, params?: Record<string, string | number>) => string
+): string {
   if (!raw) return '';
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return '';
@@ -86,7 +99,7 @@ function formatMessageTime(raw: string | null | undefined): string {
     d.getDate() === now.getDate();
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  if (sameDay) return `Hari ini, ${hh}:${mm}`;
+  if (sameDay) return t('purchase.chatter.todayAt', { time: `${hh}:${mm}` });
   return `${formatDate(d.toISOString())} ${hh}:${mm}`;
 }
 
@@ -124,6 +137,7 @@ export function OdooPurchaseChatter({
   onCreateMessage,
   onToggleActivity,
 }: OdooPurchaseChatterProps) {
+  const { t } = useI18n();
   const [messages, setMessages] = useState<PoMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -153,11 +167,11 @@ export function OdooPurchaseChatter({
       const rows = await onLoadMessages(poId);
       setMessages(Array.isArray(rows) ? rows : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat riwayat chatter PO.');
+      setError(err instanceof Error ? err.message : t('purchase.chatter.errLoad'));
     } finally {
       setLoading(false);
     }
-  }, [isNew, poId, onLoadMessages]);
+  }, [isNew, poId, onLoadMessages, t]);
 
   useEffect(() => {
     fetchMessages();
@@ -205,14 +219,18 @@ export function OdooPurchaseChatter({
     if (mode === 'message' || mode === 'note') {
       const clean = textBody.trim();
       if (!clean) {
-        setError(mode === 'message' ? 'Tulis pesan terlebih dahulu.' : 'Tulis catatan terlebih dahulu.');
+        setError(
+          mode === 'message'
+            ? t('purchase.chatter.errEmptyMsg')
+            : t('purchase.chatter.errEmptyNote')
+        );
         return;
       }
       payload = { type: mode, body: clean };
     } else if (mode === 'activity') {
       const cleanSummary = activitySummary.trim();
       if (!cleanSummary) {
-        setError('Ringkasan aktivitas wajib diisi.');
+        setError(t('purchase.chatter.errEmptySummary'));
         return;
       }
       payload = {
@@ -225,12 +243,12 @@ export function OdooPurchaseChatter({
     } else if (mode === 'attachment') {
       const cleanName = attachFileName.trim();
       if (!cleanName) {
-        setError('Nama dokumen / lampiran wajib diisi.');
+        setError(t('purchase.chatter.errEmptyFileName'));
         return;
       }
       const cleanUrl = attachUrl.trim();
       if (cleanUrl && !getSafeHref(cleanUrl)) {
-        setError('URL lampiran harus diawali https://, http://, atau /.');
+        setError(t('purchase.chatter.errInvalidUrl'));
         return;
       }
       payload = {
@@ -260,7 +278,7 @@ export function OdooPurchaseChatter({
         await fetchMessages();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan ke chatter PO.');
+      setError(err instanceof Error ? err.message : t('purchase.chatter.errSave'));
     } finally {
       setSubmitting(false);
     }
@@ -278,7 +296,7 @@ export function OdooPurchaseChatter({
         await fetchMessages();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memperbarui status aktivitas.');
+      setError(err instanceof Error ? err.message : t('purchase.chatter.errToggleActivity'));
     } finally {
       setTogglingId(null);
     }
@@ -293,7 +311,7 @@ export function OdooPurchaseChatter({
 
   return (
     <aside
-      aria-label="Purchase Order Chatter"
+      aria-label={t('purchase.chatter.ariaLabel')}
       className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-sm flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-7rem)] overflow-hidden"
     >
       {/* Header Action Bar matching Odoo Chatter */}
@@ -311,7 +329,7 @@ export function OdooPurchaseChatter({
             }
           >
             <Mail className="w-3 h-3" />
-            <span>Send message</span>
+            <span>{t('purchase.chatter.btnSendMessage')}</span>
           </button>
           <button
             type="button"
@@ -324,7 +342,7 @@ export function OdooPurchaseChatter({
             }`}
           >
             <StickyNote className="w-3 h-3" />
-            <span>Log note</span>
+            <span>{t('purchase.chatter.btnLogNote')}</span>
           </button>
           <button
             type="button"
@@ -337,7 +355,7 @@ export function OdooPurchaseChatter({
             }`}
           >
             <CalendarClock className="w-3 h-3" />
-            <span>Activities</span>
+            <span>{t('purchase.chatter.btnActivities')}</span>
             {pendingActivities.length > 0 && (
               <span className="ml-0.5 px-1.5 py-0 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-200 tabular-nums">
                 {pendingActivities.length}
@@ -350,7 +368,7 @@ export function OdooPurchaseChatter({
           type="button"
           disabled={isNew}
           onClick={() => setShowAttachments((prev) => !prev)}
-          title="Daftar Lampiran"
+          title={t('purchase.chatter.titleAttachments')}
           className={`px-2 py-1.5 text-[11px] font-medium rounded border inline-flex items-center gap-1 transition-colors disabled:opacity-50 ${
             showAttachments || mode === 'attachment'
               ? 'bg-slate-200/80 dark:bg-slate-700 border-slate-400 dark:border-slate-500 text-slate-900 dark:text-slate-100'
@@ -368,10 +386,10 @@ export function OdooPurchaseChatter({
           <div className="rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-4 text-center text-slate-500 dark:text-slate-400 space-y-1">
             <MessageSquareText className="w-5 h-5 mx-auto opacity-70" />
             <p className="font-medium text-slate-700 dark:text-slate-300">
-              Simpan PO terlebih dahulu
+              {t('purchase.chatter.savePoFirst')}
             </p>
             <p className="text-[11px]">
-              Chatter, aktivitas, lampiran, dan riwayat status otomatis akan aktif setelah RFQ/PO dibuat.
+              {t('purchase.chatter.savePoFirstDesc')}
             </p>
           </div>
         )}
@@ -383,7 +401,7 @@ export function OdooPurchaseChatter({
               type="button"
               onClick={() => setError(null)}
               className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 shrink-0"
-              aria-label="Tutup pesan error"
+              aria-label={t('purchase.chatter.closeError')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -402,18 +420,18 @@ export function OdooPurchaseChatter({
             <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
               <span>
                 {mode === 'message'
-                  ? 'Send message to followers / vendor'
+                  ? t('purchase.chatter.modeMessageTitle')
                   : mode === 'note'
-                    ? 'Log internal note'
+                    ? t('purchase.chatter.modeNoteTitle')
                     : mode === 'activity'
-                      ? 'Schedule Activity'
-                      : 'Tambah Lampiran PO'}
+                      ? t('purchase.chatter.modeActivityTitle')
+                      : t('purchase.chatter.modeAttachmentTitle')}
               </span>
               <button
                 type="button"
                 onClick={() => setMode(null)}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                aria-label="Tutup form"
+                aria-label={t('purchase.chatter.closeForm')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -424,23 +442,25 @@ export function OdooPurchaseChatter({
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                      Activity Type
+                      {t('purchase.chatter.activityType')}
                     </label>
                     <select
                       value={activityType}
                       onChange={(e) => setActivityType(e.target.value)}
                       className="w-full px-2 py-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
                     >
-                      {ACTIVITY_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      {ACTIVITY_TYPES.map((actOpt) => (
+                        <option key={actOpt} value={actOpt}>
+                          {ACTIVITY_TYPE_LABEL_KEY[actOpt]
+                            ? t(ACTIVITY_TYPE_LABEL_KEY[actOpt])
+                            : actOpt}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
                     <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                      Due Date
+                      {t('purchase.chatter.dueDate')}
                     </label>
                     <input
                       type="date"
@@ -452,13 +472,13 @@ export function OdooPurchaseChatter({
                 </div>
                 <div>
                   <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                    Summary
+                    {t('purchase.chatter.summary')}
                   </label>
                   <input
                     type="text"
                     value={activitySummary}
                     onChange={(e) => setActivitySummary(e.target.value)}
-                    placeholder="Contoh: Follow up jadwal pengiriman vendor"
+                    placeholder={t('purchase.chatter.summaryPh')}
                     className="w-full px-2 py-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
@@ -469,19 +489,19 @@ export function OdooPurchaseChatter({
               <div className="space-y-2">
                 <div>
                   <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                    Nama Dokumen / File
+                    {t('purchase.chatter.docNameLabel')}
                   </label>
                   <input
                     type="text"
                     value={attachFileName}
                     onChange={(e) => setAttachFileName(e.target.value)}
-                    placeholder="Contoh: Penawaran_Vendor_v2.pdf"
+                    placeholder={t('purchase.chatter.docNamePh')}
                     className="w-full px-2 py-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                    URL Lampiran (opsional, https:// / http://)
+                    {t('purchase.chatter.attachUrlLabel')}
                   </label>
                   <input
                     type="url"
@@ -493,13 +513,13 @@ export function OdooPurchaseChatter({
                 </div>
                 <div>
                   <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
-                    Catatan (opsional)
+                    {t('purchase.chatter.attachNoteLabel')}
                   </label>
                   <input
                     type="text"
                     value={attachNote}
                     onChange={(e) => setAttachNote(e.target.value)}
-                    placeholder="Keterangan singkat lampiran"
+                    placeholder={t('purchase.chatter.attachNotePh')}
                     className="w-full px-2 py-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
@@ -513,10 +533,10 @@ export function OdooPurchaseChatter({
                 onChange={(e) => setTextBody(e.target.value)}
                 placeholder={
                   mode === 'message'
-                    ? 'Tulis pesan untuk supplier atau tim...'
+                    ? t('purchase.chatter.phMessage')
                     : mode === 'note'
-                      ? 'Catat log internal tim pengadaan...'
-                      : 'Catatan tambahan aktivitas (opsional)...'
+                      ? t('purchase.chatter.phNote')
+                      : t('purchase.chatter.phActivityNote')
                 }
                 className="w-full p-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none resize-y"
               />
@@ -528,7 +548,7 @@ export function OdooPurchaseChatter({
                 onClick={() => setMode(null)}
                 className="px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700 rounded"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -544,12 +564,12 @@ export function OdooPurchaseChatter({
                 )}
                 <span>
                   {mode === 'message'
-                    ? 'Send'
+                    ? t('purchase.chatter.btnSend')
                     : mode === 'note'
-                      ? 'Log'
+                      ? t('purchase.chatter.btnLog')
                       : mode === 'activity'
-                        ? 'Schedule'
-                        : 'Simpan'}
+                        ? t('purchase.chatter.btnSchedule')
+                        : t('common.save')}
                 </span>
               </button>
             </div>
@@ -562,7 +582,7 @@ export function OdooPurchaseChatter({
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1">
                 <Paperclip className="w-3 h-3" />
-                <span>Lampiran ({attachments.length})</span>
+                <span>{t('purchase.chatter.attachmentsHeading', { n: attachments.length })}</span>
               </span>
               {onCreateMessage && (
                 <button
@@ -570,19 +590,21 @@ export function OdooPurchaseChatter({
                   onClick={() => toggleMode('attachment')}
                   className="text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:underline"
                 >
-                  + Tambah
+                  {t('purchase.chatter.btnAddShort')}
                 </button>
               )}
             </div>
             {attachments.length === 0 ? (
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Belum ada lampiran pada dokumen ini.
+                {t('purchase.chatter.noAttachments')}
               </p>
             ) : (
               <ul className="space-y-1.5">
                 {attachments.map((att) => {
                   const meta = parseJsonObject(att.trackingJson);
-                  const fileName = String(meta.fileName || att.body || 'Lampiran');
+                  const fileName = String(
+                    meta.fileName || att.body || t('purchase.chatter.defaultAttachmentName')
+                  );
                   const safeUrl = getSafeHref(meta.url);
                   const sizeLabel = formatFileSize(meta.size);
                   return (
@@ -619,7 +641,7 @@ export function OdooPurchaseChatter({
                         )}
                         <p className="text-[10px] text-slate-400">
                           {att.authorName || att.authorEmail || currentAuthorName}
-                          {att.createdAt ? ` · ${formatMessageTime(att.createdAt)}` : ''}
+                          {att.createdAt ? ` · ${formatMessageTime(att.createdAt, t)}` : ''}
                         </p>
                       </div>
                     </li>
@@ -650,12 +672,15 @@ export function OdooPurchaseChatter({
           <div className="space-y-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300 flex items-center gap-1">
               <CalendarClock className="w-3 h-3" />
-              <span>Planned Activities ({pendingActivities.length})</span>
+              <span>{t('purchase.chatter.plannedActivities', { n: pendingActivities.length })}</span>
             </div>
             {pendingActivities.map((act) => {
               const meta = parseJsonObject(act.trackingJson);
               const actType = String(meta.activityType || 'To Do');
-              const summary = String(meta.summary || act.body || actType);
+              const actTypeLabel = ACTIVITY_TYPE_LABEL_KEY[actType]
+                ? t(ACTIVITY_TYPE_LABEL_KEY[actType])
+                : actType;
+              const summary = String(meta.summary || act.body || actTypeLabel);
               const dueDate = typeof meta.dueDate === 'string' ? meta.dueDate : '';
               const isOverdue = Boolean(dueDate && dueDate < todayIso);
               return (
@@ -666,7 +691,7 @@ export function OdooPurchaseChatter({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/25 text-amber-800 dark:text-amber-200 mr-1.5">
-                        {actType}
+                        {actTypeLabel}
                       </span>
                       <span className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
                         {summary}
@@ -676,7 +701,7 @@ export function OdooPurchaseChatter({
                       type="button"
                       disabled={togglingId === act.id || !onToggleActivity}
                       onClick={() => handleToggleDone(act, true)}
-                      title="Mark Done"
+                      title={t('purchase.chatter.markDone')}
                       className="text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 shrink-0 disabled:opacity-50"
                     >
                       {togglingId === act.id ? (
@@ -701,7 +726,7 @@ export function OdooPurchaseChatter({
                             : 'tabular-nums'
                         }
                       >
-                        Due: {formatDate(dueDate)}
+                        {t('purchase.chatter.duePrefix')} {formatDate(dueDate)}
                       </span>
                     )}
                   </div>
@@ -716,7 +741,9 @@ export function OdooPurchaseChatter({
           <div className="py-6 text-center text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
             <History className="w-4 h-4 mx-auto opacity-60" />
             <p>
-              Belum ada aktivitas chatter untuk {poNumber || 'PO ini'}.
+              {t('purchase.chatter.emptyTimeline', {
+                doc: poNumber || t('purchase.chatter.thisPo'),
+              })}
             </p>
           </div>
         )}
@@ -724,13 +751,14 @@ export function OdooPurchaseChatter({
         {!isNew && timeline.length > 0 && (
           <div className="space-y-3 pt-1">
             {timeline.map((msg) => {
-              const author = msg.authorName || msg.authorEmail || 'System';
+              const author =
+                msg.authorName || msg.authorEmail || t('purchase.chatter.systemAuthor');
               const meta = parseJsonObject(msg.trackingJson);
 
               if (msg.type === 'tracking') {
                 const oldLabel = typeof meta.oldLabel === 'string' ? meta.oldLabel : null;
                 const newLabel = typeof meta.newLabel === 'string' ? meta.newLabel : null;
-                const field = typeof meta.field === 'string' ? meta.field : 'Status';
+                const field = typeof meta.field === 'string' ? meta.field : t('common.status');
                 return (
                   <div key={msg.id} className="flex items-start gap-2.5 text-[11px]">
                     <div className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center text-[9px] font-semibold shrink-0 mt-0.5">
@@ -742,7 +770,7 @@ export function OdooPurchaseChatter({
                           {author}
                         </span>
                         <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                          {formatMessageTime(msg.createdAt)}
+                          {formatMessageTime(msg.createdAt, t)}
                         </span>
                       </div>
                       {oldLabel && newLabel ? (
@@ -767,7 +795,12 @@ export function OdooPurchaseChatter({
               }
 
               if (msg.type === 'activity') {
-                const actType = String(meta.activityType || 'Activity');
+                const actType = String(meta.activityType || '');
+                const actTypeLabel = actType
+                  ? ACTIVITY_TYPE_LABEL_KEY[actType]
+                    ? t(ACTIVITY_TYPE_LABEL_KEY[actType])
+                    : actType
+                  : t('purchase.chatter.defaultActivityLabel');
                 const summary = String(meta.summary || msg.body);
                 return (
                   <div key={msg.id} className="flex items-start gap-2.5 text-[11px]">
@@ -781,7 +814,7 @@ export function OdooPurchaseChatter({
                             {author}
                           </span>
                           <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                            {formatMessageTime(msg.createdAt)}
+                            {formatMessageTime(msg.createdAt, t)}
                           </span>
                         </div>
                         {onToggleActivity && (
@@ -791,13 +824,13 @@ export function OdooPurchaseChatter({
                             onClick={() => handleToggleDone(msg, false)}
                             className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                           >
-                            Undo
+                            {t('purchase.chatter.undo')}
                           </button>
                         )}
                       </div>
                       <p className="text-slate-600 dark:text-slate-300">
                         <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                          {actType} done:
+                          {t('purchase.chatter.activityDone', { type: actTypeLabel })}
                         </span>{' '}
                         <span className="line-through opacity-80">{summary}</span>
                       </p>
@@ -830,10 +863,10 @@ export function OdooPurchaseChatter({
                             : 'bg-teal-50 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300'
                         }`}
                       >
-                        {isNote ? 'Note' : 'Message'}
+                        {isNote ? t('purchase.chatter.badgeNote') : t('purchase.chatter.badgeMessage')}
                       </span>
                       <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                        {formatMessageTime(msg.createdAt)}
+                        {formatMessageTime(msg.createdAt, t)}
                       </span>
                     </div>
                     <div

@@ -2015,6 +2015,1172 @@ export const ERP_I18N: I18nDictionary = {
   'sales.view.csvColOrder': { id: 'Order', en: 'Order' },
   'sales.view.csvColDelivered': { id: 'Terkirim', en: 'Delivered' },
   'sales.view.expColId': { id: 'ID', en: 'ID' },
+
+  // --- Purchase Chatter ---
+  'purchase.chatter.ariaLabel': {
+    id: 'Chatter Order Pembelian',
+    en: 'Purchase Order Chatter',
+  },
+  'purchase.chatter.todayAt': { id: 'Hari ini, {time}', en: 'Today, {time}' },
+  'purchase.chatter.errLoad': {
+    id: 'Gagal memuat riwayat chatter PO.',
+    en: 'Failed to load PO chatter history.',
+  },
+  'purchase.chatter.errEmptyMsg': {
+    id: 'Tulis pesan terlebih dahulu.',
+    en: 'Please write a message first.',
+  },
+  'purchase.chatter.errEmptyNote': {
+    id: 'Tulis catatan terlebih dahulu.',
+    en: 'Please write a note first.',
+  },
+  'purchase.chatter.errEmptySummary': {
+    id: 'Ringkasan aktivitas wajib diisi.',
+    en: 'Activity summary is required.',
+  },
+  'purchase.chatter.errEmptyFileName': {
+    id: 'Nama dokumen / lampiran wajib diisi.',
+    en: 'Document / attachment name is required.',
+  },
+  'purchase.chatter.errInvalidUrl': {
+    id: 'URL lampiran harus diawali https://, http://, atau /.',
+    en: 'Attachment URL must start with https://, http://, or /.',
+  },
+  'purchase.chatter.errSave': {
+    id: 'Gagal menyimpan ke chatter PO.',
+    en: 'Failed to save to PO chatter.',
+  },
+  'purchase.chatter.errToggleActivity': {
+    id: 'Gagal memperbarui status aktivitas.',
+    en: 'Failed to update activity status.',
+  },
+  'purchase.chatter.btnSendMessage': { id: 'Kirim pesan', en: 'Send message' },
+  'purchase.chatter.btnLogNote': { id: 'Catat log', en: 'Log note' },
+  'purchase.chatter.btnActivities': { id: 'Aktivitas', en: 'Activities' },
+  'purchase.chatter.titleAttachments': { id: 'Daftar Lampiran', en: 'Attachments' },
+  'purchase.chatter.savePoFirst': {
+    id: 'Simpan PO terlebih dahulu',
+    en: 'Save the PO first',
+  },
+  'purchase.chatter.savePoFirstDesc': {
+    id: 'Chatter, aktivitas, lampiran, dan riwayat status otomatis akan aktif setelah RFQ/PO dibuat.',
+    en: 'Chatter, activities, attachments, and automatic status history will be enabled after the RFQ/PO is created.',
+  },
+  'purchase.chatter.closeError': { id: 'Tutup pesan error', en: 'Close error message' },
+  'purchase.chatter.modeMessageTitle': {
+    id: 'Kirim pesan ke pengikut / vendor',
+    en: 'Send message to followers / vendor',
+  },
+  'purchase.chatter.modeNoteTitle': {
+    id: 'Catat log internal',
+    en: 'Log internal note',
+  },
+  'purchase.chatter.modeActivityTitle': {
+    id: 'Jadwalkan Aktivitas',
+    en: 'Schedule Activity',
+  },
+  'purchase.chatter.modeAttachmentTitle': {
+    id: 'Tambah Lampiran PO',
+    en: 'Add PO Attachment',
+  },
+  'purchase.chatter.closeForm': { id: 'Tutup form', en: 'Close form' },
+  'purchase.chatter.activityType': { id: 'Tipe Aktivitas', en: 'Activity Type' },
+  'purchase.chatter.dueDate': { id: 'Jatuh Tempo', en: 'Due Date' },
+  'purchase.chatter.summary': { id: 'Ringkasan', en: 'Summary' },
+  'purchase.chatter.summaryPh': {
+    id: 'Contoh: Follow up jadwal pengiriman vendor',
+    en: 'e.g. Follow up vendor delivery schedule',
+  },
+  'purchase.chatter.actTypeToDo': { id: 'Tugas', en: 'To Do' },
+  'purchase.chatter.actTypeCall': { id: 'Telepon', en: 'Call' },
+  'purchase.chatter.actTypeEmail': { id: 'Email', en: 'Email' },
+  'purchase.chatter.actTypeFollowUp': { id: 'Tindak Lanjut', en: 'Follow Up' },
+  'purchase.chatter.actTypeVendorReview': { id: 'Tinjauan Vendor', en: 'Vendor Review' },
+  'purchase.chatter.actTypeMeeting': { id: 'Rapat', en: 'Meeting' },
+  'purchase.chatter.docNameLabel': {
+    id: 'Nama Dokumen / File',
+    en: 'Document / File Name',
+  },
+  'purchase.chatter.docNamePh': {
+    id: 'Contoh: Penawaran_Vendor_v2.pdf',
+    en: 'e.g. Vendor_Quote_v2.pdf',
+  },
+  'purchase.chatter.attachUrlLabel': {
+    id: 'URL Lampiran (opsional, https:// / http://)',
+    en: 'Attachment URL (optional, https:// / http://)',
+  },
+  'purchase.chatter.attachNoteLabel': {
+    id: 'Catatan (opsional)',
+    en: 'Note (optional)',
+  },
+  'purchase.chatter.attachNotePh': {
+    id: 'Keterangan singkat lampiran',
+    en: 'Brief attachment description',
+  },
+  'purchase.chatter.phMessage': {
+    id: 'Tulis pesan untuk supplier atau tim...',
+    en: 'Write a message for the supplier or team...',
+  },
+  'purchase.chatter.phNote': {
+    id: 'Catat log internal tim pengadaan...',
+    en: 'Log an internal procurement team note...',
+  },
+  'purchase.chatter.phActivityNote': {
+    id: 'Catatan tambahan aktivitas (opsional)...',
+    en: 'Additional activity notes (optional)...',
+  },
+  'purchase.chatter.btnSend': { id: 'Kirim', en: 'Send' },
+  'purchase.chatter.btnLog': { id: 'Catat', en: 'Log' },
+  'purchase.chatter.btnSchedule': { id: 'Jadwalkan', en: 'Schedule' },
+  'purchase.chatter.attachmentsHeading': { id: 'Lampiran ({n})', en: 'Attachments ({n})' },
+  'purchase.chatter.btnAddShort': { id: '+ Tambah', en: '+ Add' },
+  'purchase.chatter.noAttachments': {
+    id: 'Belum ada lampiran pada dokumen ini.',
+    en: 'No attachments on this document yet.',
+  },
+  'purchase.chatter.defaultAttachmentName': { id: 'Lampiran', en: 'Attachment' },
+  'purchase.chatter.plannedActivities': {
+    id: 'Aktivitas Terjadwal ({n})',
+    en: 'Planned Activities ({n})',
+  },
+  'purchase.chatter.markDone': { id: 'Tandai Selesai', en: 'Mark Done' },
+  'purchase.chatter.duePrefix': { id: 'Jatuh tempo:', en: 'Due:' },
+  'purchase.chatter.emptyTimeline': {
+    id: 'Belum ada aktivitas chatter untuk {doc}.',
+    en: 'No chatter activity yet for {doc}.',
+  },
+  'purchase.chatter.thisPo': { id: 'PO ini', en: 'this PO' },
+  'purchase.chatter.systemAuthor': { id: 'Sistem', en: 'System' },
+  'purchase.chatter.defaultActivityLabel': { id: 'Aktivitas', en: 'Activity' },
+  'purchase.chatter.undo': { id: 'Batalkan', en: 'Undo' },
+  'purchase.chatter.activityDone': { id: '{type} selesai:', en: '{type} done:' },
+  'purchase.chatter.badgeNote': { id: 'Catatan', en: 'Note' },
+  'purchase.chatter.badgeMessage': { id: 'Pesan', en: 'Message' },
+
+  // --- Purchase Detail Form ---
+  'purchase.form.stepRfq': { id: 'RFQ', en: 'RFQ' },
+  'purchase.form.stepSent': { id: 'RFQ Terkirim', en: 'RFQ Sent' },
+  'purchase.form.stepOrdered': { id: 'Order Pembelian', en: 'Purchase Order' },
+  'purchase.form.stepLocked': { id: 'Terkunci', en: 'Locked' },
+  'purchase.form.defaultItemPo': { id: 'Item PO', en: 'PO Item' },
+  'purchase.form.defaultMaklonDesc': {
+    id: 'Jasa Maklon Produk Jadi',
+    en: 'Contract Manufacturing Service',
+  },
+  'purchase.form.defaultMaklonShort': { id: 'Jasa Maklon', en: 'Maklon Service' },
+  'purchase.form.defaultBuyer': { id: 'Pembeli', en: 'Buyer' },
+  'purchase.form.saveDraftMaklon': {
+    id: 'Simpan Draft PO Maklon',
+    en: 'Save Draft Maklon PO',
+  },
+  'purchase.form.saveRfq': { id: 'Simpan RFQ', en: 'Save RFQ' },
+  'purchase.form.sendToShi': { id: 'Kirim ke PT SHI', en: 'Send to PT SHI' },
+  'purchase.form.sendByEmail': { id: 'Kirim via Email', en: 'Send by Email' },
+  'purchase.form.processing': { id: 'Memproses...', en: 'Processing...' },
+  'purchase.form.confirmOrder': { id: 'Konfirmasi Pesanan', en: 'Confirm Order' },
+  'purchase.form.openShiSo': {
+    id: 'Buka SO Maklon SHI ({doc})',
+    en: 'Open SHI Maklon SO ({doc})',
+  },
+  'purchase.form.creatingShiSo': {
+    id: 'Membuat SO SHI...',
+    en: 'Creating SHI SO...',
+  },
+  'purchase.form.createShiSo': {
+    id: 'Buat SO Jasa Maklon SHI',
+    en: 'Create SHI Maklon SO',
+  },
+  'purchase.form.confirming': { id: 'Mengonfirmasi...', en: 'Confirming...' },
+  'purchase.form.receiving': { id: 'Menerima...', en: 'Receiving...' },
+  'purchase.form.receiveProducts': { id: 'Terima Produk', en: 'Receive Products' },
+  'purchase.form.vendorBillBtn': {
+    id: 'Tagihan Vendor ({doc})',
+    en: 'Vendor Bill ({doc})',
+  },
+  'purchase.form.creatingBill': { id: 'Membuat Bill...', en: 'Creating Bill...' },
+  'purchase.form.createBill': { id: 'Buat Tagihan', en: 'Create Bill' },
+  'purchase.form.lock': { id: 'Kunci', en: 'Lock' },
+  'purchase.form.unlock': { id: 'Buka Kunci', en: 'Unlock' },
+  'purchase.form.viewVendorBills': {
+    id: 'Lihat Tagihan Vendor',
+    en: 'View Vendor Bills',
+  },
+  'purchase.form.cancelled': { id: 'Dibatalkan', en: 'Cancelled' },
+  'purchase.form.roIcTitle': {
+    id: 'PO Jasa Maklon dari Trading ({company}) — Hanya Baca di PT SHI',
+    en: 'Maklon Service PO from Trading ({company}) — Read-Only at PT SHI',
+  },
+  'purchase.form.roIcDescPre': {
+    id: 'Dokumen ini diterbitkan oleh',
+    en: 'This document was issued by',
+  },
+  'purchase.form.roIcDescPost': {
+    id: 'PT SHI tidak dapat mengubah atau membatalkan PO Trading; gunakan tombol “Buat SO Jasa Maklon SHI” untuk membuat Sales Order operasional SHI.',
+    en: 'PT SHI cannot edit or cancel a Trading PO; use the “Create SHI Maklon SO” button to create SHI’s operational Sales Order.',
+  },
+  'purchase.form.icBannerPre': {
+    id: 'PO Jasa Maklon Intercompany menuju',
+    en: 'Intercompany Maklon PO to',
+  },
+  'purchase.form.icBannerPost': {
+    id: '(bukan penerimaan stok bahan baku gudang).',
+    en: '(not a warehouse raw material receipt).',
+  },
+  'purchase.form.viewCustomerSo': {
+    id: 'Lihat SO Customer →',
+    en: 'View Customer SO →',
+  },
+  'purchase.form.lockedBannerPre': {
+    id: 'Purchase Order ini terkunci (Locked). Klik',
+    en: 'This Purchase Order is locked. Click',
+  },
+  'purchase.form.lockedBannerPost': {
+    id: 'bila perlu mengedit kembali.',
+    en: 'if you need to edit it again.',
+  },
+  'purchase.form.receivedBanner': {
+    id: 'Bahan sudah diterima ke WH/Stock/Factory & Tagihan Vendor diterbitkan di Akuntansi.',
+    en: 'Materials have been received into WH/Stock/Factory & the Vendor Bill has been posted in Accounting.',
+  },
+  'purchase.form.receiptCountBadge': { id: '{n} Penerimaan', en: '{n} Receipt(s)' },
+  'purchase.form.legalBuyerLabel': {
+    id: 'Pembeli Resmi (Legal Buyer):',
+    en: 'Legal Buyer:',
+  },
+  'purchase.form.shipToWarehouseLabel': {
+    id: 'Ship-To Gudang Fisik:',
+    en: 'Physical Warehouse Ship-To:',
+  },
+  'purchase.form.sourcePrShortageCount': {
+    id: 'Sumber PR Shortage: {n} PR',
+    en: 'Source PR Shortage: {n} PR(s)',
+  },
+  'purchase.form.billBadge': { id: 'Tagihan: {doc}', en: 'Bill: {doc}' },
+  'purchase.form.titleMaklonPo': {
+    id: 'PO Jasa Maklon Intercompany',
+    en: 'Intercompany Maklon PO',
+  },
+  'purchase.form.titlePo': { id: 'Order Pembelian', en: 'Purchase Order' },
+  'purchase.form.titleRfq': {
+    id: 'Permintaan Penawaran',
+    en: 'Request for Quotation',
+  },
+  'purchase.form.buyerBadge': { id: 'Pembeli: {code}', en: 'Buyer: {code}' },
+  'purchase.form.newDoc': { id: 'Baru', en: 'New' },
+  'purchase.form.smartReceipt': { id: 'Penerimaan', en: 'Receipts' },
+  'purchase.form.smartBackOrders': { id: 'Back Order', en: 'Back Orders' },
+  'purchase.form.smartShiSo': { id: 'SO Jasa Maklon SHI', en: 'SHI Maklon SO' },
+  'purchase.form.smartMto': { id: 'Kebutuhan MTO', en: 'MTO Requirement' },
+  'purchase.form.lblPoType': { id: 'Tipe PO', en: 'PO Type' },
+  'purchase.form.scopeMaklonRead': {
+    id: 'PO Jasa Maklon ke PT SHI',
+    en: 'Maklon Service PO to PT SHI',
+  },
+  'purchase.form.scopeTradingRead': {
+    id: 'PO Pembelian Bahan (Legal Buyer Trading → Gudang SHI)',
+    en: 'Material Purchase PO (Legal Buyer Trading → SHI Warehouse)',
+  },
+  'purchase.form.scopeShiRead': {
+    id: 'PO Operasional Internal PT SHI',
+    en: 'PT SHI Internal Operational PO',
+  },
+  'purchase.form.scopeTradingOpt': {
+    id: 'PO Pembelian Supplier (Buyer Trading → Ship-To Gudang SHI)',
+    en: 'Supplier Purchase PO (Buyer Trading → Ship-To SHI Warehouse)',
+  },
+  'purchase.form.lblLegalBuyer': { id: 'Pembeli Resmi', en: 'Legal Buyer' },
+  'purchase.form.lblVendor': { id: 'Vendor', en: 'Vendor' },
+  'purchase.form.lblVendorRef': { id: 'Referensi Vendor', en: 'Vendor Reference' },
+  'purchase.form.phVendorRefMaklon': {
+    id: 'No. SO Customer / Referensi Maklon...',
+    en: 'Customer SO No. / Maklon Reference...',
+  },
+  'purchase.form.phVendorRefSupplier': {
+    id: 'No. penawaran supplier...',
+    en: 'Supplier quotation number...',
+  },
+  'purchase.form.lblConfirmDate': {
+    id: 'Tanggal Konfirmasi',
+    en: 'Confirmation Date',
+  },
+  'purchase.form.lblExpectedArrival': {
+    id: 'Estimasi Kedatangan',
+    en: 'Expected Arrival',
+  },
+  'purchase.form.lblArrival': { id: 'Kedatangan', en: 'Arrival' },
+  'purchase.form.lblSourceSo': { id: 'Ref. SO Customer', en: 'Customer SO Ref.' },
+  'purchase.form.optNoSourceSo': {
+    id: 'PO Maklon Stok / Tanpa SO Customer',
+    en: 'Stock Maklon PO / No Customer SO',
+  },
+  'purchase.form.customerFallback': { id: 'Pelanggan', en: 'Customer' },
+  'purchase.form.lblSourceMo': { id: 'Terkait MO Maklon', en: 'Linked Maklon MO' },
+  'purchase.form.regularStockPurchase': {
+    id: 'Pembelian Stok Reguler',
+    en: 'Regular Stock Purchase',
+  },
+  'purchase.form.optNoSourceMo': {
+    id: 'Stok Gudang Pabrik (Tanpa MO)',
+    en: 'Factory Warehouse Stock (No MO)',
+  },
+  'purchase.form.tabProducts': { id: 'Produk ({n})', en: 'Products ({n})' },
+  'purchase.form.tabOther': { id: 'Informasi Lainnya', en: 'Other Information' },
+  'purchase.form.colProduct': { id: 'Produk', en: 'Product' },
+  'purchase.form.colDescription': { id: 'Deskripsi', en: 'Description' },
+  'purchase.form.colQuantity': { id: 'Kuantitas', en: 'Quantity' },
+  'purchase.form.colReceived': { id: 'Diterima', en: 'Received' },
+  'purchase.form.colBilled': { id: 'Ditagih', en: 'Billed' },
+  'purchase.form.colUom': { id: 'Satuan', en: 'UoM' },
+  'purchase.form.colUnitPrice': { id: 'Harga Satuan', en: 'Unit Price' },
+  'purchase.form.colTaxes': { id: 'Pajak', en: 'Taxes' },
+  'purchase.form.colSubtotal': { id: 'Subtotal', en: 'Subtotal' },
+  'purchase.form.configureColumns': { id: 'Atur Kolom', en: 'Configure Columns' },
+  'purchase.form.selectProduct': { id: '-- Pilih Produk --', en: '-- Select Product --' },
+  'purchase.form.phItemDesc': { id: 'Deskripsi item...', en: 'Item description...' },
+  'purchase.form.nonVat': { id: 'Non-PPN', en: 'No Tax' },
+  'purchase.form.vatOption': { id: 'PPN {rate}%', en: 'VAT {rate}%' },
+  'purchase.form.removeLine': { id: 'Hapus baris', en: 'Remove line' },
+  'purchase.form.addProduct': { id: 'Tambah produk', en: 'Add a product' },
+  'purchase.form.phNotesMaklon': {
+    id: 'Catatan PO Jasa Maklon untuk tim Marketing & Produksi PT SHI...',
+    en: 'Maklon service PO notes for PT SHI Marketing & Production team...',
+  },
+  'purchase.form.phNotesStandard': {
+    id: 'Tulis syarat dan ketentuan pembelian (Standar CPOBAB & COA wajib disertakan)...',
+    en: 'Define your terms and conditions (CPOBAB standard & COA required)...',
+  },
+  'purchase.form.defaultTermsNote': {
+    id: 'Catatan syarat & ketentuan pembelian bahan baku pabrik (Standar CPOBAB & COA wajib disertakan saat pengiriman).',
+    en: 'Factory raw material purchase terms & conditions (CPOBAB standard & COA required upon delivery).',
+  },
+  'purchase.form.untaxedAmount': { id: 'Subtotal Sebelum Pajak:', en: 'Untaxed Amount:' },
+  'purchase.form.taxesLabel': { id: 'Pajak:', en: 'Taxes:' },
+  'purchase.form.totalLabel': { id: 'Total:', en: 'Total:' },
+  'purchase.form.secDeliveryScope': {
+    id: 'Pengiriman & Cakupan',
+    en: 'Delivery & Scope',
+  },
+  'purchase.form.lblPhysicalWarehouse': {
+    id: 'Lokasi Gudang Fisik',
+    en: 'Physical Warehouse Location',
+  },
+  'purchase.form.maklonDeliveryVal': {
+    id: 'Jasa Maklon (Konversi ke SO PT SHI)',
+    en: 'Maklon Service (Convert to PT SHI SO)',
+  },
+  'purchase.form.lblShipToAddress': { id: 'Alamat Ship-To', en: 'Ship-To Address' },
+  'purchase.form.lblIncoterm': { id: 'Incoterm', en: 'Incoterm' },
+  'purchase.form.secInvoicingBuyer': {
+    id: 'Faktur & Pembeli',
+    en: 'Invoicing & Buyer',
+  },
+  'purchase.form.lblBuyer': { id: 'Pembeli', en: 'Buyer' },
+  'purchase.form.lblPaymentTerms': { id: 'Syarat Pembayaran', en: 'Payment Terms' },
+  'purchase.form.termImmediate': { id: 'Langsung', en: 'Immediate' },
+  'purchase.form.term14Days': { id: '14 Hari', en: '14 Days' },
+  'purchase.form.term30Days': { id: '30 Hari', en: '30 Days' },
+  'purchase.form.lblSourceDoc': { id: 'Dokumen Sumber', en: 'Source Document' },
+  'purchase.form.prShortageCount': {
+    id: '{n} PR Shortage',
+    en: '{n} PR Shortage(s)',
+  },
+  'purchase.form.modalBackOrdersTitle': {
+    id: 'Back Order — {doc}',
+    en: 'Back Orders — {doc}',
+  },
+  'purchase.form.modalReceiptsTitle': {
+    id: 'Penerimaan — {doc}',
+    en: 'Receipts — {doc}',
+  },
+  'purchase.form.emptyBackOrders': {
+    id: 'Tidak ada Back Order untuk Purchase Order ini.',
+    en: 'No Back Orders for this Purchase Order.',
+  },
+  'purchase.form.emptyReceipts': {
+    id: 'Belum ada dokumen Receipt untuk Purchase Order ini.',
+    en: 'No Receipt documents for this Purchase Order yet.',
+  },
+  'purchase.form.colRef': { id: 'Referensi', en: 'Reference' },
+  'purchase.form.colReceivedDate': { id: 'Tanggal Terima', en: 'Received Date' },
+  'purchase.form.colLocation': { id: 'Lokasi', en: 'Location' },
+  'purchase.form.colQtyReceived': { id: 'Qty Diterima', en: 'Qty Received' },
+
+  // --- Purchase List / SubViews ---
+  'purchase.view.subTitleRfq': {
+    id: 'Permintaan Penawaran',
+    en: 'Requests for Quotation',
+  },
+  'purchase.view.subTitlePo': { id: 'Order Pembelian', en: 'Purchase Orders' },
+  'purchase.view.subTitleVendors': { id: 'Vendor', en: 'Vendors' },
+  'purchase.view.subTitleCmr': {
+    id: 'Titipan Bahan Klien',
+    en: 'Client Material Receipts',
+  },
+  'purchase.view.subTitlePrShortage': {
+    id: 'Purchase Request (Shortage MO)',
+    en: 'Purchase Requests (MO Shortage)',
+  },
+  'purchase.view.subTitleVendorReturns': {
+    id: 'Retur Vendor (Reject Incoming)',
+    en: 'Vendor Returns (Incoming Reject)',
+  },
+  'purchase.view.subTitleProducts': {
+    id: 'Produk Pembelian',
+    en: 'Purchase Products',
+  },
+  'purchase.view.subTitleReporting': {
+    id: 'Analisis Pembelian',
+    en: 'Purchase Analysis',
+  },
+  'purchase.view.subTitleConfigSettings': {
+    id: 'Pengaturan Purchase',
+    en: 'Purchase Settings',
+  },
+  'purchase.view.subTitleConfigPricelists': {
+    id: 'Daftar Harga Vendor',
+    en: 'Vendor Pricelists',
+  },
+  'purchase.view.subTitleConfigCategories': {
+    id: 'Kategori Produk',
+    en: 'Product Categories',
+  },
+  'purchase.view.btnNew': { id: 'Baru', en: 'New' },
+  'purchase.view.btnUpload': { id: 'Unggah', en: 'Upload' },
+  'purchase.view.btnExport': { id: 'Ekspor', en: 'Export' },
+  'purchase.view.exportFilteredTitle': {
+    id: 'Ekspor semua hasil filter',
+    en: 'Export all filtered results',
+  },
+  'purchase.view.prevPage': { id: 'Halaman Sebelumnya', en: 'Previous Page' },
+  'purchase.view.nextPage': { id: 'Halaman Berikutnya', en: 'Next Page' },
+  'purchase.view.viewList': { id: 'Daftar', en: 'List' },
+  'purchase.view.viewKanban': { id: 'Kanban', en: 'Kanban' },
+  'purchase.view.viewSchedule': { id: 'Jadwal Order', en: 'Order Schedule' },
+  'purchase.view.colPriority': { id: 'Prioritas', en: 'Priority' },
+  'purchase.view.colReference': { id: 'Referensi', en: 'Reference' },
+  'purchase.view.colVendor': { id: 'Vendor', en: 'Vendor' },
+  'purchase.view.colCompany': { id: 'Perusahaan', en: 'Company' },
+  'purchase.view.colBuyer': { id: 'Pembeli', en: 'Buyer' },
+  'purchase.view.colRfqDate': { id: 'Tanggal RFQ', en: 'RFQ Date' },
+  'purchase.view.colDeadline': { id: 'Deadline Order', en: 'Order Deadline' },
+  'purchase.view.colDeadlineShort': { id: 'Deadline', en: 'Deadline' },
+  'purchase.view.colActivity': { id: 'Aktivitas', en: 'Activities' },
+  'purchase.view.colActivitySummary': {
+    id: 'Aktivitas / Ringkasan Item',
+    en: 'Activities / Item Summary',
+  },
+  'purchase.view.colSourceDoc': { id: 'Dokumen Sumber', en: 'Source Document' },
+  'purchase.view.colVendorRef': { id: 'Referensi Vendor', en: 'Vendor Reference' },
+  'purchase.view.colVendorPhone': { id: 'No. Telepon Vendor', en: 'Vendor Phone' },
+  'purchase.view.colUntaxed': { id: 'Belum Termasuk Pajak', en: 'Untaxed' },
+  'purchase.view.colHasBackorder': { id: 'Ada Backorder', en: 'Has Backorder' },
+  'purchase.view.colBillingStatus': { id: 'Status Tagihan', en: 'Billing Status' },
+  'purchase.view.colQty': { id: 'Total Qty', en: 'Total Qty' },
+  'purchase.view.colShippingAddr': { id: 'Alamat Pengiriman', en: 'Shipping Address' },
+  'purchase.view.colConfigTitle': { id: 'Kolom Tabel', en: 'Table Columns' },
+  'purchase.view.optionalTag': { id: 'opsional', en: 'optional' },
+  'purchase.view.selectAllPage': {
+    id: 'Pilih semua PO di halaman ini',
+    en: 'Select all POs on this page',
+  },
+  'purchase.view.selectRow': { id: 'Pilih {doc}', en: 'Select {doc}' },
+  'purchase.view.sortRfqDesc': {
+    id: 'Urutkan berdasarkan Tanggal RFQ (Terbaru dulu)',
+    en: 'Sort by RFQ Date (Newest first)',
+  },
+  'purchase.view.sortRfqAsc': {
+    id: 'Urutkan berdasarkan Tanggal RFQ (Terlama dulu)',
+    en: 'Sort by RFQ Date (Oldest first)',
+  },
+  'purchase.view.sortRfqReset': {
+    id: 'Reset urutan Tanggal RFQ',
+    en: 'Reset RFQ Date sort',
+  },
+  'purchase.view.configureColumns': { id: 'Atur Kolom', en: 'Configure Columns' },
+
+  // KPI
+  'purchase.view.kpiRange7d': { id: '7 hari terakhir', en: 'Last 7 days' },
+  'purchase.view.kpiRange30d': { id: '30 hari terakhir', en: 'Last 30 days' },
+  'purchase.view.kpiRangeMonth': { id: 'Bulan ini', en: 'This month' },
+  'purchase.view.kpiRangeAll': { id: 'Semua waktu', en: 'All time' },
+  'purchase.view.kpiSuffix7d': { id: '7 Hari Terakhir', en: 'Last 7 Days' },
+  'purchase.view.kpiSuffix30d': { id: '30 Hari Terakhir', en: 'Last 30 Days' },
+  'purchase.view.kpiSuffixMonth': { id: 'Bulan Ini', en: 'This Month' },
+  'purchase.view.kpiSuffixAll': { id: 'Semua Waktu', en: 'All Time' },
+  'purchase.view.kpiToSend': { id: 'Untuk Dikirim', en: 'To Send' },
+  'purchase.view.kpiWaiting': { id: 'Menunggu', en: 'Waiting' },
+  'purchase.view.kpiLate': { id: 'Terlambat', en: 'Late' },
+  'purchase.view.kpiAllRfqs': { id: 'Semua RFQ', en: 'All RFQs' },
+  'purchase.view.kpiMyRfqs': { id: 'RFQ Saya', en: 'My RFQs' },
+  'purchase.view.kpiAvgOrderValue': {
+    id: 'Rata-rata Nilai Order',
+    en: 'Average Order Value',
+  },
+  'purchase.view.kpiPurchasedPeriod': {
+    id: 'Pembelian {period}',
+    en: 'Purchased ({period})',
+  },
+  'purchase.view.kpiLeadTime': {
+    id: 'Lead Time Pembelian',
+    en: 'Avg. Lead Time',
+  },
+  'purchase.view.kpiDays': { id: '{n} hari', en: '{n} days' },
+  'purchase.view.kpiRfqsSentPeriod': {
+    id: 'RFQ Terkirim {period}',
+    en: 'RFQs Sent ({period})',
+  },
+
+  // Billing status
+  'purchase.view.billCancelled': { id: 'Dibatalkan', en: 'Cancelled' },
+  'purchase.view.billFullyBilled': { id: 'Sudah Ditagih Penuh', en: 'Fully Billed' },
+  'purchase.view.billDraft': { id: 'Draft Tagihan', en: 'Draft Bill' },
+  'purchase.view.billToBill': { id: 'Perlu Ditagih', en: 'To Bill' },
+  'purchase.view.billNothing': { id: 'Tidak Ada Tagihan', en: 'Nothing to Bill' },
+
+  // Selection bar & bulk actions
+  'purchase.view.creatingBills': {
+    id: 'Membuat Tagihan...',
+    en: 'Creating Bills...',
+  },
+  'purchase.view.createBills': { id: 'Buat Tagihan', en: 'Create Bills' },
+  'purchase.view.printPo': { id: 'Purchase Order', en: 'Purchase Order' },
+  'purchase.view.printRfq': {
+    id: 'Request for Quotation',
+    en: 'Request for Quotation',
+  },
+  'purchase.view.actionSpreadsheet': {
+    id: 'Masukkan di spreadsheet',
+    en: 'Insert in spreadsheet',
+  },
+  'purchase.view.duplicating': { id: 'Menggandakan...', en: 'Duplicating...' },
+  'purchase.view.actionDuplicate': { id: 'Gandakan', en: 'Duplicate' },
+  'purchase.view.dupReadOnlyTitle': {
+    id: 'PO Jasa Maklon dari Trading bersifat baca-saja di PT SHI',
+    en: 'Maklon Service POs from Trading are read-only at PT SHI',
+  },
+  'purchase.view.delOnlyRfqTitle': {
+    id: 'Hanya PO berstatus RFQ atau Dibatalkan yang dapat dihapus',
+    en: 'Only POs in RFQ or Cancelled state can be deleted',
+  },
+  'purchase.view.cancelling': { id: 'Membatalkan...', en: 'Cancelling...' },
+  'purchase.view.cancelDisabledTitle': {
+    id: 'Hanya PO yang belum selesai atau terkunci yang dapat dibatalkan',
+    en: 'Only POs that are not completed or locked can be cancelled',
+  },
+  'purchase.view.actionEmail': { id: 'Kirim email', en: 'Send email' },
+  'purchase.view.actionMarkSent': {
+    id: 'Tandai sebagai Terkirim',
+    en: 'Mark as Sent',
+  },
+  'purchase.view.markSentDisabledTitle': {
+    id: 'Pilih minimal satu PO berstatus RFQ',
+    en: 'Select at least one PO in RFQ state',
+  },
+  'purchase.view.confirming': { id: 'Mengonfirmasi...', en: 'Confirming...' },
+  'purchase.view.actionConfirm': { id: 'Konfirmasi Pesanan', en: 'Confirm Order' },
+  'purchase.view.confirmDisabledTitle': {
+    id: 'Pilih minimal satu PO berstatus RFQ atau PPw Dikirim',
+    en: 'Select at least one PO in RFQ or RFQ Sent state',
+  },
+  'purchase.view.actionWhatsApp': { id: 'Pesan WhatsApp', en: 'WhatsApp Message' },
+  'purchase.view.pdfMergedSuccess': {
+    id: 'PDF gabungan {variant} ({n} dokumen) berhasil diunduh.',
+    en: 'Merged {variant} PDF ({n} document(s)) downloaded successfully.',
+  },
+  'purchase.view.pdfMergedError': {
+    id: 'Gagal membuat PDF gabungan PO.',
+    en: 'Failed to generate merged PO PDF.',
+  },
+  'purchase.view.bulkBillsTitle': {
+    id: 'Ringkasan Buat Tagihan (Vendor Bills)',
+    en: 'Vendor Bills Creation Summary',
+  },
+  'purchase.view.bulkBillsSummary': {
+    id: '{ok} berhasil, {fail} gagal / dilewati dari {total} PO.',
+    en: '{ok} succeeded, {fail} failed / skipped out of {total} PO(s).',
+  },
+  'purchase.view.bulkBillsError': {
+    id: 'Gagal membuat tagihan massal.',
+    en: 'Failed to create bulk vendor bills.',
+  },
+  'purchase.view.bulkDeleteTitle': {
+    id: 'Ringkasan Hapus Purchase Order',
+    en: 'Purchase Order Deletion Summary',
+  },
+  'purchase.view.bulkDeleteSummary': {
+    id: '{ok} dihapus, {fail} gagal / dilewati dari {total} PO.',
+    en: '{ok} deleted, {fail} failed / skipped out of {total} PO(s).',
+  },
+  'purchase.view.bulkDeleteError': {
+    id: 'Gagal menghapus Purchase Order.',
+    en: 'Failed to delete Purchase Order(s).',
+  },
+  'purchase.view.csvExportedNotice': {
+    id: '{n} baris PO dimasukkan ke spreadsheet CSV.',
+    en: '{n} PO row(s) exported to spreadsheet CSV.',
+  },
+  'purchase.view.copySuffix': { id: '(Salinan)', en: '(Copy)' },
+  'purchase.view.duplicatedFromNote': {
+    id: 'Digandakan dari {doc}',
+    en: 'Duplicated from {doc}',
+  },
+  'purchase.view.dupSuccessMsg': {
+    id: 'Berhasil digandakan sebagai RFQ.',
+    en: 'Successfully duplicated as RFQ.',
+  },
+  'purchase.view.dupErrorMsg': {
+    id: 'Gagal menggandakan PO.',
+    en: 'Failed to duplicate PO.',
+  },
+  'purchase.view.dupSummaryTitle': {
+    id: 'Ringkasan Gandakan Purchase Order',
+    en: 'Purchase Order Duplication Summary',
+  },
+  'purchase.view.dupSummary': {
+    id: '{ok} berhasil digandakan, {fail} gagal dari {total} PO.',
+    en: '{ok} duplicated, {fail} failed out of {total} PO(s).',
+  },
+  'purchase.view.cancelSummaryTitle': {
+    id: 'Ringkasan Pembatalan Purchase Order',
+    en: 'Purchase Order Cancellation Summary',
+  },
+  'purchase.view.cancelOkMsg': {
+    id: 'Berhasil dibatalkan.',
+    en: 'Successfully cancelled.',
+  },
+  'purchase.view.sendSummaryTitle': {
+    id: 'Ringkasan Tandai Terkirim (PPw)',
+    en: 'Mark as Sent Summary (RFQ)',
+  },
+  'purchase.view.sendOkMsg': {
+    id: 'Berhasil ditandai sebagai Terkirim.',
+    en: 'Successfully marked as Sent.',
+  },
+  'purchase.view.confirmSummaryTitle': {
+    id: 'Ringkasan Konfirmasi Pesanan (SPB)',
+    en: 'Order Confirmation Summary (PO)',
+  },
+  'purchase.view.confirmOkMsg': {
+    id: 'Berhasil dikonfirmasi menjadi Order Pembelian.',
+    en: 'Successfully confirmed as Purchase Order.',
+  },
+  'purchase.view.updateStateErr': {
+    id: 'Gagal memperbarui status PO.',
+    en: 'Failed to update PO status.',
+  },
+  'purchase.view.bulkStateSummary': {
+    id: '{ok} berhasil, {fail} gagal dari {total} PO.',
+    en: '{ok} succeeded, {fail} failed out of {total} PO(s).',
+  },
+  'purchase.view.emailSubjectDefault': {
+    id: 'Permintaan Penawaran / Order Pembelian ({docs})',
+    en: 'Request for Quotation / Purchase Order ({docs})',
+  },
+  'purchase.view.emailBodyDefault': {
+    id: 'Yth. Bapak/Ibu Vendor,\n\nBersama ini kami kirimkan dokumen pembelian berikut: {docs}.\nMohon konfirmasi ketersediaan, harga, serta estimasi pengiriman.\n\nHormat kami,\n{buyer}',
+    en: 'Dear Vendor,\n\nPlease find the following purchase document(s): {docs}.\nKindly confirm availability, pricing, and estimated delivery schedule.\n\nBest regards,\n{buyer}',
+  },
+  'purchase.view.emailSentWithMark': {
+    id: 'Email disiapkan & {n} RFQ ditandai sebagai Terkirim.',
+    en: 'Email prepared & {n} RFQ(s) marked as Sent.',
+  },
+  'purchase.view.emailSentDone': {
+    id: 'Email untuk {n} dokumen PO berhasil dikirim.',
+    en: 'Email for {n} PO document(s) sent successfully.',
+  },
+  'purchase.view.emailUpdateErr': {
+    id: 'Gagal memperbarui status RFQ setelah mengirim email.',
+    en: 'Failed to update RFQ status after sending email.',
+  },
+
+  // Search filters & group options
+  'purchase.view.fltMyPurchases': {
+    id: 'Order Pembelian Saya',
+    en: 'My Purchase Orders',
+  },
+  'purchase.view.fltToApprove': { id: 'Untuk Disetujui', en: 'To Approve' },
+  'purchase.view.fltLateRfq': { id: 'PPw Terlambat', en: 'Late RFQs' },
+  'purchase.view.fltLateReceipt': {
+    id: 'Penerimaan Terlambat',
+    en: 'Late Receipts',
+  },
+  'purchase.view.fltUnacked': { id: 'Tidak Diakui', en: 'Not Acknowledged' },
+  'purchase.view.fltRfqDate': { id: 'Tanggal RFQ', en: 'RFQ Date' },
+  'purchase.view.fltOrderDate': { id: 'Tanggal Order', en: 'Order Date' },
+  'purchase.view.fltToday': { id: 'Hari Ini', en: 'Today' },
+  'purchase.view.flt7d': { id: '7 Hari Terakhir', en: 'Last 7 Days' },
+  'purchase.view.fltMonth': { id: 'Bulan Ini', en: 'This Month' },
+  'purchase.view.fltYear': { id: 'Tahun Ini', en: 'This Year' },
+  'purchase.view.fltVendorBoth': {
+    id: 'Vendor & Klien Maklon',
+    en: 'Vendor & Maklon Client',
+  },
+  'purchase.view.fltHasEmail': { id: 'Memiliki Email', en: 'Has Email' },
+  'purchase.view.fltWaitingClient': { id: 'Menunggu Klien', en: 'Waiting Client' },
+  'purchase.view.fltQcChecking': { id: 'Proses QC', en: 'QC Inspection' },
+  'purchase.view.fltReceived': { id: 'Diterima', en: 'Received' },
+  'purchase.view.fltPendingApproval': {
+    id: 'Menunggu Persetujuan',
+    en: 'Pending Approval',
+  },
+  'purchase.view.fltApprovedReady': {
+    id: 'Disetujui (Siap PO)',
+    en: 'Approved (Ready for PO)',
+  },
+  'purchase.view.fltRejected': { id: 'Ditolak', en: 'Rejected' },
+  'purchase.view.fltWaitingPurchasing': {
+    id: 'Menunggu Purchasing',
+    en: 'Waiting Purchasing',
+  },
+  'purchase.view.fltVendorContacted': {
+    id: 'Vendor Dihubungi',
+    en: 'Vendor Contacted',
+  },
+  'purchase.view.fltWaitingPickup': { id: 'Menunggu Pickup', en: 'Waiting Pickup' },
+  'purchase.view.fltPartialReturn': { id: 'Retur Parsial', en: 'Partial Return' },
+  'purchase.view.fltCompleted': { id: 'Selesai', en: 'Completed' },
+  'purchase.view.fltRawMaterial': {
+    id: 'Bahan Baku Herbal',
+    en: 'Herbal Raw Materials',
+  },
+  'purchase.view.fltPackaging': {
+    id: 'Kemasan & Botol',
+    en: 'Packaging & Bottles',
+  },
+  'purchase.view.fltFactory': { id: 'Milik Pabrik', en: 'Factory Owned' },
+  'purchase.view.fltClientConsigned': {
+    id: 'Titipan Klien',
+    en: 'Client Consigned',
+  },
+  'purchase.view.cfPoRef': { id: 'Referensi PO', en: 'PO Reference' },
+  'purchase.view.cfProduct': { id: 'Produk Bahan', en: 'Material Product' },
+  'purchase.view.cfRefMo': { id: 'Ref. MO', en: 'MO Ref.' },
+  'purchase.view.cfVendorName': { id: 'Nama Vendor', en: 'Vendor Name' },
+  'purchase.view.cfCity': { id: 'Kota', en: 'City' },
+  'purchase.view.cfEmail': { id: 'Email', en: 'Email' },
+  'purchase.view.cfReceiptNo': { id: 'No. Tanda Terima', en: 'Receipt No.' },
+  'purchase.view.cfClientOwner': { id: 'Klien Pemilik', en: 'Owner Client' },
+  'purchase.view.cfProdName': { id: 'Nama Bahan / Produk', en: 'Material / Product Name' },
+  'purchase.view.cfSku': { id: 'SKU', en: 'SKU' },
+  'purchase.view.cfUom': { id: 'Satuan', en: 'UoM' },
+  'purchase.view.grpRfqMonth': { id: 'Bulan RFQ', en: 'RFQ Month' },
+  'purchase.view.grpYear': { id: 'Tahun', en: 'Year' },
+  'purchase.view.grpMonth': { id: 'Bulan', en: 'Month' },
+  'purchase.view.grpDay': { id: 'Hari', en: 'Day' },
+  'purchase.view.grpSourceMo': {
+    id: 'Sumber Pengadaan MO',
+    en: 'MO Procurement Source',
+  },
+  'purchase.view.grpPartnerRole': { id: 'Peran Mitra', en: 'Partner Role' },
+  'purchase.view.grpCategory': { id: 'Kategori Bahan', en: 'Material Category' },
+  'purchase.view.grpOwnership': { id: 'Kepemilikan Stok', en: 'Stock Ownership' },
+  'purchase.view.grpOther': { id: 'Lainnya', en: 'Other' },
+  'purchase.view.grpNoRfqDate': { id: 'Tanpa Tanggal RFQ', en: 'No RFQ Date' },
+  'purchase.view.grpRelatedMo': { id: 'MO Terkait', en: 'Related MO' },
+  'purchase.view.grpManualProc': {
+    id: 'Pengadaan Manual',
+    en: 'Manual Procurement',
+  },
+  'purchase.view.grpNoCity': { id: 'Tanpa Kota', en: 'No City' },
+  'purchase.view.grpVendorSupplier': { id: 'Vendor Supplier', en: 'Supplier Vendor' },
+  'purchase.view.grpClient': { id: 'Klien', en: 'Client' },
+  'purchase.view.grpProduct': { id: 'Produk', en: 'Product' },
+
+  // Table rows, kanban, empty states
+  'purchase.view.priorityReadOnly': {
+    id: 'PO Jasa Maklon hanya baca di PT SHI',
+    en: 'Maklon Service PO is read-only at PT SHI',
+  },
+  'purchase.view.priorityRemove': { id: 'Hapus prioritas', en: 'Remove priority' },
+  'purchase.view.priorityAdd': { id: 'Tandai prioritas', en: 'Mark as priority' },
+  'purchase.view.moreItems': { id: '+{n} item', en: '+{n} item(s)' },
+  'purchase.view.openDoc': { id: 'Buka {doc}', en: 'Open {doc}' },
+  'purchase.view.createShiSo': { id: 'Buat SO SHI', en: 'Create SHI SO' },
+  'purchase.view.readOnly': { id: 'Baca Saja', en: 'Read-Only' },
+  'purchase.view.actionConfirmShort': { id: 'Konfirmasi', en: 'Confirm' },
+  'purchase.view.actionReceiveShort': { id: 'Terima', en: 'Receive' },
+  'purchase.view.createBillShort': { id: 'Buat Bill', en: 'Create Bill' },
+  'purchase.view.totalCount': { id: 'Total ({n})', en: 'Total ({n})' },
+  'purchase.view.emptyRfqTitle': {
+    id: 'Tidak ada permintaan penawaran yang ditemukan. Ayo kita buat!',
+    en: 'No requests for quotation found. Let’s create one!',
+  },
+  'purchase.view.emptyRfqDesc': {
+    id: 'Permintaan Penawaran (RFQ) adalah dokumen yang dikirim ke supplier untuk meminta harga bahan baku herbal atau kemasan. Setelah disetujui, dokumen menjadi Order Pembelian (SPB).',
+    en: 'A Request for Quotation (RFQ) is sent to suppliers to ask for raw material or packaging pricing. Once approved, it becomes a Purchase Order.',
+  },
+  'purchase.view.btnCreateRfq': {
+    id: 'Buat Permintaan Penawaran',
+    en: 'Create Request for Quotation',
+  },
+
+  // Products, CMR
+  'purchase.view.consignedMat': {
+    id: 'Bahan Titipan Klien',
+    en: 'Client Consigned Material',
+  },
+  'purchase.view.factoryMat': { id: 'Bahan Pabrik', en: 'Factory Material' },
+  'purchase.view.buyPrice': { id: 'Harga Beli', en: 'Purchase Price' },
+  'purchase.view.colReceiptNo': { id: 'No. Tanda Terima', en: 'Receipt No.' },
+  'purchase.view.colClientOwner': {
+    id: 'Klien Pemilik Bahan',
+    en: 'Material Owner Client',
+  },
+  'purchase.view.colConsignedMat': { id: 'Bahan Titipan', en: 'Consigned Material' },
+  'purchase.view.colRefMo': { id: 'Ref. MO', en: 'MO Ref.' },
+  'purchase.view.colQtyRequested': { id: 'Qty Diminta', en: 'Qty Requested' },
+  'purchase.view.colLotExpiry': { id: 'Lot & Kedaluwarsa', en: 'Lot & Expiry' },
+  'purchase.view.colAction': { id: 'Aksi', en: 'Action' },
+  'purchase.view.validateReceipt': { id: 'Validasi Terima', en: 'Validate Receipt' },
+  'purchase.view.enteredLot': { id: 'Masuk Lot', en: 'Logged to Lot' },
+
+  // PR Shortage
+  'purchase.view.prFilterActiveMo': { id: 'Filter Aktif MO:', en: 'Active MO Filter:' },
+  'purchase.view.prFilterActiveDesc': {
+    id: 'Menampilkan hanya Purchase Request Shortage milik MO ini.',
+    en: 'Showing only Shortage Purchase Requests belonging to this MO.',
+  },
+  'purchase.view.prBackToMo': { id: 'Kembali ke Detail MO', en: 'Back to MO Detail' },
+  'purchase.view.prShowAllMo': { id: 'Tampilkan Semua MO', en: 'Show All MOs' },
+  'purchase.view.prBannerTitle': {
+    id: 'Purchase Request Otomatis dari Kekurangan Bahan MO',
+    en: 'Automatic Purchase Requests from MO Material Shortage',
+  },
+  'purchase.view.prBannerDescPre': {
+    id: 'PR diterbitkan sebesar nilai shortage dengan Pembeli Resmi =',
+    en: 'PRs are issued for the shortage quantity with Legal Buyer =',
+  },
+  'purchase.view.prBannerDescMid': {
+    id: '& tujuan pengiriman fisik ke',
+    en: '& physical ship-to at',
+  },
+  'purchase.view.prBannerDescPost': {
+    id: 'Setujui PR terlebih dahulu sebelum dikonversi ke PO Trading.',
+    en: 'Approve the PR first before converting it to a Trading PO.',
+  },
+  'purchase.view.prConvertBtn': {
+    id: 'Gabung & Konversi {n} PR → PO Trading',
+    en: 'Merge & Convert {n} PR(s) → Trading PO',
+  },
+  'purchase.view.prTradingLock': {
+    id: 'Persetujuan PR oleh PT SHI (Konversi ke PO dapat dilakukan)',
+    en: 'PR approval by PT SHI (conversion to PO is allowed)',
+  },
+  'purchase.view.prSelectAllTitle': {
+    id: 'Pilih semua PR yang sudah disetujui',
+    en: 'Select all approved PRs',
+  },
+  'purchase.view.colPrNo': { id: 'No. PR', en: 'PR No.' },
+  'purchase.view.colComponent': { id: 'Komponen / Bahan', en: 'Component / Material' },
+  'purchase.view.colLegalBuyer': { id: 'Pembeli Resmi', en: 'Legal Buyer' },
+  'purchase.view.colPhysicalShipTo': { id: 'Ship-To Fisik', en: 'Physical Ship-To' },
+  'purchase.view.colRequirement': { id: 'Kebutuhan', en: 'Required' },
+  'purchase.view.colStock': { id: 'Stok', en: 'On Hand' },
+  'purchase.view.colShortagePr': { id: 'Shortage PR', en: 'PR Shortage' },
+  'purchase.view.prEmptyForMo': {
+    id: 'Tidak ada Purchase Request shortage untuk MO {mo}.',
+    en: 'No shortage Purchase Requests for MO {mo}.',
+  },
+  'purchase.view.prEmptyAll': {
+    id: 'Belum ada Purchase Request shortage bahan baku.',
+    en: 'No raw material shortage Purchase Requests yet.',
+  },
+  'purchase.view.componentFallback': { id: 'Komponen #{id}', en: 'Component #{id}' },
+  'purchase.view.warehousePrefix': { id: 'Gudang {name}', en: '{name} Warehouse' },
+  'purchase.view.btnApprovePr': { id: 'Setujui PR', en: 'Approve PR' },
+  'purchase.view.btnReject': { id: 'Tolak', en: 'Reject' },
+  'purchase.view.btnCreateRfqTrading': {
+    id: 'Buat RFQ / PO Trading',
+    en: 'Create Trading RFQ / PO',
+  },
+  'purchase.view.prSingleNote': {
+    id: 'Pengadaan shortage dari {pr}{mo} — Buyer Trading, Ship-To Gudang SHI',
+    en: 'Shortage procurement from {pr}{mo} — Trading Buyer, Ship-To SHI Warehouse',
+  },
+  'purchase.view.prConvertNotesDefault': {
+    id: 'Konsolidasi PR Shortage: {prs}',
+    en: 'Consolidated Shortage PRs: {prs}',
+  },
+  'purchase.view.convertModalTitle': {
+    id: 'Konversi {n} PR → PO atas nama Trading',
+    en: 'Convert {n} PR(s) → Trading PO',
+  },
+  'purchase.view.convertModalBannerPre': {
+    id: 'PO diterbitkan secara legal atas nama',
+    en: 'PO is legally issued on behalf of',
+  },
+  'purchase.view.convertModalBannerMid': {
+    id: 'dan dikirim langsung ke',
+    en: 'and shipped directly to',
+  },
+  'purchase.view.convertLblVendor': {
+    id: 'Vendor / Supplier Tujuan',
+    en: 'Target Vendor / Supplier',
+  },
+  'purchase.view.convertLblBuyer': {
+    id: 'Pembeli Resmi (Trading)',
+    en: 'Legal Buyer (Trading)',
+  },
+  'purchase.view.convertLblDeadline': {
+    id: 'Deadline Kedatangan',
+    en: 'Expected Arrival',
+  },
+  'purchase.view.convertLblState': { id: 'Status Awal PO', en: 'Initial PO Status' },
+  'purchase.view.convertOptRfq': { id: 'Draft PPw / RFQ', en: 'Draft RFQ' },
+  'purchase.view.convertOptOrdered': {
+    id: 'Langsung Konfirmasi PO (Ordered)',
+    en: 'Confirm PO Immediately (Ordered)',
+  },
+  'purchase.view.convertLblNotes': { id: 'Catatan PO', en: 'PO Notes' },
+  'purchase.view.convertCreating': {
+    id: 'Membuat PO Trading...',
+    en: 'Creating Trading PO...',
+  },
+  'purchase.view.convertSubmit': {
+    id: 'Terbitkan PO Trading',
+    en: 'Issue Trading PO',
+  },
+
+  // Vendor Returns
+  'purchase.view.vrBannerTitle': {
+    id: 'Koordinasi Retur Barang Reject Incoming ke Vendor',
+    en: 'Incoming Rejected Goods Vendor Return Coordination',
+  },
+  'purchase.view.vrBannerDescPre': {
+    id: 'Purchasing menghubungi vendor & menjadwalkan pickup. Penyelesaian akhir dilakukan oleh',
+    en: 'Purchasing contacts the vendor & schedules pickup. Final completion is handled by',
+  },
+  'purchase.view.vrBannerDescMid': {
+    id: 'saat barang diambil fisik dari',
+    en: 'when goods are physically picked up from',
+  },
+  'purchase.view.vrBannerDescPost': {
+    id: '(dapat parsial).',
+    en: '(partial pickup allowed).',
+  },
+  'purchase.view.vrMonitorReject': {
+    id: 'Pantau Gudang Reject →',
+    en: 'Monitor Reject Warehouse →',
+  },
+  'purchase.view.colReturnNo': { id: 'No. Retur', en: 'Return No.' },
+  'purchase.view.colPoSupplier': { id: 'PO & Supplier', en: 'PO & Supplier' },
+  'purchase.view.colOwner': { id: 'Pemilik', en: 'Owner' },
+  'purchase.view.colRejectProgress': {
+    id: 'Item Reject & Progres Pickup',
+    en: 'Rejected Items & Pickup Progress',
+  },
+  'purchase.view.colPickupSchedule': { id: 'Jadwal Pickup', en: 'Pickup Schedule' },
+  'purchase.view.colPurchasingAction': {
+    id: 'Aksi Purchasing',
+    en: 'Purchasing Action',
+  },
+  'purchase.view.productFallback': { id: 'Produk #{id}', en: 'Product #{id}' },
+  'purchase.view.pickedProgress': {
+    id: 'Diambil {picked} / {planned} {uom} (Sisa:',
+    en: 'Picked up {picked} / {planned} {uom} (Remaining:',
+  },
+  'purchase.view.notePrefix': { id: 'Catatan:', en: 'Note:' },
+  'purchase.view.vrContactedDefaultNote': {
+    id: 'Vendor sudah dihubungi Purchasing',
+    en: 'Vendor contacted by Purchasing',
+  },
+  'purchase.view.btnMarkContacted': {
+    id: 'Tandai Dihubungi',
+    en: 'Mark Contacted',
+  },
+  'purchase.view.btnSchedulePickup': {
+    id: 'Jadwalkan Pickup',
+    en: 'Schedule Pickup',
+  },
+  'purchase.view.vrWaitingShiPickup': {
+    id: 'Menunggu Pickup Gudang SHI',
+    en: 'Waiting SHI Warehouse Pickup',
+  },
+  'purchase.view.btnCancelReturn': { id: 'Batalkan', en: 'Cancel' },
+  'purchase.view.vrEmpty': {
+    id: 'Belum ada dokumen Retur Vendor dari Gudang Reject.',
+    en: 'No Vendor Return documents from Reject Warehouse yet.',
+  },
+  'purchase.view.vrModalTitle': {
+    id: 'Jadwalkan Pickup Retur Vendor',
+    en: 'Schedule Vendor Return Pickup',
+  },
+  'purchase.view.vrLblPickupDate': {
+    id: 'Tanggal Rencana Pickup Vendor',
+    en: 'Planned Vendor Pickup Date',
+  },
+  'purchase.view.vrLblNotes': {
+    id: 'Catatan Koordinasi Vendor / PIC Ekspedisi',
+    en: 'Vendor / Courier Coordination Notes',
+  },
+  'purchase.view.vrPhNotes': {
+    id: 'Nama kurir/ekspedisi vendor, nomor RMA, atau catatan penggantian barang...',
+    en: 'Vendor courier name, RMA number, or replacement notes...',
+  },
+  'purchase.view.vrSubmitBtn': {
+    id: 'Simpan & Kirim ke Antrean Pickup Gudang',
+    en: 'Save & Send to Warehouse Pickup Queue',
+  },
+
+  // Reporting & Config
+  'purchase.view.rptTotalSpend': {
+    id: 'Total Nilai Pembelian Bahan',
+    en: 'Total Material Purchase Value',
+  },
+  'purchase.view.rptTotalOrders': {
+    id: 'Total Order Pembelian',
+    en: 'Total Purchase Orders',
+  },
+  'purchase.view.rptDocsUnit': { id: '{n} Dokumen', en: '{n} Document(s)' },
+  'purchase.view.rptOtd': {
+    id: 'On-Time Delivery (OTD)',
+    en: 'On-Time Delivery (OTD)',
+  },
+  'purchase.view.cfgSettingsTitle': {
+    id: 'Pengaturan Purchase',
+    en: 'Purchase Settings',
+  },
+  'purchase.view.cfgAutoLockTitle': {
+    id: 'Kunci Order yang Dikonfirmasi',
+    en: 'Lock Confirmed Orders',
+  },
+  'purchase.view.cfgAutoLockDesc': {
+    id: 'Cegah perubahan harga/kuantitas setelah Order Pembelian (SPB) disetujui.',
+    en: 'Prevent price/quantity edits after a Purchase Order is confirmed.',
+  },
+  'purchase.view.cfgThreeWayTitle': {
+    id: '3-Way Matching (PO, Penerimaan Gudang, Tagihan Vendor)',
+    en: '3-Way Matching (PO, Warehouse Receipt, Vendor Bill)',
+  },
+  'purchase.view.cfgThreeWayDesc': {
+    id: 'Otomatis terbitkan tagihan vendor di Akuntansi saat barang diterima di gudang.',
+    en: 'Automatically generate vendor bills in Accounting when goods are received.',
+  },
+  'purchase.view.cfgColProd': { id: 'Produk / Bahan', en: 'Product / Material' },
+  'purchase.view.cfgColOwnership': { id: 'Kepemilikan', en: 'Ownership' },
+  'purchase.view.cfgColDefaultPrice': {
+    id: 'Harga Beli Default',
+    en: 'Default Purchase Price',
+  },
+  'purchase.view.cfgBuyVendor': { id: 'Beli ke Vendor', en: 'Buy from Vendor' },
+  'purchase.view.cfgCatTitle': {
+    id: 'Kategori Produk Pembelian',
+    en: 'Purchase Product Categories',
+  },
+  'purchase.view.cfgCatCount': { id: 'Jumlah Item', en: 'Item Count' },
+  'purchase.view.cfgCatRaw': {
+    id: 'Bahan Baku Herbal (Simplisia & Ekstrak)',
+    en: 'Herbal Raw Materials (Simplicia & Extracts)',
+  },
+  'purchase.view.cfgCatPack': {
+    id: 'Kemasan, Botol & Segel',
+    en: 'Packaging, Bottles & Seals',
+  },
+
+  // Modals & Toasts
+  'purchase.view.uploadTitle': {
+    id: 'Unggah Penawaran Vendor',
+    en: 'Upload Vendor Quotation',
+  },
+  'purchase.view.uploadHint': {
+    id: 'Pilih file penawaran supplier (.pdf / .csv) atau buat RFQ manual',
+    en: 'Choose a supplier quote file (.pdf / .csv) or create an RFQ manually',
+  },
+  'purchase.view.uploadManualBtn': {
+    id: 'Buat RFQ Manual',
+    en: 'Create Manual RFQ',
+  },
+  'purchase.view.closeNotice': { id: 'Tutup notifikasi', en: 'Close notification' },
+  'purchase.view.exportModuleLabel': {
+    id: 'Purchase Order',
+    en: 'Purchase Order',
+  },
+  'purchase.view.exportSheetName': {
+    id: 'Purchase Orders',
+    en: 'Purchase Orders',
+  },
+  'purchase.view.emailModalTitle': {
+    id: 'Kirim Email Purchase Order / RFQ',
+    en: 'Send Purchase Order / RFQ Email',
+  },
+  'purchase.view.emailRecipients': {
+    id: 'Penerima Vendor:',
+    en: 'Vendor Recipients:',
+  },
+  'purchase.view.emailMissing': {
+    id: '(email belum diisi)',
+    en: '(email not set)',
+  },
+  'purchase.view.emailSubject': { id: 'Subjek Email', en: 'Email Subject' },
+  'purchase.view.emailBody': { id: 'Pesan', en: 'Message' },
+  'purchase.view.emailSendBtn': {
+    id: 'Kirim & Tandai Terkirim',
+    en: 'Send & Mark as Sent',
+  },
+  'purchase.view.delModalTitle': {
+    id: 'Konfirmasi Hapus Purchase Order',
+    en: 'Confirm Delete Purchase Order',
+  },
+  'purchase.view.delModalDescPre': {
+    id: 'Hanya PO berstatus',
+    en: 'Only POs in',
+  },
+  'purchase.view.delModalDescOr': { id: 'atau', en: 'or' },
+  'purchase.view.delModalDescMid1': {
+    id: 'yang dapat dihapus sesuai aturan perusahaan (RLS). PO yang sudah',
+    en: 'status can be deleted under company rules (RLS). POs already',
+  },
+  'purchase.view.delModalDescPost': {
+    id: 'akan dilewati secara otomatis.',
+    en: 'will be skipped automatically.',
+  },
+  'purchase.view.delWillDelete': { id: 'Akan dihapus ({n})', en: 'Will be deleted ({n})' },
+  'purchase.view.delNoneEligible': {
+    id: 'Belum ada PO terpilih yang berstatus RFQ atau Cancelled.',
+    en: 'No selected POs are in RFQ or Cancelled status.',
+  },
+  'purchase.view.delWillSkip': { id: 'Akan dilewati ({n})', en: 'Will be skipped ({n})' },
+  'purchase.view.delBtnCount': { id: 'Hapus ({n})', en: 'Delete ({n})' },
+  'purchase.view.waModalTitle': {
+    id: 'Kirim Pesan WhatsApp ke Vendor',
+    en: 'Send WhatsApp Message to Vendor',
+  },
+  'purchase.view.waModalDesc': {
+    id: 'PO dikelompokkan per vendor (satu vendor = satu pesan gabungan nomor PO).',
+    en: 'POs are grouped by vendor (one vendor = one combined message with PO numbers).',
+  },
+  'purchase.view.waTeamFallback': { id: 'Tim Pengadaan', en: 'Procurement Team' },
+  'purchase.view.waMsgGreeting': { id: 'Halo {vendor},', en: 'Hello {vendor},' },
+  'purchase.view.waMsgIntro': {
+    id: 'Kami dari {company} ingin menindaklanjuti dokumen pembelian berikut:',
+    en: 'We from {company} would like to follow up on the following purchase document(s):',
+  },
+  'purchase.view.waMsgPoNumbers': {
+    id: 'Nomor PO/RFQ: {docs}',
+    en: 'PO/RFQ Number(s): {docs}',
+  },
+  'purchase.view.waMsgTotal': {
+    id: 'Total Estimasi: {amount}',
+    en: 'Estimated Total: {amount}',
+  },
+  'purchase.view.waMsgClosing': {
+    id: 'Mohon konfirmasi ketersediaan dan jadwal pengirimannya. Terima kasih.',
+    en: 'Please confirm availability and delivery schedule. Thank you.',
+  },
+  'purchase.view.waPhoneLabel': {
+    id: 'Total: {amount} · Telp:',
+    en: 'Total: {amount} · Phone:',
+  },
+  'purchase.view.waPhoneUnavailable': { id: 'Belum tersedia', en: 'Not available' },
+  'purchase.view.waOpenBtn': { id: 'Buka WA', en: 'Open WA' },
+  'purchase.view.waInvalidPhone': {
+    id: 'Nomor belum valid',
+    en: 'Invalid phone number',
+  },
+  'purchase.view.viewVendorBills': {
+    id: 'Lihat Tagihan Vendor',
+    en: 'View Vendor Bills',
+  },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {

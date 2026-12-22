@@ -18,7 +18,15 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace, GoodsReceipt, PoMessage, PurchaseOrder } from '../../types/erp';
-import { formatDate, formatIDR, formatQty, PO_STATE_LABEL } from '../../lib/format';
+import {
+  formatDate,
+  formatIDR,
+  formatQty,
+  getStateLabel,
+  GR_STATUS_LABEL as SHARED_GR_STATUS_LABEL,
+  PO_STATE_LABEL,
+} from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { CreatePoMessagePayload, OdooPurchaseChatter } from './OdooPurchaseChatter';
@@ -93,37 +101,25 @@ interface OdooPurchaseFormSheetProps {
 }
 
 const PO_STEPS = [
-  { key: 'rfq', label: 'RFQ' },
-  { key: 'sent', label: 'RFQ Sent' },
-  { key: 'ordered', label: 'Purchase Order' },
-  { key: 'locked', label: 'Locked' },
+  { key: 'rfq', labelKey: 'purchase.form.stepRfq' },
+  { key: 'sent', labelKey: 'purchase.form.stepSent' },
+  { key: 'ordered', labelKey: 'purchase.form.stepOrdered' },
+  { key: 'locked', labelKey: 'purchase.form.stepLocked' },
 ];
 
-const GR_STATUS_LABEL: Record<string, { label: string; cls: string }> = {
-  completed: {
-    label: 'Done',
-    cls: 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300',
-  },
-  qc_pending: {
-    label: 'QC Pending',
-    cls: 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300',
-  },
-  qc_in_progress: {
-    label: 'QC In Progress',
-    cls: 'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300',
-  },
-  quarantined: {
-    label: 'Quarantined',
-    cls: 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300',
-  },
-  rejected: {
-    label: 'Rejected',
-    cls: 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-500/20 dark:border-rose-500/35 dark:text-rose-300',
-  },
-  draft: {
-    label: 'Draft',
-    cls: 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300',
-  },
+const GR_STATUS_CLS: Record<string, string> = {
+  completed:
+    'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300',
+  qc_pending:
+    'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300',
+  qc_in_progress:
+    'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300',
+  quarantined:
+    'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300',
+  rejected:
+    'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-500/20 dark:border-rose-500/35 dark:text-rose-300',
+  draft:
+    'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300',
 };
 
 function defaultDeadlineIso(days: number): string {
@@ -152,6 +148,7 @@ export function OdooPurchaseFormSheet({
   onTogglePoActivity,
   onJumpToApp,
 }: OdooPurchaseFormSheetProps) {
+  const { t, language } = useI18n();
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const isShiCompany = data.activeCompany?.companyRole === 'manufacturer_maklon';
 
@@ -563,7 +560,7 @@ export function OdooPurchaseFormSheet({
   const grandTotal = subtotalBeforeTax + taxAmount;
 
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
-  const buyerName = data.user.displayName || data.user.email || 'Pembeli';
+  const buyerName = data.user.displayName || data.user.email || t('purchase.form.defaultBuyer');
 
   const handleScopeChange = (
     nextScope: 'trading_procurement' | 'intercompany_maklon' | 'shi_operational'
@@ -793,7 +790,7 @@ export function OdooPurchaseFormSheet({
                 className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
               >
-                {isIntercompanyMaklon ? 'Simpan Draft PO Maklon' : 'Simpan RFQ'}
+                {isIntercompanyMaklon ? t('purchase.form.saveDraftMaklon') : t('purchase.form.saveRfq')}
               </button>
               <button
                 disabled={busyId === 'save-po' || !canSubmitPo}
@@ -801,7 +798,7 @@ export function OdooPurchaseFormSheet({
                 className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Mail className="w-3.5 h-3.5" />{' '}
-                {isIntercompanyMaklon ? 'Kirim ke PT SHI' : 'Send by Email'}
+                {isIntercompanyMaklon ? t('purchase.form.sendToShi') : t('purchase.form.sendByEmail')}
               </button>
               <button
                 disabled={busyId === 'save-po' || !canSubmitPo}
@@ -809,7 +806,9 @@ export function OdooPurchaseFormSheet({
                 className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
               >
                 {busyId === 'save-po' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{busyId === 'save-po' ? 'Memproses...' : 'Confirm Order'}</span>
+                <span>
+                  {busyId === 'save-po' ? t('purchase.form.processing') : t('purchase.form.confirmOrder')}
+                </span>
               </button>
             </>
           ) : selectedPo ? (
@@ -825,7 +824,7 @@ export function OdooPurchaseFormSheet({
                         style={{ backgroundColor: '#017E84' }}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Buka SO Maklon SHI ({existingShiSo.orderNumber})</span>
+                        <span>{t('purchase.form.openShiSo', { doc: existingShiSo.orderNumber })}</span>
                       </button>
                     )
                   ) : (
@@ -844,8 +843,8 @@ export function OdooPurchaseFormSheet({
                         )}
                         <span>
                           {busyId === `shi-so-from-po-${selectedPo.id}`
-                            ? 'Membuat SO SHI...'
-                            : 'Buat SO Jasa Maklon SHI'}
+                            ? t('purchase.form.creatingShiSo')
+                            : t('purchase.form.createShiSo')}
                         </span>
                       </button>
                     )
@@ -860,7 +859,7 @@ export function OdooPurchaseFormSheet({
                       className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                     >
                       {busyId === 'save-po' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>{busyId === 'save-po' ? 'Menyimpan...' : 'Save'}</span>
+                      <span>{busyId === 'save-po' ? t('common.saving') : t('common.save')}</span>
                     </button>
                   )}
 
@@ -880,10 +879,10 @@ export function OdooPurchaseFormSheet({
                           )}
                           <span>
                             {busyId === `order-po-${selectedPo.id}`
-                              ? 'Memproses...'
+                              ? t('purchase.form.processing')
                               : isIntercompanyMaklon
-                                ? 'Kirim ke PT SHI'
-                                : 'Send by Email'}
+                                ? t('purchase.form.sendToShi')
+                                : t('purchase.form.sendByEmail')}
                           </span>
                         </button>
                       )}
@@ -900,8 +899,8 @@ export function OdooPurchaseFormSheet({
                         )}
                         <span>
                           {busyId === `order-po-${selectedPo.id}`
-                            ? 'Mengonfirmasi...'
-                            : 'Confirm Order'}
+                            ? t('purchase.form.confirming')
+                            : t('purchase.form.confirmOrder')}
                         </span>
                       </button>
                     </>
@@ -921,8 +920,8 @@ export function OdooPurchaseFormSheet({
                       )}
                       <span>
                         {busyId === `receive-po-${selectedPo.id}`
-                          ? 'Menerima...'
-                          : 'Receive Products'}
+                          ? t('purchase.form.receiving')
+                          : t('purchase.form.receiveProducts')}
                       </span>
                     </button>
                   )}
@@ -937,7 +936,11 @@ export function OdooPurchaseFormSheet({
                           className="px-3.5 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded inline-flex items-center gap-1.5"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Vendor Bill ({existingVendorBill.invoiceNumber})</span>
+                          <span>
+                            {t('purchase.form.vendorBillBtn', {
+                              doc: existingVendorBill.invoiceNumber,
+                            })}
+                          </span>
                         </button>
                         <DocumentPdfActionGroup
                           docType="invoice"
@@ -961,8 +964,8 @@ export function OdooPurchaseFormSheet({
                           )}
                           <span>
                             {busyId === `create-bill-po-${selectedPo.id}`
-                              ? 'Membuat Bill...'
-                              : 'Create Bill'}
+                              ? t('purchase.form.creatingBill')
+                              : t('purchase.form.createBill')}
                           </span>
                         </button>
                       )
@@ -979,7 +982,7 @@ export function OdooPurchaseFormSheet({
                       ) : (
                         <Lock className="w-3.5 h-3.5" />
                       )}
-                      <span>Lock</span>
+                      <span>{t('purchase.form.lock')}</span>
                     </button>
                   )}
 
@@ -994,7 +997,7 @@ export function OdooPurchaseFormSheet({
                       ) : (
                         <Unlock className="w-3.5 h-3.5" />
                       )}
-                      <span>Unlock</span>
+                      <span>{t('purchase.form.unlock')}</span>
                     </button>
                   )}
 
@@ -1006,7 +1009,9 @@ export function OdooPurchaseFormSheet({
                         onClick={() => onUpdatePoState(selectedPo.id, 'cancelled')}
                         className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 rounded inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                       >
-                        {busyId === `order-po-${selectedPo.id}` ? 'Memproses...' : 'Cancel'}
+                        {busyId === `order-po-${selectedPo.id}`
+                          ? t('purchase.form.processing')
+                          : t('common.cancel')}
                       </button>
                     )}
 
@@ -1017,7 +1022,7 @@ export function OdooPurchaseFormSheet({
                       }
                       className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-[#017E84] dark:text-teal-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" /> Lihat Tagihan Vendor
+                      <ExternalLink className="w-3.5 h-3.5" /> {t('purchase.form.viewVendorBills')}
                     </button>
                   )}
 
@@ -1038,7 +1043,7 @@ export function OdooPurchaseFormSheet({
         <div className="flex items-center gap-2">
           {activeState === 'cancelled' && (
             <span className="px-2.5 py-1 rounded border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold">
-              Cancelled
+              {t('purchase.form.cancelled')}
             </span>
           )}
           <div className="flex items-center border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 rounded overflow-hidden text-[11px]">
@@ -1055,7 +1060,7 @@ export function OdooPurchaseFormSheet({
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {st.label}
+                  {t(st.labelKey)}
                 </div>
               );
             })}
@@ -1071,19 +1076,19 @@ export function OdooPurchaseFormSheet({
               <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
               <div>
                 <span className="font-semibold">
-                  PO Jasa Maklon dari Trading ({buyerCompany?.shortName || buyerCompany?.code || 'Trading'})
-                  — Hanya Baca di PT SHI
+                  {t('purchase.form.roIcTitle', {
+                    company: buyerCompany?.shortName || buyerCompany?.code || 'Trading',
+                  })}
                 </span>
                 <span className="block text-[11px] text-amber-800 dark:text-amber-200/80">
-                  Dokumen ini diterbitkan oleh{' '}
-                  <strong>{buyerCompany?.legalName || 'Trading Company'}</strong>. PT SHI tidak dapat
-                  mengubah atau membatalkan PO Trading; gunakan tombol &ldquo;Buat SO Jasa Maklon SHI&rdquo;
-                  untuk membuat Sales Order operasional SHI.
+                  {t('purchase.form.roIcDescPre')}{' '}
+                  <strong>{buyerCompany?.legalName || 'Trading Company'}</strong>.{' '}
+                  {t('purchase.form.roIcDescPost')}
                 </span>
               </div>
             </div>
             <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-500/40 text-[11px] font-semibold font-mono text-amber-800 dark:text-amber-300">
-              {PO_STATE_LABEL[selectedPo.state]?.label || selectedPo.state}
+              {getStateLabel(PO_STATE_LABEL, selectedPo.state, language).label}
             </span>
           </div>
         )}
@@ -1092,9 +1097,9 @@ export function OdooPurchaseFormSheet({
           <div className="mb-4 px-3.5 py-2 bg-[#E6F2F3]/70 dark:bg-teal-950/40 border border-[#017E84]/30 dark:border-teal-500/40 rounded text-xs text-[#015D61] dark:text-teal-200 flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Building2 className="w-4 h-4 text-[#017E84] dark:text-teal-400" />
-              PO Jasa Maklon Intercompany menuju{' '}
-              <strong>{shiCompany?.legalName || 'PT Sentra Herbal Internasional'}</strong> (bukan
-              penerimaan stok bahan baku gudang).
+              {t('purchase.form.icBannerPre')}{' '}
+              <strong>{shiCompany?.legalName || 'PT Sentra Herbal Internasional'}</strong>{' '}
+              {t('purchase.form.icBannerPost')}
             </span>
             {selectedPo.sourceSalesOrderId && onOpenSalesOrder && (
               <button
@@ -1102,7 +1107,7 @@ export function OdooPurchaseFormSheet({
                 onClick={() => onOpenSalesOrder(selectedPo.sourceSalesOrderId!)}
                 className="font-mono font-semibold text-[#017E84] dark:text-teal-300 hover:underline"
               >
-                Lihat SO Customer →
+                {t('purchase.form.viewCustomerSo')}
               </button>
             )}
           </div>
@@ -1112,7 +1117,9 @@ export function OdooPurchaseFormSheet({
           <div className="mb-4 px-3.5 py-2 bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Lock className="w-4 h-4 text-slate-500 dark:text-slate-300" />
-              Purchase Order ini terkunci (Locked). Klik <strong>Unlock</strong> bila perlu mengedit kembali.
+              {t('purchase.form.lockedBannerPre')}{' '}
+              <strong>{t('purchase.form.unlock')}</strong>{' '}
+              {t('purchase.form.lockedBannerPost')}
             </span>
           </div>
         )}
@@ -1121,9 +1128,11 @@ export function OdooPurchaseFormSheet({
           <div className="mb-4 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/40 rounded text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              Bahan sudah diterima ke WH/Stock/Factory &amp; Tagihan Vendor diterbitkan di Akuntansi.
+              {t('purchase.form.receivedBanner')}
             </span>
-            <span className="font-mono font-semibold">{receiptCount} Receipt</span>
+            <span className="font-mono font-semibold">
+              {t('purchase.form.receiptCountBadge', { n: receiptCount })}
+            </span>
           </div>
         )}
 
@@ -1133,20 +1142,22 @@ export function OdooPurchaseFormSheet({
               <Truck className="w-4 h-4 text-[#017E84] dark:text-teal-400 shrink-0" />
               <div>
                 <span className="font-semibold">
-                  Pembeli Resmi (Legal Buyer):{' '}
+                  {t('purchase.form.legalBuyerLabel')}{' '}
                   {buyerCompany?.legalName || defaultTradingCompany?.legalName || 'Trading Company'}
                 </span>
                 <span className="block text-[11px] text-teal-800 dark:text-teal-200/80">
-                  Ship-To Gudang Fisik:{' '}
+                  {t('purchase.form.shipToWarehouseLabel')}{' '}
                   <strong>{shippingAddress || defaultShiShippingAddress}</strong> (
                   <span className="font-mono">{deliveryLocationCode || 'WH-SHI/RM'}</span>)
-                  {sourcePrIds.length > 0 ? ` · Sumber PR Shortage: ${sourcePrIds.length} PR` : ''}
+                  {sourcePrIds.length > 0
+                    ? ` · ${t('purchase.form.sourcePrShortageCount', { n: sourcePrIds.length })}`
+                    : ''}
                 </span>
               </div>
             </div>
             {existingVendorBill && (
               <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-teal-300 dark:border-teal-500/40 font-mono text-[11px] font-semibold text-teal-800 dark:text-teal-300">
-                Bill: {existingVendorBill.invoiceNumber}
+                {t('purchase.form.billBadge', { doc: existingVendorBill.invoiceNumber })}
               </span>
             )}
           </div>
@@ -1158,21 +1169,23 @@ export function OdooPurchaseFormSheet({
             <div className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-2">
               <span>
                 {isIntercompanyMaklon
-                  ? 'PO Jasa Maklon Intercompany'
+                  ? t('purchase.form.titleMaklonPo')
                   : activeState === 'ordered' ||
                       activeState === 'received' ||
                       activeState === 'locked'
-                    ? 'Purchase Order'
-                    : 'Request for Quotation'}
+                    ? t('purchase.form.titlePo')
+                    : t('purchase.form.titleRfq')}
               </span>
               {buyerCompany && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-semibold text-slate-700 dark:text-slate-300">
-                  Buyer: {buyerCompany.shortName || buyerCompany.code}
+                  {t('purchase.form.buyerBadge', {
+                    code: buyerCompany.shortName || buyerCompany.code,
+                  })}
                 </span>
               )}
             </div>
             <h2 className="text-2xl font-bold font-mono text-slate-900 dark:text-slate-100 mt-0.5">
-              {isNew ? 'New' : selectedPo?.poNumber}
+              {isNew ? t('purchase.form.newDoc') : selectedPo?.poNumber}
             </h2>
           </div>
 
@@ -1187,7 +1200,9 @@ export function OdooPurchaseFormSheet({
                   <Truck className="w-4 h-4 text-[#017E84] dark:text-teal-400" />
                   <div className="text-left leading-tight">
                     <div className="font-mono font-bold tabular-nums">{receiptCount}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">Receipt</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('purchase.form.smartReceipt')}
+                    </div>
                   </div>
                 </button>
                 <button
@@ -1205,7 +1220,7 @@ export function OdooPurchaseFormSheet({
                   <div className="text-left leading-tight">
                     <div className="font-mono font-bold tabular-nums">{backorderCount}</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Back Orders
+                      {t('purchase.form.smartBackOrders')}
                     </div>
                   </div>
                 </button>
@@ -1222,7 +1237,7 @@ export function OdooPurchaseFormSheet({
                 <div className="text-left leading-tight">
                   <div className="font-mono font-semibold">{existingShiSo.orderNumber}</div>
                   <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                    SO Jasa Maklon SHI
+                    {t('purchase.form.smartShiSo')}
                   </div>
                 </div>
               </button>
@@ -1240,7 +1255,7 @@ export function OdooPurchaseFormSheet({
                     {moMap.get(selectedPo.sourceMoId)?.moNumber || `MO #${selectedPo.sourceMoId}`}
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Kebutuhan MTO
+                    {t('purchase.form.smartMto')}
                   </div>
                 </div>
               </button>
@@ -1253,15 +1268,17 @@ export function OdooPurchaseFormSheet({
           <div className="space-y-2.5">
             {(isTradingCompany || tradingCompanies.length > 0) && (
               <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
-                <label className="font-semibold text-slate-700 dark:text-slate-300">Tipe PO</label>
+                <label className="font-semibold text-slate-700 dark:text-slate-300">
+                  {t('purchase.form.lblPoType')}
+                </label>
                 <div className="col-span-2">
                   {!isNew || isLocked ? (
                     <span className="font-medium text-slate-800 dark:text-slate-200">
                       {isIntercompanyMaklon
-                        ? 'PO Jasa Maklon ke PT SHI'
+                        ? t('purchase.form.scopeMaklonRead')
                         : poScope === 'trading_procurement'
-                          ? 'PO Pembelian Bahan (Legal Buyer Trading → Gudang SHI)'
-                          : 'PO Operasional Internal PT SHI'}
+                          ? t('purchase.form.scopeTradingRead')
+                          : t('purchase.form.scopeShiRead')}
                     </span>
                   ) : (
                     <select
@@ -1277,13 +1294,17 @@ export function OdooPurchaseFormSheet({
                       className="w-full py-1 bg-transparent border-b border-slate-200 dark:border-slate-700 focus:border-[#017E84] focus:outline-none text-slate-900 dark:text-slate-100 font-medium"
                     >
                       <option value="trading_procurement">
-                        PO Pembelian Supplier (Buyer Trading → Ship-To Gudang SHI)
+                        {t('purchase.form.scopeTradingOpt')}
                       </option>
                       {isTradingCompany && (
-                        <option value="intercompany_maklon">PO Jasa Maklon ke PT SHI</option>
+                        <option value="intercompany_maklon">
+                          {t('purchase.form.scopeMaklonRead')}
+                        </option>
                       )}
                       {isShiCompany && (
-                        <option value="shi_operational">PO Operasional Internal PT SHI</option>
+                        <option value="shi_operational">
+                          {t('purchase.form.scopeShiRead')}
+                        </option>
                       )}
                     </select>
                   )}
@@ -1294,7 +1315,7 @@ export function OdooPurchaseFormSheet({
             {poScope === 'trading_procurement' && tradingCompanies.length > 0 && (
               <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Pembeli Resmi
+                  {t('purchase.form.lblLegalBuyer')}
                 </label>
                 <div className="col-span-2">
                   {!isNew || isLocked || isTradingCompany ? (
@@ -1323,7 +1344,9 @@ export function OdooPurchaseFormSheet({
             )}
 
             <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">Vendor</label>
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                {t('purchase.form.lblVendor')}
+              </label>
               <div className="col-span-2">
                 {isLocked || (isIntercompanyMaklon && shiPartner && !isNew) ? (
                   <span className="font-medium text-[#017E84] dark:text-teal-400">
@@ -1347,7 +1370,7 @@ export function OdooPurchaseFormSheet({
 
             <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
-                Vendor Reference
+                {t('purchase.form.lblVendorRef')}
               </label>
               <div className="col-span-2">
                 <input
@@ -1357,8 +1380,8 @@ export function OdooPurchaseFormSheet({
                   onChange={(e) => setVendorRef(e.target.value)}
                   placeholder={
                     isIntercompanyMaklon
-                      ? 'No. SO Customer / Referensi Maklon...'
-                      : 'No. penawaran supplier...'
+                      ? t('purchase.form.phVendorRefMaklon')
+                      : t('purchase.form.phVendorRefSupplier')
                   }
                   className="w-full py-1 bg-transparent border-b border-slate-200 dark:border-slate-700 focus:border-[#017E84] focus:outline-none text-slate-900 dark:text-slate-100 disabled:text-slate-600 dark:disabled:text-slate-400"
                 />
@@ -1369,7 +1392,7 @@ export function OdooPurchaseFormSheet({
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
-                Confirmation Date
+                {t('purchase.form.lblConfirmDate')}
               </label>
               <div className="col-span-2 font-mono text-slate-700 dark:text-slate-200">
                 {confirmationDate ? formatDate(confirmationDate) : '-'}
@@ -1378,7 +1401,7 @@ export function OdooPurchaseFormSheet({
 
             <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
-                Expected Arrival
+                {t('purchase.form.lblExpectedArrival')}
               </label>
               <div className="col-span-2">
                 {isLocked ? (
@@ -1397,7 +1420,9 @@ export function OdooPurchaseFormSheet({
             </div>
 
             <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">Arrival</label>
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                {t('purchase.form.lblArrival')}
+              </label>
               <div className="col-span-2 font-mono text-slate-700 dark:text-slate-200">
                 {arrivalDate ? formatDate(arrivalDate) : '-'}
               </div>
@@ -1406,7 +1431,7 @@ export function OdooPurchaseFormSheet({
             {isIntercompanyMaklon ? (
               <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Ref. SO Customer
+                  {t('purchase.form.lblSourceSo')}
                 </label>
                 <div className="col-span-2">
                   {isLocked ? (
@@ -1423,10 +1448,11 @@ export function OdooPurchaseFormSheet({
                       onChange={(e) => handleSelectSourceTradingSo(e.target.value)}
                       className="w-full py-1 bg-transparent border-b border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-[#017E84] focus:outline-none"
                     >
-                      <option value="">PO Maklon Stok / Tanpa SO Customer</option>
+                      <option value="">{t('purchase.form.optNoSourceSo')}</option>
                       {tradingCustomerSos.map((so) => (
                         <option key={so.id} value={so.id}>
-                          {so.orderNumber} — {partnerMap.get(so.clientId)?.name || 'Customer'}
+                          {so.orderNumber} —{' '}
+                          {partnerMap.get(so.clientId)?.name || t('purchase.form.customerFallback')}
                         </option>
                       ))}
                     </select>
@@ -1436,14 +1462,14 @@ export function OdooPurchaseFormSheet({
             ) : (
               <div className="grid grid-cols-3 items-center border-b border-slate-100 dark:border-slate-800 pb-1.5">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Terkait MO Maklon
+                  {t('purchase.form.lblSourceMo')}
                 </label>
                 <div className="col-span-2">
                   {isLocked ? (
                     <span className="font-mono text-slate-600 dark:text-slate-300">
                       {sourceMoId
                         ? moMap.get(sourceMoId)?.moNumber || '-'
-                        : 'Pembelian Stok Reguler'}
+                        : t('purchase.form.regularStockPurchase')}
                     </span>
                   ) : (
                     <select
@@ -1453,7 +1479,7 @@ export function OdooPurchaseFormSheet({
                       }
                       className="w-full py-1 bg-transparent border-b border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-[#017E84] focus:outline-none"
                     >
-                      <option value="">Stok Gudang Pabrik (Tanpa MO)</option>
+                      <option value="">{t('purchase.form.optNoSourceMo')}</option>
                       {data.manufacturingOrders.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.moNumber} ({m.batchLotNumber})
@@ -1478,7 +1504,7 @@ export function OdooPurchaseFormSheet({
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            Products ({poLines.length})
+            {t('purchase.form.tabProducts', { n: poLines.length })}
           </button>
           <button
             type="button"
@@ -1489,7 +1515,7 @@ export function OdooPurchaseFormSheet({
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            Other Information
+            {t('purchase.form.tabOther')}
           </button>
         </div>
 
@@ -1499,25 +1525,39 @@ export function OdooPurchaseFormSheet({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold">
-                    <th className="py-2 pr-3 whitespace-nowrap">Product</th>
-                    <th className="py-2 px-2 whitespace-nowrap">Description</th>
-                    <th className="py-2 px-2 text-right whitespace-nowrap">Quantity</th>
+                    <th className="py-2 pr-3 whitespace-nowrap">{t('purchase.form.colProduct')}</th>
+                    <th className="py-2 px-2 whitespace-nowrap">{t('purchase.form.colDescription')}</th>
+                    <th className="py-2 px-2 text-right whitespace-nowrap">
+                      {t('purchase.form.colQuantity')}
+                    </th>
                     {showReceivedCol && (
-                      <th className="py-2 px-2 text-right whitespace-nowrap">Received</th>
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        {t('purchase.form.colReceived')}
+                      </th>
                     )}
                     {showBilledCol && (
-                      <th className="py-2 px-2 text-right whitespace-nowrap">Billed</th>
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        {t('purchase.form.colBilled')}
+                      </th>
                     )}
-                    {showUomCol && <th className="py-2 px-2 whitespace-nowrap">UoM</th>}
-                    <th className="py-2 px-2 text-right whitespace-nowrap">Unit Price</th>
-                    {showTaxCol && <th className="py-2 px-2 whitespace-nowrap">Taxes</th>}
-                    <th className="py-2 pl-2 text-right whitespace-nowrap">Subtotal</th>
+                    {showUomCol && (
+                      <th className="py-2 px-2 whitespace-nowrap">{t('purchase.form.colUom')}</th>
+                    )}
+                    <th className="py-2 px-2 text-right whitespace-nowrap">
+                      {t('purchase.form.colUnitPrice')}
+                    </th>
+                    {showTaxCol && (
+                      <th className="py-2 px-2 whitespace-nowrap">{t('purchase.form.colTaxes')}</th>
+                    )}
+                    <th className="py-2 pl-2 text-right whitespace-nowrap">
+                      {t('purchase.form.colSubtotal')}
+                    </th>
                     <th className="py-2 pl-2 text-right w-10 relative">
                       <button
                         type="button"
                         onClick={() => setShowColMenu((p) => !p)}
                         className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
-                        title="Configure Columns"
+                        title={t('purchase.form.configureColumns')}
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
                       </button>
@@ -1530,7 +1570,7 @@ export function OdooPurchaseFormSheet({
                               checked={showReceivedCol}
                               onChange={(e) => setShowReceivedCol(e.target.checked)}
                             />
-                            Received
+                            {t('purchase.form.colReceived')}
                           </label>
                           <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                             <input
@@ -1538,7 +1578,7 @@ export function OdooPurchaseFormSheet({
                               checked={showBilledCol}
                               onChange={(e) => setShowBilledCol(e.target.checked)}
                             />
-                            Billed
+                            {t('purchase.form.colBilled')}
                           </label>
                           <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                             <input
@@ -1546,7 +1586,7 @@ export function OdooPurchaseFormSheet({
                               checked={showUomCol}
                               onChange={(e) => setShowUomCol(e.target.checked)}
                             />
-                            UoM
+                            {t('purchase.form.colUom')}
                           </label>
                           <label className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-700/70 rounded cursor-pointer">
                             <input
@@ -1554,7 +1594,7 @@ export function OdooPurchaseFormSheet({
                               checked={showTaxCol}
                               onChange={(e) => setShowTaxCol(e.target.checked)}
                             />
-                            Taxes
+                            {t('purchase.form.colTaxes')}
                           </label>
                         </div>
                       )}
@@ -1591,7 +1631,7 @@ export function OdooPurchaseFormSheet({
                               }
                               className="w-full py-1 border-b border-slate-300 dark:border-slate-600 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#017E84]"
                             >
-                              <option value="">-- Select Product --</option>
+                              <option value="">{t('purchase.form.selectProduct')}</option>
                               {rowProductChoices.map((p) => (
                                 <option key={p.id} value={p.id}>
                                   [{p.sku}] {p.name}
@@ -1614,7 +1654,7 @@ export function OdooPurchaseFormSheet({
                               onChange={(e) =>
                                 handleLineChange(row.key, { description: e.target.value })
                               }
-                              placeholder="Deskripsi item..."
+                              placeholder={t('purchase.form.phItemDesc')}
                               className="w-full py-1 text-slate-700 dark:text-slate-200 bg-transparent border-b border-slate-200 dark:border-slate-700 focus:outline-none focus:border-[#017E84]"
                             />
                           )}
@@ -1714,7 +1754,9 @@ export function OdooPurchaseFormSheet({
                           <td className="py-2.5 px-2 whitespace-nowrap">
                             {isLocked ? (
                               <span className="inline-block px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-700 dark:text-slate-300">
-                                {row.taxRate > 0 ? `PPN ${row.taxRate}%` : 'Non-PPN'}
+                                {row.taxRate > 0
+                                  ? t('purchase.form.vatOption', { rate: row.taxRate })
+                                  : t('purchase.form.nonVat')}
                               </span>
                             ) : (
                               <select
@@ -1725,8 +1767,8 @@ export function OdooPurchaseFormSheet({
                                 className="px-1.5 py-1 text-[11px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-700 dark:text-slate-200 focus:outline-none"
                               >
                                 <option value={0}>0%</option>
-                                <option value={11}>PPN 11%</option>
-                                <option value={12}>PPN 12%</option>
+                                <option value={11}>{t('purchase.form.vatOption', { rate: 11 })}</option>
+                                <option value={12}>{t('purchase.form.vatOption', { rate: 12 })}</option>
                               </select>
                             )}
                           </td>
@@ -1743,7 +1785,7 @@ export function OdooPurchaseFormSheet({
                               type="button"
                               onClick={() => handleRemoveLine(row.key)}
                               className="p-1 text-slate-400 hover:text-rose-600 rounded"
-                              title="Remove line"
+                              title={t('purchase.form.removeLine')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1763,7 +1805,7 @@ export function OdooPurchaseFormSheet({
                   onClick={handleAddLine}
                   className="text-xs font-medium text-[#017E84] dark:text-teal-400 hover:underline inline-flex items-center gap-1"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add a product
+                  <Plus className="w-3.5 h-3.5" /> {t('purchase.form.addProduct')}
                 </button>
               </div>
             )}
@@ -1777,30 +1819,27 @@ export function OdooPurchaseFormSheet({
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={
                       isIntercompanyMaklon
-                        ? 'Catatan PO Jasa Maklon untuk tim Marketing & Produksi PT SHI...'
-                        : 'Define your terms and conditions (Standar CPOBAB & COA wajib disertakan)...'
+                        ? t('purchase.form.phNotesMaklon')
+                        : t('purchase.form.phNotesStandard')
                     }
                     className="w-full p-2 border border-slate-200 dark:border-slate-700 bg-transparent rounded text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#017E84]"
                   />
                 ) : (
-                  <div>
-                    {notes ||
-                      'Catatan syarat & ketentuan pembelian bahan baku pabrik (Standar CPOBAB & COA wajib disertakan saat pengiriman).'}
-                  </div>
+                  <div>{notes || t('purchase.form.defaultTermsNote')}</div>
                 )}
               </div>
 
               <div className="w-full sm:w-72 space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                  <span>Untaxed Amount:</span>
+                  <span>{t('purchase.form.untaxedAmount')}</span>
                   <span className="font-mono tabular-nums">{formatIDR(subtotalBeforeTax)}</span>
                 </div>
                 <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                  <span>Taxes:</span>
+                  <span>{t('purchase.form.taxesLabel')}</span>
                   <span className="font-mono tabular-nums">{formatIDR(taxAmount)}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100">
-                  <span>Total:</span>
+                  <span>{t('purchase.form.totalLabel')}</span>
                   <span className="font-mono tabular-nums">{formatIDR(grandTotal)}</span>
                 </div>
               </div>
@@ -1810,17 +1849,17 @@ export function OdooPurchaseFormSheet({
           <div className="pt-4 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
             <div className="space-y-3">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
-                Delivery &amp; Scope
+                {t('purchase.form.secDeliveryScope')}
               </div>
               <div className="grid grid-cols-3 items-center">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Lokasi Gudang Fisik
+                  {t('purchase.form.lblPhysicalWarehouse')}
                 </span>
                 <div className="col-span-2">
                   {isIntercompanyMaklon ? (
                     <span className="font-mono text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
-                      <Truck className="w-3.5 h-3.5 text-[#017E84] dark:text-teal-400" /> Jasa
-                      Maklon (Konversi ke SO PT SHI)
+                      <Truck className="w-3.5 h-3.5 text-[#017E84] dark:text-teal-400" />{' '}
+                      {t('purchase.form.maklonDeliveryVal')}
                     </span>
                   ) : isLocked ? (
                     <span className="font-mono text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
@@ -1841,7 +1880,7 @@ export function OdooPurchaseFormSheet({
               {!isIntercompanyMaklon && (
                 <div className="grid grid-cols-3 items-center">
                   <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    Alamat Ship-To
+                    {t('purchase.form.lblShipToAddress')}
                   </span>
                   <div className="col-span-2">
                     {isLocked ? (
@@ -1861,7 +1900,9 @@ export function OdooPurchaseFormSheet({
                 </div>
               )}
               <div className="grid grid-cols-3 items-center">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Incoterm</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {t('purchase.form.lblIncoterm')}
+                </span>
                 <input
                   type="text"
                   disabled={isLocked}
@@ -1874,10 +1915,12 @@ export function OdooPurchaseFormSheet({
 
             <div className="space-y-3">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
-                Invoicing &amp; Buyer
+                {t('purchase.form.secInvoicingBuyer')}
               </div>
               <div className="grid grid-cols-3 items-center">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Buyer</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {t('purchase.form.lblBuyer')}
+                </span>
                 <span className="col-span-2 text-slate-800 dark:text-slate-200 font-medium">
                   {buyerCompany ? `${buyerCompany.shortName} · ` : ''}
                   {buyerName}
@@ -1885,7 +1928,7 @@ export function OdooPurchaseFormSheet({
               </div>
               <div className="grid grid-cols-3 items-center">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Payment Terms
+                  {t('purchase.form.lblPaymentTerms')}
                 </span>
                 <select
                   disabled={isLocked}
@@ -1893,14 +1936,14 @@ export function OdooPurchaseFormSheet({
                   onChange={(e) => setPaymentTerm(e.target.value)}
                   className="col-span-2 py-1 border-b border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none disabled:text-slate-500 dark:disabled:text-slate-400"
                 >
-                  <option value="Langsung">Langsung</option>
-                  <option value="14 Hari">14 Hari</option>
-                  <option value="30 Hari">30 Hari</option>
+                  <option value="Langsung">{t('purchase.form.termImmediate')}</option>
+                  <option value="14 Hari">{t('purchase.form.term14Days')}</option>
+                  <option value="30 Hari">{t('purchase.form.term30Days')}</option>
                 </select>
               </div>
               <div className="grid grid-cols-3 items-center">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Source Document
+                  {t('purchase.form.lblSourceDoc')}
                 </span>
                 <span className="col-span-2 font-mono text-slate-700 dark:text-slate-300">
                   {sourceMoId
@@ -1908,7 +1951,7 @@ export function OdooPurchaseFormSheet({
                     : sourceSalesOrderId
                       ? soMap.get(sourceSalesOrderId)?.orderNumber || `SO #${sourceSalesOrderId}`
                       : sourcePrIds.length > 0
-                        ? `${sourcePrIds.length} PR Shortage`
+                        ? t('purchase.form.prShortageCount', { n: sourcePrIds.length })
                         : '-'}
                 </span>
               </div>
@@ -1944,7 +1987,9 @@ export function OdooPurchaseFormSheet({
           >
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {relatedModal === 'backorders' ? 'Back Orders' : 'Receipts'} — {selectedPo.poNumber}
+                {relatedModal === 'backorders'
+                  ? t('purchase.form.modalBackOrdersTitle', { doc: selectedPo.poNumber })
+                  : t('purchase.form.modalReceiptsTitle', { doc: selectedPo.poNumber })}
               </h3>
               <button
                 type="button"
@@ -1958,28 +2003,32 @@ export function OdooPurchaseFormSheet({
               {modalRows.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                   {relatedModal === 'backorders'
-                    ? 'Tidak ada Back Order untuk Purchase Order ini.'
-                    : 'Belum ada dokumen Receipt untuk Purchase Order ini.'}
+                    ? t('purchase.form.emptyBackOrders')
+                    : t('purchase.form.emptyReceipts')}
                 </div>
               ) : (
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
-                      <th className="py-2 pr-3">Reference</th>
-                      <th className="py-2 px-2">Received Date</th>
-                      <th className="py-2 px-2">Location</th>
-                      <th className="py-2 px-2 text-right">Qty Received</th>
-                      <th className="py-2 pl-2">Status</th>
+                      <th className="py-2 pr-3">{t('purchase.form.colRef')}</th>
+                      <th className="py-2 px-2">{t('purchase.form.colReceivedDate')}</th>
+                      <th className="py-2 px-2">{t('purchase.form.colLocation')}</th>
+                      <th className="py-2 px-2 text-right">{t('purchase.form.colQtyReceived')}</th>
+                      <th className="py-2 pl-2">{t('common.status')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {modalRows.map((gr) => {
                       const lines = grLinesByGrId.get(gr.id) || [];
                       const qtySum = lines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0);
-                      const badge = GR_STATUS_LABEL[gr.status] || {
-                        label: gr.status,
-                        cls: 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300',
-                      };
+                      const statusLabel = getStateLabel(
+                        SHARED_GR_STATUS_LABEL,
+                        gr.status,
+                        language
+                      ).label;
+                      const badgeCls =
+                        GR_STATUS_CLS[gr.status] ||
+                        'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300';
                       return (
                         <tr key={gr.id}>
                           <td className="py-2 pr-3 font-mono font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1996,9 +2045,9 @@ export function OdooPurchaseFormSheet({
                           </td>
                           <td className="py-2 pl-2">
                             <span
-                              className={`inline-block px-2 py-0.5 rounded border text-[11px] font-medium ${badge.cls}`}
+                              className={`inline-block px-2 py-0.5 rounded border text-[11px] font-medium ${badgeCls}`}
                             >
-                              {badge.label}
+                              {statusLabel}
                             </span>
                           </td>
                         </tr>

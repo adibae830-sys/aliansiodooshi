@@ -1,20 +1,19 @@
 # Audit i18n — Teks Bahasa Indonesia Hardcode (`src/**/*.tsx`)
 
-Terakhir diperbarui: `2026-12-22T08:23:33.482Z`
+Terakhir diperbarui: `2026-12-22T08:38:29.814Z`
 Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 
 ## Ringkasan
 
 - Total file `.tsx` dipindai: **55**
-- File dengan teks Indonesia di luar `t()` / `tm()`: **42**
-- Total temuan: **2989**
+- File dengan teks Indonesia di luar `t()` / `tm()`: **41**
+- Total temuan: **2665**
 
 ## Jumlah Temuan per File
 
 | File | Jumlah | Status Tahap |
 |---|---:|---|
 | `src/App.tsx` | 371 | Tahap 1 (Umum) |
-| `src/components/odoo/OdooPurchaseView.tsx` | 269 | Tahap 3 (Purchase) |
 | `src/components/odoo/ManufacturingOrderDetailView.tsx` | 260 | Tahap 4 (Manufacturing) |
 | `src/components/odoo/OdooQualityView.tsx` | 223 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooInventoryView.tsx` | 190 | Tahap 5 (Inventory/QC/SF) |
@@ -32,8 +31,6 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 | `src/components/odoo/UserAccessManagementPanel.tsx` | 59 | Tahap 6 (Accounting/Contacts/Users) |
 | `src/components/odoo/DocumentPrintTemplatesPanel.tsx` | 39 | Tahap 1 (Umum) |
 | `src/components/odoo/OdooProductBomSubView.tsx` | 35 | Tahap 4 (Manufacturing) |
-| `src/components/odoo/OdooPurchaseFormSheet.tsx` | 31 | Tahap 3 (Purchase) |
-| `src/components/odoo/OdooPurchaseChatter.tsx` | 30 | Tahap 3 (Purchase) |
 | `src/components/odoo/OdooProductForecastView.tsx` | 29 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooProductMovesSubView.tsx` | 28 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/InventoryModule.tsx` | 26 | Tahap 5 (Inventory/QC/SF) |
@@ -51,8 +48,10 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 | `src/components/odoo/OdooExecutiveDashboard.tsx` | 10 | Tahap 1 (Umum) |
 | `src/components/PartnersModule.tsx` | 6 | Tahap 6 (Accounting/Contacts/Users) |
 | `src/components/BomModule.tsx` | 5 | Tahap 4 (Manufacturing) |
+| `src/components/odoo/OdooPurchaseFormSheet.tsx` | 4 | Tahap 3 (Purchase) |
 | `src/components/odoo/OdooSalesFormSheet.tsx` | 4 | Tahap 2 (Sales) |
 | `src/components/odoo/DocumentPdfActionGroup.tsx` | 2 | Tahap 1 (Umum) |
+| `src/components/odoo/OdooPurchaseView.tsx` | 2 | Tahap 3 (Purchase) |
 | `src/components/odoo/OdooAppSwitcher.tsx` | 1 | Tahap 1 (Umum) |
 | `src/components/odoo/OdooSalesView.tsx` | 1 | Tahap 2 (Sales) |
 
@@ -61,12 +60,24 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - `src/lib/i18n.tsx`: kamus sumber `ERP_I18N` & `MENU_LABEL_EN`.
 - `src/components/ui/OrbitLoadingPillDemo.tsx`: demo internal (bukan bagian runtime ERP).
 - Data pengguna (nama produk, vendor, pelanggan, nomor dokumen, catatan, nama perusahaan, nama lot) dan nama merek (`PT Sumber Herbal Indonesia`, `TRD`, `SHI`, `CPOBAB`, `BPOM`, `Odoo`, dsb.).
-- **Tahap 2 (Sales):**
-  - `OdooExportModal.tsx`: tidak ada lagi di repositori (sudah digabung ke `src/components/odoo/OdooExportDialog.tsx` dan bersih dengan 0 temuan sejak Tahap 1).
-  - `src/components/SalesModule.tsx` (18 temuan): kode legacy yang tidak direferensikan / tidak diimpor oleh `App.tsx`.
-  - `src/components/odoo/OdooSalesFormSheet.tsx` (4 temuan — L316, L323, L421, L452): nilai default internal/database (`'Penjualan'`, `'Secepatnya, dengan pesanan yang tertunda'`) yang dipertahankan sesuai aturan agar nilai tersimpan di database tidak berubah; seluruh label tampilan UI sudah memakai `t(...)`.
-  - `src/components/odoo/OdooSalesView.tsx` (1 temuan — L3309): *false positive* pemindai *template literal* pada baris `a.download = ...` setelah `exportSalesReportCsv`.
-  - `src/components/odoo/TradingMaklonPoQueue.tsx` & `src/components/odoo/OdooSalesSubViews.tsx`: **0 temuan**.
+
+### Pengecualian Tahap 3 (Purchase)
+- `OdooPurchaseExportModal.tsx`: **sudah tidak ada** (dikonsolidasikan ke `src/components/odoo/OdooExportDialog.tsx`, **0 temuan**).
+- `src/components/ProcurementModule.tsx` (19 temuan): **legacy dead code**, tidak diimpor di `src/App.tsx`.
+- `src/components/odoo/OdooPurchaseChatter.tsx`: **0 temuan**. Nilai tersimpan `ACTIVITY_TYPES` (`'To Do'`, `'Call'`, `'Email'`, `'Follow Up'`, `'Vendor Review'`, `'Meeting'`, L48) dipertahankan apa adanya agar konsisten dengan data DB dan hanya label tampilannya diterjemahkan lewat `ACTIVITY_TYPE_LABEL_KEY`.
+- `src/components/odoo/OdooPurchaseFormSheet.tsx` (4 temuan skrip — seluruhnya **nilai default DB**, 0 temuan UI):
+  - L170: `'Gudang PT Sentra Herbal Internasional (WH-SHI/RM)'` — alamat pengiriman default PT SHI yang disimpan ke DB.
+  - L250: `'EXW - Pabrik / Gudang Supplier'` — nilai default field `incoterm` yang disimpan ke DB.
+  - L586, L642: `'Jasa Maklon Produk Jadi'` (serta L626 `'Jasa Maklon'`, L230/L294/L308/L376/L682 `'Item PO'`) — deskripsi fallback baris PO yang disimpan ke DB.
+  - L249, L1939–L1941: nilai `option` `paymentTerm` (`'Langsung'`, `'14 Hari'`, `'30 Hari'`) dipertahankan untuk konsistensi DB; label tampilannya sudah diterjemahkan lewat `t('purchase.form.term*')`.
+  - L213, L284, L339, L736, L1151, L1867, L1874: kode lokasi gudang `'WH-SHI/RM'` (kode sistem/DB).
+- `src/components/odoo/OdooPurchaseView.tsx` (2 temuan skrip — seluruhnya **nilai default DB**, 0 temuan UI):
+  - L3646, L3649: `'WH-SHI/RM'` dan fallback `'Gudang PT Sentra Herbal Internasional'` yang dikirim ke mutasi DB `onConvertPrsToPo`.
+  - L3815: `'Vendor sudah dihubungi Purchasing'` — catatan default `vendorContactNotes` yang ditulis ke DB saat menandai retur vendor sebagai `contacted`.
+
+### Catatan Tahap 2 (Sales)
+- `src/components/odoo/OdooSalesView.tsx` (L3309): **false positive** pemindai akibat teks template literal sebelum komentar/kode DOM (`document.body.appendChild...`).
+- `src/components/odoo/OdooSalesFormSheet.tsx` (L316, L323, L421, L452): nilai default DB (`'Penjualan'`, `'Secepatnya, dengan pesanan yang tertunda'`).
 
 ## Sampel Temuan (maks. 5 per file)
 
@@ -76,13 +87,6 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L79 (`Akuntansi`): `Akuntansi`
 - L80 (`Kontak`): `Kontak`
 - L81 (`Pengaturan`): `Pengaturan`
-
-### `src/components/odoo/OdooPurchaseView.tsx`
-- L175 (`Dikirim`): `PPw Dikirim`
-- L176 (`Pembelian`): `Order Pembelian`
-- L177 (`Diterima`): `Diterima`
-- L222 (`Perusahaan`): `Perusahaan`
-- L223 (`Pembeli`): `Pembeli`
 
 ### `src/components/odoo/ManufacturingOrderDetailView.tsx`
 - L300 (`baru`): `baru saja`
@@ -203,20 +207,6 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L210 (`Tambahkan`): `Tambahkan minimal 1 baris komponen bahan di tab Komponen.`
 - L252 (`Baru`): `Baru`
 
-### `src/components/odoo/OdooPurchaseFormSheet.tsx`
-- L173 (`Gudang`): `Gudang PT Sentra Herbal Internasional (WH-SHI/RM)`
-- L253 (`Gudang`): `EXW - Pabrik / Gudang Supplier`
-- L566 (`Pembeli`): `Pembeli`
-- L589 (`Produk Jadi`): `Jasa Maklon Produk Jadi`
-- L645 (`Produk Jadi`): `Jasa Maklon Produk Jadi`
-
-### `src/components/odoo/OdooPurchaseChatter.tsx`
-- L89 (`Hari ini`): `Hari ini, {expr}:{expr}`
-- L156 (`Gagal memuat`): `Gagal memuat riwayat chatter PO.`
-- L208 (`pesan`): `Tulis pesan terlebih dahulu.`
-- L208 (`catatan`): `Tulis catatan terlebih dahulu.`
-- L215 (`wajib diisi`): `Ringkasan aktivitas wajib diisi.`
-
 ### `src/components/odoo/OdooProductForecastView.tsx`
 - L159 (`Produk`): `Produk`
 - L159 (`Masuk`): `Barang Masuk`
@@ -336,6 +326,12 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L70 (`Biaya`): `Estimasi Biaya Pabrik`
 - L111 (`Belum ada`): `Belum ada Formula (BoM).`
 
+### `src/components/odoo/OdooPurchaseFormSheet.tsx`
+- L170 (`Gudang`): `Gudang PT Sentra Herbal Internasional (WH-SHI/RM)`
+- L250 (`Gudang`): `EXW - Pabrik / Gudang Supplier`
+- L586 (`Produk Jadi`): `Jasa Maklon Produk Jadi`
+- L642 (`Produk Jadi`): `Jasa Maklon Produk Jadi`
+
 ### `src/components/odoo/OdooSalesFormSheet.tsx`
 - L316 (`Penjualan`): `Penjualan`
 - L323 (`pesanan`): `Secepatnya, dengan pesanan yang tertunda`
@@ -345,6 +341,10 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 ### `src/components/odoo/DocumentPdfActionGroup.tsx`
 - L91 (`Gagal`): `Gagal mengunduh PDF.`
 - L117 (`Gagal`): `Gagal menyiapkan dokumen PDF.`
+
+### `src/components/odoo/OdooPurchaseView.tsx`
+- L3649 (`Gudang`): `Gudang PT Sentra Herbal Internasional`
+- L3815 (`sudah`): `Vendor sudah dihubungi Purchasing`
 
 ### `src/components/odoo/OdooAppSwitcher.tsx`
 - L227 (`nama`): `lengkapi nama badan hukum`

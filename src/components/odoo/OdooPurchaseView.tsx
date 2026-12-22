@@ -50,6 +50,7 @@ import {
   formatDate,
   formatIDR,
   formatQty,
+  getStateLabel,
   PO_STATE_LABEL,
   PR_STATUS_LABEL,
   VENDOR_RETURN_STATUS_LABEL,
@@ -171,11 +172,11 @@ interface OdooPurchaseViewProps {
 }
 
 const PO_COLUMNS = [
-  { key: 'rfq', label: 'PPw' },
-  { key: 'sent', label: 'PPw Dikirim' },
-  { key: 'ordered', label: 'Order Pembelian' },
-  { key: 'received', label: 'Diterima' },
-];
+  { key: 'rfq' },
+  { key: 'sent' },
+  { key: 'ordered' },
+  { key: 'received' },
+] as const;
 
 type PoColKey =
   | 'priority'
@@ -215,22 +216,22 @@ const DEFAULT_PO_COLS: Record<PoColKey, boolean> = {
   billingStatus: false,
 };
 
-const PO_COL_OPTIONS: Array<{ key: PoColKey; label: string; optional?: boolean }> = [
-  { key: 'priority', label: 'Priority' },
-  { key: 'reference', label: 'Referensi' },
-  { key: 'vendor', label: 'Vendor' },
-  { key: 'company', label: 'Perusahaan' },
-  { key: 'buyer', label: 'Pembeli' },
-  { key: 'rfqDate', label: 'Tanggal RFQ' },
-  { key: 'deadline', label: 'Deadline Order' },
-  { key: 'activity', label: 'Aktivitas' },
-  { key: 'sourceDoc', label: 'Dokumen Sumber' },
-  { key: 'total', label: 'Total' },
-  { key: 'status', label: 'Status' },
-  { key: 'vendorRef', label: 'Vendor Reference', optional: true },
-  { key: 'untaxed', label: 'Untaxed', optional: true },
-  { key: 'hasBackorder', label: 'Have Backorder', optional: true },
-  { key: 'billingStatus', label: 'Billing Status', optional: true },
+const PO_COL_OPTIONS: Array<{ key: PoColKey; labelKey: string; optional?: boolean }> = [
+  { key: 'priority', labelKey: 'purchase.view.colPriority' },
+  { key: 'reference', labelKey: 'purchase.view.colReference' },
+  { key: 'vendor', labelKey: 'purchase.view.colVendor' },
+  { key: 'company', labelKey: 'purchase.view.colCompany' },
+  { key: 'buyer', labelKey: 'purchase.view.colBuyer' },
+  { key: 'rfqDate', labelKey: 'purchase.view.colRfqDate' },
+  { key: 'deadline', labelKey: 'purchase.view.colDeadline' },
+  { key: 'activity', labelKey: 'purchase.view.colActivity' },
+  { key: 'sourceDoc', labelKey: 'purchase.view.colSourceDoc' },
+  { key: 'total', labelKey: 'common.total' },
+  { key: 'status', labelKey: 'common.status' },
+  { key: 'vendorRef', labelKey: 'purchase.view.colVendorRef', optional: true },
+  { key: 'untaxed', labelKey: 'purchase.view.colUntaxed', optional: true },
+  { key: 'hasBackorder', labelKey: 'purchase.view.colHasBackorder', optional: true },
+  { key: 'billingStatus', labelKey: 'purchase.view.colBillingStatus', optional: true },
 ];
 
 function loadSavedPoCols(): Record<PoColKey, boolean> {
@@ -287,7 +288,7 @@ export function OdooPurchaseView({
   onOpenNewPartner,
   onJumpToApp,
 }: OdooPurchaseViewProps) {
-  useI18n();
+  const { t, language } = useI18n();
   const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'form'>('list');
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -352,6 +353,7 @@ export function OdooPurchaseView({
   const [bulkResultModal, setBulkResultModal] = useState<{
     title: string;
     summary: string;
+    showVendorBillsLink?: boolean;
     results: Array<{
       poId: number;
       poNumber: string;
@@ -490,7 +492,7 @@ export function OdooPurchaseView({
     return map;
   }, [data.salesOrders]);
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
-  const buyerName = data.user.displayName || data.user.email || 'Pembeli';
+  const buyerName = data.user.displayName || data.user.email || t('purchase.form.defaultBuyer');
   const buyerInitial = buyerName.charAt(0).toUpperCase();
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -558,20 +560,20 @@ export function OdooPurchaseView({
           : 0;
   const kpiRangeLabel =
     kpiRange === '7d'
-      ? '7 hari terakhir'
+      ? t('purchase.view.kpiRange7d')
       : kpiRange === '30d'
-        ? '30 hari terakhir'
+        ? t('purchase.view.kpiRange30d')
         : kpiRange === 'month'
-          ? 'Bulan ini'
-          : 'Semua waktu';
+          ? t('purchase.view.kpiRangeMonth')
+          : t('purchase.view.kpiRangeAll');
   const kpiPeriodSuffix =
     kpiRange === '7d'
-      ? '7 Hari Terakhir'
+      ? t('purchase.view.kpiSuffix7d')
       : kpiRange === '30d'
-        ? '30 Hari Terakhir'
+        ? t('purchase.view.kpiSuffix30d')
         : kpiRange === 'month'
-          ? 'Bulan Ini'
-          : 'Semua Waktu';
+          ? t('purchase.view.kpiSuffixMonth')
+          : t('purchase.view.kpiSuffixAll');
 
   const poAuditMetrics = useMemo(() => {
     const confirmTsByPoId = new Map<number, number>();
@@ -711,7 +713,7 @@ export function OdooPurchaseView({
   ): { label: string; toneClass: string } => {
     if (po.state === 'cancelled') {
       return {
-        label: 'Dibatalkan',
+        label: t('purchase.view.billCancelled'),
         toneClass:
           'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300',
       };
@@ -723,26 +725,26 @@ export function OdooPurchaseView({
         .reduce((s, b) => s + b.amount, 0);
       if (postedTotal >= po.totalCost && po.totalCost > 0) {
         return {
-          label: 'Fully Billed',
+          label: t('purchase.view.billFullyBilled'),
           toneClass:
             'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/35 dark:text-emerald-300',
         };
       }
       return {
-        label: 'Draft Bill',
+        label: t('purchase.view.billDraft'),
         toneClass:
           'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-500/20 dark:border-sky-500/35 dark:text-sky-300',
       };
     }
     if (po.state === 'received' || po.state === 'ordered' || po.state === 'locked') {
       return {
-        label: 'To Bill',
+        label: t('purchase.view.billToBill'),
         toneClass:
           'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300',
       };
     }
     return {
-      label: 'Nothing to Bill',
+      label: t('purchase.view.billNothing'),
       toneClass:
         'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-700/60 dark:border-slate-600 dark:text-slate-300',
     };
@@ -982,27 +984,27 @@ export function OdooPurchaseView({
 
   const poExportFields = useMemo<Array<ExportDialogField<PurchaseOrder>>>(
     () => [
-      { id: 'priority', label: 'Priority', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'priority') },
-      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'reference') },
-      { id: 'vendor', label: 'Vendor', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'vendor') },
-      { id: 'company', label: 'Perusahaan', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'company') },
-      { id: 'buyer', label: 'Pembeli', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'buyer') },
-      { id: 'rfqDate', label: 'Tanggal RFQ', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'rfqDate') },
-      { id: 'deadline', label: 'Deadline', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'deadline') },
-      { id: 'sourceDoc', label: 'Dokumen Sumber', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'sourceDoc') },
-      { id: 'total', label: 'Total', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'total') },
-      { id: 'status', label: 'Status', defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'status') },
-      { id: 'vendorRef', label: 'Vendor Reference', getter: (po) => resolvePoExportValue(po, 'vendorRef') },
-      { id: 'vendorPhone', label: 'No. Telepon Vendor', getter: (po) => resolvePoExportValue(po, 'vendorPhone') },
-      { id: 'untaxed', label: 'Untaxed', getter: (po) => resolvePoExportValue(po, 'untaxed') },
-      { id: 'hasBackorder', label: 'Have Backorder', getter: (po) => resolvePoExportValue(po, 'hasBackorder') },
-      { id: 'billingStatus', label: 'Billing Status', getter: (po) => resolvePoExportValue(po, 'billingStatus') },
-      { id: 'activity', label: 'Aktivitas / Ringkasan Item', getter: (po) => resolvePoExportValue(po, 'activity') },
-      { id: 'qty', label: 'Total Qty', getter: (po) => resolvePoExportValue(po, 'qty') },
-      { id: 'shippingAddress', label: 'Alamat Pengiriman', getter: (po) => resolvePoExportValue(po, 'shippingAddress') },
-      { id: 'notes', label: 'Catatan', getter: (po) => resolvePoExportValue(po, 'notes') },
+      { id: 'priority', label: t('purchase.view.colPriority'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'priority') },
+      { id: 'reference', label: t('purchase.view.colReference'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'reference') },
+      { id: 'vendor', label: t('purchase.view.colVendor'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'vendor') },
+      { id: 'company', label: t('purchase.view.colCompany'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'company') },
+      { id: 'buyer', label: t('purchase.view.colBuyer'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'buyer') },
+      { id: 'rfqDate', label: t('purchase.view.colRfqDate'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'rfqDate') },
+      { id: 'deadline', label: t('purchase.view.colDeadlineShort'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'deadline') },
+      { id: 'sourceDoc', label: t('purchase.view.colSourceDoc'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'sourceDoc') },
+      { id: 'total', label: t('common.total'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'total') },
+      { id: 'status', label: t('common.status'), defaultSelected: true, getter: (po) => resolvePoExportValue(po, 'status') },
+      { id: 'vendorRef', label: t('purchase.view.colVendorRef'), getter: (po) => resolvePoExportValue(po, 'vendorRef') },
+      { id: 'vendorPhone', label: t('purchase.view.colVendorPhone'), getter: (po) => resolvePoExportValue(po, 'vendorPhone') },
+      { id: 'untaxed', label: t('purchase.view.colUntaxed'), getter: (po) => resolvePoExportValue(po, 'untaxed') },
+      { id: 'hasBackorder', label: t('purchase.view.colHasBackorder'), getter: (po) => resolvePoExportValue(po, 'hasBackorder') },
+      { id: 'billingStatus', label: t('purchase.view.colBillingStatus'), getter: (po) => resolvePoExportValue(po, 'billingStatus') },
+      { id: 'activity', label: t('purchase.view.colActivitySummary'), getter: (po) => resolvePoExportValue(po, 'activity') },
+      { id: 'qty', label: t('purchase.view.colQty'), getter: (po) => resolvePoExportValue(po, 'qty') },
+      { id: 'shippingAddress', label: t('purchase.view.colShippingAddr'), getter: (po) => resolvePoExportValue(po, 'shippingAddress') },
+      { id: 'notes', label: t('common.notes'), getter: (po) => resolvePoExportValue(po, 'notes') },
     ],
-    [partnerMap, companyMap, productMap, poLinesByPoId, buyerName, data.invoices, data.stockMoves]
+    [partnerMap, companyMap, productMap, poLinesByPoId, buyerName, data.invoices, data.stockMoves, t, language]
   );
 
   const whatsAppVendorGroups = useMemo(() => {
@@ -1051,38 +1053,38 @@ export function OdooPurchaseView({
     const activeCoName =
       data.activeCompany?.legalName ||
       data.activeCompany?.shortName ||
-      'Tim Pengadaan';
+      t('purchase.view.waTeamFallback');
     return Array.from(map.values()).map((grp) => {
       if (!grp.waDigits) return grp;
       const poListText = grp.poNumbers.join(', ');
       const msg = [
-        `Halo ${grp.vendorName},`,
-        ``,
-        `Kami dari ${activeCoName} ingin menindaklanjuti dokumen pembelian berikut:`,
-        `Nomor PO/RFQ: ${poListText}`,
-        `Total Estimasi: ${formatIDR(grp.totalAmount)}`,
-        ``,
-        `Mohon konfirmasi ketersediaan dan jadwal pengirimannya. Terima kasih.`,
+        t('purchase.view.waMsgGreeting', { vendor: grp.vendorName }),
+        '',
+        t('purchase.view.waMsgIntro', { company: activeCoName }),
+        t('purchase.view.waMsgPoNumbers', { docs: poListText }),
+        t('purchase.view.waMsgTotal', { amount: formatIDR(grp.totalAmount) }),
+        '',
+        t('purchase.view.waMsgClosing'),
       ].join('\n');
       return {
         ...grp,
         href: `https://wa.me/${grp.waDigits}?text=${encodeURIComponent(msg)}`,
       };
     });
-  }, [selectedPos, partnerMap, data.activeCompany]);
+  }, [selectedPos, partnerMap, data.activeCompany, t]);
 
   const resolvePoExportValue = (po: PurchaseOrder, fieldId: string): string | number => {
     const supplier = partnerMap.get(po.supplierId);
     const buyerCo = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
     const prod = po.productId ? productMap.get(po.productId) : undefined;
     const poLines = poLinesByPoId.get(po.id) || [];
-    const firstLineDesc = prod?.name || poLines[0]?.description || 'Item PO';
+    const firstLineDesc = prod?.name || poLines[0]?.description || t('purchase.form.defaultItemPo');
     const firstLineUom = prod?.uom || poLines[0]?.uom || 'Unit';
-    const stLabel = PO_STATE_LABEL[po.state]?.label || po.state;
+    const stLabel = getStateLabel(PO_STATE_LABEL, po.state, language).label;
 
     switch (fieldId) {
       case 'priority':
-        return po.priority ? 'Ya' : 'Tidak';
+        return po.priority ? t('common.yes') : t('common.no');
       case 'reference':
         return po.poNumber;
       case 'vendor':
@@ -1108,12 +1110,12 @@ export function OdooPurchaseView({
       case 'untaxed':
         return Number(getPoUntaxed(po) || 0);
       case 'hasBackorder':
-        return getPoHasBackorder(po) ? 'Ya' : 'Tidak';
+        return getPoHasBackorder(po) ? t('common.yes') : t('common.no');
       case 'billingStatus':
         return getPoBillingStatus(po).label;
       case 'activity':
         return poLines.length > 1
-          ? `${poLines[0].description} (+${poLines.length - 1} item)`
+          ? `${poLines[0].description} (${t('purchase.view.moreItems', { n: poLines.length - 1 })})`
           : `${firstLineDesc} (${formatQty(po.qty)} ${firstLineUom})`;
       case 'qty':
         return Number(po.qty || 0);
@@ -1137,12 +1139,15 @@ export function OdooPurchaseView({
       );
       setBulkNotice({
         tone: 'success',
-        text: `PDF gabungan ${variant === 'rfq' ? 'Request for Quotation' : 'Purchase Order'} (${selectedPos.length} dokumen) berhasil diunduh.`,
+        text: t('purchase.view.pdfMergedSuccess', {
+          variant: variant === 'rfq' ? t('purchase.view.printRfq') : t('purchase.view.printPo'),
+          n: selectedPos.length,
+        }),
       });
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Gagal membuat PDF gabungan PO.',
+        text: err instanceof Error ? err.message : t('purchase.view.pdfMergedError'),
       });
     } finally {
       setBulkBusy(null);
@@ -1159,14 +1164,19 @@ export function OdooPurchaseView({
         'draft'
       );
       setBulkResultModal({
-        title: 'Ringkasan Buat Tagihan (Vendor Bills)',
-        summary: `${res.createdCount} berhasil, ${res.failedCount} gagal / dilewati dari ${res.results.length} PO.`,
+        title: t('purchase.view.bulkBillsTitle'),
+        summary: t('purchase.view.bulkBillsSummary', {
+          ok: res.createdCount,
+          fail: res.failedCount,
+          total: res.results.length,
+        }),
+        showVendorBillsLink: true,
         results: res.results,
       });
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Gagal membuat tagihan massal.',
+        text: err instanceof Error ? err.message : t('purchase.view.bulkBillsError'),
       });
     } finally {
       setBulkBusy(null);
@@ -1184,15 +1194,19 @@ export function OdooPurchaseView({
         poSelection.clear();
       }
       setBulkResultModal({
-        title: 'Ringkasan Hapus Purchase Order',
-        summary: `${res.deletedCount} dihapus, ${res.failedCount} gagal / dilewati dari ${res.results.length} PO.`,
+        title: t('purchase.view.bulkDeleteTitle'),
+        summary: t('purchase.view.bulkDeleteSummary', {
+          ok: res.deletedCount,
+          fail: res.failedCount,
+          total: res.results.length,
+        }),
         results: res.results,
       });
     } catch (err) {
       setShowDeleteConfirmModal(false);
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menghapus Purchase Order.',
+        text: err instanceof Error ? err.message : t('purchase.view.bulkDeleteError'),
       });
     } finally {
       setBulkBusy(null);
@@ -1202,14 +1216,14 @@ export function OdooPurchaseView({
   const exportQuickSpreadsheetCsv = () => {
     if (selectedPos.length === 0) return;
     const headers = [
-      'Referensi',
-      'Vendor',
-      'Perusahaan',
-      'Tanggal RFQ',
-      'Deadline Order',
-      'Dokumen Sumber',
-      'Total',
-      'Status',
+      t('purchase.view.colReference'),
+      t('purchase.view.colVendor'),
+      t('purchase.view.colCompany'),
+      t('purchase.view.colRfqDate'),
+      t('purchase.view.colDeadline'),
+      t('purchase.view.colSourceDoc'),
+      t('common.total'),
+      t('common.status'),
     ];
     const rows = selectedPos.map((po) => [
       po.poNumber,
@@ -1219,13 +1233,13 @@ export function OdooPurchaseView({
       po.expectedDate ? formatDate(po.expectedDate) : '-',
       getPoSourceDocs(po),
       Number(po.totalCost || 0),
-      PO_STATE_LABEL[po.state]?.label || po.state,
+      getStateLabel(PO_STATE_LABEL, po.state, language).label,
     ]);
     const blob = buildCsvBlob(headers, rows);
     triggerBlobDownload(blob, `spreadsheet_purchase_${new Date().toISOString().slice(0, 10)}.csv`);
     setBulkNotice({
       tone: 'success',
-      text: `${selectedPos.length} baris PO dimasukkan ke spreadsheet CSV.`,
+      text: t('purchase.view.csvExportedNotice', { n: selectedPos.length }),
     });
   };
 
@@ -1253,8 +1267,10 @@ export function OdooPurchaseView({
           deliveryWarehouseId: po.deliveryWarehouseId ?? null,
           deliveryLocationCode: po.deliveryLocationCode ?? null,
           shippingAddress: po.shippingAddress ?? null,
-          vendorRef: po.vendorRef ? `${po.vendorRef} (Salinan)` : null,
-          notes: po.notes ? `${po.notes}\n[Digandakan dari ${po.poNumber}]` : `Digandakan dari ${po.poNumber}`,
+          vendorRef: po.vendorRef ? `${po.vendorRef} ${t('purchase.view.copySuffix')}` : null,
+          notes: po.notes
+            ? `${po.notes}\n[${t('purchase.view.duplicatedFromNote', { doc: po.poNumber })}]`
+            : t('purchase.view.duplicatedFromNote', { doc: po.poNumber }),
           state: 'rfq',
           lines:
             lines.length > 0
@@ -1270,21 +1286,30 @@ export function OdooPurchaseView({
               : undefined,
         });
         okCount += 1;
-        results.push({ poId: po.id, poNumber: po.poNumber, ok: true, message: 'Berhasil digandakan sebagai RFQ.' });
+        results.push({
+          poId: po.id,
+          poNumber: po.poNumber,
+          ok: true,
+          message: t('purchase.view.dupSuccessMsg'),
+        });
       } catch (err) {
         results.push({
           poId: po.id,
           poNumber: po.poNumber,
           ok: false,
-          message: err instanceof Error ? err.message : 'Gagal menggandakan PO.',
+          message: err instanceof Error ? err.message : t('purchase.view.dupErrorMsg'),
         });
       }
     }
     setBulkBusy(null);
     if (okCount > 0) poSelection.clear();
     setBulkResultModal({
-      title: 'Ringkasan Gandakan Purchase Order',
-      summary: `${okCount} berhasil digandakan, ${results.length - okCount} gagal dari ${results.length} PO.`,
+      title: t('purchase.view.dupSummaryTitle'),
+      summary: t('purchase.view.dupSummary', {
+        ok: okCount,
+        fail: results.length - okCount,
+        total: results.length,
+      }),
       results,
     });
   };
@@ -1311,7 +1336,7 @@ export function OdooPurchaseView({
           poId: po.id,
           poNumber: po.poNumber,
           ok: false,
-          message: err instanceof Error ? err.message : 'Gagal memperbarui status PO.',
+          message: err instanceof Error ? err.message : t('purchase.view.updateStateErr'),
         });
       }
     }
@@ -1322,7 +1347,11 @@ export function OdooPurchaseView({
     } else {
       setBulkResultModal({
         title,
-        summary: `${okCount} berhasil, ${results.length - okCount} gagal dari ${results.length} PO.`,
+        summary: t('purchase.view.bulkStateSummary', {
+          ok: okCount,
+          fail: results.length - okCount,
+          total: results.length,
+        }),
         results,
       });
     }
@@ -1330,10 +1359,8 @@ export function OdooPurchaseView({
 
   const handleOpenPoEmailModal = () => {
     const nums = selectedPos.map((p) => p.poNumber).join(', ');
-    setEmailSubject(`Permintaan Penawaran / Order Pembelian (${nums})`);
-    setEmailBody(
-      `Yth. Bapak/Ibu Vendor,\n\nBersama ini kami kirimkan dokumen pembelian berikut: ${nums}.\nMohon konfirmasi ketersediaan, harga, serta estimasi pengiriman.\n\nHormat kami,\n${buyerName}`
-    );
+    setEmailSubject(t('purchase.view.emailSubjectDefault', { docs: nums }));
+    setEmailBody(t('purchase.view.emailBodyDefault', { docs: nums, buyer: buyerName }));
     setShowEmailModal(true);
   };
 
@@ -1349,14 +1376,14 @@ export function OdooPurchaseView({
         tone: 'success',
         text:
           rfqsToMarkSent.length > 0
-            ? `Email disiapkan & ${rfqsToMarkSent.length} RFQ ditandai sebagai Terkirim.`
-            : `Email untuk ${selectedPos.length} dokumen PO berhasil dikirim.`,
+            ? t('purchase.view.emailSentWithMark', { n: rfqsToMarkSent.length })
+            : t('purchase.view.emailSentDone', { n: selectedPos.length }),
       });
       poSelection.clear();
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Gagal memperbarui status RFQ setelah mengirim email.',
+        text: err instanceof Error ? err.message : t('purchase.view.emailUpdateErr'),
       });
     } finally {
       setBulkBusy(null);
@@ -1380,14 +1407,14 @@ export function OdooPurchaseView({
     const map = new Map<string, PurchaseOrder[]>();
     pagedPos.forEach((po) => {
       const poLines = poLinesByPoId.get(po.id) || [];
-      let label = 'Lainnya';
+      let label = t('purchase.view.grpOther');
       if (groupBy === 'vendor') {
-        label = partnerMap.get(po.supplierId)?.name || 'Vendor';
+        label = partnerMap.get(po.supplierId)?.name || t('purchase.view.colVendor');
       } else if (groupBy === 'buyer') {
         const co = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
         label = co ? co.shortName : buyerName;
       } else if (groupBy === 'rfq_month') {
-        label = getPoRfqDateIso(po)?.slice(0, 7) || 'Tanpa Tanggal RFQ';
+        label = getPoRfqDateIso(po)?.slice(0, 7) || t('purchase.view.grpNoRfqDate');
       } else if (groupBy === 'date_year') {
         label = po.expectedDate.slice(0, 4);
       } else if (groupBy === 'date_month') {
@@ -1395,16 +1422,16 @@ export function OdooPurchaseView({
       } else if (groupBy === 'date_day') {
         label = po.expectedDate;
       } else if (groupBy === 'status') {
-        label = PO_STATE_LABEL[po.state]?.label || po.state;
+        label = getStateLabel(PO_STATE_LABEL, po.state, language).label;
       } else if (groupBy === 'product') {
         label =
           (po.productId ? productMap.get(po.productId)?.name : undefined) ||
           poLines[0]?.description ||
-          'Produk';
+          t('purchase.view.grpProduct');
       } else if (groupBy === 'sourceMo') {
         label = po.sourceMoId
-          ? moMap.get(po.sourceMoId)?.moNumber || 'MO Terkait'
-          : 'Pengadaan Manual';
+          ? moMap.get(po.sourceMoId)?.moNumber || t('purchase.view.grpRelatedMo')
+          : t('purchase.view.grpManualProc');
       }
       const list = map.get(label) || [];
       list.push(po);
@@ -1420,6 +1447,8 @@ export function OdooPurchaseView({
     data.manufacturingOrders,
     poLinesByPoId,
     companyMap,
+    t,
+    language,
   ]);
 
   const vendors = data.partners.filter((p) => {
@@ -1503,17 +1532,17 @@ export function OdooPurchaseView({
     : -1;
 
   const subTitleMap: Record<PurchaseSubMenu, string> = {
-    rfq: 'Permintaan Penawaran',
-    po: 'Order Pembelian',
-    vendors: 'Vendor',
-    cmr: 'Titipan Bahan Klien',
-    pr_shortage: 'Purchase Request (Shortage MO)',
-    vendor_returns: 'Retur Vendor (Reject Incoming)',
-    products: 'Produk Pembelian',
-    reporting: 'Analisis Pembelian',
-    config_settings: 'Pengaturan Purchase',
-    config_pricelists: 'Daftar Harga Vendor',
-    config_categories: 'Kategori Produk',
+    rfq: t('purchase.view.subTitleRfq'),
+    po: t('purchase.view.subTitlePo'),
+    vendors: t('purchase.view.subTitleVendors'),
+    cmr: t('purchase.view.subTitleCmr'),
+    pr_shortage: t('purchase.view.subTitlePrShortage'),
+    vendor_returns: t('purchase.view.subTitleVendorReturns'),
+    products: t('purchase.view.subTitleProducts'),
+    reporting: t('purchase.view.subTitleReporting'),
+    config_settings: t('purchase.view.subTitleConfigSettings'),
+    config_pricelists: t('purchase.view.subTitleConfigPricelists'),
+    config_categories: t('purchase.view.subTitleConfigCategories'),
   };
 
   const isOrderMenu = subMenu === 'rfq' || subMenu === 'po';
@@ -1625,7 +1654,7 @@ export function OdooPurchaseView({
                 style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
               >
                 {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
-                <span>Baru</span>
+                <span>{t('purchase.view.btnNew')}</span>
               </button>
             )}
 
@@ -1637,17 +1666,17 @@ export function OdooPurchaseView({
                   className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Unggah</span>
+                  <span>{t('purchase.view.btnUpload')}</span>
                 </button>
                 {viewMode === 'list' && (
                   <button
                     type="button"
                     onClick={() => setShowExportModal(true)}
-                    title="Ekspor semua hasil filter"
+                    title={t('purchase.view.exportFilteredTitle')}
                     className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Ekspor</span>
+                    <span className="hidden sm:inline">{t('purchase.view.btnExport')}</span>
                   </button>
                 )}
               </>
@@ -1667,7 +1696,7 @@ export function OdooPurchaseView({
                   {subTitleMap[subMenu]}
                 </button>
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
-                  {isCreatingNew ? 'Baru' : selectedPo?.poNumber}
+                  {isCreatingNew ? t('purchase.form.newDoc') : selectedPo?.poNumber}
                 </div>
               </div>
             ) : (
@@ -1686,11 +1715,14 @@ export function OdooPurchaseView({
                 count: selectedCount,
                 onClear: clearPoSelection,
                 disabled: bulkBusy !== null,
-                menuLabel: 'Tindakan',
+                menuLabel: t('selection.actions'),
                 primaryActions: [
                   {
                     id: 'bulk-bills',
-                    label: bulkBusy === 'bills' ? 'Membuat Tagihan...' : 'Buat Tagihan',
+                    label:
+                      bulkBusy === 'bills'
+                        ? t('purchase.view.creatingBills')
+                        : t('purchase.view.createBills'),
                     disabled: !onBulkCreateVendorBills,
                     icon:
                       bulkBusy === 'bills' ? (
@@ -1704,14 +1736,14 @@ export function OdooPurchaseView({
                 printActions: [
                   {
                     id: 'print-po',
-                    label: 'Purchase Order',
+                    label: t('purchase.view.printPo'),
                     disabled: !onBulkPrintPosPdf,
                     icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => handleBulkPrint('purchase_order'),
                   },
                   {
                     id: 'print-rfq',
-                    label: 'Request for Quotation',
+                    label: t('purchase.view.printRfq'),
                     disabled: !onBulkPrintPosPdf,
                     icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => handleBulkPrint('rfq'),
@@ -1720,46 +1752,52 @@ export function OdooPurchaseView({
                 menuActions: [
                   {
                     id: 'export',
-                    label: 'Ekspor',
+                    label: t('purchase.view.btnExport'),
                     icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => setShowExportModal(true),
                   },
                   {
                     id: 'spreadsheet-csv',
-                    label: 'Masukkan di spreadsheet',
+                    label: t('purchase.view.actionSpreadsheet'),
                     icon: <Table2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: exportQuickSpreadsheetCsv,
                   },
                   {
                     id: 'duplicate',
-                    label: bulkBusy === 'duplicate' ? 'Menggandakan...' : 'Gandakan',
+                    label:
+                      bulkBusy === 'duplicate'
+                        ? t('purchase.view.duplicating')
+                        : t('purchase.view.actionDuplicate'),
                     disabled: duplicableSelectedPos.length === 0,
                     title:
                       duplicableSelectedPos.length === 0
-                        ? 'PO Jasa Maklon dari Trading bersifat baca-saja di PT SHI'
+                        ? t('purchase.view.dupReadOnlyTitle')
                         : undefined,
                     icon: <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: handleBulkDuplicatePos,
                   },
                   {
                     id: 'delete',
-                    label: 'Hapus',
+                    label: t('common.delete'),
                     danger: true,
                     disabled: !onBulkDeletePos || deletableSelectedPos.length === 0,
                     title:
                       deletableSelectedPos.length === 0
-                        ? 'Hanya PO berstatus RFQ atau Dibatalkan yang dapat dihapus'
+                        ? t('purchase.view.delOnlyRfqTitle')
                         : undefined,
                     icon: <Trash2 className="w-3.5 h-3.5 shrink-0" />,
                     onClick: () => setShowDeleteConfirmModal(true),
                   },
                   {
                     id: 'cancel',
-                    label: bulkBusy === 'cancel' ? 'Membatalkan...' : 'Batal',
+                    label:
+                      bulkBusy === 'cancel'
+                        ? t('purchase.view.cancelling')
+                        : t('common.cancel'),
                     disabled: cancellableSelectedPos.length === 0,
                     title:
                       cancellableSelectedPos.length === 0
-                        ? 'Hanya PO yang belum selesai atau terkunci yang dapat dibatalkan'
+                        ? t('purchase.view.cancelDisabledTitle')
                         : undefined,
                     icon: <Ban className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () =>
@@ -1767,24 +1805,27 @@ export function OdooPurchaseView({
                         'cancel',
                         'cancelled',
                         cancellableSelectedPos,
-                        'Ringkasan Pembatalan Purchase Order',
-                        'Berhasil dibatalkan.'
+                        t('purchase.view.cancelSummaryTitle'),
+                        t('purchase.view.cancelOkMsg')
                       ),
                   },
                   {
                     id: 'email',
-                    label: 'Kirim email',
+                    label: t('purchase.view.actionEmail'),
                     disabled: emailEligiblePos.length === 0,
                     icon: <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: handleOpenPoEmailModal,
                   },
                   {
                     id: 'mark-sent',
-                    label: bulkBusy === 'send' ? 'Memproses...' : 'Tandai sebagai Terkirim',
+                    label:
+                      bulkBusy === 'send'
+                        ? t('purchase.form.processing')
+                        : t('purchase.view.actionMarkSent'),
                     disabled: markSentEligiblePos.length === 0,
                     title:
                       markSentEligiblePos.length === 0
-                        ? 'Pilih minimal satu PO berstatus RFQ'
+                        ? t('purchase.view.markSentDisabledTitle')
                         : undefined,
                     icon: <Send className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () =>
@@ -1792,17 +1833,20 @@ export function OdooPurchaseView({
                         'send',
                         'sent',
                         markSentEligiblePos,
-                        'Ringkasan Tandai Terkirim (PPw)',
-                        'Berhasil ditandai sebagai Terkirim.'
+                        t('purchase.view.sendSummaryTitle'),
+                        t('purchase.view.sendOkMsg')
                       ),
                   },
                   {
                     id: 'confirm',
-                    label: bulkBusy === 'confirm' ? 'Mengonfirmasi...' : 'Konfirmasi Pesanan',
+                    label:
+                      bulkBusy === 'confirm'
+                        ? t('purchase.view.confirming')
+                        : t('purchase.view.actionConfirm'),
                     disabled: confirmEligiblePos.length === 0,
                     title:
                       confirmEligiblePos.length === 0
-                        ? 'Pilih minimal satu PO berstatus RFQ atau PPw Dikirim'
+                        ? t('purchase.view.confirmDisabledTitle')
                         : undefined,
                     icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
                     onClick: () =>
@@ -1810,13 +1854,13 @@ export function OdooPurchaseView({
                         'confirm',
                         'ordered',
                         confirmEligiblePos,
-                        'Ringkasan Konfirmasi Pesanan (SPB)',
-                        'Berhasil dikonfirmasi menjadi Order Pembelian.'
+                        t('purchase.view.confirmSummaryTitle'),
+                        t('purchase.view.confirmOkMsg')
                       ),
                   },
                   {
                     id: 'whatsapp',
-                    label: 'Pesan WhatsApp',
+                    label: t('purchase.view.actionWhatsApp'),
                     icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
                     onClick: () => setShowWhatsAppModal(true),
                   },
@@ -1834,37 +1878,37 @@ export function OdooPurchaseView({
               filterSections={
                 isOrderMenu
                   ? [
-                      [{ key: 'my_purchases', label: 'Order Pembelian Saya' }],
+                      [{ key: 'my_purchases', label: t('purchase.view.fltMyPurchases') }],
                       [
-                        { key: 'rfq', label: 'PPw' },
-                        { key: 'sent', label: 'PPw Dikirim' },
-                        { key: 'ordered', label: 'Order Pembelian' },
-                        { key: 'received', label: 'Diterima' },
+                        { key: 'rfq', label: getStateLabel(PO_STATE_LABEL, 'rfq', language).label },
+                        { key: 'sent', label: getStateLabel(PO_STATE_LABEL, 'sent', language).label },
+                        { key: 'ordered', label: getStateLabel(PO_STATE_LABEL, 'ordered', language).label },
+                        { key: 'received', label: getStateLabel(PO_STATE_LABEL, 'received', language).label },
                       ],
                       [
-                        { key: 'to_approve', label: 'Untuk Disetujui' },
-                        { key: 'late_rfq', label: 'PPw Terlambat' },
-                        { key: 'late_receipt', label: 'Penerimaan Terlambat' },
-                        { key: 'unacked', label: 'Tidak Diakui' },
+                        { key: 'to_approve', label: t('purchase.view.fltToApprove') },
+                        { key: 'late_rfq', label: t('purchase.view.fltLateRfq') },
+                        { key: 'late_receipt', label: t('purchase.view.fltLateReceipt') },
+                        { key: 'unacked', label: t('purchase.view.fltUnacked') },
                       ],
                       [
                         {
                           key: 'rfq_date',
-                          label: 'Tanggal RFQ',
+                          label: t('purchase.view.fltRfqDate'),
                           children: [
-                            { key: 'rfq_today', label: 'Hari Ini' },
-                            { key: 'rfq_7d', label: '7 Hari Terakhir' },
-                            { key: 'rfq_month', label: 'Bulan Ini' },
+                            { key: 'rfq_today', label: t('purchase.view.fltToday') },
+                            { key: 'rfq_7d', label: t('purchase.view.flt7d') },
+                            { key: 'rfq_month', label: t('purchase.view.fltMonth') },
                           ],
                         },
                         {
                           key: 'order_date',
-                          label: 'Tanggal Order',
+                          label: t('purchase.view.fltOrderDate'),
                           children: [
-                            { key: 'date_today', label: 'Hari Ini' },
-                            { key: 'date_7d', label: '7 Hari Terakhir' },
-                            { key: 'date_month', label: 'Bulan Ini' },
-                            { key: 'date_year', label: 'Tahun Ini' },
+                            { key: 'date_today', label: t('purchase.view.fltToday') },
+                            { key: 'date_7d', label: t('purchase.view.flt7d') },
+                            { key: 'date_month', label: t('purchase.view.fltMonth') },
+                            { key: 'date_year', label: t('purchase.view.fltYear') },
                           ],
                         },
                       ],
@@ -1872,44 +1916,44 @@ export function OdooPurchaseView({
                   : subMenu === 'vendors'
                     ? [
                         [
-                          { key: 'both', label: 'Vendor & Klien Maklon' },
-                          { key: 'has_email', label: 'Memiliki Email' },
+                          { key: 'both', label: t('purchase.view.fltVendorBoth') },
+                          { key: 'has_email', label: t('purchase.view.fltHasEmail') },
                         ],
                       ]
                     : subMenu === 'cmr'
                       ? [
                           [
-                            { key: 'waiting_client', label: 'Menunggu Klien' },
-                            { key: 'qc_checking', label: 'Proses QC' },
-                            { key: 'received', label: 'Diterima' },
+                            { key: 'waiting_client', label: t('purchase.view.fltWaitingClient') },
+                            { key: 'qc_checking', label: t('purchase.view.fltQcChecking') },
+                            { key: 'received', label: t('purchase.view.fltReceived') },
                           ],
                         ]
                       : subMenu === 'pr_shortage'
                         ? [
                             [
-                              { key: 'pending_approval', label: 'Menunggu Persetujuan' },
-                              { key: 'approved', label: 'Disetujui (Siap PO)' },
-                              { key: 'rejected', label: 'Ditolak' },
+                              { key: 'pending_approval', label: t('purchase.view.fltPendingApproval') },
+                              { key: 'approved', label: t('purchase.view.fltApprovedReady') },
+                              { key: 'rejected', label: t('purchase.view.fltRejected') },
                             ],
                           ]
                         : subMenu === 'vendor_returns'
                           ? [
                               [
-                                { key: 'waiting_purchasing', label: 'Menunggu Purchasing' },
-                                { key: 'contacted', label: 'Vendor Dihubungi' },
-                                { key: 'waiting_pickup', label: 'Menunggu Pickup' },
-                                { key: 'partially_returned', label: 'Retur Parsial' },
-                                { key: 'completed', label: 'Selesai' },
+                                { key: 'waiting_purchasing', label: t('purchase.view.fltWaitingPurchasing') },
+                                { key: 'contacted', label: t('purchase.view.fltVendorContacted') },
+                                { key: 'waiting_pickup', label: t('purchase.view.fltWaitingPickup') },
+                                { key: 'partially_returned', label: t('purchase.view.fltPartialReturn') },
+                                { key: 'completed', label: t('purchase.view.fltCompleted') },
                               ],
                             ]
                           : [
                               [
-                                { key: 'raw_material', label: 'Bahan Baku Herbal' },
-                                { key: 'packaging', label: 'Kemasan & Botol' },
+                                { key: 'raw_material', label: t('purchase.view.fltRawMaterial') },
+                                { key: 'packaging', label: t('purchase.view.fltPackaging') },
                               ],
                               [
-                                { key: 'factory', label: 'Milik Pabrik' },
-                                { key: 'client_consigned', label: 'Titipan Klien' },
+                                { key: 'factory', label: t('purchase.view.fltFactory') },
+                                { key: 'client_consigned', label: t('purchase.view.fltClientConsigned') },
                               ],
                             ]
               }
@@ -1922,27 +1966,27 @@ export function OdooPurchaseView({
               customFilterFields={
                 isOrderMenu
                   ? [
-                      { key: 'vendor', label: 'Vendor' },
-                      { key: 'poNumber', label: 'Referensi PO' },
-                      { key: 'product', label: 'Produk Bahan' },
-                      { key: 'sourceMo', label: 'Ref. MO' },
+                      { key: 'vendor', label: t('purchase.view.colVendor') },
+                      { key: 'poNumber', label: t('purchase.view.cfPoRef') },
+                      { key: 'product', label: t('purchase.view.cfProduct') },
+                      { key: 'sourceMo', label: t('purchase.view.cfRefMo') },
                     ]
                   : subMenu === 'vendors'
                     ? [
-                        { key: 'name', label: 'Nama Vendor' },
-                        { key: 'city', label: 'Kota' },
-                        { key: 'email', label: 'Email' },
+                        { key: 'name', label: t('purchase.view.cfVendorName') },
+                        { key: 'city', label: t('purchase.view.cfCity') },
+                        { key: 'email', label: t('purchase.view.cfEmail') },
                       ]
                     : subMenu === 'cmr'
                       ? [
-                          { key: 'receiptNumber', label: 'No. Tanda Terima' },
-                          { key: 'client', label: 'Klien Pemilik' },
-                          { key: 'product', label: 'Produk Bahan' },
+                          { key: 'receiptNumber', label: t('purchase.view.cfReceiptNo') },
+                          { key: 'client', label: t('purchase.view.cfClientOwner') },
+                          { key: 'product', label: t('purchase.view.cfProduct') },
                         ]
                       : [
-                          { key: 'name', label: 'Nama Bahan / Produk' },
-                          { key: 'sku', label: 'SKU' },
-                          { key: 'uom', label: 'Satuan' },
+                          { key: 'name', label: t('purchase.view.cfProdName') },
+                          { key: 'sku', label: t('purchase.view.cfSku') },
+                          { key: 'uom', label: t('purchase.view.cfUom') },
                         ]
               }
               customFilters={customFilters}
@@ -1955,35 +1999,35 @@ export function OdooPurchaseView({
               groupOptions={
                 isOrderMenu
                   ? [
-                      { key: 'vendor', label: 'Vendor' },
-                      { key: 'buyer', label: 'Pembeli' },
-                      { key: 'status', label: 'Status' },
-                      { key: 'rfq_month', label: 'Bulan RFQ' },
+                      { key: 'vendor', label: t('purchase.view.colVendor') },
+                      { key: 'buyer', label: t('purchase.view.colBuyer') },
+                      { key: 'status', label: t('common.status') },
+                      { key: 'rfq_month', label: t('purchase.view.grpRfqMonth') },
                       {
                         key: 'order_date_grp',
-                        label: 'Tanggal Order',
+                        label: t('purchase.view.fltOrderDate'),
                         children: [
-                          { key: 'date_year', label: 'Tahun' },
-                          { key: 'date_month', label: 'Bulan' },
-                          { key: 'date_day', label: 'Hari' },
+                          { key: 'date_year', label: t('purchase.view.grpYear') },
+                          { key: 'date_month', label: t('purchase.view.grpMonth') },
+                          { key: 'date_day', label: t('purchase.view.grpDay') },
                         ],
                       },
-                      { key: 'product', label: 'Produk Bahan', section: 'custom' },
-                      { key: 'sourceMo', label: 'Sumber Pengadaan MO', section: 'custom' },
+                      { key: 'product', label: t('purchase.view.cfProduct'), section: 'custom' },
+                      { key: 'sourceMo', label: t('purchase.view.grpSourceMo'), section: 'custom' },
                     ]
                   : subMenu === 'vendors'
                     ? [
-                        { key: 'city', label: 'Kota' },
-                        { key: 'partnerType', label: 'Peran Mitra' },
+                        { key: 'city', label: t('purchase.view.cfCity') },
+                        { key: 'partnerType', label: t('purchase.view.grpPartnerRole') },
                       ]
                     : subMenu === 'cmr'
                       ? [
-                          { key: 'client', label: 'Klien Pemilik' },
-                          { key: 'status', label: 'Status' },
+                          { key: 'client', label: t('purchase.view.cfClientOwner') },
+                          { key: 'status', label: t('common.status') },
                         ]
                       : [
-                          { key: 'category', label: 'Kategori Bahan' },
-                          { key: 'ownership', label: 'Kepemilikan Stok' },
+                          { key: 'category', label: t('purchase.view.grpCategory') },
+                          { key: 'ownership', label: t('purchase.view.grpOwnership') },
                         ]
               }
               groupBy={groupBy}
@@ -2012,7 +2056,7 @@ export function OdooPurchaseView({
                       type="button"
                       disabled={safePage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      title="Halaman Sebelumnya"
+                      title={t('purchase.view.prevPage')}
                       className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
@@ -2021,7 +2065,7 @@ export function OdooPurchaseView({
                       type="button"
                       disabled={safePage >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      title="Halaman Berikutnya"
+                      title={t('purchase.view.nextPage')}
                       className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -2033,7 +2077,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => setViewMode('list')}
-                  title="Daftar"
+                  title={t('purchase.view.viewList')}
                   className={`p-1.5 ${
                     viewMode === 'list'
                       ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
@@ -2045,7 +2089,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => setViewMode('kanban')}
-                  title="Kanban"
+                  title={t('purchase.view.viewKanban')}
                   className={`p-1.5 border-l border-slate-300 dark:border-slate-600 ${
                     viewMode === 'kanban'
                       ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
@@ -2057,7 +2101,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => onChangeSubMenu('config_pricelists')}
-                  title="Daftar Harga Vendor"
+                  title={t('purchase.view.subTitleConfigPricelists')}
                   className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
@@ -2065,7 +2109,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => onChangeSubMenu('reporting')}
-                  title="Analisis Pembelian"
+                  title={t('purchase.view.subTitleReporting')}
                   className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
                 >
                   <BarChart3 className="w-3.5 h-3.5" />
@@ -2073,7 +2117,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => setViewMode('list')}
-                  title="Jadwal Order"
+                  title={t('purchase.view.viewSchedule')}
                   className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
                 >
                   <Calendar className="w-3.5 h-3.5" />
@@ -2081,7 +2125,7 @@ export function OdooPurchaseView({
                 <button
                   type="button"
                   onClick={() => onChangeSubMenu('cmr')}
-                  title="Titipan Bahan Klien"
+                  title={t('purchase.view.subTitleCmr')}
                   className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
                 >
                   <Clock className="w-3.5 h-3.5" />
@@ -2136,17 +2180,17 @@ export function OdooPurchaseView({
                     <div className="grid grid-cols-[88px_repeat(3,minmax(108px,1fr))] gap-1.5 min-w-[420px] items-center">
                       <div />
                       <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        Untuk Dikirim
+                        {t('purchase.view.kpiToSend')}
                       </div>
                       <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        Menunggu
+                        {t('purchase.view.kpiWaiting')}
                       </div>
                       <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        Terlambat
+                        {t('purchase.view.kpiLate')}
                       </div>
 
                       <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        Semua RFQ
+                        {t('purchase.view.kpiAllRfqs')}
                       </div>
                       <button
                         type="button"
@@ -2195,7 +2239,7 @@ export function OdooPurchaseView({
                       </button>
 
                       <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        RFQ Saya
+                        {t('purchase.view.kpiMyRfqs')}
                       </div>
                       <button
                         type="button"
@@ -2264,10 +2308,10 @@ export function OdooPurchaseView({
                         <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
                           {(
                             [
-                              { id: '7d', label: '7 hari terakhir' },
-                              { id: '30d', label: '30 hari terakhir' },
-                              { id: 'month', label: 'Bulan ini' },
-                              { id: 'all', label: 'Semua waktu' },
+                              { id: '7d', label: t('purchase.view.kpiRange7d') },
+                              { id: '30d', label: t('purchase.view.kpiRange30d') },
+                              { id: 'month', label: t('purchase.view.kpiRangeMonth') },
+                              { id: 'all', label: t('purchase.view.kpiRangeAll') },
                             ] as const
                           ).map((opt) => (
                             <button
@@ -2293,7 +2337,7 @@ export function OdooPurchaseView({
 
                     <div>
                       <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        Rata-rata Nilai Order
+                        {t('purchase.view.kpiAvgOrderValue')}
                       </div>
                       <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {avgOrderBase.length > 0 ? formatIDR(avgOrderValue) : '-'}
@@ -2301,7 +2345,7 @@ export function OdooPurchaseView({
                     </div>
                     <div>
                       <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        Pembelian {kpiPeriodSuffix}
+                        {t('purchase.view.kpiPurchasedPeriod', { period: kpiPeriodSuffix })}
                       </div>
                       <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {formatIDR(purchasedLast7Days)}
@@ -2309,17 +2353,17 @@ export function OdooPurchaseView({
                     </div>
                     <div>
                       <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        Lead Time Pembelian
+                        {t('purchase.view.kpiLeadTime')}
                       </div>
                       <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {avgLeadTimeDays !== null
-                          ? `${avgLeadTimeDays.toFixed(1)} hari`
+                          ? t('purchase.view.kpiDays', { n: avgLeadTimeDays.toFixed(1) })
                           : '-'}
                       </div>
                     </div>
                     <div>
                       <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        RFQ Terkirim {kpiPeriodSuffix}
+                        {t('purchase.view.kpiRfqsSentPeriod', { period: kpiPeriodSuffix })}
                       </div>
                       <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {rfqsSentLast7Days}
@@ -2339,26 +2383,26 @@ export function OdooPurchaseView({
                             type="checkbox"
                             checked={allOnPageSelected}
                             onChange={toggleSelectAllOnPage}
-                            aria-label="Pilih semua PO di halaman ini"
+                            aria-label={t('purchase.view.selectAllPage')}
                             className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600"
                           />
                         </th>
                         {colVisibility.priority && (
-                          <th className="w-10 py-2.5 px-2 text-center" title="Priority">
+                          <th className="w-10 py-2.5 px-2 text-center" title={t('purchase.view.colPriority')}>
                             <Star className="w-3.5 h-3.5 inline text-slate-400 dark:text-slate-500" />
                           </th>
                         )}
                         {colVisibility.reference && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Referensi</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colReference')}</th>
                         )}
                         {colVisibility.vendor && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Vendor</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colVendor')}</th>
                         )}
                         {colVisibility.company && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Perusahaan</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colCompany')}</th>
                         )}
                         {colVisibility.buyer && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Pembeli</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colBuyer')}</th>
                         )}
                         {colVisibility.rfqDate && (
                           <th className="py-2.5 px-3 whitespace-nowrap">
@@ -2367,14 +2411,14 @@ export function OdooPurchaseView({
                               onClick={toggleRfqDateSort}
                               title={
                                 rfqDateSort === 'none'
-                                  ? 'Urutkan berdasarkan Tanggal RFQ (Terbaru dulu)'
+                                  ? t('purchase.view.sortRfqDesc')
                                   : rfqDateSort === 'desc'
-                                    ? 'Urutkan berdasarkan Tanggal RFQ (Terlama dulu)'
-                                    : 'Reset urutan Tanggal RFQ'
+                                    ? t('purchase.view.sortRfqAsc')
+                                    : t('purchase.view.sortRfqReset')
                               }
                               className="inline-flex items-center gap-1 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
                             >
-                              <span>Tanggal RFQ</span>
+                              <span>{t('purchase.view.colRfqDate')}</span>
                               {rfqDateSort === 'desc' ? (
                                 <ArrowDown className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                               ) : rfqDateSort === 'asc' ? (
@@ -2386,38 +2430,38 @@ export function OdooPurchaseView({
                           </th>
                         )}
                         {colVisibility.deadline && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Deadline Order</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colDeadline')}</th>
                         )}
                         {colVisibility.activity && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Aktivitas</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colActivity')}</th>
                         )}
                         {colVisibility.sourceDoc && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Dokumen Sumber</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colSourceDoc')}</th>
                         )}
                         {colVisibility.vendorRef && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Vendor Reference</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colVendorRef')}</th>
                         )}
                         {colVisibility.untaxed && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Untaxed</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">{t('purchase.view.colUntaxed')}</th>
                         )}
                         {colVisibility.total && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Total</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">{t('common.total')}</th>
                         )}
                         {colVisibility.hasBackorder && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Have Backorder</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colHasBackorder')}</th>
                         )}
                         {colVisibility.billingStatus && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Billing Status</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colBillingStatus')}</th>
                         )}
                         {colVisibility.status && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('common.status')}</th>
                         )}
                         <th className="w-10 py-2.5 px-3 text-right relative">
                           <button
                             type="button"
                             onClick={() => setShowColMenu((p) => !p)}
                             className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                            title="Atur Kolom"
+                            title={t('purchase.view.configureColumns')}
                           >
                             <SlidersHorizontal className="w-3.5 h-3.5" />
                           </button>
@@ -2426,14 +2470,14 @@ export function OdooPurchaseView({
                             <div className="absolute right-3 top-full mt-1 w-56 max-h-96 overflow-y-auto bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg p-2 z-30 text-left font-normal text-slate-700 dark:text-slate-200">
                               <div className="flex items-center justify-between px-2 pb-1.5 mb-1 border-b border-slate-100 dark:border-slate-700">
                                 <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Kolom Tabel
+                                  {t('purchase.view.colConfigTitle')}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={resetPoCols}
                                   className="text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
                                 >
-                                  Reset
+                                  {t('common.reset')}
                                 </button>
                               </div>
                               {PO_COL_OPTIONS.map((opt) => (
@@ -2446,10 +2490,10 @@ export function OdooPurchaseView({
                                     checked={colVisibility[opt.key]}
                                     onChange={() => togglePoCol(opt.key)}
                                   />
-                                  <span className="flex-1">{opt.label}</span>
+                                  <span className="flex-1">{t(opt.labelKey)}</span>
                                   {opt.optional && (
                                     <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                                      opsional
+                                      {t('purchase.view.optionalTag')}
                                     </span>
                                   )}
                                 </label>
@@ -2504,7 +2548,7 @@ export function OdooPurchaseView({
                                 const prod = po.productId ? productMap.get(po.productId) : undefined;
                                 const poLines = poLinesByPoId.get(po.id) || [];
                                 const firstLineDesc =
-                                  prod?.name || poLines[0]?.description || 'Item PO';
+                                  prod?.name || poLines[0]?.description || t('purchase.form.defaultItemPo');
                                 const firstLineUom = prod?.uom || poLines[0]?.uom || 'Unit';
                                 const mo = po.sourceMoId ? moMap.get(po.sourceMoId) : null;
                                 const isIcMaklon = po.poScope === 'intercompany_maklon';
@@ -2512,10 +2556,7 @@ export function OdooPurchaseView({
                                   po.buyerCompanyId ?? po.companyId ?? 0
                                 );
                                 const linkedShiSo = shiSoByIntercompanyPoId.get(po.id);
-                                const st = PO_STATE_LABEL[po.state] || {
-                                  label: po.state,
-                                  tone: '',
-                                };
+                                const st = getStateLabel(PO_STATE_LABEL, po.state, language);
                                 const isLate =
                                   po.state !== 'received' && po.expectedDate < todayIso;
 
@@ -2542,7 +2583,7 @@ export function OdooPurchaseView({
                                         type="checkbox"
                                         checked={isSelected}
                                         onChange={() => toggleSelectPo(po.id)}
-                                        aria-label={`Pilih ${po.poNumber}`}
+                                        aria-label={t('purchase.view.selectRow', { doc: po.poNumber })}
                                         className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600"
                                       />
                                     </td>
@@ -2563,10 +2604,10 @@ export function OdooPurchaseView({
                                           }
                                           title={
                                             isShiCompany && isIcMaklon
-                                              ? 'PO Jasa Maklon hanya baca di PT SHI'
+                                              ? t('purchase.view.priorityReadOnly')
                                               : po.priority
-                                                ? 'Hapus prioritas'
-                                                : 'Tandai prioritas'
+                                                ? t('purchase.view.priorityRemove')
+                                                : t('purchase.view.priorityAdd')
                                           }
                                           className="p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-500/15 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                                         >
@@ -2637,7 +2678,7 @@ export function OdooPurchaseView({
                                           <span>
                                             {poLines[0].description}{' '}
                                             <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                              +{poLines.length - 1} item ({formatQty(po.qty)})
+                                              {t('purchase.view.moreItems', { n: poLines.length - 1 })} ({formatQty(po.qty)})
                                             </span>
                                           </span>
                                         ) : (
@@ -2676,11 +2717,11 @@ export function OdooPurchaseView({
                                       <td className="py-2.5 px-3 whitespace-nowrap">
                                         {getPoHasBackorder(po) ? (
                                           <span className="inline-block px-2 py-0.5 rounded border text-[11px] font-medium bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/20 dark:border-amber-500/35 dark:text-amber-300">
-                                            Ya
+                                            {t('common.yes')}
                                           </span>
                                         ) : (
                                           <span className="text-slate-500 dark:text-slate-400">
-                                            Tidak
+                                            {t('common.no')}
                                           </span>
                                         )}
                                       </td>
@@ -2731,7 +2772,7 @@ export function OdooPurchaseView({
                                               onClick={() => onOpenSalesOrder(linkedShiSo.id)}
                                               className="px-2.5 py-1 text-[11px] font-semibold rounded border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                                             >
-                                              Buka {linkedShiSo.orderNumber}
+                                              {t('purchase.view.openDoc', { doc: linkedShiSo.orderNumber })}
                                             </button>
                                           )
                                         ) : (po.state === 'sent' || po.state === 'ordered') &&
@@ -2747,11 +2788,11 @@ export function OdooPurchaseView({
                                             ) : (
                                               <Factory className="w-3 h-3" />
                                             )}
-                                            <span>Buat SO SHI</span>
+                                            <span>{t('purchase.view.createShiSo')}</span>
                                           </button>
                                         ) : (
                                           <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
-                                            <Lock className="w-3 h-3" /> Baca Saja
+                                            <Lock className="w-3 h-3" /> {t('purchase.view.readOnly')}
                                           </span>
                                         )
                                       ) : po.state === 'rfq' || po.state === 'sent' ? (
@@ -2765,8 +2806,8 @@ export function OdooPurchaseView({
                                           )}
                                           <span>
                                             {busyId === `order-po-${po.id}`
-                                              ? 'Mengonfirmasi...'
-                                              : 'Konfirmasi'}
+                                              ? t('purchase.view.confirming')
+                                              : t('purchase.view.actionConfirmShort')}
                                           </span>
                                         </button>
                                       ) : po.state === 'ordered' && !isIcMaklon && !isTradingCompany ? (
@@ -2781,8 +2822,8 @@ export function OdooPurchaseView({
                                           )}
                                           <span>
                                             {busyId === `receive-po-${po.id}`
-                                              ? 'Menerima...'
-                                              : 'Terima'}
+                                              ? t('purchase.form.receiving')
+                                              : t('purchase.view.actionReceiveShort')}
                                           </span>
                                         </button>
                                       ) : po.state === 'ordered' && isTradingCompany && !isIcMaklon ? (
@@ -2799,7 +2840,7 @@ export function OdooPurchaseView({
                                             className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60"
                                             style={{ backgroundColor: '#714B67' }}
                                           >
-                                            <span>Buat Bill</span>
+                                            <span>{t('purchase.view.createBillShort')}</span>
                                           </button>
                                         ) : (
                                           <span className="text-[11px] text-slate-500">
@@ -2826,7 +2867,7 @@ export function OdooPurchaseView({
                             {colVisibility.priority && <td className="py-2.5 px-2" />}
                             {colVisibility.reference && (
                               <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                                Total ({filteredPos.length})
+                                {t('purchase.view.totalCount', { n: filteredPos.length })}
                               </td>
                             )}
                             {colVisibility.vendor && <td className="py-2.5 px-3" />}
@@ -2860,19 +2901,17 @@ export function OdooPurchaseView({
                     <div className="py-16 px-6 text-center max-w-md mx-auto">
                       <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                       <h3 className="text-sm font-bold text-slate-900">
-                        Tidak ada permintaan penawaran yang ditemukan. Ayo kita buat!
+                        {t('purchase.view.emptyRfqTitle')}
                       </h3>
                       <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                        Permintaan Penawaran (RFQ) adalah dokumen yang dikirim ke supplier untuk
-                        meminta harga bahan baku herbal atau kemasan. Setelah disetujui, dokumen
-                        menjadi Order Pembelian (SPB).
+                        {t('purchase.view.emptyRfqDesc')}
                       </p>
                       <button
                         onClick={() => openNewRfq()}
                         className="mt-4 px-4 py-1.5 text-xs font-semibold text-white rounded"
                         style={{ backgroundColor: accentColor }}
                       >
-                        Buat Permintaan Penawaran
+                        {t('purchase.view.btnCreateRfq')}
                       </button>
                     </div>
                   )}
@@ -2892,14 +2931,16 @@ export function OdooPurchaseView({
                   return (
                     <div key={col.key} className="bg-slate-200/60 rounded p-3 space-y-2.5">
                       <div className="flex items-center justify-between px-1">
-                        <span className="text-xs font-semibold text-slate-800">{col.label}</span>
+                        <span className="text-xs font-semibold text-slate-800">
+                          {getStateLabel(PO_STATE_LABEL, col.key, language).label}
+                        </span>
                         <span className="text-xs font-mono text-slate-500">{items.length}</span>
                       </div>
                       {items.map((po) => {
                         const sup = partnerMap.get(po.supplierId);
                         const prod = po.productId ? productMap.get(po.productId) : undefined;
                         const poLines = poLinesByPoId.get(po.id) || [];
-                        const itemLabel = prod?.name || poLines[0]?.description || 'Item PO';
+                        const itemLabel = prod?.name || poLines[0]?.description || t('purchase.form.defaultItemPo');
                         const itemUom = prod?.uom || poLines[0]?.uom || 'Unit';
                         const buyerCo = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
                         return (
@@ -2924,7 +2965,7 @@ export function OdooPurchaseView({
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 truncate">
                               {poLines.length > 1
-                                ? `${itemLabel} +${poLines.length - 1} item · ${formatQty(po.qty)}`
+                                ? `${itemLabel} ${t('purchase.view.moreItems', { n: poLines.length - 1 })} · ${formatQty(po.qty)}`
                                 : `${itemLabel} · ${formatQty(po.qty)} ${itemUom}`}
                             </p>
                           </button>
@@ -2980,11 +3021,11 @@ export function OdooPurchaseView({
                 .reduce((map, v) => {
                   const key =
                     groupBy === 'city'
-                      ? v.city || 'Tanpa Kota'
+                      ? v.city || t('purchase.view.grpNoCity')
                       : groupBy === 'partnerType'
                         ? v.partnerType === 'both'
-                          ? 'Vendor & Klien Maklon'
-                          : 'Vendor Supplier'
+                          ? t('purchase.view.fltVendorBoth')
+                          : t('purchase.view.grpVendorSupplier')
                         : '';
                   const list = map.get(key) || [];
                   list.push(v);
@@ -3024,12 +3065,12 @@ export function OdooPurchaseView({
                   const key =
                     groupBy === 'category'
                       ? p.category === 'raw_material'
-                        ? 'Bahan Baku Herbal'
-                        : 'Kemasan & Botol'
+                        ? t('purchase.view.fltRawMaterial')
+                        : t('purchase.view.fltPackaging')
                       : groupBy === 'ownership'
                         ? p.ownership === 'client_consigned'
-                          ? 'Titipan Klien'
-                          : 'Bahan Pabrik'
+                          ? t('purchase.view.fltClientConsigned')
+                          : t('purchase.view.factoryMat')
                         : '';
                   const list = map.get(key) || [];
                   list.push(p);
@@ -3058,10 +3099,12 @@ export function OdooPurchaseView({
                       <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
                       <h3 className="text-sm font-semibold text-slate-900 mt-1">{p.name}</h3>
                       <div className="mt-1 text-[11px] text-slate-500">
-                        {p.ownership === 'client_consigned' ? 'Bahan Titipan Klien' : 'Bahan Pabrik'}
+                        {p.ownership === 'client_consigned'
+                          ? t('purchase.view.consignedMat')
+                          : t('purchase.view.factoryMat')}
                       </div>
                       <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs">
-                        <span className="text-slate-500">Harga Beli</span>
+                        <span className="text-slate-500">{t('purchase.view.buyPrice')}</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {formatIDR(p.unitCost)} / {p.uom}
                         </span>
@@ -3082,14 +3125,14 @@ export function OdooPurchaseView({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">No. Tanda Terima</th>
-                      <th className="py-2.5 px-4">Klien Pemilik Bahan</th>
-                      <th className="py-2.5 px-4">Bahan Titipan</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4 text-right">Qty Diminta</th>
-                      <th className="py-2.5 px-4">Lot &amp; Expiry</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-4">{t('purchase.view.colReceiptNo')}</th>
+                      <th className="py-2.5 px-4">{t('purchase.view.colClientOwner')}</th>
+                      <th className="py-2.5 px-4">{t('purchase.view.colConsignedMat')}</th>
+                      <th className="py-2.5 px-4">{t('purchase.view.colRefMo')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('purchase.view.colQtyRequested')}</th>
+                      <th className="py-2.5 px-4">{t('purchase.view.colLotExpiry')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('purchase.view.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
@@ -3100,9 +3143,9 @@ export function OdooPurchaseView({
                         .reduce((map, cmr) => {
                           const key =
                             groupBy === 'client'
-                              ? partnerMap.get(cmr.clientId)?.name || 'Klien'
+                              ? partnerMap.get(cmr.clientId)?.name || t('purchase.view.grpClient')
                               : groupBy === 'status'
-                                ? CMR_STATE_LABEL[cmr.state]?.label || cmr.state
+                                ? getStateLabel(CMR_STATE_LABEL, cmr.state, language).label
                                 : '';
                           const list = map.get(key) || [];
                           list.push(cmr);
@@ -3123,7 +3166,7 @@ export function OdooPurchaseView({
                           const client = partnerMap.get(cmr.clientId);
                           const prod = productMap.get(cmr.productId);
                           const mo = cmr.sourceMoId ? moMap.get(cmr.sourceMoId) : null;
-                          const st = CMR_STATE_LABEL[cmr.state] || { label: cmr.state, tone: '' };
+                          const st = getStateLabel(CMR_STATE_LABEL, cmr.state, language);
                           return (
                             <tr key={cmr.id} className="hover:bg-slate-50">
                               <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
@@ -3157,13 +3200,13 @@ export function OdooPurchaseView({
                                     )}
                                     <span>
                                       {busyId === `receive-cmr-${cmr.id}`
-                                        ? 'Memproses...'
-                                        : 'Validasi Terima'}
+                                        ? t('purchase.form.processing')
+                                        : t('purchase.view.validateReceipt')}
                                     </span>
                                   </button>
                                 ) : (
                                   <span className="text-[11px] text-emerald-700 font-medium">
-                                    Masuk Lot
+                                    {t('purchase.view.enteredLot')}
                                   </span>
                                 )}
                               </td>
@@ -3204,7 +3247,9 @@ export function OdooPurchaseView({
             setConvertSupplierId((prev) => prev || supplierChoices[0]?.id || 0);
             setConvertBuyerCompanyId(firstBuyer || tradingCompanies[0]?.id || 0);
             setConvertNotes(
-              `Konsolidasi PR Shortage: ${selectedPrObjects.map((p) => p.prNumber).join(', ')}`
+              t('purchase.view.prConvertNotesDefault', {
+                prs: selectedPrObjects.map((p) => p.prNumber).join(', '),
+              })
             );
             setConvertPrModalOpen(true);
           };
@@ -3217,13 +3262,13 @@ export function OdooPurchaseView({
               <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2 text-teal-900">
                   <span className="font-semibold">
-                    Filter Aktif MO:{' '}
+                    {t('purchase.view.prFilterActiveMo')}{' '}
                     <span className="font-mono">
                       {activeFilterMo?.moNumber || `MO #${filterMoId}`}
                     </span>
                   </span>
                   <span className="text-[11px] text-teal-800">
-                    Menampilkan hanya Purchase Request Shortage milik MO ini.
+                    {t('purchase.view.prFilterActiveDesc')}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -3233,7 +3278,7 @@ export function OdooPurchaseView({
                       onClick={() => onOpenManufacturingOrder(activeFilterMo.id)}
                       className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
                     >
-                      Kembali ke Detail MO
+                      {t('purchase.view.prBackToMo')}
                     </button>
                   )}
                   {onClearFilterMoId && (
@@ -3243,7 +3288,7 @@ export function OdooPurchaseView({
                       className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Tampilkan Semua MO
+                      {t('purchase.view.prShowAllMo')}
                     </button>
                   )}
                 </div>
@@ -3252,9 +3297,12 @@ export function OdooPurchaseView({
 
             <div className="bg-amber-50 border border-amber-200 rounded px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <span className="font-semibold">Purchase Request Otomatis dari Kekurangan Bahan MO</span>
+                <span className="font-semibold">{t('purchase.view.prBannerTitle')}</span>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  PR diterbitkan sebesar nilai shortage dengan Pembeli Resmi = <strong>Trading</strong> &amp; tujuan pengiriman fisik ke <strong>Gudang PT SHI (WH-SHI/RM)</strong>. Setujui PR terlebih dahulu sebelum dikonversi ke PO Trading.
+                  {t('purchase.view.prBannerDescPre')} <strong>Trading</strong>{' '}
+                  {t('purchase.view.prBannerDescMid')}{' '}
+                  <strong>{t('purchase.view.warehousePrefix', { name: 'PT SHI' })} (WH-SHI/RM)</strong>.{' '}
+                  {t('purchase.view.prBannerDescPost')}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -3264,12 +3312,12 @@ export function OdooPurchaseView({
                     onClick={openConvertModal}
                     className="px-3 py-1.5 rounded bg-[#017E84] hover:bg-[#01666b] text-white font-semibold text-[11px] inline-flex items-center gap-1.5"
                   >
-                    <span>Gabung &amp; Konversi {selectedPrIds.length} PR → PO Trading</span>
+                    <span>{t('purchase.view.prConvertBtn', { n: selectedPrIds.length })}</span>
                   </button>
                 )}
                 {isTradingCompany && (
                   <span className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] inline-flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> Persetujuan PR oleh PT SHI (Konversi ke PO dapat dilakukan)
+                    <Lock className="w-3 h-3" /> {t('purchase.view.prTradingLock')}
                   </span>
                 )}
               </div>
@@ -3293,19 +3341,19 @@ export function OdooPurchaseView({
                             }
                           }}
                           className="rounded border-slate-300"
-                          title="Pilih semua PR yang sudah disetujui"
+                          title={t('purchase.view.prSelectAllTitle')}
                         />
                       </th>
-                      <th className="py-2.5 px-3">No. PR</th>
-                      <th className="py-2.5 px-3">Ref. MO</th>
-                      <th className="py-2.5 px-3">Komponen / Bahan</th>
-                      <th className="py-2.5 px-3">Pembeli Resmi</th>
-                      <th className="py-2.5 px-3">Ship-To Fisik</th>
-                      <th className="py-2.5 px-3 text-right">Kebutuhan</th>
-                      <th className="py-2.5 px-3 text-right">Stok</th>
-                      <th className="py-2.5 px-3 text-right">Shortage PR</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-3">{t('purchase.view.colPrNo')}</th>
+                      <th className="py-2.5 px-3">{t('purchase.view.colRefMo')}</th>
+                      <th className="py-2.5 px-3">{t('purchase.view.colComponent')}</th>
+                      <th className="py-2.5 px-3">{t('purchase.view.colLegalBuyer')}</th>
+                      <th className="py-2.5 px-3">{t('purchase.view.colPhysicalShipTo')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('purchase.view.colRequirement')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('purchase.view.colStock')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('purchase.view.colShortagePr')}</th>
+                      <th className="py-2.5 px-3">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('purchase.view.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -3315,8 +3363,10 @@ export function OdooPurchaseView({
                       <tr>
                         <td colSpan={11} className="py-10 text-center text-slate-500">
                           {filterMoId
-                            ? `Tidak ada Purchase Request shortage untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
-                            : 'Belum ada Purchase Request shortage bahan baku.'}
+                            ? t('purchase.view.prEmptyForMo', {
+                                mo: activeFilterMo?.moNumber || `#${filterMoId}`,
+                              })
+                            : t('purchase.view.prEmptyAll')}
                         </td>
                       </tr>
                     ) : (
@@ -3328,10 +3378,7 @@ export function OdooPurchaseView({
                         const convertedPo = pr.convertedPoId ? poMap.get(pr.convertedPoId) : null;
                         const canSelect = pr.approvalStatus === 'approved' && !pr.convertedPoId;
                         const isChecked = selectedPrIds.includes(pr.id);
-                        const st = PR_STATUS_LABEL[pr.approvalStatus] || {
-                          label: pr.approvalStatus,
-                          tone: 'text-slate-600',
-                        };
+                        const st = getStateLabel(PR_STATUS_LABEL, pr.approvalStatus, language);
                         return (
                           <tr key={pr.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3">
@@ -3369,7 +3416,8 @@ export function OdooPurchaseView({
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-medium text-slate-900">
-                                {comp?.name || `Komponen #${pr.componentId}`}
+                                {comp?.name ||
+                                  t('purchase.view.componentFallback', { id: pr.componentId })}
                               </div>
                               <div className="text-[11px] text-slate-500 font-mono">
                                 {comp?.sku || '-'}
@@ -3385,7 +3433,9 @@ export function OdooPurchaseView({
                               )}
                             </td>
                             <td className="py-2.5 px-3 text-[11px] text-slate-700 font-medium">
-                              Gudang {physicalCo?.shortName || physicalCo?.code || 'PT SHI'}
+                              {t('purchase.view.warehousePrefix', {
+                                name: physicalCo?.shortName || physicalCo?.code || 'PT SHI',
+                              })}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               {formatQty(pr.requiredQty)} {comp?.uom || ''}
@@ -3422,7 +3472,9 @@ export function OdooPurchaseView({
                                       onClick={() => onApprovePr(pr.id)}
                                       className="px-2.5 py-1 rounded bg-[#2E7D32] hover:bg-[#256428] text-white text-[11px] font-semibold disabled:opacity-60"
                                     >
-                                      {busyId === `approve-pr-${pr.id}` ? 'Memproses...' : 'Setujui PR'}
+                                      {busyId === `approve-pr-${pr.id}`
+                                        ? t('purchase.form.processing')
+                                        : t('purchase.view.btnApprovePr')}
                                     </button>
                                   )}
                                 {!isTradingCompany &&
@@ -3434,7 +3486,7 @@ export function OdooPurchaseView({
                                       onClick={() => onRejectPr(pr.id)}
                                       className="px-2.5 py-1 rounded border border-rose-300 text-rose-700 hover:bg-rose-50 text-[11px] font-medium disabled:opacity-60"
                                     >
-                                      Tolak
+                                      {t('purchase.view.btnReject')}
                                     </button>
                                   )}
                                 {pr.approvalStatus === 'approved' && !pr.convertedPoId && (
@@ -3448,12 +3500,15 @@ export function OdooPurchaseView({
                                         sourcePrIds: [pr.id],
                                         buyerCompanyId: pr.buyerCompanyId ?? pr.tradingOwnerId ?? null,
                                         poScope: 'trading_procurement',
-                                        notes: `Pengadaan shortage dari ${pr.prNumber}${mo ? ` (${mo.moNumber})` : ''} — Buyer Trading, Ship-To Gudang SHI`,
+                                        notes: t('purchase.view.prSingleNote', {
+                                          pr: pr.prNumber,
+                                          mo: mo ? ` (${mo.moNumber})` : '',
+                                        }),
                                       })
                                     }
                                     className="px-2.5 py-1 rounded bg-[#017E84] hover:bg-[#01666b] text-white text-[11px] font-semibold"
                                   >
-                                    Buat RFQ / PO Trading
+                                    {t('purchase.view.btnCreateRfqTrading')}
                                   </button>
                                 )}
                               </div>
@@ -3472,7 +3527,7 @@ export function OdooPurchaseView({
                 <div className="w-full max-w-lg bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
                   <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-slate-900">
-                      Konversi {selectedPrObjects.length} PR → PO atas nama Trading
+                      {t('purchase.view.convertModalTitle', { n: selectedPrObjects.length })}
                     </h3>
                     <button
                       type="button"
@@ -3484,8 +3539,9 @@ export function OdooPurchaseView({
                   </div>
                   <div className="p-5 space-y-3">
                     <div className="bg-teal-50 border border-teal-200 rounded p-3 text-[11px] text-teal-900">
-                      PO diterbitkan secara legal atas nama <strong>Trading Company</strong> dan dikirim
-                      langsung ke <strong>Gudang Fisik PT SHI (WH-SHI/RM)</strong>.
+                      {t('purchase.view.convertModalBannerPre')} <strong>Trading Company</strong>{' '}
+                      {t('purchase.view.convertModalBannerMid')}{' '}
+                      <strong>{t('purchase.view.warehousePrefix', { name: 'PT SHI' })} (WH-SHI/RM)</strong>.
                     </div>
                     <div className="space-y-1 max-h-32 overflow-y-auto border border-slate-200 rounded p-2.5 bg-slate-50">
                       {selectedPrObjects.map((pr) => (
@@ -3502,7 +3558,7 @@ export function OdooPurchaseView({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Vendor / Supplier Tujuan
+                          {t('purchase.view.convertLblVendor')}
                         </label>
                         <select
                           value={convertSupplierId}
@@ -3518,7 +3574,7 @@ export function OdooPurchaseView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Pembeli Resmi (Trading)
+                          {t('purchase.view.convertLblBuyer')}
                         </label>
                         <select
                           value={convertBuyerCompanyId}
@@ -3535,7 +3591,7 @@ export function OdooPurchaseView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Deadline Kedatangan
+                          {t('purchase.view.convertLblDeadline')}
                         </label>
                         <input
                           type="date"
@@ -3546,21 +3602,21 @@ export function OdooPurchaseView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Status Awal PO
+                          {t('purchase.view.convertLblState')}
                         </label>
                         <select
                           value={convertState}
                           onChange={(e) => setConvertState(e.target.value as 'rfq' | 'ordered')}
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                         >
-                          <option value="rfq">Draft PPw / RFQ</option>
-                          <option value="ordered">Langsung Konfirmasi PO (Ordered)</option>
+                          <option value="rfq">{t('purchase.view.convertOptRfq')}</option>
+                          <option value="ordered">{t('purchase.view.convertOptOrdered')}</option>
                         </select>
                       </div>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Catatan PO
+                        {t('purchase.view.convertLblNotes')}
                       </label>
                       <input
                         type="text"
@@ -3576,7 +3632,7 @@ export function OdooPurchaseView({
                       onClick={() => setConvertPrModalOpen(false)}
                       className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -3607,8 +3663,8 @@ export function OdooPurchaseView({
                       style={{ backgroundColor: '#017E84' }}
                     >
                       {busyId === 'convert-pr-to-po'
-                        ? 'Membuat PO Trading...'
-                        : 'Terbitkan PO Trading'}
+                        ? t('purchase.view.convertCreating')
+                        : t('purchase.view.convertSubmit')}
                     </button>
                   </div>
                 </div>
@@ -3640,12 +3696,14 @@ export function OdooPurchaseView({
               <div className="bg-amber-50 border border-amber-200 rounded px-4 py-3 text-amber-900 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-semibold">
-                    Koordinasi Retur Barang Reject Incoming ke Vendor
+                    {t('purchase.view.vrBannerTitle')}
                   </span>
                   <p className="text-[11px] text-amber-800 mt-0.5">
-                    Purchasing menghubungi vendor &amp; menjadwalkan pickup. Penyelesaian akhir
-                    dilakukan oleh <strong>Gudang PT SHI</strong> saat barang diambil fisik dari{' '}
-                    <span className="font-mono">WH-SHI/Reject</span> (dapat parsial).
+                    {t('purchase.view.vrBannerDescPre')}{' '}
+                    <strong>{t('purchase.view.warehousePrefix', { name: 'PT SHI' })}</strong>{' '}
+                    {t('purchase.view.vrBannerDescMid')}{' '}
+                    <span className="font-mono">WH-SHI/Reject</span>{' '}
+                    {t('purchase.view.vrBannerDescPost')}
                   </p>
                 </div>
                 <button
@@ -3653,7 +3711,7 @@ export function OdooPurchaseView({
                   onClick={() => onJumpToApp('inventory')}
                   className="px-3 py-1.5 rounded bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] hover:bg-amber-100"
                 >
-                  Pantau Gudang Reject &rarr;
+                  {t('purchase.view.vrMonitorReject')}
                 </button>
               </div>
 
@@ -3662,13 +3720,13 @@ export function OdooPurchaseView({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">No. Retur</th>
-                        <th className="py-2.5 px-4">PO &amp; Supplier</th>
-                        <th className="py-2.5 px-4">Owner</th>
-                        <th className="py-2.5 px-4">Item Reject &amp; Progres Pickup</th>
-                        <th className="py-2.5 px-4">Jadwal Pickup</th>
-                        <th className="py-2.5 px-4">Status</th>
-                        <th className="py-2.5 px-4 text-right">Aksi Purchasing</th>
+                        <th className="py-2.5 px-4">{t('purchase.view.colReturnNo')}</th>
+                        <th className="py-2.5 px-4">{t('purchase.view.colPoSupplier')}</th>
+                        <th className="py-2.5 px-4">{t('purchase.view.colOwner')}</th>
+                        <th className="py-2.5 px-4">{t('purchase.view.colRejectProgress')}</th>
+                        <th className="py-2.5 px-4">{t('purchase.view.colPickupSchedule')}</th>
+                        <th className="py-2.5 px-4">{t('common.status')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('purchase.view.colPurchasingAction')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -3683,10 +3741,7 @@ export function OdooPurchaseView({
                           (s, l) => s + Number(l.qtyPickedUp || 0),
                           0
                         );
-                        const st = VENDOR_RETURN_STATUS_LABEL[vr.status] || {
-                          label: vr.status,
-                          tone: 'text-slate-600',
-                        };
+                        const st = getStateLabel(VENDOR_RETURN_STATUS_LABEL, vr.status, language);
                         return (
                           <tr key={vr.id} className="hover:bg-slate-50 align-top">
                             <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
@@ -3718,11 +3773,15 @@ export function OdooPurchaseView({
                                   return (
                                     <div key={line.id} className="text-[11px]">
                                       <span className="font-medium text-slate-800">
-                                        {prod?.name || `Produk #${line.productId}`}
+                                        {prod?.name ||
+                                          t('purchase.view.productFallback', { id: line.productId })}
                                       </span>
                                       <span className="ml-2 font-mono text-slate-600">
-                                        Diambil {formatQty(line.qtyPickedUp)} /{' '}
-                                        {formatQty(line.qtyPlannedReturn)} {prod?.uom} (Sisa:{' '}
+                                        {t('purchase.view.pickedProgress', {
+                                          picked: formatQty(line.qtyPickedUp),
+                                          planned: formatQty(line.qtyPlannedReturn),
+                                          uom: prod?.uom || '',
+                                        })}{' '}
                                         <strong className="text-rose-700">{formatQty(rem)}</strong>)
                                       </span>
                                     </div>
@@ -3730,7 +3789,7 @@ export function OdooPurchaseView({
                                 })}
                                 {vr.vendorContactNotes && (
                                   <div className="text-[11px] text-slate-500">
-                                    Catatan: {vr.vendorContactNotes}
+                                    {t('purchase.view.notePrefix')} {vr.vendorContactNotes}
                                   </div>
                                 )}
                               </div>
@@ -3758,7 +3817,7 @@ export function OdooPurchaseView({
                                       }
                                       className="px-2.5 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold disabled:opacity-50"
                                     >
-                                      Tandai Dihubungi
+                                      {t('purchase.view.btnMarkContacted')}
                                     </button>
                                   )}
                                 {(vr.status === 'waiting_purchasing' ||
@@ -3773,13 +3832,13 @@ export function OdooPurchaseView({
                                       className="px-2.5 py-1 rounded text-white text-[11px] font-semibold"
                                       style={{ backgroundColor: accentColor }}
                                     >
-                                      Jadwalkan Pickup
+                                      {t('purchase.view.btnSchedulePickup')}
                                     </button>
                                   )}
                                 {(vr.status === 'waiting_pickup' ||
                                   vr.status === 'partially_returned') && (
                                   <span className="text-[11px] text-sky-700 font-medium">
-                                    Menunggu Pickup Gudang SHI
+                                    {t('purchase.view.vrWaitingShiPickup')}
                                   </span>
                                 )}
                                 {vr.status !== 'completed' &&
@@ -3796,7 +3855,7 @@ export function OdooPurchaseView({
                                       }
                                       className="px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 text-[11px]"
                                     >
-                                      Batalkan
+                                      {t('purchase.view.btnCancelReturn')}
                                     </button>
                                   )}
                               </div>
@@ -3807,7 +3866,7 @@ export function OdooPurchaseView({
                       {filteredVrs.length === 0 && (
                         <tr>
                           <td colSpan={7} className="py-10 text-center text-slate-400">
-                            Belum ada dokumen Retur Vendor dari Gudang Reject.
+                            {t('purchase.view.vrEmpty')}
                           </td>
                         </tr>
                       )}
@@ -3821,7 +3880,7 @@ export function OdooPurchaseView({
                   <div className="w-full max-w-md bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
                     <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
                       <h3 className="text-sm font-semibold text-slate-900">
-                        Jadwalkan Pickup Retur Vendor
+                        {t('purchase.view.vrModalTitle')}
                       </h3>
                       <button
                         type="button"
@@ -3834,7 +3893,7 @@ export function OdooPurchaseView({
                     <div className="p-5 space-y-3">
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Tanggal Rencana Pickup Vendor
+                          {t('purchase.view.vrLblPickupDate')}
                         </label>
                         <input
                           type="date"
@@ -3845,13 +3904,13 @@ export function OdooPurchaseView({
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Catatan Koordinasi Vendor / PIC Ekspedisi
+                          {t('purchase.view.vrLblNotes')}
                         </label>
                         <textarea
                           rows={3}
                           value={vrContactNotes}
                           onChange={(e) => setVrContactNotes(e.target.value)}
-                          placeholder="Nama kurir/ekspedisi vendor, nomor RMA, atau catatan penggantian barang..."
+                          placeholder={t('purchase.view.vrPhNotes')}
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                         />
                       </div>
@@ -3862,7 +3921,7 @@ export function OdooPurchaseView({
                         onClick={() => setSchedulingVrId(null)}
                         className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
                       >
-                        Batal
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="button"
@@ -3878,7 +3937,7 @@ export function OdooPurchaseView({
                         className="px-4 py-1.5 rounded text-white font-semibold disabled:opacity-50"
                         style={{ backgroundColor: accentColor }}
                       >
-                        Simpan &amp; Kirim ke Antrean Pickup Gudang
+                        {t('purchase.view.vrSubmitBtn')}
                       </button>
                     </div>
                   </div>
@@ -3893,19 +3952,25 @@ export function OdooPurchaseView({
           <div className="p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
-                <div className="text-xs text-slate-500 dark:text-slate-300">Total Nilai Pembelian Bahan</div>
+                <div className="text-xs text-slate-500 dark:text-slate-300">
+                  {t('purchase.view.rptTotalSpend')}
+                </div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {formatIDR(totalSpend)}
                 </div>
               </div>
               <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
-                <div className="text-xs text-slate-500 dark:text-slate-300">Total Order Pembelian</div>
+                <div className="text-xs text-slate-500 dark:text-slate-300">
+                  {t('purchase.view.rptTotalOrders')}
+                </div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-teal-700 dark:text-teal-400">
-                  {data.purchaseOrders.length} Dokumen
+                  {t('purchase.view.rptDocsUnit', { n: data.purchaseOrders.length })}
                 </div>
               </div>
               <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded p-5">
-                <div className="text-xs text-slate-500 dark:text-slate-300">On-Time Delivery (OTD)</div>
+                <div className="text-xs text-slate-500 dark:text-slate-300">
+                  {t('purchase.view.rptOtd')}
+                </div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                   {otdPercent} %
                 </div>
@@ -3916,12 +3981,12 @@ export function OdooPurchaseView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="erp-sticky-thead">
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                    <th className="py-2.5 px-4">Referensi</th>
-                    <th className="py-2.5 px-4">Vendor</th>
-                    <th className="py-2.5 px-4">Produk</th>
+                    <th className="py-2.5 px-4">{t('purchase.view.colReference')}</th>
+                    <th className="py-2.5 px-4">{t('purchase.view.colVendor')}</th>
+                    <th className="py-2.5 px-4">{t('purchase.view.grpProduct')}</th>
                     <th className="py-2.5 px-4 text-right">Qty</th>
-                    <th className="py-2.5 px-4 text-right">Total</th>
-                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
+                    <th className="py-2.5 px-4">{t('common.status')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -3945,7 +4010,7 @@ export function OdooPurchaseView({
                           {formatIDR(po.totalCost)}
                         </td>
                         <td className="py-2.5 px-4">
-                          {PO_STATE_LABEL[po.state]?.label || po.state}
+                          {getStateLabel(PO_STATE_LABEL, po.state, language).label}
                         </td>
                       </tr>
                     );
@@ -3960,14 +4025,16 @@ export function OdooPurchaseView({
         {subMenu === 'config_settings' && (
           <div className="p-4 sm:p-5">
             <div className="max-w-3xl bg-white border border-slate-200 rounded p-6 space-y-4 text-xs">
-              <h2 className="text-base font-semibold text-slate-900">Pengaturan Purchase</h2>
+              <h2 className="text-base font-semibold text-slate-900">
+                {t('purchase.view.cfgSettingsTitle')}
+              </h2>
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <div className="font-semibold text-slate-800">
-                    Kunci Order yang Dikonfirmasi
+                    {t('purchase.view.cfgAutoLockTitle')}
                   </div>
                   <div className="text-slate-500 mt-0.5">
-                    Cegah perubahan harga/kuantitas setelah Order Pembelian (SPB) disetujui.
+                    {t('purchase.view.cfgAutoLockDesc')}
                   </div>
                 </div>
                 <input
@@ -3980,10 +4047,10 @@ export function OdooPurchaseView({
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-semibold text-slate-800">
-                    3-Way Matching (PO, Penerimaan Gudang, Tagihan Vendor)
+                    {t('purchase.view.cfgThreeWayTitle')}
                   </div>
                   <div className="text-slate-500 mt-0.5">
-                    Otomatis terbitkan tagihan vendor di Akuntansi saat barang diterima di gudang.
+                    {t('purchase.view.cfgThreeWayDesc')}
                   </div>
                 </div>
                 <input
@@ -4004,9 +4071,9 @@ export function OdooPurchaseView({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                     <th className="py-2.5 px-4">SKU</th>
-                    <th className="py-2.5 px-4">Produk / Bahan</th>
-                    <th className="py-2.5 px-4">Kepemilikan</th>
-                    <th className="py-2.5 px-4 text-right">Harga Beli Default</th>
+                    <th className="py-2.5 px-4">{t('purchase.view.cfgColProd')}</th>
+                    <th className="py-2.5 px-4">{t('purchase.view.cfgColOwnership')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('purchase.view.cfgColDefaultPrice')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -4015,7 +4082,9 @@ export function OdooPurchaseView({
                       <td className="py-2.5 px-4 font-mono text-[#017E84]">{p.sku}</td>
                       <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
                       <td className="py-2.5 px-4 text-slate-600">
-                        {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Beli ke Vendor'}
+                        {p.ownership === 'client_consigned'
+                          ? t('purchase.view.fltClientConsigned')
+                          : t('purchase.view.cfgBuyVendor')}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
                         {formatIDR(p.unitCost)} / {p.uom}
@@ -4032,17 +4101,17 @@ export function OdooPurchaseView({
           <div className="p-4 sm:p-5">
             <div className="max-w-2xl bg-white border border-slate-200 rounded divide-y divide-slate-100 text-xs">
               <div className="px-4 py-3 flex justify-between font-semibold text-slate-700 bg-slate-50">
-                <span>Kategori Produk Pembelian</span>
-                <span>Jumlah Item</span>
+                <span>{t('purchase.view.cfgCatTitle')}</span>
+                <span>{t('purchase.view.cfgCatCount')}</span>
               </div>
               <div className="px-4 py-3 flex justify-between">
-                <span>Bahan Baku Herbal (Simplisia &amp; Ekstrak)</span>
+                <span>{t('purchase.view.cfgCatRaw')}</span>
                 <span className="font-mono font-semibold">
                   {data.products.filter((p) => p.category === 'raw_material').length}
                 </span>
               </div>
               <div className="px-4 py-3 flex justify-between">
-                <span>Kemasan, Botol &amp; Segel</span>
+                <span>{t('purchase.view.cfgCatPack')}</span>
                 <span className="font-mono font-semibold">
                   {data.products.filter((p) => p.category === 'packaging').length}
                 </span>
@@ -4058,7 +4127,7 @@ export function OdooPurchaseView({
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Unggah Penawaran Vendor
+                {t('purchase.view.uploadTitle')}
               </h3>
               <button
                 onClick={() => setShowUploadModal(false)}
@@ -4071,7 +4140,7 @@ export function OdooPurchaseView({
               <div className="border-2 border-dashed border-slate-300 rounded p-6 text-center space-y-2">
                 <Upload className="w-7 h-7 text-[#714B67] mx-auto" />
                 <div className="font-medium text-slate-800">
-                  Pilih file penawaran supplier (.pdf / .csv) atau buat RFQ manual
+                  {t('purchase.view.uploadHint')}
                 </div>
                 <input
                   type="file"
@@ -4089,7 +4158,7 @@ export function OdooPurchaseView({
                 onClick={() => setShowUploadModal(false)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
               >
-                Tutup
+                {t('common.close')}
               </button>
               <button
                 onClick={() => {
@@ -4099,7 +4168,7 @@ export function OdooPurchaseView({
                 className="px-3.5 py-1.5 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}
               >
-                Buat RFQ Manual
+                {t('purchase.view.uploadManualBtn')}
               </button>
             </div>
           </div>
@@ -4125,7 +4194,7 @@ export function OdooPurchaseView({
             type="button"
             onClick={() => setBulkNotice(null)}
             className="opacity-70 hover:opacity-100 shrink-0"
-            aria-label="Tutup notifikasi"
+            aria-label={t('purchase.view.closeNotice')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -4136,9 +4205,9 @@ export function OdooPurchaseView({
       <OdooExportDialog<PurchaseOrder>
         isOpen={showExportModal}
         moduleKey="purchase"
-        moduleLabel="Purchase Order"
+        moduleLabel={t('purchase.view.exportModuleLabel')}
         filePrefix="purchase_orders"
-        sheetName="Purchase Orders"
+        sheetName={t('purchase.view.exportSheetName')}
         fields={poExportFields}
         legacyTemplateKeys={['shi_po_export_templates_v1']}
         rows={filteredPos}
@@ -4161,7 +4230,7 @@ export function OdooPurchaseView({
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#017E84] dark:text-teal-400" />
-                <span>Kirim Email Purchase Order / RFQ</span>
+                <span>{t('purchase.view.emailModalTitle')}</span>
               </h3>
               <button
                 type="button"
@@ -4174,7 +4243,7 @@ export function OdooPurchaseView({
             <div className="p-5 space-y-3.5">
               <div>
                 <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Penerima Vendor:
+                  {t('purchase.view.emailRecipients')}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {selectedPos.map((po) => {
@@ -4185,7 +4254,7 @@ export function OdooPurchaseView({
                         className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px]"
                       >
                         {vendor?.name || `Vendor #${po.supplierId}`}{' '}
-                        {vendor?.email ? `<${vendor.email}>` : '(email belum diisi)'}
+                        {vendor?.email ? `<${vendor.email}>` : t('purchase.view.emailMissing')}
                       </span>
                     );
                   })}
@@ -4193,7 +4262,7 @@ export function OdooPurchaseView({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Subjek Email
+                  {t('purchase.view.emailSubject')}
                 </label>
                 <input
                   type="text"
@@ -4204,7 +4273,7 @@ export function OdooPurchaseView({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Pesan
+                  {t('purchase.view.emailBody')}
                 </label>
                 <textarea
                   rows={5}
@@ -4220,7 +4289,7 @@ export function OdooPurchaseView({
                 onClick={() => setShowEmailModal(false)}
                 className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -4234,7 +4303,7 @@ export function OdooPurchaseView({
                 ) : (
                   <Send className="w-3.5 h-3.5" />
                 )}
-                <span>Kirim &amp; Tandai Terkirim</span>
+                <span>{t('purchase.view.emailSendBtn')}</span>
               </button>
             </div>
           </div>
@@ -4254,7 +4323,7 @@ export function OdooPurchaseView({
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
                 <Trash2 className="w-4 h-4" />
-                <h3 className="text-sm font-semibold">Konfirmasi Hapus Purchase Order</h3>
+                <h3 className="text-sm font-semibold">{t('purchase.view.delModalTitle')}</h3>
               </div>
               <button
                 type="button"
@@ -4266,18 +4335,20 @@ export function OdooPurchaseView({
             </div>
             <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
               <p className="text-slate-600 dark:text-slate-300">
-                Hanya PO berstatus <strong>RFQ</strong> atau <strong>Cancelled</strong> yang dapat
-                dihapus sesuai aturan perusahaan (RLS). PO yang sudah <strong>Ordered</strong> /{' '}
-                <strong>Received</strong> / <strong>Locked</strong> akan dilewati secara otomatis.
+                {t('purchase.view.delModalDescPre')} <strong>RFQ</strong>{' '}
+                {t('purchase.view.delModalDescOr')} <strong>Cancelled</strong>{' '}
+                {t('purchase.view.delModalDescMid1')} <strong>Ordered</strong> /{' '}
+                <strong>Received</strong> / <strong>Locked</strong>{' '}
+                {t('purchase.view.delModalDescPost')}
               </p>
 
               <div className="rounded border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
                 <div className="font-semibold text-emerald-800 dark:text-emerald-300">
-                  Akan dihapus ({deletableSelectedPos.length})
+                  {t('purchase.view.delWillDelete', { n: deletableSelectedPos.length })}
                 </div>
                 {deletableSelectedPos.length === 0 ? (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Belum ada PO terpilih yang berstatus RFQ atau Cancelled.
+                    {t('purchase.view.delNoneEligible')}
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-1.5 pt-1">
@@ -4286,7 +4357,7 @@ export function OdooPurchaseView({
                         key={po.id}
                         className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-500/35 font-mono text-[11px] text-slate-800 dark:text-slate-100"
                       >
-                        {po.poNumber} ({PO_STATE_LABEL[po.state]?.label || po.state})
+                        {po.poNumber} ({getStateLabel(PO_STATE_LABEL, po.state, language).label})
                       </span>
                     ))}
                   </div>
@@ -4296,7 +4367,7 @@ export function OdooPurchaseView({
               {nonDeletableSelectedPos.length > 0 && (
                 <div className="rounded border border-amber-200 dark:border-amber-500/35 bg-amber-50/60 dark:bg-amber-950/30 p-3 space-y-1">
                   <div className="font-semibold text-amber-800 dark:text-amber-300">
-                    Akan dilewati ({nonDeletableSelectedPos.length})
+                    {t('purchase.view.delWillSkip', { n: nonDeletableSelectedPos.length })}
                   </div>
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {nonDeletableSelectedPos.map((po) => (
@@ -4304,7 +4375,7 @@ export function OdooPurchaseView({
                         key={po.id}
                         className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-500/35 font-mono text-[11px] text-slate-700 dark:text-slate-200"
                       >
-                        {po.poNumber} ({PO_STATE_LABEL[po.state]?.label || po.state})
+                        {po.poNumber} ({getStateLabel(PO_STATE_LABEL, po.state, language).label})
                       </span>
                     ))}
                   </div>
@@ -4317,7 +4388,7 @@ export function OdooPurchaseView({
                 onClick={() => setShowDeleteConfirmModal(false)}
                 className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -4326,7 +4397,7 @@ export function OdooPurchaseView({
                 className="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 {bulkBusy === 'delete' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Hapus ({deletableSelectedPos.length})</span>
+                <span>{t('purchase.view.delBtnCount', { n: deletableSelectedPos.length })}</span>
               </button>
             </div>
           </div>
@@ -4346,7 +4417,7 @@ export function OdooPurchaseView({
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
                 <MessageCircle className="w-4 h-4" />
-                <h3 className="text-sm font-semibold">Kirim Pesan WhatsApp ke Vendor</h3>
+                <h3 className="text-sm font-semibold">{t('purchase.view.waModalTitle')}</h3>
               </div>
               <button
                 type="button"
@@ -4358,7 +4429,7 @@ export function OdooPurchaseView({
             </div>
             <div className="p-5 space-y-2.5 max-h-[60vh] overflow-y-auto">
               <p className="text-slate-600 dark:text-slate-300">
-                PO dikelompokkan per vendor (satu vendor = satu pesan gabungan nomor PO).
+                {t('purchase.view.waModalDesc')}
               </p>
               {whatsAppVendorGroups.map((grp) => (
                 <div
@@ -4373,8 +4444,8 @@ export function OdooPurchaseView({
                       PO: {grp.poNumbers.join(', ')}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      Total: {formatIDR(grp.totalAmount)} · Telp:{' '}
-                      {grp.rawPhone || 'Belum tersedia'}
+                      {t('purchase.view.waPhoneLabel', { amount: formatIDR(grp.totalAmount) })}{' '}
+                      {grp.rawPhone || t('purchase.view.waPhoneUnavailable')}
                     </div>
                   </div>
                   {grp.href ? (
@@ -4384,12 +4455,12 @@ export function OdooPurchaseView({
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 shrink-0"
                     >
-                      <span>Buka WA</span>
+                      <span>{t('purchase.view.waOpenBtn')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   ) : (
                     <span className="px-2.5 py-1 rounded border border-amber-200 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-[11px] shrink-0">
-                      Nomor belum valid
+                      {t('purchase.view.waInvalidPhone')}
                     </span>
                   )}
                 </div>
@@ -4401,7 +4472,7 @@ export function OdooPurchaseView({
                 onClick={() => setShowWhatsAppModal(false)}
                 className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
               >
-                Tutup
+                {t('common.close')}
               </button>
             </div>
           </div>
@@ -4461,7 +4532,7 @@ export function OdooPurchaseView({
               ))}
             </div>
             <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex justify-end gap-2">
-              {bulkResultModal.title.includes('Tagihan') && onOpenVendorBills && (
+              {bulkResultModal.showVendorBillsLink && onOpenVendorBills && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4471,7 +4542,7 @@ export function OdooPurchaseView({
                   className="px-3.5 py-1.5 rounded text-white font-semibold"
                   style={{ backgroundColor: accentColor }}
                 >
-                  Lihat Tagihan Vendor
+                  {t('purchase.view.viewVendorBills')}
                 </button>
               )}
               <button
@@ -4479,7 +4550,7 @@ export function OdooPurchaseView({
                 onClick={() => setBulkResultModal(null)}
                 className="px-3.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
               >
-                Tutup
+                {t('common.close')}
               </button>
             </div>
           </div>
