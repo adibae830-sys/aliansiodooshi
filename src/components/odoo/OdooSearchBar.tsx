@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../../lib/i18n';
 
 export interface SearchFilterChildOption {
   key: string;
@@ -88,7 +89,7 @@ export function OdooSearchBar({
   accentColor = '#2E7D32',
   search,
   onSearchChange,
-  placeholder = 'Cari ...',
+  placeholder,
   showFilters = true,
   showCustomFilters = true,
   showGroupBy = true,
@@ -104,12 +105,15 @@ export function OdooSearchBar({
   groupBy = '',
   onChangeGroupBy = NOOP,
   customGroupEmptyHint,
-  saveFavoriteLabel = 'Simpan pencarian',
+  saveFavoriteLabel,
   onApplyAll,
   maxWidthClass = 'max-w-xl',
   className = '',
   filterChipTags,
 }: OdooSearchBarProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t('search.placeholder');
+  const resolvedSaveFavLabel = saveFavoriteLabel ?? t('search.saveFavorite');
   const [open, setOpen] = useState(false);
   const [expandedFilterSub, setExpandedFilterSub] = useState<Record<string, boolean>>({});
   const [expandedGroupSub, setExpandedGroupSub] = useState<Record<string, boolean>>({});
@@ -261,11 +265,7 @@ export function OdooSearchBar({
     >
       <div
         onDoubleClick={hasPanel ? () => setOpen(true) : undefined}
-        title={
-          hasPanel
-            ? 'Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit'
-            : undefined
-        }
+        title={hasPanel ? t('search.openPanelHint') : undefined}
         className={`w-full min-h-[34px] flex flex-wrap items-center gap-1.5 px-2.5 py-1 border rounded-md bg-white dark:bg-slate-800/95 transition-colors ${
           open
             ? 'border-[#2E7D32] dark:border-emerald-400 ring-1 ring-[#2E7D32]/30 dark:ring-emerald-400/30'
@@ -297,7 +297,9 @@ export function OdooSearchBar({
                 <button
                   type="button"
                   onClick={() => onToggleFilter(fk)}
-                  aria-label={`Hapus filter ${filterLabelMap.get(fk) || fk}`}
+                  aria-label={t('search.removeFilterAria', {
+                    label: filterLabelMap.get(fk) || fk,
+                  })}
                   className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 leading-none"
                 >
                   <X className="w-3 h-3" />
@@ -344,8 +346,8 @@ export function OdooSearchBar({
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           onDoubleClick={hasPanel ? () => setOpen(true) : undefined}
-          placeholder={placeholder}
-          aria-label={placeholder}
+          placeholder={resolvedPlaceholder}
+          aria-label={resolvedPlaceholder}
           className="flex-1 min-w-[90px] text-xs bg-transparent focus:outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400"
         />
 
@@ -353,8 +355,8 @@ export function OdooSearchBar({
           <button
             type="button"
             onClick={() => onSearchChange('')}
-            title="Hapus pencarian"
-            aria-label="Hapus pencarian"
+            title={t('search.clear')}
+            aria-label={t('search.clear')}
             className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded shrink-0"
           >
             <X className="w-3.5 h-3.5" />
@@ -365,7 +367,7 @@ export function OdooSearchBar({
           <button
             type="button"
             onClick={() => setOpen((o) => !o)}
-            title="Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)"
+            title={t('search.openPanelTooltip')}
             className="p-0.5 text-slate-400 hover:text-[#017E84] dark:hover:text-teal-300 rounded shrink-0"
           >
             <ChevronDown className="w-3.5 h-3.5" />
@@ -383,7 +385,7 @@ export function OdooSearchBar({
           <div className="py-2.5 max-h-[75vh] overflow-y-auto">
             <div className="px-3.5 pb-2 font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
               <Filter className="w-3.5 h-3.5 text-[#714B67] dark:text-purple-300" />
-              <span>Filter</span>
+              <span>{t('search.filterHeading')}</span>
             </div>
 
             {filterSections.map((section, sIdx) => (
@@ -457,7 +459,7 @@ export function OdooSearchBar({
                   onClick={() => setShowCustomFilterForm((v) => !v)}
                   className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
                 >
-                  Filter Kustom...
+                  {t('search.customFilterBtn')}
                 </button>
                 {showCustomFilterForm && (
                   <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
@@ -482,7 +484,7 @@ export function OdooSearchBar({
                           handleAddCustom();
                         }
                       }}
-                      placeholder="Mengandung teks..."
+                      placeholder={t('search.containsPlaceholder')}
                       className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
                     />
                     <button
@@ -491,7 +493,7 @@ export function OdooSearchBar({
                       className="w-full py-1 rounded text-[11px] font-semibold text-white"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Terapkan Filter
+                      {t('search.applyFilter')}
                     </button>
                   </div>
                 )}
@@ -505,7 +507,7 @@ export function OdooSearchBar({
           <div className="py-2.5 max-h-[75vh] overflow-y-auto">
             <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-[#017E84]" />
-              <span>Dikelompokkan berdasarkan</span>
+              <span>{t('search.groupByHeading')}</span>
             </div>
 
             <div className="space-y-0.5">
@@ -577,7 +579,7 @@ export function OdooSearchBar({
                     onClick={() => setShowCustomGroupSub((s) => !s)}
                     className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
                   >
-                    <span>Kelompok Kustom</span>
+                    <span>{t('search.customGroupHeading')}</span>
                     <span className="text-[10px] text-slate-500">
                       {showCustomGroupSub ? '▾' : '▸'}
                     </span>
@@ -619,7 +621,7 @@ export function OdooSearchBar({
             <div>
               <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
                 <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
-                <span>Favorit</span>
+                <span>{t('search.favoritesHeading')}</span>
               </div>
 
               <button
@@ -627,7 +629,7 @@ export function OdooSearchBar({
                 onClick={() => setShowSaveFavForm((s) => !s)}
                 className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
               >
-                <span>{saveFavoriteLabel}</span>
+                <span>{resolvedSaveFavLabel}</span>
                 <span className="text-[10px] text-slate-500">▾</span>
               </button>
 
@@ -643,7 +645,7 @@ export function OdooSearchBar({
                         handleSaveFavorite();
                       }
                     }}
-                    placeholder="Nama pencarian favorit..."
+                    placeholder={t('search.favNamePlaceholder')}
                     className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
                   />
                   <button
@@ -652,7 +654,7 @@ export function OdooSearchBar({
                     className="w-full py-1 rounded text-[11px] font-semibold text-white"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Simpan
+                    {t('common.save')}
                   </button>
                 </div>
               )}
@@ -677,7 +679,7 @@ export function OdooSearchBar({
                           setFavorites((prev) => prev.filter((f) => f.id !== fav.id))
                         }
                         className="text-slate-400 hover:text-rose-600 ml-2"
-                        title="Hapus favorit"
+                        title={t('search.deleteFavorite')}
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -688,7 +690,7 @@ export function OdooSearchBar({
             </div>
 
             <div className="px-3.5 pt-3 border-t border-slate-100 mt-3 text-[11px] text-slate-400">
-              Klik 2x bilah pencarian kapan saja untuk membuka menu ini.
+              {t('search.doubleClickHint')}
             </div>
           </div>
           )}
@@ -713,17 +715,15 @@ export function OdooSearchEmptyState({
   description,
   hasActiveFilter = false,
   onReset,
-  resetLabel = 'Reset Pencarian & Filter',
+  resetLabel,
   className = '',
   children,
 }: OdooSearchEmptyStateProps) {
+  const { t } = useI18n();
   const heading =
-    title || (hasActiveFilter ? 'Tidak ada hasil yang cocok' : 'Belum ada data');
-  const desc =
-    description ??
-    (hasActiveFilter
-      ? 'Coba ubah kata kunci pencarian atau hapus filter yang aktif.'
-      : undefined);
+    title || (hasActiveFilter ? t('search.emptyNoMatch') : t('search.emptyNoData'));
+  const desc = description ?? (hasActiveFilter ? t('search.emptyHint') : undefined);
+  const resolvedResetLabel = resetLabel ?? t('search.resetBtn');
 
   return (
     <div
@@ -744,7 +744,7 @@ export function OdooSearchEmptyState({
           onClick={onReset}
           className="mt-3 px-3 py-1 text-[11px] font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded"
         >
-          {resetLabel}
+          {resolvedResetLabel}
         </button>
       )}
       {children}

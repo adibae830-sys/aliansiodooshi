@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
+import { useI18n } from '../../lib/i18n';
 
 export interface OrbitLoadingCompany {
   code?: string | null;
@@ -86,7 +87,7 @@ export function OrbitLoadingPill({
   companyCode,
   logoUrl,
   accentColor,
-  label = 'Memproses permintaan...',
+  label,
   subtitle,
   progress = null,
   visible = true,
@@ -94,6 +95,8 @@ export function OrbitLoadingPill({
   positioning = 'fixed',
   className = '',
 }: OrbitLoadingPillProps) {
+  const { t } = useI18n();
+  const resolvedLabel = label ?? t('common.processing');
   const gradientId = useId().replace(/:/g, '');
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -263,7 +266,12 @@ export function OrbitLoadingPill({
             {resolvedLogoUrl && !imgFailed ? (
               <img
                 src={resolvedLogoUrl}
-                alt={company?.shortName || company?.legalName || resolvedCode || 'Logo perusahaan'}
+                alt={
+                  company?.shortName ||
+                  company?.legalName ||
+                  resolvedCode ||
+                  t('common.companyLogoAlt')
+                }
                 onError={() => setImgFailed(true)}
                 className="w-[22px] h-[22px] object-contain"
               />
@@ -285,7 +293,7 @@ export function OrbitLoadingPill({
         <div className="min-w-0 flex-1 flex flex-col justify-center">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] font-semibold leading-tight tracking-[-0.01em] truncate">
-              {label}
+              {resolvedLabel}
             </span>
             {hasDeterminateProgress && (
               <span

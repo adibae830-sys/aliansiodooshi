@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '../../lib/i18n';
 
 const BAR_WIDTHS = ['w-3/4', 'w-1/2', 'w-5/6', 'w-2/3', 'w-3/5', 'w-4/5'];
 
@@ -25,6 +26,7 @@ export function SkeletonTable({
   className = '',
   bodyOnly = false,
 }: SkeletonTableProps) {
+  const { t } = useI18n();
   const columnCount = cols ?? headers?.length ?? 5;
 
   const skeletonRows = Array.from({ length: rows }, (_, rowIdx) => (
@@ -55,7 +57,7 @@ export function SkeletonTable({
       className={`overflow-x-auto bg-white border border-slate-200 rounded-md ${className}`}
       role="status"
       aria-busy="true"
-      aria-label="Memuat data tabel"
+      aria-label={t('skeleton.tableLabel')}
     >
       <table className="w-full text-xs">
         {headers && headers.length > 0 && (
@@ -71,7 +73,7 @@ export function SkeletonTable({
         )}
         <tbody>{skeletonRows}</tbody>
       </table>
-      <span className="sr-only">Memuat data...</span>
+      <span className="sr-only">{t('common.loading')}</span>
     </div>
   );
 }
@@ -87,12 +89,13 @@ export function SkeletonCards({
   columnsClassName = 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
   className = '',
 }: SkeletonCardsProps) {
+  const { t } = useI18n();
   return (
     <div
       className={`grid ${columnsClassName} gap-3 ${className}`}
       role="status"
       aria-busy="true"
-      aria-label="Memuat kartu data"
+      aria-label={t('skeleton.cardsLabel')}
     >
       {Array.from({ length: count }, (_, idx) => (
         <div
@@ -117,7 +120,7 @@ export function SkeletonCards({
           </div>
         </div>
       ))}
-      <span className="sr-only">Memuat data...</span>
+      <span className="sr-only">{t('common.loading')}</span>
     </div>
   );
 }
@@ -128,12 +131,13 @@ export interface SkeletonStatProps {
 }
 
 export function SkeletonStat({ count = 4, className = '' }: SkeletonStatProps) {
+  const { t } = useI18n();
   return (
     <div
       className={`grid grid-cols-2 lg:grid-cols-4 gap-3 ${className}`}
       role="status"
       aria-busy="true"
-      aria-label="Memuat ringkasan"
+      aria-label={t('skeleton.statLabel')}
     >
       {Array.from({ length: count }, (_, idx) => (
         <div
@@ -146,7 +150,7 @@ export function SkeletonStat({ count = 4, className = '' }: SkeletonStatProps) {
           <div className="h-2.5 w-1/3 rounded bg-slate-100 animate-pulse motion-reduce:animate-none" />
         </div>
       ))}
-      <span className="sr-only">Memuat ringkasan...</span>
+      <span className="sr-only">{t('skeleton.statSr')}</span>
     </div>
   );
 }
@@ -157,12 +161,13 @@ export interface SkeletonFormProps {
 }
 
 export function SkeletonForm({ fields = 6, className = '' }: SkeletonFormProps) {
+  const { t } = useI18n();
   return (
     <div
       className={`bg-white border border-slate-200 rounded-lg p-5 space-y-5 ${className}`}
       role="status"
       aria-busy="true"
-      aria-label="Memuat formulir"
+      aria-label={t('skeleton.formLabel')}
     >
       <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100" aria-hidden="true">
         <div className="space-y-1.5 flex-1">
@@ -182,18 +187,19 @@ export function SkeletonForm({ fields = 6, className = '' }: SkeletonFormProps) 
           </div>
         ))}
       </div>
-      <span className="sr-only">Memuat formulir...</span>
+      <span className="sr-only">{t('skeleton.formSr')}</span>
     </div>
   );
 }
 
 export function SkeletonAppShell({ message }: { message?: string }) {
+  const { t } = useI18n();
   return (
     <div
       className="min-h-screen shi-canvas-bg flex flex-col"
       role="status"
       aria-busy="true"
-      aria-label={message || 'Memuat aplikasi'}
+      aria-label={message || t('skeleton.appLabel')}
     >
       <header className="h-12 px-4 bg-white/90 border-b border-slate-200 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3" aria-hidden="true">
@@ -218,7 +224,7 @@ export function SkeletonAppShell({ message }: { message?: string }) {
         <SkeletonStat count={4} />
         <SkeletonTable rows={6} cols={5} />
       </main>
-      <span className="sr-only">{message || 'Memuat aplikasi...'}</span>
+      <span className="sr-only">{message || t('skeleton.appSr')}</span>
     </div>
   );
 }

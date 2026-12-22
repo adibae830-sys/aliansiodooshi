@@ -1326,7 +1326,10 @@ export default function App() {
         }
       } catch (err: unknown) {
         if (seq !== fetchSeqRef.current) return;
-        const msg = err instanceof Error ? err.message : 'Gagal memuat data ERP.';
+        const msg =
+          err instanceof Error
+            ? err.message
+            : translate(activePreferences.language, 'toast.loadErpErr');
         if (options?.background) {
           setSyncError(msg);
         } else {
@@ -2299,10 +2302,10 @@ export default function App() {
                             onClick={() => handleToggleSelectedCompany(c.id)}
                             title={
                               isOnlyChecked
-                                ? 'Minimal satu perusahaan harus tetap dicentang'
+                                ? tApp('common.minOneCompany')
                                 : isChecked
-                                  ? `Sembunyikan data ${c.shortName}`
-                                  : `Tampilkan juga data ${c.shortName}`
+                                  ? tApp('common.hideCompanyData', { name: c.shortName })
+                                  : tApp('common.showCompanyData', { name: c.shortName })
                             }
                             className={`mt-1 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
                               isChecked
@@ -2486,14 +2489,14 @@ export default function App() {
           className="fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium shadow-lg flex items-center gap-2 transition"
         >
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>Data belum tersinkron, klik untuk muat ulang</span>
+          <span>{tApp('common.unsyncedReload')}</span>
         </button>
       )}
 
       {!syncError && isSyncing && (
         <div className="fixed bottom-4 right-4 z-40 px-3 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-medium shadow-md flex items-center gap-1.5 pointer-events-none">
           <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
-          <span>Menyinkronkan...</span>
+          <span>{tApp('common.syncing')}</span>
         </div>
       )}
 

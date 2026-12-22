@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { buildCsvBlob, buildXlsxBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
+import { useI18n } from '../../lib/i18n';
 
 export interface ExportDialogField<T> {
   id: string;
@@ -146,6 +147,7 @@ export function OdooExportDialog<T>({
   onClose,
   onExported,
 }: OdooExportDialogProps<T>) {
+  const { t } = useI18n();
   const fieldById = useMemo(() => new Map(fields.map((f) => [f.id, f])), [fields]);
 
   const resolvedDefaultIds = useMemo(() => {
@@ -185,8 +187,8 @@ export function OdooExportDialog<T>({
   const isUsingSelected = selectedRows.length > 0;
 
   const selectionModeLabel = isUsingSelected
-    ? `Mengekspor ${selectedRows.length} baris terpilih`
-    : `Mengekspor semua hasil filter (${rows.length} baris)`;
+    ? t('export.modeSelected', { count: selectedRows.length })
+    : t('export.modeFiltered', { count: rows.length });
 
   const selectedFields = useMemo(
     () =>
@@ -215,7 +217,7 @@ export function OdooExportDialog<T>({
 
     const groupMap = new Map<string, Array<ExportDialogField<T>>>();
     for (const f of available) {
-      const g = f.group || 'Umum';
+      const g = f.group || t('common.general');
       const list = groupMap.get(g) ?? [];
       list.push(f);
       groupMap.set(g, list);
@@ -225,7 +227,7 @@ export function OdooExportDialog<T>({
       flat: available,
       groups: Array.from(groupMap.entries()).map(([name, items]) => ({ name, items })),
     };
-  }, [fieldSearch, fields, selectedIds]);
+  }, [fieldSearch, fields, selectedIds, t]);
 
   if (!isOpen) return null;
 
@@ -303,7 +305,12 @@ export function OdooExportDialog<T>({
         : buildXlsxBlob(headers, matrix, sheetName || moduleLabel);
     triggerBlobDownload(blob, filename);
     onExported?.(
-      `Berhasil mengekspor ${exportRows.length} data ${moduleLabel} (${selectedFields.length} kolom) ke ${filename}.`
+      t('export.successToast', {
+        rows: exportRows.length,
+        module: moduleLabel,
+        cols: selectedFields.length,
+        file: filename,
+      })
     );
     onClose();
   };
@@ -321,7 +328,7 @@ export function OdooExportDialog<T>({
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Ekspor Data {moduleLabel}
+              {t('export.title', { module: moduleLabel })}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {selectionModeLabel}
@@ -331,7 +338,7 @@ export function OdooExportDialog<T>({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-            aria-label="Tutup dialog ekspor"
+            aria-label={t('export.closeAria')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -340,7 +347,9 @@ export function OdooExportDialog<T>({
         {/* Format & Template Bar */}
         <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Format:</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-300">
+              {t('export.formatLabel')}
+            </span>
             <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
               <input
                 type="radio"
@@ -369,8 +378,10 @@ export function OdooExportDialog<T>({
               onChange={(e) => handleApplyTemplate(e.target.value)}
               className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-800 dark:text-slate-200"
             >
-              <option value="">Template kolom...</option>
-              <option value="__default__">Default ({resolvedDefaultIds.length} kolom)</option>
+              <option value="">{t('export.templatePlaceholder')}</option>
+              <option value="__default__">
+                {t('export.defaultTemplateOption', { count: resolvedDefaultIds.length })}
+              </option>
               {allTemplates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} ({t.fieldIds.length})
@@ -381,7 +392,7 @@ export function OdooExportDialog<T>({
               <button
                 type="button"
                 onClick={() => handleDeleteTemplate(activeTemplateId)}
-                title="Hapus template terpilih"
+                title={t('export.deleteTemplateTitle')}
                 className="p-1.5 rounded border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -393,7 +404,7 @@ export function OdooExportDialog<T>({
               className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Simpan Template</span>
+              <span>{t('export.saveTemplateBtn')}</span>
             </button>
             <button
               type="button"
@@ -404,7 +415,7 @@ export function OdooExportDialog<T>({
               className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
+              <span>{t('common.reset')}</span>
             </button>
           </div>
         </div>
@@ -415,7 +426,7 @@ export function OdooExportDialog<T>({
               type="text"
               value={templateName}
               onChange={(e) => setTemplateName(e.target.value)}
-              placeholder={`Nama template kolom ${moduleLabel}`}
+              placeholder={t('export.templateNamePlaceholder', { module: moduleLabel })}
               className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100"
             />
             <button
@@ -425,14 +436,14 @@ export function OdooExportDialog<T>({
               className="px-3 py-1.5 rounded text-white font-semibold disabled:opacity-50"
               style={{ backgroundColor: accentColor }}
             >
-              Simpan
+              {t('common.save')}
             </button>
             <button
               type="button"
               onClick={() => setShowSaveForm(false)}
               className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300"
             >
-              Batal
+              {t('common.cancel')}
             </button>
           </div>
         )}
@@ -443,7 +454,7 @@ export function OdooExportDialog<T>({
           <div className="border border-slate-200 dark:border-slate-700 rounded-md flex flex-col overflow-hidden bg-slate-50/40 dark:bg-slate-800/30">
             <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Field Tersedia ({groupedAvailable.flat.length})
+                {t('export.availableFields', { count: groupedAvailable.flat.length })}
               </span>
               <div className="relative w-44">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
@@ -451,7 +462,7 @@ export function OdooExportDialog<T>({
                   type="text"
                   value={fieldSearch}
                   onChange={(e) => setFieldSearch(e.target.value)}
-                  placeholder="Cari field..."
+                  placeholder={t('export.searchFieldPlaceholder')}
                   className="w-full pl-7 pr-2 py-1 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
                 />
               </div>
@@ -459,7 +470,7 @@ export function OdooExportDialog<T>({
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {groupedAvailable.flat.length === 0 ? (
                 <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Belum ada field tersedia yang cocok dengan pencarian.
+                  {t('export.noMatchingFields')}
                 </div>
               ) : groupedAvailable.isGrouped ? (
                 groupedAvailable.groups.map((grp) => {
@@ -530,16 +541,16 @@ export function OdooExportDialog<T>({
           <div className="border border-slate-200 dark:border-slate-700 rounded-md flex flex-col overflow-hidden bg-white dark:bg-slate-900">
             <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800 flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Field Terpilih ({selectedFields.length})
+                {t('export.selectedFields', { count: selectedFields.length })}
               </span>
               <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                Gunakan panah untuk urutkan
+                {t('export.reorderHint')}
               </span>
             </div>
             <ul className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {selectedFields.length === 0 ? (
                 <li className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Pilih minimal satu kolom dari daftar sebelah kiri.
+                  {t('export.selectAtLeastOne')}
                 </li>
               ) : (
                 selectedFields.map((f, idx) => (
@@ -560,7 +571,7 @@ export function OdooExportDialog<T>({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => moveField(idx, -1)}
-                        title="Naikkan"
+                        title={t('export.moveUp')}
                         className="p-1 rounded text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 disabled:opacity-30"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
@@ -569,7 +580,7 @@ export function OdooExportDialog<T>({
                         type="button"
                         disabled={idx === selectedFields.length - 1}
                         onClick={() => moveField(idx, 1)}
-                        title="Turunkan"
+                        title={t('export.moveDown')}
                         className="p-1 rounded text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 disabled:opacity-30"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
@@ -577,7 +588,7 @@ export function OdooExportDialog<T>({
                       <button
                         type="button"
                         onClick={() => removeField(f.id)}
-                        title="Hapus kolom"
+                        title={t('export.removeCol')}
                         className="p-1 rounded text-rose-500 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -597,7 +608,7 @@ export function OdooExportDialog<T>({
             onClick={onClose}
             className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -607,7 +618,7 @@ export function OdooExportDialog<T>({
             style={{ backgroundColor: accentColor }}
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Ekspor ({exportRows.length})</span>
+            <span>{t('export.exportBtn', { count: exportRows.length })}</span>
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Printer, Settings2, X } from 'lucide-react';
+import { useI18n } from '../../lib/i18n';
 
 export interface SelectionActionItem {
   id: string;
@@ -35,11 +36,14 @@ export function OdooSelectionBar({
   primaryActions = [],
   printActions = [],
   menuActions = [],
-  printLabel = 'Cetak',
-  menuLabel = 'Tindakan',
+  printLabel,
+  menuLabel,
   disabled = false,
   className = '',
 }: OdooSelectionBarProps) {
+  const { t } = useI18n();
+  const resolvedPrintLabel = printLabel ?? t('selection.print');
+  const resolvedMenuLabel = menuLabel ?? t('selection.actions');
   const [openMenu, setOpenMenu] = useState<'print' | 'actions' | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -70,16 +74,16 @@ export function OdooSelectionBar({
       ref={rootRef}
       className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}
       role="toolbar"
-      aria-label={`${count} baris dipilih`}
+      aria-label={t('selection.ariaSelected', { count })}
     >
       {/* Selected count pill — matches Sales #017E84 style */}
       <button
         type="button"
         onClick={onClear}
-        title="Batalkan semua pilihan"
+        title={t('selection.clearTitle')}
         className="px-2.5 py-1.5 text-xs font-semibold border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] dark:border-teal-400/50 dark:bg-teal-950/60 dark:text-teal-200 hover:bg-[#d5ecee] dark:hover:bg-teal-900/70 rounded inline-flex items-center gap-1.5 transition-colors tabular-nums"
       >
-        <span>{count} dipilih</span>
+        <span>{t('selection.countSelected', { count })}</span>
         <X className="w-3.5 h-3.5" />
       </button>
 
@@ -130,7 +134,7 @@ export function OdooSelectionBar({
               className="px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{printLabel}</span>
+              <span>{resolvedPrintLabel}</span>
               <ChevronDown className="w-3 h-3" />
             </button>
             {openMenu === 'print' && (
@@ -166,7 +170,7 @@ export function OdooSelectionBar({
             className="px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
           >
             <Settings2 className="w-3.5 h-3.5" />
-            <span>{menuLabel}</span>
+            <span>{resolvedMenuLabel}</span>
             <ChevronDown className="w-3 h-3" />
           </button>
           {openMenu === 'actions' && (

@@ -1,4 +1,5 @@
 import { ReactNode } from 'react';
+import { useI18n } from '../../lib/i18n';
 import { OdooSelectionBar, OdooSelectionBarProps } from './OdooSelectionBar';
 
 export interface OdooListToolbarProps {
@@ -30,6 +31,7 @@ export function OdooListToolbar({
   hideSearchWhenSelected = false,
   className = '',
 }: OdooListToolbarProps) {
+  const { t } = useI18n();
   const isSelecting = Boolean(selection && selection.count > 0);
   const showSearch = Boolean(searchBar && (!isSelecting || !hideSearchWhenSelected));
 
@@ -42,7 +44,7 @@ export function OdooListToolbar({
         {isSelecting && selection ? (
           <OdooSelectionBar
             {...selection}
-            menuLabel={selection.menuLabel ?? 'Tindakan'}
+            menuLabel={selection.menuLabel ?? t('selection.actions')}
           />
         ) : (
           leftContent

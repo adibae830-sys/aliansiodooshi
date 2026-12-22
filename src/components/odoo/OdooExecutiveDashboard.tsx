@@ -241,7 +241,7 @@ export function OdooExecutiveDashboard({
     isCompanyAdmin || allowedMods.has('invoicing') || activeCompany?.canCrossCompanyFinance
   );
 
-  const { t, formatDate, formatPercent } = useI18n();
+  const { t, language, formatDate, formatPercent } = useI18n();
   const availableOpReports: Array<{ key: OpReportType; label: string }> = [
     ...(canAccessMod('sales') ? [{ key: 'sales_summary' as const, label: t('dash.op.salesSummary') }] : []),
     ...(canAccessMod('purchase') ? [{ key: 'purchase_summary' as const, label: t('dash.op.purchaseSummary') }] : []),
@@ -359,6 +359,7 @@ export function OdooExecutiveDashboard({
 
   const handleExportOperationalCsv = () => {
     if (!opReportData) return;
+    const isEn = language === 'en';
     const code = (activeCompany?.code || 'ERP').toLowerCase();
     const stamp = `${dateFrom}_${dateTo}`;
     const rows = Array.isArray(opReportData.rows)
@@ -366,8 +367,10 @@ export function OdooExecutiveDashboard({
       : [];
     if (opReportType === 'sales_summary') {
       csvDownload(
-        `${code}_laporan_penjualan_${stamp}.csv`,
-        ['No. SO', 'Tanggal', 'Customer', 'Lingkup', 'Status', 'Pengiriman', 'Penagihan', 'Qty Order', 'Qty Terkirim', 'Qty Ditagih', 'Nilai Order'],
+        `${code}_${isEn ? 'sales_report' : 'laporan_penjualan'}_${stamp}.csv`,
+        isEn
+          ? ['SO No.', 'Date', 'Customer', 'Scope', 'Status', 'Delivery', 'Billing', 'Qty Ordered', 'Qty Delivered', 'Qty Invoiced', 'Order Value']
+          : ['No. SO', 'Tanggal', 'Customer', 'Lingkup', 'Status', 'Pengiriman', 'Penagihan', 'Qty Order', 'Qty Terkirim', 'Qty Ditagih', 'Nilai Order'],
         rows.map((r) => [
           String(r.orderNumber || ''),
           String(r.orderDate || ''),
@@ -386,8 +389,10 @@ export function OdooExecutiveDashboard({
     }
     if (opReportType === 'purchase_summary') {
       csvDownload(
-        `${code}_laporan_pembelian_${stamp}.csv`,
-        ['No. PO', 'Lingkup', 'Supplier', 'Tanggal', 'Status', 'Qty', 'Total Biaya', 'GR Count'],
+        `${code}_${isEn ? 'purchase_report' : 'laporan_pembelian'}_${stamp}.csv`,
+        isEn
+          ? ['PO No.', 'Scope', 'Supplier', 'Date', 'Status', 'Qty', 'Total Cost', 'GR Count']
+          : ['No. PO', 'Lingkup', 'Supplier', 'Tanggal', 'Status', 'Qty', 'Total Biaya', 'GR Count'],
         rows.map((r) => [
           String(r.poNumber || ''),
           String(r.poScope || ''),
@@ -403,8 +408,10 @@ export function OdooExecutiveDashboard({
     }
     if (opReportType === 'manufacturing_summary') {
       csvDownload(
-        `${code}_laporan_produksi_${stamp}.csv`,
-        ['No. MO', 'Lot', 'Produk', 'Tahap', 'Status Bahan', 'Target', 'Produksi', 'Reject', 'Waste', 'Yield %'],
+        `${code}_${isEn ? 'production_report' : 'laporan_produksi'}_${stamp}.csv`,
+        isEn
+          ? ['MO No.', 'Lot', 'Product', 'Stage', 'Material Status', 'Target', 'Produced', 'Reject', 'Waste', 'Yield %']
+          : ['No. MO', 'Lot', 'Produk', 'Tahap', 'Status Bahan', 'Target', 'Produksi', 'Reject', 'Waste', 'Yield %'],
         rows.map((r) => [
           String(r.moNumber || ''),
           String(r.batchLotNumber || ''),
@@ -422,8 +429,10 @@ export function OdooExecutiveDashboard({
     }
     if (opReportType === 'inventory_valuation') {
       csvDownload(
-        `${code}_valuasi_stok_${todayIso}.csv`,
-        ['No. Lot', 'SKU', 'Produk', 'Kategori', 'Pemilik', 'Lokasi', 'Status', 'On Hand', 'Reserved', 'Harga Satuan', 'Valuasi IDR', 'Kadaluwarsa'],
+        `${code}_${isEn ? 'stock_valuation' : 'valuasi_stok'}_${todayIso}.csv`,
+        isEn
+          ? ['Lot No.', 'SKU', 'Product', 'Category', 'Owner', 'Location', 'Status', 'On Hand', 'Reserved', 'Unit Cost', 'Valuation IDR', 'Expiry']
+          : ['No. Lot', 'SKU', 'Produk', 'Kategori', 'Pemilik', 'Lokasi', 'Status', 'On Hand', 'Reserved', 'Harga Satuan', 'Valuasi IDR', 'Kadaluwarsa'],
         rows.map((r) => [
           String(r.lotNumber || ''),
           String(r.sku || ''),
@@ -446,8 +455,10 @@ export function OdooExecutiveDashboard({
         ? (opReportData.rejects as Array<Record<string, unknown>>)
         : [];
       csvDownload(
-        `${code}_laporan_qc_reject_${stamp}.csv`,
-        ['No. Reject', 'Sumber', 'Produk', 'Qty Reject', 'Qty Retur', 'Sisa', 'Status', 'Alasan'],
+        `${code}_${isEn ? 'qc_reject_report' : 'laporan_qc_reject'}_${stamp}.csv`,
+        isEn
+          ? ['Reject No.', 'Source', 'Product', 'Qty Rejected', 'Qty Returned', 'Remaining', 'Status', 'Reason']
+          : ['No. Reject', 'Sumber', 'Produk', 'Qty Reject', 'Qty Retur', 'Sisa', 'Status', 'Alasan'],
         rejects.map((r) => [
           String(r.rejectNumber || ''),
           String(r.rejectSource || ''),
@@ -462,12 +473,14 @@ export function OdooExecutiveDashboard({
       return;
     }
     csvDownload(
-      `${code}_laporan_pengiriman_2layer_${stamp}.csv`,
-      ['Internal DO', 'Status DO', 'Stok Terpotong', 'SO', 'Customer', 'Qty Rencana', 'Qty Aktual', 'Customer DO', 'Status SJ', 'Dampak Stok SJ'],
+      `${code}_${isEn ? '2layer_delivery_report' : 'laporan_pengiriman_2layer'}_${stamp}.csv`,
+      isEn
+        ? ['Internal DO', 'DO Status', 'Stock Deducted', 'SO', 'Customer', 'Planned Qty', 'Actual Qty', 'Customer DO', 'DN Status', 'DN Stock Impact']
+        : ['Internal DO', 'Status DO', 'Stok Terpotong', 'SO', 'Customer', 'Qty Rencana', 'Qty Aktual', 'Customer DO', 'Status SJ', 'Dampak Stok SJ'],
       rows.map((r) => [
         String(r.doNumber || ''),
         String(r.doStatus || ''),
-        r.stockDeducted ? 'Ya (1x)' : 'Belum',
+        r.stockDeducted ? (isEn ? 'Yes (1x)' : 'Ya (1x)') : isEn ? 'No' : 'Belum',
         String(r.soNumber || ''),
         String(r.customerName || ''),
         Number(r.totalQtyPlanned || 0),

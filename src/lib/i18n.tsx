@@ -657,6 +657,156 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Pengaturan aplikasi & akun berhasil disimpan.',
     en: 'Application & account settings saved successfully.',
   },
+
+  // Common UI extra
+  'common.companyLogoAlt': { id: 'Logo perusahaan', en: 'Company logo' },
+  'common.delete': { id: 'Hapus', en: 'Delete' },
+  'common.search': { id: 'Cari', en: 'Search' },
+  'common.edit': { id: 'Ubah', en: 'Edit' },
+  'common.add': { id: 'Tambah', en: 'Add' },
+  'common.confirm': { id: 'Konfirmasi', en: 'Confirm' },
+  'common.yes': { id: 'Ya', en: 'Yes' },
+  'common.no': { id: 'Tidak', en: 'No' },
+  'common.back': { id: 'Kembali', en: 'Back' },
+  'common.next': { id: 'Berikutnya', en: 'Next' },
+  'common.previous': { id: 'Sebelumnya', en: 'Previous' },
+  'common.none': { id: 'Tidak ada', en: 'None' },
+  'common.empty': { id: 'Kosong', en: 'Empty' },
+  'common.general': { id: 'Umum', en: 'General' },
+  'common.unsyncedReload': {
+    id: 'Data belum tersinkron, klik untuk muat ulang',
+    en: 'Data not synced yet, click to reload',
+  },
+  'common.minOneCompany': {
+    id: 'Minimal satu perusahaan harus tetap dicentang',
+    en: 'At least one company must remain selected',
+  },
+  'common.hideCompanyData': {
+    id: 'Sembunyikan data {name}',
+    en: 'Hide {name} data',
+  },
+  'common.showCompanyData': {
+    id: 'Tampilkan juga data {name}',
+    en: 'Also show {name} data',
+  },
+
+  // Skeleton loaders
+  'skeleton.tableLabel': { id: 'Memuat data tabel', en: 'Loading table data' },
+  'skeleton.cardsLabel': { id: 'Memuat kartu data', en: 'Loading data cards' },
+  'skeleton.statLabel': { id: 'Memuat ringkasan', en: 'Loading summary' },
+  'skeleton.statSr': { id: 'Memuat ringkasan...', en: 'Loading summary...' },
+  'skeleton.formLabel': { id: 'Memuat formulir', en: 'Loading form' },
+  'skeleton.formSr': { id: 'Memuat formulir...', en: 'Loading form...' },
+  'skeleton.appLabel': { id: 'Memuat aplikasi', en: 'Loading application' },
+  'skeleton.appSr': { id: 'Memuat aplikasi...', en: 'Loading application...' },
+
+  // Shared Selection Bar & List Toolbar
+  'selection.ariaSelected': { id: '{count} baris dipilih', en: '{count} rows selected' },
+  'selection.clearTitle': { id: 'Batalkan semua pilihan', en: 'Clear all selections' },
+  'selection.countSelected': { id: '{count} dipilih', en: '{count} selected' },
+  'selection.print': { id: 'Cetak', en: 'Print' },
+  'selection.actions': { id: 'Tindakan', en: 'Actions' },
+
+  // Shared Search Bar & Empty State
+  'search.placeholder': { id: 'Cari ...', en: 'Search ...' },
+  'search.saveFavorite': { id: 'Simpan pencarian', en: 'Save current search' },
+  'search.openPanelHint': {
+    id: 'Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit',
+    en: 'Double-click to open Filters, Group By & Favorites menu',
+  },
+  'search.openPanelTooltip': {
+    id: 'Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)',
+    en: 'Open Filters, Group By & Favorites (or double-click the search box)',
+  },
+  'search.removeFilterAria': { id: 'Hapus filter {label}', en: 'Remove filter {label}' },
+  'search.clear': { id: 'Hapus pencarian', en: 'Clear search' },
+  'search.filterHeading': { id: 'Filter', en: 'Filters' },
+  'search.customFilterBtn': { id: 'Filter Kustom...', en: 'Add Custom Filter...' },
+  'search.containsPlaceholder': { id: 'Mengandung teks...', en: 'Contains text...' },
+  'search.applyFilter': { id: 'Terapkan Filter', en: 'Apply Filter' },
+  'search.groupByHeading': { id: 'Dikelompokkan berdasarkan', en: 'Group By' },
+  'search.customGroupHeading': { id: 'Kelompok Kustom', en: 'Custom Groups' },
+  'search.favoritesHeading': { id: 'Favorit', en: 'Favorites' },
+  'search.favNamePlaceholder': {
+    id: 'Nama pencarian favorit...',
+    en: 'Favorite search name...',
+  },
+  'search.deleteFavorite': { id: 'Hapus favorit', en: 'Delete favorite' },
+  'search.doubleClickHint': {
+    id: 'Klik 2x bilah pencarian kapan saja untuk membuka menu ini.',
+    en: 'Double-click the search bar anytime to open this menu.',
+  },
+  'search.emptyNoMatch': {
+    id: 'Tidak ada hasil yang cocok',
+    en: 'No matching results found',
+  },
+  'search.emptyNoData': { id: 'Belum ada data', en: 'No records yet' },
+  'search.emptyHint': {
+    id: 'Coba ubah kata kunci pencarian atau hapus filter yang aktif.',
+    en: 'Try changing your search keyword or clearing active filters.',
+  },
+  'search.resetBtn': {
+    id: 'Reset Pencarian & Filter',
+    en: 'Reset Search & Filters',
+  },
+
+  // Shared Export Dialog
+  'export.title': { id: 'Ekspor Data {module}', en: 'Export {module} Data' },
+  'export.modeSelected': {
+    id: 'Mengekspor {count} baris terpilih',
+    en: 'Exporting {count} selected rows',
+  },
+  'export.modeFiltered': {
+    id: 'Mengekspor semua hasil filter ({count} baris)',
+    en: 'Exporting all filtered results ({count} rows)',
+  },
+  'export.successToast': {
+    id: 'Berhasil mengekspor {rows} data {module} ({cols} kolom) ke {file}.',
+    en: 'Exported {rows} {module} records ({cols} columns) to {file}.',
+  },
+  'export.closeAria': { id: 'Tutup dialog ekspor', en: 'Close export dialog' },
+  'export.formatLabel': { id: 'Format:', en: 'Format:' },
+  'export.templatePlaceholder': { id: 'Template kolom...', en: 'Column templates...' },
+  'export.defaultTemplateOption': {
+    id: 'Default ({count} kolom)',
+    en: 'Default ({count} columns)',
+  },
+  'export.deleteTemplateTitle': {
+    id: 'Hapus template terpilih',
+    en: 'Delete selected template',
+  },
+  'export.saveTemplateBtn': { id: 'Simpan Template', en: 'Save Template' },
+  'export.templateNamePlaceholder': {
+    id: 'Nama template kolom {module}',
+    en: '{module} column template name',
+  },
+  'export.availableFields': {
+    id: 'Field Tersedia ({count})',
+    en: 'Available Fields ({count})',
+  },
+  'export.searchFieldPlaceholder': { id: 'Cari field...', en: 'Search fields...' },
+  'export.noMatchingFields': {
+    id: 'Belum ada field tersedia yang cocok dengan pencarian.',
+    en: 'No available fields match your search.',
+  },
+  'export.selectedFields': {
+    id: 'Field Terpilih ({count})',
+    en: 'Selected Fields ({count})',
+  },
+  'export.reorderHint': {
+    id: 'Gunakan panah untuk urutkan',
+    en: 'Use arrows to reorder',
+  },
+  'export.selectAtLeastOne': {
+    id: 'Pilih minimal satu kolom dari daftar sebelah kiri.',
+    en: 'Select at least one column from the list on the left.',
+  },
+  'export.moveUp': { id: 'Naikkan', en: 'Move up' },
+  'export.moveDown': { id: 'Turunkan', en: 'Move down' },
+  'export.removeCol': { id: 'Hapus kolom', en: 'Remove column' },
+  'export.exportBtn': { id: 'Ekspor ({count})', en: 'Export ({count})' },
+  'common.syncing': { id: 'Menyinkronkan...', en: 'Syncing...' },
+  'toast.loadErpErr': { id: 'Gagal memuat data ERP.', en: 'Failed to load ERP data.' },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {
@@ -820,6 +970,10 @@ const MENU_LABEL_EN: Record<string, string> = {
   'Tampilan & Modul': 'Appearance & Modules',
   'User & Akun Tim': 'Users & Team Accounts',
   'API Eksternal & Webhook': 'External APIs & Webhooks',
+  Perencanaan: 'Planning',
+  'Jadwal Produksi (PPIC)': 'Production Schedule (PPIC)',
+  'Workcenter & Pengaturan Produksi': 'Workcenters & Production Settings',
+  'Template Cetak Dokumen': 'Document Print Templates',
 };
 
 export function translateMenuText(lang: PreferenceLanguage, text?: string): string {
