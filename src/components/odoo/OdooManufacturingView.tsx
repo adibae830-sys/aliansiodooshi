@@ -22,6 +22,7 @@ import {
   formatDate,
   formatIDR,
   formatQty,
+  getStateLabel,
   MO_MATERIAL_LABEL,
   MO_STAGE_LABEL,
 } from '../../lib/format';
@@ -309,12 +310,12 @@ interface OdooManufacturingViewProps {
 }
 
 const MO_STAGES = [
-  { key: 'draft', label: 'Draft (PPIC)' },
-  { key: 'material_check', label: 'Cek Bahan' },
-  { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
-  { key: 'filling_packaging', label: 'Filling & Kemas' },
-  { key: 'qc_passed', label: 'Lolos QC' },
-  { key: 'done', label: 'Selesai' },
+  { key: 'draft', labelKey: 'manufacturing.sub.stageDraftFull' },
+  { key: 'material_check', labelKey: 'manufacturing.sub.stageCheckMat' },
+  { key: 'weighing_mixing', labelKey: 'manufacturing.sub.stageWeighing' },
+  { key: 'filling_packaging', labelKey: 'manufacturing.sub.stageFilling' },
+  { key: 'qc_passed', labelKey: 'manufacturing.sub.stageQcPassed' },
+  { key: 'done', labelKey: 'manufacturing.sub.stageDone' },
 ];
 
 type MoColumnKey =
@@ -332,20 +333,20 @@ type MoColumnKey =
 
 const MO_OPTIONAL_COLUMNS: Array<{
   key: MoColumnKey;
-  label: string;
+  labelKey: string;
   defaultVisible: boolean;
 }> = [
-  { key: 'start', label: 'Mulai', defaultVisible: true },
-  { key: 'product', label: 'Produk', defaultVisible: true },
-  { key: 'nextActivity', label: 'Aktivitas Berikutnya', defaultVisible: true },
-  { key: 'source', label: 'Sumber', defaultVisible: true },
-  { key: 'batchLot', label: 'Lot / Batch', defaultVisible: false },
-  { key: 'bomCode', label: 'Formula BoM', defaultVisible: false },
-  { key: 'clientName', label: 'Klien Maklon', defaultVisible: false },
-  { key: 'componentStatus', label: 'Status Komponen', defaultVisible: true },
-  { key: 'qty', label: 'Kuantitas', defaultVisible: true },
-  { key: 'unit', label: 'Unit', defaultVisible: true },
-  { key: 'status', label: 'Status', defaultVisible: true },
+  { key: 'start', labelKey: 'manufacturing.view.colStart', defaultVisible: true },
+  { key: 'product', labelKey: 'manufacturing.view.colProduct', defaultVisible: true },
+  { key: 'nextActivity', labelKey: 'manufacturing.view.colNextActivity', defaultVisible: true },
+  { key: 'source', labelKey: 'manufacturing.view.colSource', defaultVisible: true },
+  { key: 'batchLot', labelKey: 'manufacturing.view.colBatchLot', defaultVisible: false },
+  { key: 'bomCode', labelKey: 'manufacturing.view.colBomCode', defaultVisible: false },
+  { key: 'clientName', labelKey: 'manufacturing.view.colClientName', defaultVisible: false },
+  { key: 'componentStatus', labelKey: 'manufacturing.view.colComponentStatus', defaultVisible: true },
+  { key: 'qty', labelKey: 'manufacturing.view.colQty', defaultVisible: true },
+  { key: 'unit', labelKey: 'manufacturing.view.colUnit', defaultVisible: true },
+  { key: 'status', labelKey: 'common.status', defaultVisible: true },
 ];
 
 const STORAGE_MO_COLS_KEY = 'herbamaklon_mrp_list_cols_v1';
@@ -416,7 +417,7 @@ export function OdooManufacturingView({
   onReceiveSubcontractPo,
   onBulkReplaceBomComponent,
 }: OdooManufacturingViewProps) {
-  useI18n();
+  const { t, language } = useI18n();
   const [viewMode, setViewMode] = useState<
     'list' | 'kanban' | 'calendar' | 'pivot' | 'graph' | 'activity' | 'form'
   >(initialMoId ? 'form' : 'list');
@@ -743,11 +744,11 @@ export function OdooManufacturingView({
 
   const moExportFields = useMemo<Array<ExportDialogField<ManufacturingOrder>>>(
     () => [
-      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (mo) => mo.moNumber },
-      { id: 'startDate', label: 'Mulai', defaultSelected: true, getter: (mo) => mo.scheduledDate || '' },
+      { id: 'reference', label: t('manufacturing.view.colRef'), defaultSelected: true, getter: (mo) => mo.moNumber },
+      { id: 'startDate', label: t('manufacturing.view.colStart'), defaultSelected: true, getter: (mo) => mo.scheduledDate || '' },
       {
         id: 'product',
-        label: 'Produk',
+        label: t('manufacturing.view.colProduct'),
         defaultSelected: true,
         getter: (mo) => {
           const prod = productMap.get(mo.productId);
@@ -756,60 +757,60 @@ export function OdooManufacturingView({
       },
       {
         id: 'nextActivity',
-        label: 'Aktivitas Berikutnya',
+        label: t('manufacturing.view.colNextActivity'),
         defaultSelected: true,
-        getter: (mo) => deriveMoNextActivity(mo, data),
+        getter: (mo) => deriveMoNextActivity(mo, data, language),
       },
       {
         id: 'source',
-        label: 'Sumber',
+        label: t('manufacturing.view.colSource'),
         defaultSelected: true,
         getter: (mo) => formatMoSource(mo, soMap, partnerMap, data),
       },
       {
         id: 'componentStatus',
-        label: 'Status Komponen',
+        label: t('manufacturing.view.colComponentStatus'),
         defaultSelected: true,
-        getter: (mo) => getMoComponentPresentation(mo.materialStatus).label,
+        getter: (mo) => getMoComponentPresentation(mo.materialStatus, language).label,
       },
       {
         id: 'qty',
-        label: 'Kuantitas',
+        label: t('manufacturing.view.colQty'),
         defaultSelected: true,
         getter: (mo) => Number(mo.qtyToProduce || 0),
       },
       {
         id: 'unit',
-        label: 'Unit',
+        label: t('manufacturing.view.colUnit'),
         defaultSelected: true,
         getter: (mo) => productMap.get(mo.productId)?.uom || 'Unit',
       },
       {
         id: 'status',
-        label: 'Status',
+        label: t('common.status'),
         defaultSelected: true,
-        getter: (mo) => getMoStatusPresentation(mo.stage).label,
+        getter: (mo) => getMoStatusPresentation(mo.stage, language).label,
       },
       {
         id: 'batchLot',
-        label: 'Lot / Batch',
+        label: t('manufacturing.view.colBatchLot'),
         getter: (mo) => mo.batchLotNumber || '',
       },
       {
         id: 'bomCode',
-        label: 'Kode BoM',
+        label: t('manufacturing.view.expBomCode'),
         getter: (mo) => (mo.bomId ? bomMap.get(mo.bomId)?.code || '' : ''),
       },
       {
         id: 'clientName',
-        label: 'Klien / Brand',
+        label: t('manufacturing.view.expClientBrand'),
         getter: (mo) => {
           const so = mo.salesOrderId ? soMap.get(mo.salesOrderId) : undefined;
           return so ? partnerMap.get(so.clientId)?.name || '' : '';
         },
       },
     ],
-    [data, productMap, soMap, partnerMap, bomMap]
+    [data, productMap, soMap, partnerMap, bomMap, t, language]
   );
 
   const groupedMos = useMemo(() => {
@@ -817,17 +818,17 @@ export function OdooManufacturingView({
     if (!groupBy) return [{ label: '', rows: sourceRows }];
     const map = new Map<string, ManufacturingOrder[]>();
     sourceRows.forEach((mo) => {
-      let label = 'Lainnya';
+      let label = t('manufacturing.view.grpOther');
       if (groupBy === 'product') {
-        label = productMap.get(mo.productId)?.name || 'Produk';
+        label = productMap.get(mo.productId)?.name || t('manufacturing.bom.fallbackProduct');
       } else if (groupBy === 'client') {
-        label = partnerMap.get(mo.clientId)?.name || 'Klien';
+        label = partnerMap.get(mo.clientId)?.name || t('manufacturing.bom.fallbackClient');
       } else if (groupBy === 'stage') {
-        label = MO_STAGE_LABEL[mo.stage]?.label || mo.stage;
+        label = getStateLabel(MO_STAGE_LABEL, mo.stage, language).label;
       } else if (groupBy === 'materialStatus') {
-        label = MO_MATERIAL_LABEL[mo.materialStatus]?.label || mo.materialStatus;
+        label = getStateLabel(MO_MATERIAL_LABEL, mo.materialStatus, language).label;
       } else if (groupBy === 'bom') {
-        label = bomMap.get(mo.bomId)?.code || 'Formula BoM';
+        label = bomMap.get(mo.bomId)?.code || t('manufacturing.view.colBomCode');
       } else if (groupBy === 'date_year') {
         label = mo.scheduledDate.slice(0, 4);
       } else if (groupBy === 'date_month') {
@@ -840,7 +841,7 @@ export function OdooManufacturingView({
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredMos, paginatedMos, groupBy, data.products, data.partners, data.boms]);
+  }, [filteredMos, paginatedMos, groupBy, data.products, data.partners, data.boms, t, language]);
 
   const filteredBoms = data.boms.filter((b) => {
     const fg = productMap.get(b.productId)?.name || '';
@@ -877,18 +878,18 @@ export function OdooManufacturingView({
     if (!groupBy) return [{ label: '', rows: filteredBoms }];
     const map = new Map<string, Bom[]>();
     filteredBoms.forEach((b) => {
-      let label = 'Lainnya';
-      if (groupBy === 'product') label = productMap.get(b.productId)?.name || 'Produk';
+      let label = t('manufacturing.view.grpOther');
+      if (groupBy === 'product') label = productMap.get(b.productId)?.name || t('manufacturing.bom.fallbackProduct');
       else if (groupBy === 'client')
-        label = b.clientId ? partnerMap.get(b.clientId)?.name || 'Klien' : 'Formula Umum';
-      else if (groupBy === 'dosageForm') label = b.dosageForm || 'Lainnya';
-      else if (groupBy === 'bpomStatus') label = b.bpomStatus || 'Belum Terdaftar';
+        label = b.clientId ? partnerMap.get(b.clientId)?.name || t('manufacturing.bom.fallbackClient') : t('manufacturing.bom.generalFormula');
+      else if (groupBy === 'dosageForm') label = b.dosageForm || t('manufacturing.view.grpOther');
+      else if (groupBy === 'bpomStatus') label = b.bpomStatus || t('manufacturing.view.grpUnregistered');
       const list = map.get(label) || [];
       list.push(b);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredBoms, groupBy, data.products, data.partners]);
+  }, [filteredBoms, groupBy, data.products, data.partners, t]);
 
   const filteredProducts = data.products.filter((p) => {
     for (const fk of activeFilters) {
@@ -923,15 +924,15 @@ export function OdooManufacturingView({
           ? p.category
           : groupBy === 'ownership'
             ? p.ownership === 'client_consigned'
-              ? 'Titipan Klien'
-              : 'Stok Pabrik'
+              ? t('manufacturing.bom.sourceClient')
+              : t('manufacturing.bom.sourceFactory')
             : p.uom;
       const list = map.get(label) || [];
       list.push(p);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredProducts, groupBy]);
+  }, [filteredProducts, groupBy, t]);
 
   const openMoForm = (mo: ManufacturingOrder) => {
     setSelectedMoId(mo.id);
@@ -939,12 +940,12 @@ export function OdooManufacturingView({
   };
 
   const subTitleMap: Record<ManufacturingSubMenu, string> = {
-    operations: 'Manufacturing Orders',
-    planning: 'Perencanaan Produksi (PPIC)',
-    bom: 'Bills of Materials (Formula Herbal)',
-    products: 'Produk & Bahan Baku',
-    reporting: 'Laporan Produksi',
-    config: 'Konfigurasi Produksi & Workcenter',
+    operations: t('manufacturing.view.titleOperations'),
+    planning: t('manufacturing.view.titlePlanning'),
+    bom: t('manufacturing.view.titleBom'),
+    products: t('manufacturing.view.titleProducts'),
+    reporting: t('manufacturing.view.titleReporting'),
+    config: t('manufacturing.view.titleConfig'),
   };
 
   if (subMenu === 'products' && productFormMode !== 'list') {
@@ -1092,7 +1093,7 @@ export function OdooManufacturingView({
               style={{ backgroundColor: accentColor }}
               className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
             </button>
           )}
           {subMenu === 'operations' && viewMode === 'list' && selectedCount > 0 && (
@@ -1102,7 +1103,7 @@ export function OdooManufacturingView({
               menuActions={[
                 {
                   id: 'export',
-                  label: 'Ekspor (XLSX / CSV)',
+                  label: t('manufacturing.view.exportAction'),
                   icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                   onClick: () => setShowExportModal(true),
                 },
@@ -1116,7 +1117,7 @@ export function OdooManufacturingView({
               style={{ backgroundColor: accentColor }}
               className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
             </button>
           )}
           {!isTradingCompany && subMenu === 'products' && (
@@ -1129,12 +1130,12 @@ export function OdooManufacturingView({
               style={{ backgroundColor: accentColor }}
               className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
             </button>
           )}
           {isTradingCompany && (
             <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold inline-flex items-center gap-1.5">
-              <Lock className="w-3 h-3" /> Read-Only Trading (Dikelola PT SHI)
+              <Lock className="w-3 h-3" /> {t('manufacturing.view.readOnlyTrading')}
             </span>
           )}
 
@@ -1176,8 +1177,8 @@ export function OdooManufacturingView({
                 <button
                   type="button"
                   onClick={() => setOptionsMenuOpen((prev) => !prev)}
-                  aria-label="Opsi Manufacturing Orders"
-                  title="Opsi Daftar Manufacturing Orders"
+                  aria-label={t('manufacturing.view.optionsAria')}
+                  title={t('manufacturing.view.optionsTitle')}
                   className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
                 >
                   <MoreVertical className="w-4 h-4" />
@@ -1193,7 +1194,14 @@ export function OdooManufacturingView({
                       className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
                     >
                       <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Ekspor Data ({selectedCount > 0 ? `${selectedCount} dipilih` : `${filteredMos.length} MO`})</span>
+                      <span>
+                        {t('manufacturing.view.exportDataCount', {
+                          label:
+                            selectedCount > 0
+                              ? t('selection.countSelected', { count: selectedCount })
+                              : `${filteredMos.length} MO`,
+                        })}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -1208,8 +1216,8 @@ export function OdooManufacturingView({
                       className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                     >
                       {activeFilters.includes('todo')
-                        ? 'Tampilkan Semua (Termasuk Selesai)'
-                        : 'Aktifkan Filter Todo'}
+                        ? t('manufacturing.view.optShowAllTodo')
+                        : t('manufacturing.view.optEnableTodo')}
                     </button>
                     <button
                       type="button"
@@ -1222,7 +1230,7 @@ export function OdooManufacturingView({
                       }}
                       className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                     >
-                      Reset Filter &amp; Pencarian
+                      {t('manufacturing.view.optResetFilters')}
                     </button>
                     {onChangeSubMenu && (
                       <>
@@ -1235,7 +1243,7 @@ export function OdooManufacturingView({
                           }}
                           className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                         >
-                          Buka Formula (BoM)
+                          {t('manufacturing.view.optOpenBom')}
                         </button>
                         <button
                           type="button"
@@ -1245,7 +1253,7 @@ export function OdooManufacturingView({
                           }}
                           className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                         >
-                          Buka Laporan Produksi
+                          {t('manufacturing.view.optOpenReporting')}
                         </button>
                       </>
                     )}
@@ -1267,32 +1275,32 @@ export function OdooManufacturingView({
               subMenu === 'operations'
                 ? [
                     [
-                      { key: 'todo', label: 'Todo' },
-                      { key: 'starred', label: 'Favorit / Berbintang' },
+                      { key: 'todo', label: t('manufacturing.view.fltTodo') },
+                      { key: 'starred', label: t('manufacturing.view.fltStarred') },
                     ],
                     [
-                      { key: 'draft', label: 'Draft (PPIC)' },
-                      { key: 'material_check', label: 'Dikonfirmasi / Cek Bahan' },
-                      { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
-                      { key: 'filling_packaging', label: 'Filling & Kemas' },
-                      { key: 'qc_passed', label: 'Lolos QC' },
-                      { key: 'done', label: 'Selesai' },
-                      { key: 'cancelled', label: 'Dibatalkan' },
+                      { key: 'draft', label: t('manufacturing.sub.stageDraftFull') },
+                      { key: 'material_check', label: t('manufacturing.sub.stageConfirmedCheckMat') },
+                      { key: 'weighing_mixing', label: t('manufacturing.sub.stageWeighing') },
+                      { key: 'filling_packaging', label: t('manufacturing.sub.stageFilling') },
+                      { key: 'qc_passed', label: t('manufacturing.sub.stageQcPassed') },
+                      { key: 'done', label: t('manufacturing.sub.stageDone') },
+                      { key: 'cancelled', label: t('manufacturing.sub.stageCancelled') },
                     ],
                     [
-                      { key: 'material_ready', label: 'Bahan Tersedia' },
-                      { key: 'waiting_material', label: 'Kurang Bahan' },
-                      { key: 'late', label: 'Terlambat' },
+                      { key: 'material_ready', label: t('manufacturing.view.fltMatReady') },
+                      { key: 'waiting_material', label: t('manufacturing.view.fltWaitingMat') },
+                      { key: 'late', label: t('manufacturing.view.fltLate') },
                     ],
                     [
                       {
                         key: 'scheduled_date',
-                        label: 'Tanggal Terjadwal',
+                        label: t('manufacturing.view.fltScheduledDate'),
                         children: [
-                          { key: 'date_today', label: 'Hari Ini' },
-                          { key: 'date_7d', label: '7 Hari Terakhir' },
-                          { key: 'date_month', label: 'Bulan Ini' },
-                          { key: 'date_year', label: 'Tahun Ini' },
+                          { key: 'date_today', label: t('manufacturing.view.fltToday') },
+                          { key: 'date_7d', label: t('manufacturing.view.fltLast7d') },
+                          { key: 'date_month', label: t('manufacturing.view.fltThisMonth') },
+                          { key: 'date_year', label: t('manufacturing.view.fltThisYear') },
                         ],
                       },
                     ],
@@ -1300,23 +1308,23 @@ export function OdooManufacturingView({
                 : subMenu === 'bom'
                   ? [
                       [
-                        { key: 'has_client', label: 'Formula Khusus Klien' },
-                        { key: 'general', label: 'Formula Umum' },
+                        { key: 'has_client', label: t('manufacturing.bom.filterHasClient') },
+                        { key: 'general', label: t('manufacturing.bom.generalFormula') },
                       ],
                       [
-                        { key: 'bpom_ok', label: 'Terdaftar BPOM' },
-                        { key: 'capsule_tablet', label: 'Kapsul / Tablet' },
+                        { key: 'bpom_ok', label: t('manufacturing.view.fltBpomOk') },
+                        { key: 'capsule_tablet', label: t('manufacturing.bom.filterCapsuleTablet') },
                       ],
                     ]
                   : [
                       [
-                        { key: 'finished_good', label: 'Produk Jadi' },
-                        { key: 'raw_material', label: 'Bahan Baku Herbal' },
-                        { key: 'packaging', label: 'Kemasan & Botol' },
+                        { key: 'finished_good', label: t('manufacturing.view.fltFinishedGood') },
+                        { key: 'raw_material', label: t('manufacturing.view.fltRawMaterial') },
+                        { key: 'packaging', label: t('manufacturing.view.fltPackaging') },
                       ],
                       [
-                        { key: 'factory', label: 'Milik Pabrik' },
-                        { key: 'client_consigned', label: 'Titipan Klien' },
+                        { key: 'factory', label: t('manufacturing.view.fltFactory') },
+                        { key: 'client_consigned', label: t('manufacturing.view.fltClientConsigned') },
                       ],
                     ]
             }
@@ -1329,22 +1337,22 @@ export function OdooManufacturingView({
             customFilterFields={
               subMenu === 'operations'
                 ? [
-                    { key: 'moNumber', label: 'Referensi MO' },
-                    { key: 'product', label: 'Produk Jadi' },
-                    { key: 'client', label: 'Klien Maklon' },
-                    { key: 'batchLot', label: 'Nomor Lot Batch' },
+                    { key: 'moNumber', label: t('manufacturing.view.cfMoRef') },
+                    { key: 'product', label: t('manufacturing.view.cfFinishedGood') },
+                    { key: 'client', label: t('manufacturing.view.colClientName') },
+                    { key: 'batchLot', label: t('manufacturing.view.cfBatchLot') },
                   ]
                 : subMenu === 'bom'
                   ? [
-                      { key: 'code', label: 'Kode BoM' },
-                      { key: 'product', label: 'Produk Jadi' },
-                      { key: 'client', label: 'Klien Pemilik' },
-                      { key: 'dosageForm', label: 'Bentuk Sediaan' },
+                      { key: 'code', label: t('manufacturing.view.cfBomCode') },
+                      { key: 'product', label: t('manufacturing.view.cfFinishedGood') },
+                      { key: 'client', label: t('manufacturing.bom.ownerClient') },
+                      { key: 'dosageForm', label: t('manufacturing.bom.dosageForm') },
                     ]
                   : [
-                      { key: 'name', label: 'Nama Produk / Bahan' },
+                      { key: 'name', label: t('manufacturing.view.cfProductName') },
                       { key: 'sku', label: 'SKU' },
-                      { key: 'uom', label: 'Satuan' },
+                      { key: 'uom', label: t('manufacturing.view.cfUom') },
                     ]
             }
             customFilters={customFilters}
@@ -1357,32 +1365,32 @@ export function OdooManufacturingView({
             groupOptions={
               subMenu === 'operations'
                 ? [
-                    { key: 'product', label: 'Produk' },
-                    { key: 'client', label: 'Klien Maklon' },
-                    { key: 'stage', label: 'Tahap Produksi' },
-                    { key: 'materialStatus', label: 'Kesiapan Bahan' },
+                    { key: 'product', label: t('manufacturing.view.colProduct') },
+                    { key: 'client', label: t('manufacturing.view.colClientName') },
+                    { key: 'stage', label: t('manufacturing.view.grpStage') },
+                    { key: 'materialStatus', label: t('manufacturing.view.grpMatStatus') },
                     {
                       key: 'scheduled_grp',
-                      label: 'Tanggal Terjadwal',
+                      label: t('manufacturing.view.fltScheduledDate'),
                       children: [
-                        { key: 'date_year', label: 'Tahun' },
-                        { key: 'date_month', label: 'Bulan' },
-                        { key: 'date_day', label: 'Hari' },
+                        { key: 'date_year', label: t('manufacturing.view.grpYear') },
+                        { key: 'date_month', label: t('manufacturing.view.grpMonth') },
+                        { key: 'date_day', label: t('manufacturing.view.grpDay') },
                       ],
                     },
-                    { key: 'bom', label: 'Formula BoM', section: 'custom' },
+                    { key: 'bom', label: t('manufacturing.view.colBomCode'), section: 'custom' },
                   ]
                 : subMenu === 'bom'
                   ? [
-                      { key: 'product', label: 'Produk Jadi' },
-                      { key: 'client', label: 'Klien Pemilik' },
-                      { key: 'dosageForm', label: 'Bentuk Sediaan' },
-                      { key: 'bpomStatus', label: 'Status BPOM' },
+                      { key: 'product', label: t('manufacturing.view.cfFinishedGood') },
+                      { key: 'client', label: t('manufacturing.bom.ownerClient') },
+                      { key: 'dosageForm', label: t('manufacturing.bom.dosageForm') },
+                      { key: 'bpomStatus', label: t('manufacturing.bom.bpomStatus') },
                     ]
                   : [
-                      { key: 'category', label: 'Kategori' },
-                      { key: 'ownership', label: 'Kepemilikan Stok' },
-                      { key: 'uom', label: 'Satuan' },
+                      { key: 'category', label: t('manufacturing.view.grpCategory') },
+                      { key: 'ownership', label: t('manufacturing.view.grpOwnership') },
+                      { key: 'uom', label: t('manufacturing.view.cfUom') },
                     ]
             }
             groupBy={groupBy}
@@ -1407,24 +1415,24 @@ export function OdooManufacturingView({
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Kembali ke Daftar</span>
+              <span>{t('manufacturing.view.backToList')}</span>
             </button>
           )}
 
           {subMenu === 'operations' && viewMode !== 'form' && (
             <div
               role="group"
-              aria-label="Mode tampilan Manufacturing Orders"
+              aria-label={t('manufacturing.view.viewModeAria')}
               className="inline-flex items-center border border-slate-200 rounded-md overflow-hidden bg-white"
             >
               {(
                 [
-                  { key: 'list', icon: List, title: 'Tampilan Daftar' },
-                  { key: 'kanban', icon: Columns3, title: 'Tampilan Kanban' },
-                  { key: 'calendar', icon: CalendarIcon, title: 'Tampilan Kalender' },
-                  { key: 'pivot', icon: Table2, title: 'Tampilan Pivot' },
-                  { key: 'graph', icon: TrendingUp, title: 'Tampilan Grafik' },
-                  { key: 'activity', icon: Clock, title: 'Tampilan Aktivitas' },
+                  { key: 'list', icon: List, title: t('manufacturing.view.modeList') },
+                  { key: 'kanban', icon: Columns3, title: t('manufacturing.view.modeKanban') },
+                  { key: 'calendar', icon: CalendarIcon, title: t('manufacturing.view.modeCalendar') },
+                  { key: 'pivot', icon: Table2, title: t('manufacturing.view.modePivot') },
+                  { key: 'graph', icon: TrendingUp, title: t('manufacturing.view.modeGraph') },
+                  { key: 'activity', icon: Clock, title: t('manufacturing.view.modeActivity') },
                 ] as const
               ).map((item, idx) => {
                 const Icon = item.icon;
@@ -1473,53 +1481,53 @@ export function OdooManufacturingView({
                             <input
                               ref={moHeaderCheckboxRef}
                               type="checkbox"
-                              aria-label="Pilih semua Manufacturing Order di halaman ini"
+                              aria-label={t('manufacturing.view.selectAllPageAria')}
                               checked={allPageSelected}
                               onChange={toggleSelectAllOnPage}
                               className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
                             />
                           </th>
-                          <th className="py-2.5 px-2 w-8" title="Favorit" />
-                          <th className="py-2.5 px-3 whitespace-nowrap">Referensi</th>
+                          <th className="py-2.5 px-2 w-8" title={t('manufacturing.view.favoriteTitle')} />
+                          <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colRef')}</th>
                           {visibleCols.start && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Mulai</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colStart')}</th>
                           )}
                           {visibleCols.product && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Produk</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colProduct')}</th>
                           )}
                           {visibleCols.nextActivity && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Aktivitas Berikutnya</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colNextActivity')}</th>
                           )}
                           {visibleCols.source && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Sumber</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colSource')}</th>
                           )}
                           {visibleCols.batchLot && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Lot / Batch</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colBatchLot')}</th>
                           )}
                           {visibleCols.bomCode && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Formula BoM</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colBomCode')}</th>
                           )}
                           {visibleCols.clientName && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Klien Maklon</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colClientName')}</th>
                           )}
                           {visibleCols.componentStatus && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Status Komponen</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colComponentStatus')}</th>
                           )}
                           {visibleCols.qty && (
-                            <th className="py-2.5 px-3 text-right whitespace-nowrap">Kuantitas</th>
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">{t('manufacturing.view.colQty')}</th>
                           )}
                           {visibleCols.unit && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Unit</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colUnit')}</th>
                           )}
                           {visibleCols.status && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">{t('common.status')}</th>
                           )}
                           <th ref={colMenuRef} className="py-2.5 pl-2 pr-4 w-10 text-right relative">
                             <button
                               type="button"
                               onClick={() => setColMenuOpen((prev) => !prev)}
-                              title="Atur kolom tabel"
-                              aria-label="Atur kolom tabel"
+                              title={t('manufacturing.view.colsMenuTitle')}
+                              aria-label={t('manufacturing.view.colsMenuTitle')}
                               className={`p-1 rounded transition-colors ${
                                 colMenuOpen
                                   ? 'bg-slate-200 text-[#2E7D32]'
@@ -1532,7 +1540,7 @@ export function OdooManufacturingView({
                             {colMenuOpen && (
                               <div className="absolute right-3 top-full mt-1 w-60 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
                                 <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-700">
-                                  Kolom Tabel Ditampilkan
+                                  {t('manufacturing.view.colsMenuHeader')}
                                 </div>
                                 <div className="max-h-72 overflow-y-auto px-2 space-y-0.5">
                                   {MO_OPTIONAL_COLUMNS.map((col) => (
@@ -1551,7 +1559,7 @@ export function OdooManufacturingView({
                                         }
                                         className="w-3.5 h-3.5 rounded accent-[#2E7D32]"
                                       />
-                                      <span>{col.label}</span>
+                                      <span>{t(col.labelKey)}</span>
                                     </label>
                                   ))}
                                 </div>
@@ -1576,7 +1584,7 @@ export function OdooManufacturingView({
                                     }}
                                     className="text-[11px] font-medium text-[#017E84] hover:underline"
                                   >
-                                    Reset Kolom Default
+                                    {t('manufacturing.view.resetColsDefault')}
                                   </button>
                                 </div>
                               </div>
@@ -1592,12 +1600,12 @@ export function OdooManufacturingView({
                             <td colSpan={activeColumnCount} className="py-12 px-6 text-center">
                               <div className="max-w-md mx-auto space-y-3">
                                 <div className="text-sm font-semibold text-slate-800">
-                                  Tidak ada Manufacturing Order ditemukan
+                                  {t('manufacturing.view.emptyTitle')}
                                 </div>
                                 <p className="text-xs text-slate-500">
                                   {activeFilters.includes('todo')
-                                    ? 'Filter "Todo" aktif dan menyembunyikan order yang sudah selesai atau dibatalkan.'
-                                    : 'Sesuaikan kata kunci pencarian atau buat Manufacturing Order baru.'}
+                                    ? t('manufacturing.view.emptyTodoDesc')
+                                    : t('manufacturing.view.emptySearchDesc')}
                                 </p>
                                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                                   {(activeFilters.length > 0 ||
@@ -1614,7 +1622,7 @@ export function OdooManufacturingView({
                                       }}
                                       className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md"
                                     >
-                                      Tampilkan Semua Order
+                                      {t('manufacturing.view.showAllOrders')}
                                     </button>
                                   )}
                                   {canCreateMo && (
@@ -1625,7 +1633,7 @@ export function OdooManufacturingView({
                                       className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 transition-opacity"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
-                                      <span>Buat Manufacturing Order</span>
+                                      <span>{t('manufacturing.sub.newMoSubmit')}</span>
                                     </button>
                                   )}
                                 </div>
@@ -1667,8 +1675,8 @@ export function OdooManufacturingView({
                                     const prod = productMap.get(mo.productId);
                                     const client = partnerMap.get(mo.clientId);
                                     const bom = bomMap.get(mo.bomId);
-                                    const comp = getMoComponentPresentation(mo.materialStatus);
-                                    const st = getMoStatusPresentation(mo.stage);
+                                    const comp = getMoComponentPresentation(mo.materialStatus, language);
+                                    const st = getMoStatusPresentation(mo.stage, language);
                                     const isOverdue =
                                       mo.stage !== 'done' &&
                                       mo.stage !== 'cancelled' &&
@@ -1697,7 +1705,7 @@ export function OdooManufacturingView({
                                         >
                                           <input
                                             type="checkbox"
-                                            aria-label={`Pilih ${mo.moNumber}`}
+                                            aria-label={t('manufacturing.view.selectMoAria', { doc: mo.moNumber })}
                                             checked={isChecked}
                                             onChange={() => moSelection.toggle(mo.id)}
                                             className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
@@ -1711,8 +1719,8 @@ export function OdooManufacturingView({
                                             type="button"
                                             aria-label={
                                               isStarred
-                                                ? `Hapus ${mo.moNumber} dari favorit`
-                                                : `Tandai ${mo.moNumber} sebagai favorit`
+                                                ? t('manufacturing.view.unstarAria', { doc: mo.moNumber })
+                                                : t('manufacturing.view.starAria', { doc: mo.moNumber })
                                             }
                                             onClick={() =>
                                               setStarredMoIds((prev) => ({
@@ -1738,7 +1746,7 @@ export function OdooManufacturingView({
                                             <span>{mo.moNumber}</span>
                                             {mo.parentMoId && (
                                               <span
-                                                title={`Backorder dari MO #${mo.parentMoId}`}
+                                                title={t('manufacturing.view.backorderTitle', { id: mo.parentMoId })}
                                                 className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-sans text-[10px] font-semibold"
                                               >
                                                 Backorder
@@ -1755,18 +1763,18 @@ export function OdooManufacturingView({
                                                 : 'text-slate-600 dark:text-slate-300'
                                             }`}
                                           >
-                                            {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)}
+                                            {formatRelativeScheduleLabel(mo.scheduledDate, todayIso, language)}
                                           </td>
                                         )}
                                         {visibleCols.product && (
                                           <td className="py-2.5 px-3 font-medium text-slate-900 max-w-[260px] truncate">
                                             {prod?.sku ? `${prod.sku} • ` : ''}
-                                            {prod?.name || `Produk #${mo.productId}`}
+                                            {prod?.name || t('manufacturing.sub.productFallback', { id: mo.productId })}
                                           </td>
                                         )}
                                         {visibleCols.nextActivity && (
                                           <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                            {deriveMoNextActivity(mo, data)}
+                                            {deriveMoNextActivity(mo, data, language)}
                                           </td>
                                         )}
                                         {visibleCols.source && (
@@ -1859,11 +1867,11 @@ export function OdooManufacturingView({
                 <div className="w-full flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 text-xs text-slate-600">
                   <div className="flex flex-wrap items-center gap-3">
                     <span>
-                      Menampilkan{' '}
+                      {t('manufacturing.view.showingRange')}{' '}
                       <span className="font-mono font-semibold text-slate-900">
                         {pageStartItem}-{pageEndItem}
                       </span>{' '}
-                      dari{' '}
+                      {t('manufacturing.view.ofTotal')}{' '}
                       <span className="font-mono font-semibold text-slate-900">
                         {filteredMos.length}
                       </span>{' '}
@@ -1875,7 +1883,7 @@ export function OdooManufacturingView({
                         onClick={moSelection.clear}
                         className="px-2 py-0.5 rounded border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] dark:border-teal-400/50 dark:bg-teal-950/60 dark:text-teal-200 font-medium hover:bg-[#d5ecee] dark:hover:bg-teal-900/70"
                       >
-                        {selectedCount} dipilih · Batal pilih
+                        {t('manufacturing.view.clearSelection', { n: selectedCount })}
                       </button>
                     )}
                   </div>
@@ -1887,7 +1895,7 @@ export function OdooManufacturingView({
                       onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                       className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
                     >
-                      Prev
+                      {t('common.previous')}
                     </button>
                     {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
                       <button
@@ -1910,7 +1918,7 @@ export function OdooManufacturingView({
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                       className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
                     >
-                      Next
+                      {t('common.next')}
                     </button>
                   </div>
                 </div>
@@ -1928,7 +1936,7 @@ export function OdooManufacturingView({
                     <div key={col.key} className="bg-slate-100/80 border border-slate-200 rounded-lg p-2.5 space-y-2">
                       <div className="flex items-center justify-between px-1">
                         <span className="text-[11px] font-semibold text-slate-800 truncate">
-                          {col.label}
+                          {t(col.labelKey)}
                         </span>
                         <span className="text-[11px] font-mono text-slate-500">
                           {items.length}
@@ -1936,7 +1944,7 @@ export function OdooManufacturingView({
                       </div>
                       {items.map((mo) => {
                         const prod = productMap.get(mo.productId);
-                        const comp = getMoComponentPresentation(mo.materialStatus);
+                        const comp = getMoComponentPresentation(mo.materialStatus, language);
                         return (
                           <button
                             key={mo.id}
@@ -1953,7 +1961,7 @@ export function OdooManufacturingView({
                             </div>
                             <div className="text-[11px] font-mono text-slate-500">
                               {formatQty(mo.qtyToProduce)} {prod?.uom} ·{' '}
-                              {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)}
+                              {formatRelativeScheduleLabel(mo.scheduledDate, todayIso, language)}
                             </div>
                             <div>
                               <span
@@ -2027,7 +2035,7 @@ export function OdooManufacturingView({
                       }}
                       className="px-3.5 py-1.5 text-xs font-semibold border border-[#017E84] text-[#017E84] bg-white hover:bg-[#017E84]/5 rounded"
                     >
-                      {bulkOpen ? 'Tutup Ganti Komponen Massal' : 'Ganti Komponen Massal'}
+                      {bulkOpen ? t('manufacturing.view.bulkReplaceClose') : t('manufacturing.view.bulkReplaceOpen')}
                     </button>
                   </div>
                 )}
@@ -2035,12 +2043,12 @@ export function OdooManufacturingView({
                 {bulkOpen && onBulkReplaceBomComponent && (
                   <div className="bg-white border border-[#017E84]/40 rounded p-4 space-y-3 text-xs shadow-xs">
                     <div className="font-semibold text-slate-900">
-                      Ganti Komponen Massal (Lintas Banyak BoM)
+                      {t('manufacturing.view.bulkReplaceTitle')}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Komponen Lama
+                          {t('manufacturing.view.bulkOldComp')}
                         </label>
                         <select
                           value={bulkFromId}
@@ -2056,7 +2064,7 @@ export function OdooManufacturingView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Komponen Pengganti
+                          {t('manufacturing.view.bulkNewComp')}
                         </label>
                         <select
                           value={bulkToId}
@@ -2072,7 +2080,7 @@ export function OdooManufacturingView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Rasio Qty
+                          {t('manufacturing.view.bulkRatio')}
                         </label>
                         <input
                           type="number"
@@ -2085,13 +2093,13 @@ export function OdooManufacturingView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Alasan Perubahan
+                          {t('manufacturing.view.bulkReason')}
                         </label>
                         <input
                           type="text"
                           value={bulkReason}
                           onChange={(e) => setBulkReason(e.target.value)}
-                          placeholder="Mis. ganti supplier bahan baku"
+                          placeholder={t('manufacturing.view.bulkReasonPlaceholder')}
                           className="w-full px-2 py-1.5 border border-slate-300 rounded"
                         />
                       </div>
@@ -2099,8 +2107,8 @@ export function OdooManufacturingView({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="text-[11px] text-slate-500">
                         {bulkBomIds.length > 0
-                          ? `Dibatasi ke ${bulkBomIds.length} BoM terpilih.`
-                          : 'Berlaku untuk seluruh BoM aktif yang memakai komponen lama.'}
+                          ? t('manufacturing.view.bulkScopeSelected', { n: bulkBomIds.length })
+                          : t('manufacturing.view.bulkScopeAll')}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -2108,7 +2116,7 @@ export function OdooManufacturingView({
                           onClick={() => setBulkOpen(false)}
                           className="px-3 py-1.5 border border-slate-300 rounded bg-white hover:bg-slate-50"
                         >
-                          Batal
+                          {t('common.cancel')}
                         </button>
                         <button
                           type="button"
@@ -2131,8 +2139,8 @@ export function OdooManufacturingView({
                           className="px-3.5 py-1.5 bg-[#017E84] text-white font-semibold rounded hover:bg-[#01666b] disabled:opacity-60"
                         >
                           {busyId === 'bom-bulk-replace'
-                            ? 'Memproses...'
-                            : 'Jalankan Ganti Massal'}
+                            ? t('manufacturing.view.bulkProcessing')
+                            : t('manufacturing.view.bulkRunBtn')}
                         </button>
                       </div>
                     </div>
@@ -2144,15 +2152,15 @@ export function OdooManufacturingView({
                   <table className="w-full text-left border-collapse">
                     <thead className="erp-sticky-thead">
                       <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                        <th className="py-2.5 px-4">Kode BoM</th>
-                        <th className="py-2.5 px-4">Tipe</th>
-                        <th className="py-2.5 px-4">Versi &amp; Status</th>
-                        <th className="py-2.5 px-4">Produk Jadi</th>
-                        <th className="py-2.5 px-4">Klien</th>
-                        <th className="py-2.5 px-4">Sediaan</th>
-                        <th className="py-2.5 px-4">Status BPOM</th>
-                        <th className="py-2.5 px-4 text-right">Basis Batch</th>
-                        <th className="py-2.5 px-4 text-right">Jasa Maklon / Unit</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.expBomCode')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.bomColType')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.bomColVersionStatus')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.cfFinishedGood')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.bomColClient')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.bomColForm')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.bom.bpomStatus')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.bomColBatchBasis')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.bom.maklonFeePerUnit')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
@@ -2207,14 +2215,14 @@ export function OdooManufacturingView({
                                         : 'bg-slate-100 text-slate-500 border border-slate-200'
                                     }`}
                                   >
-                                    {isActiveVer ? 'Aktif' : b.versionStatus || 'Arsip'}
+                                    {isActiveVer ? t('common.active') : b.versionStatus || t('manufacturing.view.bomArchived')}
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-4 font-medium text-slate-900">
                                   {fg?.name}
                                 </td>
                                 <td className="py-2.5 px-4 text-slate-700">
-                                  {client?.name || 'Formula Umum'}
+                                  {client?.name || t('manufacturing.bom.generalFormula')}
                                 </td>
                                 <td className="py-2.5 px-4 text-slate-600">{b.dosageForm}</td>
                                 <td className="py-2.5 px-4 text-slate-700">{b.bpomStatus}</td>
@@ -2247,7 +2255,7 @@ export function OdooManufacturingView({
                           onClick={() => setBomVerOpen((p) => !p)}
                           className="px-3.5 py-1.5 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
                         >
-                          {bomVerOpen ? 'Tutup Form Versi Baru' : '+ Buat Versi Baru BoM'}
+                          {bomVerOpen ? t('manufacturing.view.bomCloseVerForm') : t('manufacturing.view.bomNewVerBtn')}
                         </button>
                       )}
                       {onActivateBomVersion && selectedBom.isActive === false && (
@@ -2259,8 +2267,8 @@ export function OdooManufacturingView({
                           className="px-3.5 py-1.5 text-xs font-semibold text-white rounded hover:opacity-95 disabled:opacity-60 transition-opacity"
                         >
                           {busyId === `bom-act-${selectedBom.id}`
-                            ? 'Mengaktifkan...'
-                            : 'Aktifkan Versi Ini'}
+                            ? t('manufacturing.view.bomActivating')
+                            : t('manufacturing.view.bomActivateBtn')}
                         </button>
                       )}
                     </div>
@@ -2270,23 +2278,28 @@ export function OdooManufacturingView({
                 {bomVerOpen && onCreateBomVersion && (
                   <div className="bg-white border border-[#017E84]/40 rounded p-4 space-y-3 text-xs">
                     <div className="font-semibold text-slate-900">
-                      Buat Versi Baru dari {selectedBom.code} ({selectedBom.version || 'v1.0'})
+                      {t('manufacturing.view.bomNewVerTitle', {
+                        code: selectedBom.code,
+                        ver: selectedBom.version || 'v1.0',
+                      })}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                       <div>
                         <label className="block text-[11px] text-slate-600 mb-1">
-                          Nomor Versi (Opsional)
+                          {t('manufacturing.view.bomVerNumLabel')}
                         </label>
                         <input
                           type="text"
-                          placeholder="Auto (mis. v2.0)"
+                          placeholder={t('manufacturing.view.bomVerNumPlaceholder')}
                           value={bomVerName}
                           onChange={(e) => setBomVerName(e.target.value)}
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Basis Batch</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">
+                          {t('manufacturing.view.bomColBatchBasis')}
+                        </label>
                         <input
                           type="number"
                           min={1}
@@ -2297,7 +2310,7 @@ export function OdooManufacturingView({
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-600 mb-1">
-                          Jasa Maklon / Unit
+                          {t('manufacturing.bom.maklonFeePerUnit')}
                         </label>
                         <input
                           type="number"
@@ -2315,14 +2328,14 @@ export function OdooManufacturingView({
                             onChange={(e) => setBomVerActivate(e.target.checked)}
                             className="w-4 h-4 accent-[#2E7D32]"
                           />
-                          Langsung Aktifkan Versi Ini
+                          {t('manufacturing.view.bomActivateNow')}
                         </label>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <input
                         type="text"
-                        placeholder="Catatan perubahan formula..."
+                        placeholder={t('manufacturing.view.bomVerNotesPlaceholder')}
                         value={bomVerNotes}
                         onChange={(e) => setBomVerNotes(e.target.value)}
                         className="flex-1 min-w-[220px] px-3 py-1.5 border border-slate-300 rounded"
@@ -2343,8 +2356,8 @@ export function OdooManufacturingView({
                         className="px-4 py-1.5 bg-[#017E84] text-white font-semibold rounded hover:bg-[#01666b] disabled:opacity-60"
                       >
                         {busyId === `bom-ver-${selectedBom.id}`
-                          ? 'Menyimpan...'
-                          : 'Simpan Versi Baru'}
+                          ? t('common.saving')
+                          : t('manufacturing.view.bomSaveNewVer')}
                       </button>
                     </div>
                   </div>
@@ -2366,43 +2379,45 @@ export function OdooManufacturingView({
                       }`}
                     >
                       {selectedBom.version || 'v1.0'} ·{' '}
-                      {selectedBom.isActive !== false ? 'Versi Aktif' : selectedBom.versionStatus || 'Arsip'}
+                      {selectedBom.isActive !== false
+                        ? t('manufacturing.view.bomActiveVersion')
+                        : selectedBom.versionStatus || t('manufacturing.view.bomArchived')}
                     </span>
                   </div>
                   <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-3 text-xs">
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Produk</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.view.colProduct')}</span>
                       <span className="col-span-2 text-[#017E84] font-medium">
                         {productMap.get(selectedBom.productId)?.name}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Basis Batch</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomColBatchBasis')}</span>
                       <span className="col-span-2 font-mono tabular-nums">
                         {formatQty(selectedBom.batchSize)}{' '}
                         {productMap.get(selectedBom.productId)?.uom}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Klien Pemilik</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</span>
                       <span className="col-span-2">
                         {selectedBom.clientId
                           ? partnerMap.get(selectedBom.clientId)?.name
-                          : 'Formula Umum'}
+                          : t('manufacturing.bom.generalFormula')}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Sediaan &amp; BPOM</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomDosageAndBpom')}</span>
                       <span className="col-span-2">
                         {selectedBom.dosageForm} · {selectedBom.bpomStatus}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
-                      <span className="font-semibold text-slate-700">Kontrol Konsumsi</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomConsumptionCtrl')}</span>
                       <div className="col-span-2 flex items-center gap-2">
                         {onUpdateBomConsumption ? (
                           <select
-                            aria-label="Kebijakan konsumsi bahan BoM"
+                            aria-label={t('manufacturing.view.bomConsumptionAria')}
                             value={
                               selectedBom.consumption === 'warning' ||
                               selectedBom.consumption === 'strict'
@@ -2418,9 +2433,9 @@ export function OdooManufacturingView({
                             }
                             className="px-2 py-1 border border-slate-300 rounded bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
                           >
-                            <option value="flexible">Flexible (Lanjut)</option>
-                            <option value="warning">Warning (Dialog Konfirmasi)</option>
-                            <option value="strict">Strict (Blokir non-Manager)</option>
+                            <option value="flexible">{t('manufacturing.view.bomConsFlexible')}</option>
+                            <option value="warning">{t('manufacturing.view.bomConsWarning')}</option>
+                            <option value="strict">{t('manufacturing.view.bomConsStrict')}</option>
                           </select>
                         ) : (
                           <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 font-medium capitalize">
@@ -2430,12 +2445,12 @@ export function OdooManufacturingView({
                       </div>
                     </div>
                     <div className="grid grid-cols-3 border-b border-slate-100 pb-2 items-center">
-                      <span className="font-semibold text-slate-700">Tipe BoM</span>
+                      <span className="font-semibold text-slate-700">{t('manufacturing.view.bomTypeLabel')}</span>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         {onUpdateBomType && !isTradingCompany ? (
                           <>
                             <select
-                              aria-label="Tipe BoM"
+                              aria-label={t('manufacturing.view.bomTypeLabel')}
                               value={
                                 selectedBom.bomType === 'kit' ||
                                 selectedBom.bomType === 'subcontract'
@@ -2457,7 +2472,7 @@ export function OdooManufacturingView({
                             </select>
                             {selectedBom.bomType === 'subcontract' && (
                               <select
-                                aria-label="Vendor Subkontrak"
+                                aria-label={t('manufacturing.view.bomSubVendorAria')}
                                 value={selectedBom.subcontractVendorId || ''}
                                 disabled={busyId === `bom-type-${selectedBom.id}`}
                                 onChange={(e) =>
@@ -2470,7 +2485,7 @@ export function OdooManufacturingView({
                                 }
                                 className="px-2 py-1 border border-slate-300 rounded bg-white text-xs text-slate-800"
                               >
-                                <option value="">— Pilih Vendor —</option>
+                                <option value="">{t('manufacturing.view.bomSelectVendor')}</option>
                                 {data.partners.map((p) => (
                                   <option key={p.id} value={p.id}>
                                     {p.name}
@@ -2493,13 +2508,13 @@ export function OdooManufacturingView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <div className="font-semibold text-indigo-900">
-                            Alur Subkontrak (PO Subkontrak → Resupply Komponen → Terima Produk Jadi)
+                            {t('manufacturing.view.bomSubFlowTitle')}
                           </div>
                           <div className="text-[11px] text-indigo-700">
                             Vendor:{' '}
                             {selectedBom.subcontractVendorId
                               ? partnerMap.get(selectedBom.subcontractVendorId)?.name || '-'
-                              : 'Belum dipilih'}
+                              : t('manufacturing.view.bomVendorNotSet')}
                           </div>
                         </div>
                         {onCreateSubcontractPo && (
@@ -2518,7 +2533,7 @@ export function OdooManufacturingView({
                               value={subPoCost}
                               onChange={(e) => setSubPoCost(e.target.value)}
                               className="w-28 px-2 py-1 border border-indigo-200 rounded bg-white font-mono text-right"
-                              placeholder="Biaya/unit"
+                              placeholder={t('manufacturing.view.bomCostPerUnitPlaceholder')}
                             />
                             <button
                               type="button"
@@ -2536,8 +2551,8 @@ export function OdooManufacturingView({
                               className="px-3 py-1.5 bg-indigo-700 text-white rounded font-semibold hover:bg-indigo-800 disabled:opacity-50"
                             >
                               {busyId === `sub-po-${selectedBom.id}`
-                                ? 'Membuat...'
-                                : '+ Buat PO Subkontrak'}
+                                ? t('manufacturing.sub.newMoCreating')
+                                : t('manufacturing.view.bomCreateSubPoBtn')}
                             </button>
                           </div>
                         )}
@@ -2581,7 +2596,7 @@ export function OdooManufacturingView({
                                         onClick={() => onResupplySubcontractPo(po.id)}
                                         className="px-2.5 py-1 border border-amber-300 bg-amber-50 text-amber-900 rounded font-semibold hover:bg-amber-100 disabled:opacity-50"
                                       >
-                                        Kirim Komponen (Resupply)
+                                        {t('manufacturing.view.bomResupplyBtn')}
                                       </button>
                                     )}
                                     {onReceiveSubcontractPo && po.state !== 'received' && (
@@ -2591,7 +2606,7 @@ export function OdooManufacturingView({
                                         onClick={() => onReceiveSubcontractPo(po.id)}
                                         className="px-2.5 py-1 bg-emerald-700 text-white rounded font-semibold hover:bg-emerald-800 disabled:opacity-50"
                                       >
-                                        Terima Produk Jadi
+                                        {t('manufacturing.view.bomReceiveFgBtn')}
                                       </button>
                                     )}
                                   </div>
@@ -2606,17 +2621,17 @@ export function OdooManufacturingView({
 
                   <div className="mt-8">
                     <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
-                      Komposisi Bahan (dengan Allowance / Susut)
+                      {t('manufacturing.view.bomCompSectionTitle')}
                     </div>
                     <table className="w-full text-left border-collapse text-xs mt-3">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500 font-semibold">
-                          <th className="py-2 pr-4">Komponen</th>
-                          <th className="py-2 px-4">Sumber Penyediaan</th>
-                          <th className="py-2 px-4">Grup Alternatif</th>
-                          <th className="py-2 px-4 text-right">Takaran</th>
-                          <th className="py-2 px-4 text-right">Allowance (%)</th>
-                          <th className="py-2 pl-4 text-right">Biaya Bahan Pabrik</th>
+                          <th className="py-2 pr-4">{t('manufacturing.bom.component')}</th>
+                          <th className="py-2 px-4">{t('manufacturing.view.bomSupplySource')}</th>
+                          <th className="py-2 px-4">{t('manufacturing.view.bomAltGroup')}</th>
+                          <th className="py-2 px-4 text-right">{t('manufacturing.view.bomDosageAmount')}</th>
+                          <th className="py-2 px-4 text-right">{t('manufacturing.view.bomAllowancePct')}</th>
+                          <th className="py-2 pl-4 text-right">{t('manufacturing.view.bomFactoryCost')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2650,10 +2665,10 @@ export function OdooManufacturingView({
                                     }
                                   >
                                     {isClient
-                                      ? 'Titipan Klien'
+                                      ? t('manufacturing.bom.sourceClient')
                                       : isTradingOwned
-                                        ? 'Stok Milik Trading'
-                                        : 'Stok Pabrik'}
+                                        ? t('manufacturing.view.bomSourceTrading')
+                                        : t('manufacturing.bom.sourceFactory')}
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-4">
@@ -2677,7 +2692,7 @@ export function OdooManufacturingView({
                                             );
                                           }
                                         }}
-                                        placeholder="mis. GRP-PEMANIS"
+                                        placeholder={t('manufacturing.view.bomAltPlaceholder')}
                                         className="w-28 px-1.5 py-0.5 border border-slate-200 rounded text-[11px] font-mono"
                                       />
                                     </div>
@@ -2695,9 +2710,9 @@ export function OdooManufacturingView({
                                 </td>
                                 <td className="py-2.5 pl-4 text-right font-mono tabular-nums">
                                   {isClient
-                                    ? 'Rp 0 (Milik Klien)'
+                                    ? t('manufacturing.view.bomCostClientZero')
                                     : isTradingOwned
-                                      ? 'Rp 0 (Milik Trading)'
+                                      ? t('manufacturing.view.bomCostTradingZero')
                                       : formatIDR(cost)}
                                 </td>
                               </tr>
@@ -2712,10 +2727,10 @@ export function OdooManufacturingView({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <div>
                         <div className="text-xs font-semibold text-[#714B67]">
-                          Operasi Routing (Workcenter &amp; Durasi Work Order)
+                          {t('manufacturing.view.bomRoutingTitle')}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Otomatis menjadi daftar Work Order saat MO dikonfirmasi (urut sesuai sequence).
+                          {t('manufacturing.view.bomRoutingDesc')}
                         </div>
                       </div>
                       {!isTradingCompany && onSaveBomOperations && (
@@ -2766,7 +2781,7 @@ export function OdooManufacturingView({
                                     }}
                                     className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-[11px] font-semibold"
                                   >
-                                    + Isi Routing Standar CPOBAB
+                                    {t('manufacturing.view.bomFillDefaultRouting')}
                                   </button>
                                 )}
                               <button
@@ -2799,7 +2814,7 @@ export function OdooManufacturingView({
                                 className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
                               >
                                 <SquarePen className="w-3 h-3" />
-                                <span>Edit Routing</span>
+                                <span>{t('manufacturing.view.bomEditRouting')}</span>
                               </button>
                             </>
                           ) : (
@@ -2809,7 +2824,7 @@ export function OdooManufacturingView({
                                 onClick={() => setBomRoutingEditing(false)}
                                 className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
                               >
-                                Batal
+                                {t('common.cancel')}
                               </button>
                               <button
                                 type="button"
@@ -2836,8 +2851,8 @@ export function OdooManufacturingView({
                                 className="px-3 py-1 rounded text-white text-[11px] font-semibold hover:opacity-95 disabled:opacity-50"
                               >
                                 {busyId === `bom-ops-${selectedBom.id}`
-                                  ? 'Menyimpan...'
-                                  : 'Simpan Routing BoM'}
+                                  ? t('common.saving')
+                                  : t('manufacturing.view.bomSaveRouting')}
                               </button>
                             </>
                           )}
@@ -2859,10 +2874,10 @@ export function OdooManufacturingView({
                             <thead>
                               <tr className="border-b border-slate-200 text-slate-500 font-semibold">
                                 <th className="py-2 pr-3 w-16">Seq</th>
-                                <th className="py-2 px-3">Operasi</th>
+                                <th className="py-2 px-3">{t('manufacturing.view.bomOpOperation')}</th>
                                 <th className="py-2 px-3">Workcenter</th>
-                                <th className="py-2 px-3 text-right">Durasi Ekspektasi</th>
-                                <th className="py-2 pl-3">Catatan</th>
+                                <th className="py-2 px-3 text-right">{t('manufacturing.view.bomOpExpectedDur')}</th>
+                                <th className="py-2 pl-3">{t('common.notes')}</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
@@ -2889,7 +2904,9 @@ export function OdooManufacturingView({
                                       )}
                                     </td>
                                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
-                                      {Number(op.durationExpectedMin || 0).toFixed(0)} menit
+                                      {t('manufacturing.view.bomMinutes', {
+                                        n: Number(op.durationExpectedMin || 0).toFixed(0),
+                                      })}
                                     </td>
                                     <td className="py-2.5 pl-3 text-slate-500">
                                       {op.notes || '—'}
@@ -2900,7 +2917,7 @@ export function OdooManufacturingView({
                               {ops.length === 0 && (
                                 <tr>
                                   <td colSpan={5} className="py-4 text-center text-slate-500">
-                                    Belum ada operasi routing pada BoM ini. Klik &quot;Edit Routing&quot; atau &quot;Isi Routing Standar CPOBAB&quot;.
+                                    {t('manufacturing.view.bomRoutingEmpty')}
                                   </td>
                                 </tr>
                               )}
@@ -2909,10 +2926,10 @@ export function OdooManufacturingView({
                               <tfoot>
                                 <tr className="border-t border-slate-200 bg-slate-50/70 font-semibold text-slate-800">
                                   <td colSpan={3} className="py-2 px-3 text-right">
-                                    Total Durasi Routing
+                                    {t('manufacturing.view.bomRoutingTotal')}
                                   </td>
                                   <td className="py-2 px-3 text-right font-mono tabular-nums">
-                                    {totalMin.toFixed(0)} menit
+                                    {t('manufacturing.view.bomMinutes', { n: totalMin.toFixed(0) })}
                                   </td>
                                   <td />
                                 </tr>
@@ -2938,7 +2955,7 @@ export function OdooManufacturingView({
                                   next[idx].sequence = Number(e.target.value);
                                   setBomRoutingDraft(next);
                                 }}
-                                title="Urutan"
+                                title={t('manufacturing.view.bomOpSeqTitle')}
                                 className="no-spinner w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-right"
                               />
                             </div>
@@ -2946,7 +2963,7 @@ export function OdooManufacturingView({
                               <input
                                 type="text"
                                 value={row.name}
-                                placeholder="Nama operasi..."
+                                placeholder={t('manufacturing.view.bomOpNamePlaceholder')}
                                 onChange={(e) => {
                                   const next = [...bomRoutingDraft];
                                   next[idx].name = e.target.value;
@@ -2965,7 +2982,7 @@ export function OdooManufacturingView({
                                 }}
                                 className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
                               >
-                                <option value={0}>Pilih Workcenter...</option>
+                                <option value={0}>{t('manufacturing.view.bomSelectWc')}</option>
                                 {activeWorkcenters.map((wc) => (
                                   <option key={wc.id} value={wc.id}>
                                     {wc.code} — {wc.name}
@@ -2984,8 +3001,8 @@ export function OdooManufacturingView({
                                   next[idx].durationExpectedMin = Number(e.target.value);
                                   setBomRoutingDraft(next);
                                 }}
-                                placeholder="Menit"
-                                title="Durasi ekspektasi (menit)"
+                                placeholder={t('manufacturing.view.bomMinutesLabel')}
+                                title={t('manufacturing.view.bomDurTitle')}
                                 className="no-spinner w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-right"
                               />
                             </div>
@@ -2993,7 +3010,7 @@ export function OdooManufacturingView({
                               <input
                                 type="text"
                                 value={row.notes}
-                                placeholder="Catatan"
+                                placeholder={t('common.notes')}
                                 onChange={(e) => {
                                   const next = [...bomRoutingDraft];
                                   next[idx].notes = e.target.value;
@@ -3006,7 +3023,7 @@ export function OdooManufacturingView({
                                 onClick={() =>
                                   setBomRoutingDraft(bomRoutingDraft.filter((_, i) => i !== idx))
                                 }
-                                title="Hapus operasi"
+                                title={t('manufacturing.view.bomDeleteOpTitle')}
                                 className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -3036,7 +3053,7 @@ export function OdooManufacturingView({
                           className="inline-flex items-center gap-1 text-xs font-semibold hover:underline pt-1"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>Tambah Operasi Routing</span>
+                          <span>{t('manufacturing.view.bomAddRoutingOp')}</span>
                         </button>
                       </div>
                     )}
@@ -3047,10 +3064,10 @@ export function OdooManufacturingView({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <div>
                         <div className="text-xs font-semibold text-[#714B67]">
-                          Byproduct (Produk Sampingan)
+                          {t('manufacturing.view.bomByproductTitle')}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Otomatis masuk stok WH-SHI/FG saat MO selesai (total cost share maks 100%).
+                          {t('manufacturing.view.bomByproductDesc')}
                         </div>
                       </div>
                       {!isTradingCompany && onSaveBomByproducts && (
@@ -3075,7 +3092,7 @@ export function OdooManufacturingView({
                               }}
                               className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold"
                             >
-                              Edit Byproduct
+                              {t('manufacturing.view.bomEditByproduct')}
                             </button>
                           ) : (
                             <>
@@ -3087,7 +3104,7 @@ export function OdooManufacturingView({
                                 }}
                                 className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px]"
                               >
-                                Batal
+                                {t('common.cancel')}
                               </button>
                               <button
                                 type="button"
@@ -3099,7 +3116,9 @@ export function OdooManufacturingView({
                                   );
                                   if (total > 100.001) {
                                     setBpErr(
-                                      `Total cost_share_pct (${total.toFixed(2)}%) tidak boleh melebihi 100%.`
+                                      t('manufacturing.view.bomErrCostShare', {
+                                        pct: total.toFixed(2),
+                                      })
                                     );
                                     return;
                                   }
@@ -3120,7 +3139,7 @@ export function OdooManufacturingView({
                                 style={{ backgroundColor: accentColor }}
                                 className="px-3 py-1 rounded text-white text-[11px] font-semibold disabled:opacity-50"
                               >
-                                Simpan Byproduct
+                                {t('manufacturing.view.bomSaveByproduct')}
                               </button>
                             </>
                           )}
@@ -3145,17 +3164,18 @@ export function OdooManufacturingView({
                           <table className="w-full text-left border-collapse text-xs mt-3">
                             <thead>
                               <tr className="border-b border-slate-200 text-slate-500 font-semibold">
-                                <th className="py-2 pr-3">Produk Sampingan</th>
-                                <th className="py-2 px-3 text-right">Qty / Batch</th>
+                                <th className="py-2 pr-3">{t('manufacturing.view.bomByproductCol')}</th>
+                                <th className="py-2 px-3 text-right">{t('manufacturing.view.bomByproductQtyBatch')}</th>
                                 <th className="py-2 px-3 text-right">Cost Share (%)</th>
-                                <th className="py-2 pl-3">Catatan</th>
+                                <th className="py-2 pl-3">{t('common.notes')}</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                               {bps.map((bp) => (
                                 <tr key={bp.id}>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
-                                    {productMap.get(bp.productId)?.name || `Produk #${bp.productId}`}
+                                    {productMap.get(bp.productId)?.name ||
+                                      t('manufacturing.sub.productFallback', { id: bp.productId })}
                                   </td>
                                   <td className="py-2 px-3 text-right font-mono tabular-nums">
                                     {formatQty(bp.qtyPerBatch)}
@@ -3169,7 +3189,7 @@ export function OdooManufacturingView({
                               {bps.length === 0 && (
                                 <tr>
                                   <td colSpan={4} className="py-3 text-center text-slate-400">
-                                    Belum ada byproduct pada BoM ini.
+                                    {t('manufacturing.view.bomByproductEmpty')}
                                   </td>
                                 </tr>
                               )}
@@ -3245,7 +3265,7 @@ export function OdooManufacturingView({
                                 setBpDraft(next);
                               }}
                               className="col-span-2 px-2 py-1 border border-slate-300 rounded"
-                              placeholder="Catatan"
+                              placeholder={t('common.notes')}
                             />
                             <button
                               type="button"
@@ -3272,7 +3292,7 @@ export function OdooManufacturingView({
                           style={{ color: accentColor }}
                           className="inline-flex items-center gap-1 text-xs font-semibold hover:underline pt-1"
                         >
-                          <Plus className="w-3.5 h-3.5" /> Tambah Byproduct
+                          <Plus className="w-3.5 h-3.5" /> {t('manufacturing.view.bomAddByproduct')}
                         </button>
                       </div>
                     )}
@@ -3281,16 +3301,16 @@ export function OdooManufacturingView({
                   {/* Log Perubahan BoM */}
                   <div className="mt-8">
                     <div className="border-b border-slate-200 pb-2 text-xs font-semibold text-[#714B67]">
-                      Log Perubahan BoM
+                      {t('manufacturing.view.bomLogTitle')}
                     </div>
                     <table className="w-full text-left border-collapse text-xs mt-3">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500 font-semibold">
-                          <th className="py-2 pr-3">Waktu</th>
-                          <th className="py-2 px-3">Pengubah</th>
-                          <th className="py-2 px-3">Field</th>
-                          <th className="py-2 px-3">Nilai Lama</th>
-                          <th className="py-2 pl-3">Nilai Baru</th>
+                          <th className="py-2 pr-3">{t('manufacturing.view.bomLogTime')}</th>
+                          <th className="py-2 px-3">{t('manufacturing.view.bomLogUser')}</th>
+                          <th className="py-2 px-3">{t('manufacturing.view.bomLogField')}</th>
+                          <th className="py-2 px-3">{t('manufacturing.view.bomLogOld')}</th>
+                          <th className="py-2 pl-3">{t('manufacturing.view.bomLogNew')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -3318,7 +3338,7 @@ export function OdooManufacturingView({
                           .length === 0 && (
                           <tr>
                             <td colSpan={5} className="py-3 text-center text-slate-400">
-                              Belum ada catatan perubahan BoM.
+                              {t('manufacturing.view.bomLogEmpty')}
                             </td>
                           </tr>
                         )}
@@ -3338,10 +3358,10 @@ export function OdooManufacturingView({
                 <thead className="erp-sticky-thead">
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                     <th className="py-2.5 px-4">SKU</th>
-                    <th className="py-2.5 px-4">Nama Produk / Bahan</th>
-                    <th className="py-2.5 px-4">Kategori</th>
-                    <th className="py-2.5 px-4">Kepemilikan</th>
-                    <th className="py-2.5 px-4 text-right">Satuan</th>
+                    <th className="py-2.5 px-4">{t('manufacturing.view.prodColName')}</th>
+                    <th className="py-2.5 px-4">{t('manufacturing.view.grpCategory')}</th>
+                    <th className="py-2.5 px-4">{t('manufacturing.view.prodColOwnership')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('manufacturing.view.cfUom')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -3376,7 +3396,9 @@ export function OdooManufacturingView({
                                   : 'text-slate-700'
                               }
                             >
-                              {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
+                              {p.ownership === 'client_consigned'
+                                ? t('manufacturing.bom.sourceClient')
+                                : t('manufacturing.bom.sourceFactory')}
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono">{p.uom}</td>
@@ -3462,7 +3484,7 @@ export function OdooManufacturingView({
             const curr = yieldByBomMap.get(bom.id) || {
               bomId: bom.id,
               bomCode: bom.code,
-              productName: prod?.name || `Produk #${bom.productId}`,
+              productName: prod?.name || t('manufacturing.sub.productFallback', { id: bom.productId }),
               moCount: 0,
               doneCount: 0,
               plannedQty: 0,
@@ -3490,14 +3512,14 @@ export function OdooManufacturingView({
             <div className="space-y-4 w-full min-w-0">
               {/* Filter Bar Laporan MO */}
               <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="font-semibold text-slate-800">Filter Laporan MO</div>
+                <div className="font-semibold text-slate-800">{t('manufacturing.view.repFilterTitle')}</div>
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      { key: 'all', label: `Semua (${data.manufacturingOrders.length})` },
-                      { key: 'late', label: `Terlambat / Late (${lateMos.length})` },
-                      { key: 'material_ready', label: `Material Tersedia (${readyMos.length})` },
-                      { key: 'material_shortage', label: `Kurang Bahan (${shortageMos.length})` },
+                      { key: 'all', label: t('manufacturing.view.repFilterAll', { n: data.manufacturingOrders.length }) },
+                      { key: 'late', label: t('manufacturing.view.repFilterLate', { n: lateMos.length }) },
+                      { key: 'material_ready', label: t('manufacturing.view.repFilterReady', { n: readyMos.length }) },
+                      { key: 'material_shortage', label: t('manufacturing.view.repFilterShort', { n: shortageMos.length }) },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -3521,25 +3543,25 @@ export function OdooManufacturingView({
               ) : (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-lg p-5">
-                  <p className="text-xs text-slate-500">MO Terfilter</p>
+                  <p className="text-xs text-slate-500">{t('manufacturing.view.repKpiFiltered')}</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
                     {filteredReportMos.length}
                   </p>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-5">
-                  <p className="text-xs text-slate-500">Batch Selesai Produksi</p>
+                  <p className="text-xs text-slate-500">{t('manufacturing.view.repKpiDone')}</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
                     {filteredReportMos.filter((m) => m.stage === 'done').length}
                   </p>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-5">
-                  <p className="text-xs text-slate-500">Terlambat (Late)</p>
+                  <p className="text-xs text-slate-500">{t('manufacturing.view.repKpiLate')}</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-rose-700">
                     {lateMos.length}
                   </p>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-5">
-                  <p className="text-xs text-slate-500">Kurang Bahan</p>
+                  <p className="text-xs text-slate-500">{t('manufacturing.view.fltWaitingMat')}</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-amber-700">
                     {shortageMos.length}
                   </p>
@@ -3551,21 +3573,21 @@ export function OdooManufacturingView({
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-800">
-                    Hitungan Yield per BoM
+                    {t('manufacturing.view.repYieldTitle')}
                   </span>
                   <span className="text-slate-500">
-                    (Total Aktual / Total Rencana) × 100%
+                    {t('manufacturing.view.repYieldFormula')}
                   </span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                        <th className="py-2.5 px-4">Kode BoM</th>
-                        <th className="py-2.5 px-4">Produk</th>
-                        <th className="py-2.5 px-4 text-right">MO (Selesai/Total)</th>
-                        <th className="py-2.5 px-4 text-right">Rencana</th>
-                        <th className="py-2.5 px-4 text-right">Aktual</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.expBomCode')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.colProduct')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.repColMoDoneTotal')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.repColPlanned')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.repColActual')}</th>
                         <th className="py-2.5 px-4 text-right">Reject / Waste</th>
                         <th className="py-2.5 px-4 text-right">Yield %</th>
                       </tr>
@@ -3576,7 +3598,7 @@ export function OdooManufacturingView({
                       ) : yieldByBomRows.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                            Tidak ada data MO pada filter ini.
+                            {t('manufacturing.view.repEmpty')}
                           </td>
                         </tr>
                       ) : (
@@ -3622,19 +3644,19 @@ export function OdooManufacturingView({
               {/* Daftar MO sesuai filter */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800">
-                  Daftar MO ({filteredReportMos.length})
+                  {t('manufacturing.view.repListTitle', { n: filteredReportMos.length })}
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                        <th className="py-2.5 px-4">No. MO</th>
-                        <th className="py-2.5 px-4">Produk</th>
-                        <th className="py-2.5 px-4">Jadwal</th>
-                        <th className="py-2.5 px-4 text-right">Target</th>
-                        <th className="py-2.5 px-4 text-right">Aktual</th>
-                        <th className="py-2.5 px-4">Status Bahan</th>
-                        <th className="py-2.5 px-4">Tahap</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.repColMoNo')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.colProduct')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.repColSchedule')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.repColTarget')}</th>
+                        <th className="py-2.5 px-4 text-right">{t('manufacturing.view.repColActual')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.repColMatStatus')}</th>
+                        <th className="py-2.5 px-4">{t('manufacturing.view.repColStage')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -3662,7 +3684,7 @@ export function OdooManufacturingView({
                             <td className="py-2.5 px-4 font-medium">{prod?.name || `#${m.productId}`}</td>
                             <td className={`py-2.5 px-4 font-mono ${isLate ? 'text-rose-700 font-semibold' : ''}`}>
                               {m.scheduledDate ? formatDate(m.scheduledDate) : '-'}
-                              {isLate ? ' (Late)' : ''}
+                              {isLate ? ` (${t('manufacturing.view.fltLate')})` : ''}
                             </td>
                             <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                               {formatQty(m.qtyToProduce)}
@@ -3671,9 +3693,11 @@ export function OdooManufacturingView({
                               {formatQty(m.qtyProduced)}
                             </td>
                             <td className="py-2.5 px-4">
-                              {MO_MATERIAL_LABEL[m.materialStatus]?.label || m.materialStatus}
+                              {getStateLabel(MO_MATERIAL_LABEL, m.materialStatus, language).label}
                             </td>
-                            <td className="py-2.5 px-4">{MO_STAGE_LABEL[m.stage]?.label || m.stage}</td>
+                            <td className="py-2.5 px-4">
+                              {getStateLabel(MO_STAGE_LABEL, m.stage, language).label}
+                            </td>
                           </tr>
                         );
                       })}
@@ -3717,7 +3741,7 @@ export function OdooManufacturingView({
             onClick={() => setExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -3725,9 +3749,9 @@ export function OdooManufacturingView({
       <OdooExportDialog<ManufacturingOrder>
         isOpen={showExportModal}
         moduleKey="manufacturing"
-        moduleLabel="Manufacturing Order"
+        moduleLabel={t('manufacturing.view.expModuleLabel')}
         filePrefix="manufacturing_orders"
-        sheetName="Manufacturing Orders"
+        sheetName={t('manufacturing.view.expSheetName')}
         fields={moExportFields}
         rows={filteredMos}
         selectedRows={selectedMos}

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Bom, ErpWorkspace, Product } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
@@ -40,6 +41,7 @@ export function OdooProductBomSubView({
   onBackToProduct,
 }: OdooProductBomSubViewProps) {
   const actions = useErpActions();
+  const { t } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const userInitial = userName.charAt(0).toUpperCase();
@@ -132,11 +134,11 @@ export function OdooProductBomSubView({
     filteredBoms.forEach((b) => {
       const label =
         groupBy === 'product'
-          ? productMap.get(b.productId)?.name || 'Produk'
+          ? productMap.get(b.productId)?.name || t('manufacturing.bom.fallbackProduct')
           : groupBy === 'client'
             ? b.clientId
-              ? partnerMap.get(b.clientId)?.name || 'Klien'
-              : 'Formula Umum'
+              ? partnerMap.get(b.clientId)?.name || t('manufacturing.bom.fallbackClient')
+              : t('manufacturing.bom.generalFormula')
             : groupBy === 'dosageForm'
               ? b.dosageForm
               : b.bpomStatus;
@@ -145,7 +147,7 @@ export function OdooProductBomSubView({
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredBoms, groupBy, data.products, data.partners]);
+  }, [filteredBoms, groupBy, data.products, data.partners, t]);
 
   const openNewBomForm = () => {
     setSelectedBom(null);
@@ -203,11 +205,11 @@ export function OdooProductBomSubView({
   const handleSaveBom = async () => {
     if (!actions) return;
     if (!bomCode.trim()) {
-      setFormErr('Referensi BoM wajib diisi.');
+      setFormErr(t('manufacturing.bom.errCodeRequired'));
       return;
     }
     if (lines.length === 0) {
-      setFormErr('Tambahkan minimal 1 baris komponen bahan di tab Komponen.');
+      setFormErr(t('manufacturing.bom.errMinOneComponent'));
       return;
     }
     setFormErr(null);
@@ -250,7 +252,7 @@ export function OdooProductBomSubView({
               onClick={openNewBomForm}
               className="px-3 py-1 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded"
             >
-              Baru
+              {t('manufacturing.bom.newBtn')}
             </button>
 
             <div className="leading-tight">
@@ -268,7 +270,7 @@ export function OdooProductBomSubView({
                   onClick={() => setMode('list')}
                   className="text-[#017E84] hover:underline font-medium"
                 >
-                  Daftar Kebutuhan Material (BOM)
+                  {t('manufacturing.bom.breadcrumbTitle')}
                 </button>
               </div>
               <div className="flex items-center gap-1 text-xs font-medium text-slate-800 uppercase">
@@ -287,13 +289,13 @@ export function OdooProductBomSubView({
                   style={{ backgroundColor: accentColor }}
                 >
                   <CloudUpload className="w-3.5 h-3.5" />
-                  <span>{busyId === 'create-bom' ? 'Menyimpan...' : 'Simpan'}</span>
+                  <span>{busyId === 'create-bom' ? t('common.saving') : t('common.save')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMode('list')}
                   className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded"
-                  title="Tutup"
+                  title={t('common.close')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -307,7 +309,7 @@ export function OdooProductBomSubView({
             className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded inline-flex items-center gap-1.5"
           >
             <ListTree className="w-3.5 h-3.5 text-slate-600" />
-            <span>Gambaran Umum BoM</span>
+            <span>{t('manufacturing.bom.overviewBtn')}</span>
           </button>
 
           <div className="w-24 hidden lg:block" />
@@ -326,10 +328,9 @@ export function OdooProductBomSubView({
               {showOverviewBanner && (
                 <div className="bg-[#E6F2F3] border border-[#017E84]/35 rounded p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="font-semibold text-[#017E84]">Gambaran Umum BoM:</span>{' '}
+                    <span className="font-semibold text-[#017E84]">{t('manufacturing.bom.overviewLabel')}</span>{' '}
                     <span className="text-slate-800">
-                      {bomProd.name} · Basis {formatQty(bomQty)} {bomProd.uom} · Estimasi Biaya
-                      Komponen Pabrik:{' '}
+                      {bomProd.name} · {t('manufacturing.bom.overviewBasis')} {formatQty(bomQty)} {bomProd.uom} · {t('manufacturing.bom.overviewCostLabel')}{' '}
                       <strong className="font-mono">{formatIDR(totalBomComponentCost)}</strong>
                     </span>
                   </div>
@@ -347,7 +348,7 @@ export function OdooProductBomSubView({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-3 text-xs">
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 items-center gap-2">
-                    <label className="font-semibold text-slate-800">Produk</label>
+                    <label className="font-semibold text-slate-800">{t('manufacturing.bom.product')}</label>
                     <div className="col-span-2 flex items-center gap-1.5">
                       <select
                         disabled={isReadonly}
@@ -365,7 +366,7 @@ export function OdooProductBomSubView({
                         type="button"
                         onClick={onBackToProduct}
                         className="text-slate-500 hover:text-[#017E84]"
-                        title="Buka Form Produk"
+                        title={t('manufacturing.bom.openProductForm')}
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
@@ -374,7 +375,7 @@ export function OdooProductBomSubView({
 
                   <div className="grid grid-cols-3 items-center gap-2">
                     <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                      Kuantitas <HelpCircle className="w-3 h-3 text-[#017E84]" />
+                      {t('manufacturing.bom.quantity')} <HelpCircle className="w-3 h-3 text-[#017E84]" />
                     </label>
                     <div className="col-span-2 flex items-center gap-2">
                       <input
@@ -393,7 +394,7 @@ export function OdooProductBomSubView({
 
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 items-center gap-2">
-                    <label className="font-semibold text-slate-800">Referensi</label>
+                    <label className="font-semibold text-slate-800">{t('manufacturing.bom.reference')}</label>
                     <div className="col-span-2">
                       <input
                         type="text"
@@ -407,12 +408,12 @@ export function OdooProductBomSubView({
                   </div>
 
                   <div className="grid grid-cols-3 items-start gap-2">
-                    <label className="font-semibold text-slate-800">Jenis BoM</label>
+                    <label className="font-semibold text-slate-800">{t('manufacturing.bom.bomType')}</label>
                     <div className="col-span-2 space-y-1.5">
                       {[
-                        { val: 'manufacture', label: 'Produksi produk ini' },
-                        { val: 'kit', label: 'Atur' },
-                        { val: 'subcontract', label: 'Subkontrak' },
+                        { val: 'manufacture', label: t('manufacturing.bom.typeManufacture') },
+                        { val: 'kit', label: t('manufacturing.bom.typeKit') },
+                        { val: 'subcontract', label: t('manufacturing.bom.typeSubcontract') },
                       ].map((opt) => (
                         <label key={opt.val} className="flex items-center gap-2 cursor-pointer">
                           <input
@@ -443,7 +444,7 @@ export function OdooProductBomSubView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Komponen
+                    {t('manufacturing.bom.tabComponents')}
                   </button>
                   <button
                     type="button"
@@ -454,7 +455,7 @@ export function OdooProductBomSubView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Lain-lain
+                    {t('manufacturing.bom.tabOther')}
                   </button>
                 </div>
 
@@ -463,9 +464,9 @@ export function OdooProductBomSubView({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-800 font-semibold">
-                          <th className="py-2 pr-4">Komponen</th>
-                          <th className="py-2 px-3">Sumber Bahan</th>
-                          <th className="py-2 px-3 text-right">Kuantitas</th>
+                          <th className="py-2 pr-4">{t('manufacturing.bom.component')}</th>
+                          <th className="py-2 px-3">{t('manufacturing.bom.supplySource')}</th>
+                          <th className="py-2 px-3 text-right">{t('manufacturing.bom.quantity')}</th>
                           <th className="py-2 pl-2 w-8" />
                         </tr>
                       </thead>
@@ -511,9 +512,9 @@ export function OdooProductBomSubView({
                               <td className="py-2 px-3">
                                 {isReadonly ? (
                                   <span>
-                                    {line.supplySource === 'client_provided'
-                                      ? 'Titipan Klien'
-                                      : 'Stok Pabrik'}
+                                      {line.supplySource === 'client_provided'
+                                        ? t('manufacturing.bom.sourceClient')
+                                        : t('manufacturing.bom.sourceFactory')}
                                   </span>
                                 ) : (
                                   <select
@@ -534,8 +535,8 @@ export function OdooProductBomSubView({
                                     }
                                     className="py-0.5 bg-transparent border-b border-slate-200 focus:outline-none"
                                   >
-                                    <option value="factory_stock">Stok Pabrik</option>
-                                    <option value="client_provided">Titipan Klien</option>
+                                    <option value="factory_stock">{t('manufacturing.bom.sourceFactory')}</option>
+                                    <option value="client_provided">{t('manufacturing.bom.sourceClient')}</option>
                                   </select>
                                 )}
                               </td>
@@ -598,14 +599,14 @@ export function OdooProductBomSubView({
                                   onClick={() => addComponentLine()}
                                   className="text-[#017E84] font-medium hover:underline"
                                 >
-                                  Tambahkan baris
+                                  {t('manufacturing.bom.addLine')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setShowCatalogModal(true)}
                                   className="text-[#017E84] font-medium hover:underline"
                                 >
-                                  Katalog
+                                  {t('manufacturing.bom.catalog')}
                                 </button>
                               </div>
                             </td>
@@ -618,7 +619,7 @@ export function OdooProductBomSubView({
                   <div className="pt-4 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <label className="font-semibold text-slate-700">Bentuk Sediaan</label>
+                        <label className="font-semibold text-slate-700">{t('manufacturing.bom.dosageForm')}</label>
                         <select
                           disabled={isReadonly}
                           value={dosageForm}
@@ -633,7 +634,7 @@ export function OdooProductBomSubView({
                         </select>
                       </div>
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <label className="font-semibold text-slate-700">Status BPOM</label>
+                        <label className="font-semibold text-slate-700">{t('manufacturing.bom.bpomStatus')}</label>
                         <select
                           disabled={isReadonly}
                           value={bpomStatus}
@@ -649,14 +650,14 @@ export function OdooProductBomSubView({
 
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <label className="font-semibold text-slate-700">Klien Pemilik</label>
+                        <label className="font-semibold text-slate-700">{t('manufacturing.bom.ownerClient')}</label>
                         <select
                           disabled={isReadonly}
                           value={clientId}
                           onChange={(e) => setClientId(e.target.value)}
                           className="col-span-2 py-1 border-b border-slate-200 bg-transparent focus:outline-none"
                         >
-                          <option value="">Formula Umum</option>
+                          <option value="">{t('manufacturing.bom.generalFormula')}</option>
                           {clients.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
@@ -665,7 +666,7 @@ export function OdooProductBomSubView({
                         </select>
                       </div>
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <label className="font-semibold text-slate-700">Jasa Maklon / Unit</label>
+                        <label className="font-semibold text-slate-700">{t('manufacturing.bom.maklonFeePerUnit')}</label>
                         <input
                           type="number"
                           min={0}
@@ -693,20 +694,20 @@ export function OdooProductBomSubView({
                     className="px-3 py-1.5 font-semibold text-white rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Kirim pesan
+                    {t('manufacturing.bom.sendMessage')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setChatterMode((m) => (m === 'note' ? 'closed' : 'note'))}
                     className="px-3 py-1.5 font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
                   >
-                    Catatan log
+                    {t('manufacturing.bom.logNote')}
                   </button>
                   <button
                     type="button"
                     className="px-3 py-1.5 font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
                   >
-                    Aktivitas
+                    {t('manufacturing.bom.activities')}
                   </button>
                 </div>
 
@@ -726,7 +727,7 @@ export function OdooProductBomSubView({
                     rows={2}
                     value={chatterText}
                     onChange={(e) => setChatterText(e.target.value)}
-                    placeholder="Tulis catatan formulasi BoM..."
+                    placeholder={t('manufacturing.bom.notePlaceholder')}
                     className="w-full p-2 border border-slate-200 rounded focus:outline-none"
                   />
                   <button
@@ -740,14 +741,14 @@ export function OdooProductBomSubView({
                     className="px-3 py-1 text-white font-semibold rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Posting
+                    {t('manufacturing.bom.postBtn')}
                   </button>
                 </div>
               )}
 
               <div className="relative flex items-center justify-center py-1">
                 <div className="w-full border-t border-slate-200" />
-                <span className="px-3 bg-[#F8F9FA] text-[11px] text-slate-400">Hari Ini</span>
+                <span className="px-3 bg-[#F8F9FA] text-[11px] text-slate-400">{t('manufacturing.bom.today')}</span>
                 <div className="w-full border-t border-slate-200" />
               </div>
 
@@ -772,8 +773,11 @@ export function OdooProductBomSubView({
                     <div className="font-semibold text-slate-800">{userName}</div>
                     <div className="text-slate-600 mt-0.5">
                       {isReadonly
-                        ? `Formula ${selectedBom.code} (${selectedBom.dosageForm})`
-                        : 'Membuat rekaman baru...'}
+                        ? t('manufacturing.bom.formulaLog', {
+                            code: selectedBom.code,
+                            form: selectedBom.dosageForm,
+                          })
+                        : t('manufacturing.bom.creatingRecord')}
                     </div>
                   </div>
                 </div>
@@ -788,7 +792,7 @@ export function OdooProductBomSubView({
             <div className="bg-white border border-slate-200 rounded-lg w-full max-w-lg max-h-[80vh] flex flex-col shadow-xl">
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Katalog Bahan Baku &amp; Kemasan
+                  {t('manufacturing.bom.catalogTitle')}
                 </h3>
                 <button
                   type="button"
@@ -806,7 +810,10 @@ export function OdooProductBomSubView({
                       <div>
                         <div className="font-medium text-slate-900">{p.name}</div>
                         <div className="text-[11px] font-mono text-slate-500">
-                          {p.sku} · {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Pabrik'}
+                          {p.sku} ·{' '}
+                          {p.ownership === 'client_consigned'
+                            ? t('manufacturing.bom.sourceClient')
+                            : t('manufacturing.bom.sourceFactoryShort')}
                         </div>
                       </div>
                       <button
@@ -817,7 +824,7 @@ export function OdooProductBomSubView({
                         }}
                         className="px-3 py-1 bg-[#017E84] text-white font-semibold rounded"
                       >
-                        + Pilih
+                        {t('manufacturing.bom.selectBtn')}
                       </button>
                     </div>
                   ))}
@@ -841,7 +848,7 @@ export function OdooProductBomSubView({
             className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1 whitespace-nowrap"
             style={{ backgroundColor: accentColor }}
           >
-            <Plus className="w-3.5 h-3.5" /> Baru
+            <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
           </button>
 
           <div className="leading-tight">
@@ -863,7 +870,7 @@ export function OdooProductBomSubView({
               </button>
             </div>
             <div className="flex items-center gap-1 text-xs font-medium text-slate-800">
-              <span>Daftar Kebutuhan Material (BOM)</span>
+              <span>{t('manufacturing.bom.breadcrumbTitle')}</span>
               <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
             </div>
           </div>
@@ -877,13 +884,13 @@ export function OdooProductBomSubView({
           onSearchChange={setSearch}
           filterSections={[
             [
-              { key: 'manufacture', label: 'Produksi Produk Ini' },
-              { key: 'bpom_registered', label: 'Status BPOM Terdaftar' },
-              { key: 'capsule_tablet', label: 'Kapsul / Tablet' },
+              { key: 'manufacture', label: t('manufacturing.bom.filterManufacture') },
+              { key: 'bpom_registered', label: t('manufacturing.bom.filterBpomRegistered') },
+              { key: 'capsule_tablet', label: t('manufacturing.bom.filterCapsuleTablet') },
             ],
             [
-              { key: 'has_client', label: 'Formula Khusus Klien' },
-              { key: 'general', label: 'Formula Umum' },
+              { key: 'has_client', label: t('manufacturing.bom.filterHasClient') },
+              { key: 'general', label: t('manufacturing.bom.generalFormula') },
             ],
           ]}
           activeFilters={activeFilters}
@@ -893,10 +900,10 @@ export function OdooProductBomSubView({
             )
           }
           customFilterFields={[
-            { key: 'code', label: 'Referensi BoM' },
-            { key: 'product', label: 'Produk' },
-            { key: 'client', label: 'Klien Pemilik' },
-            { key: 'dosageForm', label: 'Bentuk Sediaan' },
+            { key: 'code', label: t('manufacturing.bom.bomReference') },
+            { key: 'product', label: t('manufacturing.bom.product') },
+            { key: 'client', label: t('manufacturing.bom.ownerClient') },
+            { key: 'dosageForm', label: t('manufacturing.bom.dosageForm') },
           ]}
           customFilters={customFilters}
           onAddCustomFilter={(rule) =>
@@ -906,10 +913,10 @@ export function OdooProductBomSubView({
             setCustomFilters((prev) => prev.filter((item) => item.id !== id))
           }
           groupOptions={[
-            { key: 'product', label: 'Produk' },
-            { key: 'client', label: 'Klien Pemilik' },
-            { key: 'dosageForm', label: 'Bentuk Sediaan' },
-            { key: 'bpomStatus', label: 'Status BPOM' },
+            { key: 'product', label: t('manufacturing.bom.product') },
+            { key: 'client', label: t('manufacturing.bom.ownerClient') },
+            { key: 'dosageForm', label: t('manufacturing.bom.dosageForm') },
+            { key: 'bpomStatus', label: t('manufacturing.bom.bpomStatus') },
           ]}
           groupBy={groupBy}
           onChangeGroupBy={setGroupBy}
@@ -931,9 +938,9 @@ export function OdooProductBomSubView({
               <th className="py-2.5 px-4 w-10">
                 <input type="checkbox" disabled className="rounded" />
               </th>
-              <th className="py-2.5 px-4">Produk</th>
-              <th className="py-2.5 px-4">Referensi</th>
-              <th className="py-2.5 px-4">Jenis BoM</th>
+              <th className="py-2.5 px-4">{t('manufacturing.bom.product')}</th>
+              <th className="py-2.5 px-4">{t('manufacturing.bom.reference')}</th>
+              <th className="py-2.5 px-4">{t('manufacturing.bom.bomType')}</th>
               <th className="py-2.5 px-4 text-right">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 inline" />
               </th>
@@ -970,7 +977,12 @@ export function OdooProductBomSubView({
                           {b.code}
                         </td>
                         <td className="py-2.5 px-4 text-slate-700">
-                          Produksi produk ini · {b.dosageForm}
+                          {b.bomType === 'kit'
+                            ? t('manufacturing.bom.typeKit')
+                            : b.bomType === 'subcontract'
+                              ? t('manufacturing.bom.typeSubcontract')
+                              : t('manufacturing.bom.typeManufacture')}{' '}
+                          · {b.dosageForm}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono text-slate-600">
                           {formatQty(b.batchSize)} {prod?.uom}
@@ -988,12 +1000,17 @@ export function OdooProductBomSubView({
           <div className="relative py-20 flex flex-col items-center justify-center overflow-hidden">
             {/* Subtle Faded Skeleton Placeholder Rows matching Odoo empty list */}
             <div className="w-full max-w-4xl space-y-4 opacity-25 pointer-events-none select-none px-8">
-              {['Subkontrak', 'Atur', 'Produksi produk ini', 'Subkontrak'].map((label, idx) => (
+              {[
+                t('manufacturing.bom.typeSubcontract'),
+                t('manufacturing.bom.typeKit'),
+                t('manufacturing.bom.typeManufacture'),
+                t('manufacturing.bom.typeSubcontract'),
+              ].map((label, idx) => (
                 <div
                   key={idx}
                   className="grid grid-cols-3 text-xs text-slate-400 border-b border-slate-100 pb-2"
                 >
-                  <span>Contoh Komposisi Herbal</span>
+                  <span>{t('manufacturing.bom.emptySampleTitle')}</span>
                   <span className="font-mono">BOM-REF-0{idx + 1}</span>
                   <span className="text-right">{label}</span>
                 </div>
@@ -1010,7 +1027,7 @@ export function OdooProductBomSubView({
                   <FileText className="w-9 h-9 text-[#714B67]" />
                 </div>
                 <span className="mt-3 text-sm font-bold text-slate-900 group-hover:text-[#714B67]">
-                  Buat dokumen baru
+                  {t('manufacturing.bom.emptyCreateBtn')}
                 </span>
               </button>
             </div>

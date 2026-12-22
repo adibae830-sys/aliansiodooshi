@@ -22,10 +22,20 @@ import {
   ManufacturingOrder,
   Partner,
   Product,
+  PreferenceLanguage,
   SalesOrder,
   Workcenter,
 } from '../../types/erp';
-import { formatDate, formatIDR, formatQty, MO_MATERIAL_LABEL, MO_STAGE_LABEL } from '../../lib/format';
+import {
+  formatDate,
+  formatIDR,
+  formatQty,
+  getActiveFormattingConfig,
+  getStateLabel,
+  MO_MATERIAL_LABEL,
+  MO_STAGE_LABEL,
+} from '../../lib/format';
+import { translate, useI18n } from '../../lib/i18n';
 import { useErpActions } from '../../context/ErpActionsContext';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
@@ -40,85 +50,93 @@ export const MR_STAGE_ORDER = [
   { key: 'done', label: 'Selesai', fullLabel: 'Selesai' },
 ] as const;
 
-export function getMoStatusPresentation(stage: string): {
+export function getMoStatusPresentation(
+  stage: string,
+  language?: PreferenceLanguage
+): {
   label: string;
   badgeClass: string;
 } {
+  const lang = language || getActiveFormattingConfig().language;
   switch (stage) {
     case 'draft':
       return {
-        label: 'Draft',
+        label: translate(lang, 'manufacturing.sub.stageDraft'),
         badgeClass:
           'bg-slate-100 text-slate-700 border border-slate-300',
       };
     case 'material_check':
       return {
-        label: 'Dikonfirmasi',
+        label: translate(lang, 'manufacturing.sub.stageConfirmed'),
         badgeClass:
           'bg-emerald-50 text-emerald-700 border border-emerald-200',
       };
     case 'weighing_mixing':
     case 'filling_packaging':
       return {
-        label: 'Dalam Proses',
+        label: translate(lang, 'manufacturing.sub.stageInProgress'),
         badgeClass:
           'bg-sky-50 text-sky-700 border border-sky-200',
       };
     case 'qc_passed':
       return {
-        label: 'Lolos QC',
+        label: translate(lang, 'manufacturing.sub.stageQcPassed'),
         badgeClass:
           'bg-teal-50 text-teal-700 border border-teal-200',
       };
     case 'done':
       return {
-        label: 'Selesai',
+        label: translate(lang, 'manufacturing.sub.stageDone'),
         badgeClass:
           'bg-emerald-100 text-emerald-800 border border-emerald-300',
       };
     case 'cancelled':
       return {
-        label: 'Dibatalkan',
+        label: translate(lang, 'manufacturing.sub.stageCancelled'),
         badgeClass:
           'bg-rose-50 text-rose-700 border border-rose-200',
       };
     default:
       return {
-        label: MO_STAGE_LABEL[stage]?.label || stage,
+        label: getStateLabel(MO_STAGE_LABEL, stage, lang).label || stage,
         badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
       };
   }
 }
 
-export function getMoComponentPresentation(materialStatus: string): {
+export function getMoComponentPresentation(
+  materialStatus: string,
+  language?: PreferenceLanguage
+): {
   label: string;
   badgeClass: string;
   isReady: boolean;
 } {
+  const lang = language || getActiveFormattingConfig().language;
   if (materialStatus === 'ready' || materialStatus === 'issued_to_production') {
     return {
-      label: 'Tersedia',
+      label: translate(lang, 'manufacturing.sub.compAvailable'),
       badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
       isReady: true,
     };
   }
   if (materialStatus === 'picked_waiting_production') {
     return {
-      label: 'Siap Produksi',
+      label: translate(lang, 'manufacturing.sub.compReadyProd'),
       badgeClass: 'bg-teal-50 text-teal-700 border border-teal-200',
       isReady: true,
     };
   }
   if (materialStatus === 'waiting_picking') {
     return {
-      label: 'Antrean Picking',
+      label: translate(lang, 'manufacturing.sub.compPickQueue'),
       badgeClass: 'bg-sky-50 text-sky-700 border border-sky-200',
       isReady: true,
     };
   }
   if (materialStatus === 'waiting_client_material') {
     return {
-      label: 'Kurang Bahan Klien',
+      label: translate(lang, 'manufacturing.sub.compShortClient'),
       badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
       isReady: false,
     };
@@ -129,20 +147,25 @@ export function getMoComponentPresentation(materialStatus: string): {
     materialStatus === 'waiting_both'
   ) {
     return {
-      label: 'Kurang Bahan',
+      label: translate(lang, 'manufacturing.sub.compShort'),
       badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
       isReady: false,
     };
   }
   return {
-    label: MO_MATERIAL_LABEL[materialStatus]?.label || materialStatus,
+    label: getStateLabel(MO_MATERIAL_LABEL, materialStatus, lang).label || materialStatus,
     badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
     isReady: false,
   };
 }
 
-export function formatRelativeScheduleLabel(isoDate?: string | null, todayIso?: string): string {
+export function formatRelativeScheduleLabel(
+  isoDate?: string | null,
+  todayIso?: string,
+  language?: PreferenceLanguage
+): string {
   if (!isoDate) return '-';
+  const lang = language || getActiveFormattingConfig().language;
   const clean = isoDate.slice(0, 10);
   const baseStr = todayIso || new Date().toISOString().slice(0, 10);
   const target = new Date(`${clean}T00:00:00`);
@@ -151,21 +174,32 @@ export function formatRelativeScheduleLabel(isoDate?: string | null, todayIso?: 
     return formatDate(clean);
   }
   const diffDays = Math.round((target.getTime() - base.getTime()) / 86400000);
-  if (diffDays === 0) return 'Hari ini, 08:00';
-  if (diffDays === 1) return 'Besok, 08:00';
-  if (diffDays === -1) return 'Kemarin';
-  if (diffDays > 1 && diffDays <= 14) return `Dalam ${diffDays} hari`;
-  if (diffDays < -1 && diffDays >= -7) return `${Math.abs(diffDays)} hari lalu`;
+  if (diffDays === 0) return translate(lang, 'manufacturing.sub.relToday');
+  if (diffDays === 1) return translate(lang, 'manufacturing.sub.relTomorrow');
+  if (diffDays === -1) return translate(lang, 'manufacturing.sub.relYesterday');
+  if (diffDays > 1 && diffDays <= 14) {
+    return translate(lang, 'manufacturing.sub.relInDays', { n: diffDays });
+  }
+  if (diffDays < -1 && diffDays >= -7) {
+    return translate(lang, 'manufacturing.sub.relDaysAgo', { n: Math.abs(diffDays) });
+  }
   return formatDate(clean);
 }
 
-export function deriveMoNextActivity(mo: ManufacturingOrder, data: ErpWorkspace): string {
-  if (mo.stage === 'cancelled') return 'Dibatalkan';
+export function deriveMoNextActivity(
+  mo: ManufacturingOrder,
+  data: ErpWorkspace,
+  language?: PreferenceLanguage
+): string {
+  const lang = language || getActiveFormattingConfig().language;
+  if (mo.stage === 'cancelled') return translate(lang, 'manufacturing.sub.actCancelled');
   if (mo.stage === 'done') {
     const pendingFgHandover = (data.fgReceiptTransfers || []).some(
       (f) => f.moId === mo.id && f.status === 'pending_warehouse'
     );
-    return pendingFgHandover ? 'Serah Terima FG ke Gudang' : 'Selesai / Siap Kirim FG';
+    return pendingFgHandover
+      ? translate(lang, 'manufacturing.sub.actHandoverFg')
+      : translate(lang, 'manufacturing.sub.actDoneReadyFg');
   }
 
   const moves = data.moMaterialMoves.filter((mv) => mv.moId === mo.id);
@@ -176,7 +210,7 @@ export function deriveMoNextActivity(mo: ManufacturingOrder, data: ErpWorkspace)
   const fgTransfers = (data.fgReceiptTransfers || []).filter((f) => f.moId === mo.id);
 
   if (mo.stage === 'draft') {
-    return 'Konfirmasi Jadwal PPIC';
+    return translate(lang, 'manufacturing.sub.actConfirmPpic');
   }
   if (mo.stage === 'material_check') {
     const hasShortage = moves.some(
@@ -186,28 +220,34 @@ export function deriveMoNextActivity(mo: ManufacturingOrder, data: ErpWorkspace)
         m.status === 'shortage_client'
     );
     if (hasShortage) {
-      return prs.length > 0 ? 'Tunggu Ekstrak / PR Bahan' : 'Tunggu Bahan Klien / PO';
+      return prs.length > 0
+        ? translate(lang, 'manufacturing.sub.actWaitPr')
+        : translate(lang, 'manufacturing.sub.actWaitClientPo');
     }
     const awaitingWarehouse = pickings.some(
       (p) => p.status === 'waiting_warehouse' || p.status === 'partially_picked'
     );
-    if (awaitingWarehouse) return 'Persiapan Bahan Gudang';
+    if (awaitingWarehouse) return translate(lang, 'manufacturing.sub.actPrepWarehouse');
     const pickedReady = pickings.some((p) => p.status === 'picked_by_warehouse');
-    if (pickedReady) return 'Terima Bahan di Produksi';
-    if (pickings.length === 0 && moves.length > 0) return 'Buat Picking Komponen';
-    return 'Timbang & Ekstraksi';
+    if (pickedReady) return translate(lang, 'manufacturing.sub.actReceiveProd');
+    if (pickings.length === 0 && moves.length > 0) {
+      return translate(lang, 'manufacturing.sub.actCreatePicking');
+    }
+    return translate(lang, 'manufacturing.sub.actWeighMix');
   }
   if (mo.stage === 'weighing_mixing') {
-    return 'Cek QC CPOBAB / Mixing';
+    return translate(lang, 'manufacturing.sub.actQcMixing');
   }
   if (mo.stage === 'filling_packaging') {
-    return 'Filling & Validasi Output';
+    return translate(lang, 'manufacturing.sub.actFillValidate');
   }
   if (mo.stage === 'qc_passed') {
     const pendingFg = fgTransfers.some((f) => f.status !== 'received');
-    return pendingFg ? 'Terima FG di Gudang' : 'Validasi Tutup Batch';
+    return pendingFg
+      ? translate(lang, 'manufacturing.sub.actReceiveFg')
+      : translate(lang, 'manufacturing.sub.actCloseBatch');
   }
-  return 'Cek Progres Batch';
+  return translate(lang, 'manufacturing.sub.actCheckProgress');
 }
 
 export function formatMoSource(
@@ -247,13 +287,15 @@ export function ManufacturingCalendarView({
   isLoading?: boolean;
   onOpenMo: (mo: ManufacturingOrder) => void;
 }) {
+  const { t, language } = useI18n();
+  const NO_SCHEDULE_KEY = '__NO_SCHEDULE__';
   const groupedByDate = useMemo(() => {
     const map = new Map<string, ManufacturingOrder[]>();
     const sorted = [...mos].sort((a, b) =>
       (a.scheduledDate || '').localeCompare(b.scheduledDate || '')
     );
     sorted.forEach((mo) => {
-      const key = mo.scheduledDate || 'Tanpa Jadwal';
+      const key = mo.scheduledDate || NO_SCHEDULE_KEY;
       const arr = map.get(key) || [];
       arr.push(mo);
       map.set(key, arr);
@@ -268,7 +310,7 @@ export function ManufacturingCalendarView({
   if (mos.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-xs text-slate-500">
-        Tidak ada Manufacturing Order pada filter aktif untuk ditampilkan di kalender.
+        {t('manufacturing.sub.calEmpty')}
       </div>
     );
   }
@@ -277,13 +319,13 @@ export function ManufacturingCalendarView({
     <div className="space-y-4">
       {groupedByDate.map(([dateKey, items]) => {
         const isOverdue =
-          dateKey !== 'Tanpa Jadwal' &&
+          dateKey !== NO_SCHEDULE_KEY &&
           dateKey < todayIso &&
           items.some((m) => m.stage !== 'done' && m.stage !== 'cancelled');
         const rel =
-          dateKey === 'Tanpa Jadwal'
-            ? dateKey
-            : formatRelativeScheduleLabel(dateKey, todayIso);
+          dateKey === NO_SCHEDULE_KEY
+            ? t('manufacturing.sub.noSchedule')
+            : formatRelativeScheduleLabel(dateKey, todayIso, language);
         return (
           <div
             key={dateKey}
@@ -293,26 +335,26 @@ export function ManufacturingCalendarView({
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                 <Calendar className="w-3.5 h-3.5 text-[#2E7D32]" />
                 <span>{rel}</span>
-                {dateKey !== 'Tanpa Jadwal' && (
+                {dateKey !== NO_SCHEDULE_KEY && (
                   <span className="font-mono text-[11px] font-normal text-slate-500">
                     ({formatDate(dateKey)})
                   </span>
                 )}
                 {isOverdue && (
                   <span className="px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold">
-                    Melewati Jadwal
+                    {t('manufacturing.sub.overdueBadge')}
                   </span>
                 )}
               </div>
               <span className="text-[11px] font-mono text-slate-500">
-                {items.length} batch
+                {t('manufacturing.sub.batchCount', { n: items.length })}
               </span>
             </div>
             <div className="divide-y divide-slate-100">
               {items.map((mo) => {
                 const prod = productMap.get(mo.productId);
-                const comp = getMoComponentPresentation(mo.materialStatus);
-                const st = getMoStatusPresentation(mo.stage);
+                const comp = getMoComponentPresentation(mo.materialStatus, language);
+                const st = getMoStatusPresentation(mo.stage, language);
                 const src = formatMoSource(mo, soMap, partnerMap, data);
                 return (
                   <button
@@ -329,13 +371,18 @@ export function ManufacturingCalendarView({
                         <span className="text-slate-400">·</span>
                         <span className="font-medium text-slate-800 truncate">
                           {prod?.sku ? `${prod.sku} • ` : ''}
-                          {prod?.name || `Produk #${mo.productId}`}
+                          {prod?.name || t('manufacturing.sub.productFallback', { id: mo.productId })}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
-                        <span>Aktivitas: {deriveMoNextActivity(mo, data)}</span>
+                        <span>
+                          {t('manufacturing.sub.activityLabel')}{' '}
+                          {deriveMoNextActivity(mo, data, language)}
+                        </span>
                         <span>·</span>
-                        <span>Sumber: {src}</span>
+                        <span>
+                          {t('manufacturing.sub.sourceLabel')} {src}
+                        </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -370,14 +417,18 @@ export function ManufacturingPivotView({
   mos: ManufacturingOrder[];
   productMap: Map<number, Product>;
 }) {
-  const stageCols = [
-    { key: 'draft', label: 'Draft' },
-    { key: 'material_check', label: 'Dikonfirmasi' },
-    { key: 'weighing_mixing', label: 'Timbang & Ekstraksi' },
-    { key: 'filling_packaging', label: 'Filling & Kemas' },
-    { key: 'qc_passed', label: 'Lolos QC' },
-    { key: 'done', label: 'Selesai' },
-  ];
+  const { t } = useI18n();
+  const stageCols = useMemo(
+    () => [
+      { key: 'draft', label: t('manufacturing.sub.stageDraft') },
+      { key: 'material_check', label: t('manufacturing.sub.stageConfirmed') },
+      { key: 'weighing_mixing', label: t('manufacturing.sub.stageWeighing') },
+      { key: 'filling_packaging', label: t('manufacturing.sub.stageFilling') },
+      { key: 'qc_passed', label: t('manufacturing.sub.stageQcPassed') },
+      { key: 'done', label: t('manufacturing.sub.stageDone') },
+    ],
+    [t]
+  );
 
   const { rows, colTotals, grandQty, grandCount } = useMemo(() => {
     const byProd = new Map<
@@ -403,7 +454,9 @@ export function ManufacturingPivotView({
       const prod = productMap.get(mo.productId);
       const existing = byProd.get(mo.productId) || {
         productId: mo.productId,
-        name: prod ? `${prod.sku} • ${prod.name}` : `Produk #${mo.productId}`,
+        name: prod
+          ? `${prod.sku} • ${prod.name}`
+          : t('manufacturing.sub.productFallback', { id: mo.productId }),
         uom: prod?.uom || 'Unit',
         cells: {},
         totalQty: 0,
@@ -432,36 +485,36 @@ export function ManufacturingPivotView({
       grandQty: gQty,
       grandCount: gCount,
     };
-  }, [mos, productMap]);
+  }, [mos, productMap, stageCols, t]);
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
       <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
         <div className="text-xs font-semibold text-slate-800">
-          Pivot Kuantitas Produksi (Produk × Tahap)
+          {t('manufacturing.sub.pivotTitle')}
         </div>
         <span className="text-[11px] font-mono text-slate-500">
-          {rows.length} produk · {grandCount} batch
+          {t('manufacturing.sub.pivotSummary', { products: rows.length, batches: grandCount })}
         </span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-              <th className="py-2.5 px-4">Produk</th>
+              <th className="py-2.5 px-4">{t('manufacturing.bom.product')}</th>
               {stageCols.map((sc) => (
                 <th key={sc.key} className="py-2.5 px-3 text-right">
                   {sc.label}
                 </th>
               ))}
-              <th className="py-2.5 px-4 text-right">Total</th>
+              <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-slate-500">
-                  Belum ada data produksi untuk dianalisis pada filter aktif.
+                  {t('manufacturing.sub.pivotEmpty')}
                 </td>
               </tr>
             ) : (
@@ -506,7 +559,7 @@ export function ManufacturingPivotView({
           {rows.length > 0 && (
             <tfoot>
               <tr className="bg-slate-50 border-t border-slate-200 font-mono text-xs font-semibold text-slate-800">
-                <td className="py-2.5 px-4 font-sans">Total Keseluruhan</td>
+                <td className="py-2.5 px-4 font-sans">{t('manufacturing.sub.grandTotal')}</td>
                 {stageCols.map((sc) => (
                   <td key={sc.key} className="py-2.5 px-3 text-right tabular-nums">
                     {colTotals[sc.key]?.qty ? formatQty(colTotals[sc.key].qty) : '-'}
@@ -536,21 +589,22 @@ export function ManufacturingGraphView({
   productMap: Map<number, Product>;
   isLoading?: boolean;
 }) {
+  const { t } = useI18n();
   const stageStats = useMemo(() => {
     const groups = [
-      { key: 'draft', label: 'Draft (PPIC)', color: '#64748b' },
-      { key: 'material_check', label: 'Dikonfirmasi / Cek Bahan', color: '#10b981' },
-      { key: 'weighing_mixing', label: 'Timbang & Ekstraksi', color: '#0ea5e9' },
-      { key: 'filling_packaging', label: 'Filling & Kemas', color: '#0284c7' },
-      { key: 'qc_passed', label: 'Lolos QC', color: '#14b8a6' },
-      { key: 'done', label: 'Selesai', color: '#16a34a' },
+      { key: 'draft', label: t('manufacturing.sub.stageDraftFull'), color: '#64748b' },
+      { key: 'material_check', label: t('manufacturing.sub.stageConfirmedCheckMat'), color: '#10b981' },
+      { key: 'weighing_mixing', label: t('manufacturing.sub.stageWeighing'), color: '#0ea5e9' },
+      { key: 'filling_packaging', label: t('manufacturing.sub.stageFilling'), color: '#0284c7' },
+      { key: 'qc_passed', label: t('manufacturing.sub.stageQcPassed'), color: '#14b8a6' },
+      { key: 'done', label: t('manufacturing.sub.stageDone'), color: '#16a34a' },
     ];
     return groups.map((g) => {
       const items = mos.filter((m) => m.stage === g.key);
       const qty = items.reduce((s, m) => s + Number(m.qtyToProduce || 0), 0);
       return { ...g, count: items.length, qty };
     });
-  }, [mos]);
+  }, [mos, t]);
 
   const maxQty = Math.max(1, ...stageStats.map((s) => s.qty));
   const readyCount = mos.filter(
@@ -567,7 +621,7 @@ export function ManufacturingGraphView({
     mos.forEach((m) => {
       const p = productMap.get(m.productId);
       const curr = map.get(m.productId) || {
-        name: p?.name || `Produk #${m.productId}`,
+        name: p?.name || t('manufacturing.sub.productFallback', { id: m.productId }),
         qty: 0,
         count: 0,
       };
@@ -578,7 +632,7 @@ export function ManufacturingGraphView({
     return Array.from(map.values())
       .sort((a, b) => b.qty - a.qty)
       .slice(0, 6);
-  }, [mos, productMap]);
+  }, [mos, productMap, t]);
 
   const maxProdQty = Math.max(1, ...topProducts.map((p) => p.qty));
 
@@ -587,10 +641,10 @@ export function ManufacturingGraphView({
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-slate-900">
-            Distribusi Kuantitas per Tahap Produksi
+            {t('manufacturing.sub.graphStageTitle')}
           </h3>
           <span className="text-[11px] font-mono text-slate-500">
-            {mos.length} Batch
+            {t('manufacturing.sub.graphBatchCount', { n: mos.length })}
           </span>
         </div>
         <div className="space-y-3">
@@ -619,14 +673,14 @@ export function ManufacturingGraphView({
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-slate-900">
-            Produk Volume Terbesar &amp; Kesiapan Bahan
+            {t('manufacturing.sub.graphTopProductsTitle')}
           </h3>
           <div className="flex items-center gap-2 text-[11px]">
             <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
-              Bahan Siap: {readyCount}
+              {t('manufacturing.sub.graphMatReady', { n: readyCount })}
             </span>
             <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-medium">
-              Kurang Bahan: {shortageCount}
+              {t('manufacturing.sub.graphMatShort', { n: shortageCount })}
             </span>
           </div>
         </div>
@@ -635,7 +689,7 @@ export function ManufacturingGraphView({
             <SkeletonTable rows={4} cols={2} />
           ) : topProducts.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
-              Tidak ada data produk untuk ditampilkan.
+              {t('manufacturing.sub.graphNoProducts')}
             </div>
           ) : (
             topProducts.map((tp) => {
@@ -686,6 +740,7 @@ export function ManufacturingActivityView({
   isLoading?: boolean;
   onOpenMo: (mo: ManufacturingOrder) => void;
 }) {
+  const { t, language } = useI18n();
   const activeQueue = useMemo(() => {
     return [...mos].sort((a, b) => {
       const aDone = a.stage === 'done' || a.stage === 'cancelled' ? 1 : 0;
@@ -700,10 +755,10 @@ export function ManufacturingActivityView({
       <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
           <Clock className="w-3.5 h-3.5 text-[#2E7D32]" />
-          <span>Antrean Aktivitas Produksi &amp; Tindak Lanjut</span>
+          <span>{t('manufacturing.sub.activityQueueTitle')}</span>
         </div>
         <span className="text-[11px] font-mono text-slate-500">
-          {activeQueue.length} item
+          {t('manufacturing.sub.itemCount', { n: activeQueue.length })}
         </span>
       </div>
       <div className="divide-y divide-slate-100">
@@ -713,13 +768,13 @@ export function ManufacturingActivityView({
           </div>
         ) : activeQueue.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            Tidak ada aktivitas produksi pada filter aktif.
+            {t('manufacturing.sub.activityEmpty')}
           </div>
         ) : (
           activeQueue.map((mo) => {
             const prod = productMap.get(mo.productId);
-            const st = getMoStatusPresentation(mo.stage);
-            const comp = getMoComponentPresentation(mo.materialStatus);
+            const st = getMoStatusPresentation(mo.stage, language);
+            const comp = getMoComponentPresentation(mo.materialStatus, language);
             const isOverdue =
               mo.stage !== 'done' &&
               mo.stage !== 'cancelled' &&
@@ -754,12 +809,14 @@ export function ManufacturingActivityView({
                         {mo.moNumber}
                       </span>
                       <span className="text-slate-600 font-medium">
-                        {deriveMoNextActivity(mo, data)}
+                        {deriveMoNextActivity(mo, data, language)}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {prod?.sku ? `${prod.sku} • ` : ''}
-                      {prod?.name} · Jadwal: {formatRelativeScheduleLabel(mo.scheduledDate, todayIso)} · Sumber:{' '}
+                      {prod?.name} · {t('manufacturing.sub.scheduleLabel')}{' '}
+                      {formatRelativeScheduleLabel(mo.scheduledDate, todayIso, language)} ·{' '}
+                      {t('manufacturing.sub.sourceLabel')}{' '}
                       {formatMoSource(mo, soMap, partnerMap, data)}
                     </div>
                   </div>
@@ -800,6 +857,7 @@ export function ManufacturingPlanningView({
   todayIso: string;
   onOpenMo: (mo: ManufacturingOrder) => void;
 }) {
+  const { t } = useI18n();
   const activeMos = data.manufacturingOrders.filter(
     (m) => m.stage !== 'done' && m.stage !== 'cancelled'
   );
@@ -811,25 +869,25 @@ export function ManufacturingPlanningView({
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-[11px] text-slate-500">Batch Aktif Terjadwal</div>
+          <div className="text-[11px] text-slate-500">{t('manufacturing.sub.planActiveBatches')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
             {activeMos.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-[11px] text-slate-500">Menunggu Konfirmasi PPIC (Draft)</div>
+          <div className="text-[11px] text-slate-500">{t('manufacturing.sub.planPendingPpic')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-sky-700">
             {draftMos.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-[11px] text-slate-500">Kurang Bahan / Menunggu PR</div>
+          <div className="text-[11px] text-slate-500">{t('manufacturing.sub.planWaitingMat')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
             {waitingMaterial.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-[11px] text-slate-500">Melewati Target Jadwal</div>
+          <div className="text-[11px] text-slate-500">{t('manufacturing.sub.planOverdue')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-rose-700">
             {overdueMos.length}
           </div>
@@ -888,6 +946,7 @@ export function ManufacturingConfigView({
   onSwitchSubMenu?: (sub: 'operations' | 'planning' | 'bom' | 'products' | 'reporting' | 'config') => void;
   onJumpToApp: (app: OdooAppKey) => void;
 }) {
+  const { t } = useI18n();
   const activeBoms = data.boms.filter((b) => b.isActive !== false && b.versionStatus !== 'archived');
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -989,24 +1048,24 @@ export function ManufacturingConfigView({
   const stateBadge = (state: string, isActive: boolean) => {
     if (!isActive) {
       return {
-        label: 'Nonaktif',
+        label: t('manufacturing.sub.wcStateInactive'),
         cls: 'bg-slate-100 border-slate-200 text-slate-600',
       };
     }
     if (state === 'blocked') {
       return {
-        label: 'Diblokir',
+        label: t('manufacturing.sub.wcStateBlocked'),
         cls: 'bg-rose-50 border-rose-200 text-rose-700',
       };
     }
     if (state === 'done') {
       return {
-        label: 'Selesai',
+        label: t('manufacturing.sub.wcStateDone'),
         cls: 'bg-sky-50 border-sky-200 text-sky-700',
       };
     }
     return {
-      label: 'Normal',
+      label: t('manufacturing.sub.wcStateNormal'),
       cls: 'bg-emerald-50 border-emerald-200 text-emerald-700',
     };
   };
@@ -1018,10 +1077,10 @@ export function ManufacturingConfigView({
           <div>
             <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <Factory className="w-4 h-4 text-[#2E7D32]" />
-              <span>Konfigurasi Workcenter Produksi ({wcRows.length})</span>
+              <span>{t('manufacturing.sub.wcTitle', { n: wcRows.length })}</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Master stasiun kerja, kapasitas per jam, tarif biaya/jam, dan status kesiapan CPOBAB untuk routing BoM &amp; Work Order.
+              {t('manufacturing.sub.wcSubtitle')}
             </p>
           </div>
           {!isTradingCompany && onCreateWorkcenter && (
@@ -1034,12 +1093,12 @@ export function ManufacturingConfigView({
               {formOpen && editingWcId === null ? (
                 <>
                   <X className="w-3.5 h-3.5" />
-                  <span>Tutup Form</span>
+                  <span>{t('manufacturing.sub.wcCloseForm')}</span>
                 </>
               ) : (
                 <>
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Workcenter</span>
+                  <span>{t('manufacturing.sub.wcAddBtn')}</span>
                 </>
               )}
             </button>
@@ -1050,7 +1109,7 @@ export function ManufacturingConfigView({
           search={wcSearch}
           onSearchChange={setWcSearch}
           accentColor={accentColor}
-          placeholder="Cari workcenter, kode, standar, status..."
+          placeholder={t('manufacturing.sub.wcSearchPlaceholder')}
           showFilters={false}
           showGroupBy={false}
           showFavorites={false}
@@ -1064,11 +1123,15 @@ export function ManufacturingConfigView({
             className="border border-slate-200 rounded-lg p-4 bg-slate-50/70 space-y-3 text-xs"
           >
             <div className="font-semibold text-slate-900">
-              {editingWcId ? `Edit Workcenter (${wcCode})` : 'Tambah Workcenter Baru'}
+              {editingWcId
+                ? t('manufacturing.sub.wcFormEditTitle', { code: wcCode })
+                : t('manufacturing.sub.wcFormAddTitle')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Kode Workcenter</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcCodeLabel')}
+                </label>
                 <input
                   type="text"
                   required
@@ -1079,28 +1142,34 @@ export function ManufacturingConfigView({
                 />
               </div>
               <div className="lg:col-span-2">
-                <label className="block text-[11px] text-slate-600 mb-1">Nama Workcenter</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcNameLabel')}
+                </label>
                 <input
                   type="text"
                   required
                   value={wcName}
                   onChange={(e) => setWcName(e.target.value)}
-                  placeholder="Ruang Mixing & Granulasi"
+                  placeholder={t('manufacturing.sub.wcNamePlaceholder')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Standar / Catatan</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcStandardLabel')}
+                </label>
                 <input
                   type="text"
                   value={wcStandard}
                   onChange={(e) => setWcStandard(e.target.value)}
-                  placeholder="CPOBAB Ruang Kelas E"
+                  placeholder={t('manufacturing.sub.wcStandardPlaceholder')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Kapasitas / Jam</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcCapPerHour')}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -1111,7 +1180,9 @@ export function ManufacturingConfigView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Biaya / Jam (Rp)</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcCostPerHour')}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -1122,15 +1193,17 @@ export function ManufacturingConfigView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Status Operasional</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('manufacturing.sub.wcOpStatus')}
+                </label>
                 <select
                   value={wcState}
                   onChange={(e) => setWcState(e.target.value as 'normal' | 'blocked' | 'done')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                 >
-                  <option value="normal">Normal (Siap Operasi)</option>
-                  <option value="blocked">Diblokir (Maintenance/Kendala)</option>
-                  <option value="done">Selesai</option>
+                  <option value="normal">{t('manufacturing.sub.wcOptNormal')}</option>
+                  <option value="blocked">{t('manufacturing.sub.wcOptBlocked')}</option>
+                  <option value="done">{t('manufacturing.sub.wcOptDone')}</option>
                 </select>
               </div>
               <div className="flex items-end pb-1">
@@ -1141,7 +1214,7 @@ export function ManufacturingConfigView({
                     onChange={(e) => setWcActive(e.target.checked)}
                     className="w-4 h-4 accent-[#2E7D32]"
                   />
-                  <span>Workcenter Aktif</span>
+                  <span>{t('manufacturing.sub.wcActiveToggle')}</span>
                 </label>
               </div>
             </div>
@@ -1154,7 +1227,7 @@ export function ManufacturingConfigView({
                 }}
                 className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
@@ -1165,7 +1238,9 @@ export function ManufacturingConfigView({
                 style={{ backgroundColor: accentColor }}
                 className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60"
               >
-                {editingWcId ? 'Simpan Perubahan' : 'Simpan Workcenter'}
+                {editingWcId
+                  ? t('manufacturing.sub.wcSaveChanges')
+                  : t('manufacturing.sub.wcSaveNew')}
               </button>
             </div>
           </form>
@@ -1198,7 +1273,7 @@ export function ManufacturingConfigView({
                       {badge.label}
                     </span>
                     <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {activeWoCount} WO aktif
+                      {t('manufacturing.sub.wcActiveWos', { n: activeWoCount })}
                     </span>
                   </div>
                 </div>
@@ -1208,11 +1283,14 @@ export function ManufacturingConfigView({
                 </div>
                 <div className="text-[11px] text-slate-600 space-y-0.5 font-mono tabular-nums">
                   <div>
-                    Kapasitas: {formatQty(wc.capacityPerHour)} / jam · Biaya:{' '}
-                    {formatIDR(Number(wc.costPerHour || 0))} / jam
+                    {t('manufacturing.sub.wcCardCapCost', {
+                      cap: formatQty(wc.capacityPerHour),
+                      cost: formatIDR(Number(wc.costPerHour || 0)),
+                    })}
                   </div>
                   <div className="font-sans text-slate-500">
-                    Standar: {wc.standard || 'Standar Produksi CPOBAB'}
+                    {t('manufacturing.sub.wcCardStandard')}{' '}
+                    {wc.standard || t('manufacturing.sub.wcDefaultStandard')}
                   </div>
                 </div>
                 {!isTradingCompany && onUpdateWorkcenter && (
@@ -1223,7 +1301,7 @@ export function ManufacturingConfigView({
                       className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium inline-flex items-center gap-1"
                     >
                       <SquarePen className="w-3 h-3" />
-                      <span>Edit</span>
+                      <span>{t('common.edit')}</span>
                     </button>
                     <button
                       type="button"
@@ -1239,7 +1317,9 @@ export function ManufacturingConfigView({
                           : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                       }`}
                     >
-                      {wc.workingState === 'blocked' ? 'Buka Blokir' : 'Blokir'}
+                      {wc.workingState === 'blocked'
+                        ? t('manufacturing.sub.wcUnblock')
+                        : t('manufacturing.sub.wcBlock')}
                     </button>
                   </div>
                 )}
@@ -1252,11 +1332,11 @@ export function ManufacturingConfigView({
                 hasActiveFilter={Boolean(wcQuery)}
                 title={
                   wcQuery
-                    ? 'Tidak ada workcenter yang cocok'
-                    : 'Belum ada Workcenter terdaftar pada perusahaan aktif'
+                    ? t('manufacturing.sub.wcEmptySearch')
+                    : t('manufacturing.sub.wcEmptyAll')
                 }
                 onReset={() => setWcSearch('')}
-                resetLabel="Reset Pencarian"
+                resetLabel={t('manufacturing.sub.resetSearch')}
               />
             </div>
           )}
@@ -1269,14 +1349,14 @@ export function ManufacturingConfigView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
               <Warehouse className="w-4 h-4 text-[#017E84]" />
-              <span>Gudang &amp; Lokasi Produksi ({data.warehouses?.length || 0})</span>
+              <span>{t('manufacturing.sub.cfgWarehousesTitle', { n: data.warehouses?.length || 0 })}</span>
             </div>
             <button
               type="button"
               onClick={() => onJumpToApp('inventory')}
               className="text-[11px] font-semibold text-[#017E84] hover:underline"
             >
-              Kelola di Inventaris →
+              {t('manufacturing.sub.cfgManageInventory')}
             </button>
           </div>
           <div className="divide-y divide-slate-100 text-xs">
@@ -1293,7 +1373,7 @@ export function ManufacturingConfigView({
             ))}
             {(data.warehouseLocations || []).length === 0 && (
               <div className="py-4 text-slate-500">
-                Lokasi default: WH-SHI/RM → WH-SHI/Production → WH-SHI/FG
+                {t('manufacturing.sub.cfgDefaultLocations')}
               </div>
             )}
           </div>
@@ -1303,14 +1383,15 @@ export function ManufacturingConfigView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
               <FlaskConical className="w-4 h-4 text-[#2E7D32]" />
-              <span>Master Formula (BoM) &amp; Katalog</span>
+              <span>{t('manufacturing.sub.cfgBomMasterTitle')}</span>
             </div>
             <Cog className="w-4 h-4 text-slate-400" />
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Saat ini terdapat <strong>{activeBoms.length}</strong> versi formula BoM aktif dari total{' '}
-            <strong>{data.boms.length}</strong> formula dan <strong>{data.products.length}</strong>{' '}
-            item produk/bahan baku pada perusahaan aktif.
+            {t('manufacturing.sub.cfgBomSummaryPre')} <strong>{activeBoms.length}</strong>{' '}
+            {t('manufacturing.sub.cfgBomSummaryMid1')} <strong>{data.boms.length}</strong>{' '}
+            {t('manufacturing.sub.cfgBomSummaryMid2')} <strong>{data.products.length}</strong>{' '}
+            {t('manufacturing.sub.cfgBomSummaryPost')}
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             {onSwitchSubMenu && (
@@ -1321,7 +1402,7 @@ export function ManufacturingConfigView({
                   className="px-3 py-1.5 rounded bg-[#2E7D32] hover:bg-[#236327] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>Kelola Formula (BoM)</span>
+                  <span>{t('manufacturing.sub.cfgManageBom')}</span>
                 </button>
                 <button
                   type="button"
@@ -1329,7 +1410,7 @@ export function ManufacturingConfigView({
                   className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <PackageCheck className="w-3.5 h-3.5" />
-                  <span>Kelola Produk &amp; Bahan</span>
+                  <span>{t('manufacturing.sub.cfgManageProducts')}</span>
                 </button>
               </>
             )}
@@ -1339,7 +1420,7 @@ export function ManufacturingConfigView({
               className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <ShoppingCart className="w-3.5 h-3.5" />
-              <span>Buka Shop Floor</span>
+              <span>{t('manufacturing.sub.cfgOpenShopFloor')}</span>
             </button>
           </div>
         </div>
@@ -1365,6 +1446,7 @@ export function NewManufacturingOrderModal({
   onOpenNewBom: () => void;
 }) {
   const actions = useErpActions();
+  const { t } = useI18n();
   const activeBoms = useMemo(
     () => data.boms.filter((b) => b.isActive !== false && b.versionStatus !== 'archived'),
     [data.boms]
@@ -1420,7 +1502,7 @@ export function NewManufacturingOrderModal({
       <div className="bg-white border border-slate-200 rounded-lg shadow-2xl w-full max-w-md p-5 space-y-4 text-xs">
         <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
           <h3 className="text-sm font-semibold text-slate-900">
-            Buat Manufacturing Order Baru
+            {t('manufacturing.sub.newMoTitle')}
           </h3>
           <button
             type="button"
@@ -1434,8 +1516,7 @@ export function NewManufacturingOrderModal({
         {selectableBoms.length === 0 ? (
           <div className="space-y-3">
             <p className="text-slate-600 leading-relaxed">
-              Belum ada Formula (BoM) pada perusahaan aktif. Buat Formula BoM terlebih dahulu
-              sebelum membuat Manufacturing Order.
+              {t('manufacturing.sub.newMoNoBomDesc')}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1443,7 +1524,7 @@ export function NewManufacturingOrderModal({
                 onClick={onClose}
                 className="px-3 py-1.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
               >
-                Tutup
+                {t('common.close')}
               </button>
               <button
                 type="button"
@@ -1454,7 +1535,7 @@ export function NewManufacturingOrderModal({
                 className="px-3.5 py-1.5 rounded bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Buat Formula BoM</span>
+                <span>{t('manufacturing.sub.newMoCreateBomBtn')}</span>
               </button>
             </div>
           </div>
@@ -1463,7 +1544,7 @@ export function NewManufacturingOrderModal({
             <div className="space-y-3">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  Formula BoM &amp; Produk Jadi
+                  {t('manufacturing.sub.newMoBomLabel')}
                 </label>
                 <select
                   value={selectedBom?.id || ''}
@@ -1475,7 +1556,7 @@ export function NewManufacturingOrderModal({
                     return (
                       <option key={b.id} value={b.id}>
                         [{b.code}] {p?.sku ? `${p.sku} • ` : ''}
-                        {p?.name || `Produk #${b.productId}`}
+                        {p?.name || t('manufacturing.sub.productFallback', { id: b.productId })}
                       </option>
                     );
                   })}
@@ -1484,7 +1565,7 @@ export function NewManufacturingOrderModal({
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  Klien / Pemilik Batch Maklon
+                  {t('manufacturing.sub.newMoClientLabel')}
                 </label>
                 <select
                   value={clientId || ''}
@@ -1502,7 +1583,7 @@ export function NewManufacturingOrderModal({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">
-                    Kuantitas ({selectedProd?.uom || 'Unit'})
+                    {t('manufacturing.sub.newMoQtyLabel', { uom: selectedProd?.uom || 'Unit' })}
                   </label>
                   <input
                     type="number"
@@ -1515,7 +1596,7 @@ export function NewManufacturingOrderModal({
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">
-                    Tanggal Mulai Produksi
+                    {t('manufacturing.sub.newMoStartDate')}
                   </label>
                   <input
                     type="date"
@@ -1528,13 +1609,13 @@ export function NewManufacturingOrderModal({
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  Catatan Produksi / PPIC
+                  {t('manufacturing.sub.newMoNotes')}
                 </label>
                 <input
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Opsional..."
+                  placeholder={t('manufacturing.sub.newMoNotesPlaceholder')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                 />
               </div>
@@ -1549,7 +1630,7 @@ export function NewManufacturingOrderModal({
                 }}
                 className="text-[#017E84] hover:underline font-medium"
               >
-                + Formula BoM Baru
+                {t('manufacturing.sub.newMoAddBomLink')}
               </button>
               <div className="flex items-center gap-2">
                 <button
@@ -1557,7 +1638,7 @@ export function NewManufacturingOrderModal({
                   onClick={onClose}
                   className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -1565,7 +1646,9 @@ export function NewManufacturingOrderModal({
                   onClick={handleSubmit}
                   className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#236327] text-white font-semibold rounded disabled:opacity-50"
                 >
-                  {submitting ? 'Membuat...' : 'Buat Manufacturing Order'}
+                  {submitting
+                    ? t('manufacturing.sub.newMoCreating')
+                    : t('manufacturing.sub.newMoSubmit')}
                 </button>
               </div>
             </div>

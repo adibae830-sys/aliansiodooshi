@@ -42,6 +42,7 @@ import {
   MoWorkorder,
   Partner,
   Product,
+  PreferenceLanguage,
   SalesOrder,
   Workcenter,
 } from '../../types/erp';
@@ -49,12 +50,14 @@ import {
   FG_TRANSFER_STATUS_LABEL,
   formatDate,
   formatQty,
+  getStateLabel,
   MATERIAL_RETURN_STATUS_LABEL,
   MO_MATERIAL_LABEL,
   MO_STAGE_LABEL,
   PICKING_STATUS_LABEL,
   PR_STATUS_LABEL,
 } from '../../lib/format';
+import { translate, useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { ManufacturingSubMenu } from './OdooManufacturingView';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
@@ -75,6 +78,7 @@ interface TimelineItem {
   summary: string;
   details?: string[];
   badge?: string;
+  isInternalNote?: boolean;
 }
 
 export interface ManufacturingOrderDetailViewProps {
@@ -263,11 +267,11 @@ export interface ManufacturingOrderDetailViewProps {
 }
 
 const PIPELINE_STAGES = [
-  { key: 'draft', idleLabel: 'Draft', activeLabel: 'Draft' },
-  { key: 'confirmed', idleLabel: 'Confirmed', activeLabel: 'Confirmed' },
-  { key: 'progress', idleLabel: 'In Progress', activeLabel: 'In Progress' },
-  { key: 'to_close', idleLabel: 'To Close', activeLabel: 'To Close' },
-  { key: 'done', idleLabel: 'Done', activeLabel: 'Done' },
+  { key: 'draft', labelKey: 'manufacturing.detail.pipeDraft' },
+  { key: 'confirmed', labelKey: 'manufacturing.detail.pipeConfirmed' },
+  { key: 'progress', labelKey: 'manufacturing.detail.pipeProgress' },
+  { key: 'to_close', labelKey: 'manufacturing.detail.pipeToClose' },
+  { key: 'done', labelKey: 'manufacturing.detail.pipeDone' },
 ] as const;
 
 function hasManufAction(
@@ -296,25 +300,31 @@ function addDaysIso(isoDate: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-function formatRelativeTimeId(dateIso: string | null | undefined): string {
-  if (!dateIso) return 'baru saja';
+function formatRelativeTimeId(
+  dateIso: string | null | undefined,
+  lang: PreferenceLanguage
+): string {
+  if (!dateIso) return translate(lang, 'manufacturing.detail.timeJustNow');
   const parsed = new Date(dateIso);
   if (Number.isNaN(parsed.getTime())) return formatDate(dateIso);
   const diffMs = Date.now() - parsed.getTime();
   if (diffMs < 0) return formatDate(dateIso);
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return 'baru saja';
-  if (mins < 60) return `${mins} menit lalu`;
+  if (mins < 1) return translate(lang, 'manufacturing.detail.timeJustNow');
+  if (mins < 60) return translate(lang, 'manufacturing.detail.timeMinutesAgo', { n: mins });
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} jam lalu`;
+  if (hrs < 24) return translate(lang, 'manufacturing.detail.timeHoursAgo', { n: hrs });
   const days = Math.floor(hrs / 24);
-  if (days === 1) return '1 hari lalu';
-  if (days < 7) return `${days} hari lalu`;
+  if (days === 1) return translate(lang, 'manufacturing.detail.timeOneDayAgo');
+  if (days < 7) return translate(lang, 'manufacturing.detail.timeDaysAgo', { n: days });
   return formatDate(dateIso);
 }
 
-function getDateGroupLabel(dateIso: string | null | undefined): string {
-  if (!dateIso) return 'Riwayat';
+function getDateGroupLabel(
+  dateIso: string | null | undefined,
+  lang: PreferenceLanguage
+): string {
+  if (!dateIso) return translate(lang, 'manufacturing.detail.dateGroupHistory');
   const parsed = new Date(dateIso);
   if (Number.isNaN(parsed.getTime())) return dateIso.slice(0, 10);
   const now = new Date();
@@ -329,9 +339,9 @@ function getDateGroupLabel(dateIso: string | null | undefined): string {
   const dKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(
     parsed.getDate()
   ).padStart(2, '0')}`;
-  if (dKey === todayKey) return 'Hari Ini (Today)';
-  if (dKey === yestKey) return 'Kemarin (Yesterday)';
-  return new Intl.DateTimeFormat('id-ID', {
+  if (dKey === todayKey) return translate(lang, 'manufacturing.detail.dateGroupToday');
+  if (dKey === yestKey) return translate(lang, 'manufacturing.detail.dateGroupYesterday');
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'id-ID', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -429,6 +439,7 @@ export function ManufacturingOrderDetailView({
   onResetMoToDraft,
   onSplitMo,
 }: ManufacturingOrderDetailViewProps) {
+  const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const [detailSubView, setDetailSubView] = useState<'mo' | 'transfers' | 'sale' | 'backorders'>('mo');
   const [activeTab, setActiveTab] = useState<'components' | 'work_orders' | 'misc'>('components');
@@ -981,41 +992,38 @@ export function ManufacturingOrderDetailView({
       );
       const fromSet = Array.from(new Set(pkLines.map((l) => l.fromLocation).filter(Boolean)));
       const toSet = Array.from(new Set(pkLines.map((l) => l.toLocation).filter(Boolean)));
-      const st = PICKING_STATUS_LABEL[pk.status] || {
-        label: pk.status,
-        tone: 'text-slate-700',
-      };
+      const statusLabel = getStateLabel(PICKING_STATUS_LABEL, pk.status, language).label;
       const isDone = pk.status === 'done' || pk.status === 'received_by_production';
       const isPicked = pk.status === 'picked_by_warehouse';
       const sched = pk.createdAt ? pk.createdAt.slice(0, 10) : selectedMo.scheduledDate;
       rows.push({
         rowId: `pick-${pk.id}`,
         kind: 'pick',
-        kindLabel: 'Pick Komponen',
+        kindLabel: t('manufacturing.detail.kindPick'),
         reference: pk.pickNumber,
         fromLocation: fromSet.join(', ') || `${activeCompanyCode}/RM`,
         toLocation: toSet.join(', ') || `${activeCompanyCode}/Production`,
-        contact: client?.name || 'Tim Produksi',
+        contact: client?.name || t('manufacturing.detail.contactProductionTeam'),
         vendor: '',
         scheduledDate: sched,
         isOverdue: !isDone && Boolean(sched) && sched < todayIso,
         sourceDocument: selectedMo.moNumber,
         companyName:
           (pk.companyId && companyMap.get(pk.companyId)?.legalName) || defaultCompanyName,
-        statusLabel: st.label,
+        statusLabel,
         statusTone: isDone
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : isPicked
             ? 'bg-teal-50 border-teal-200 text-teal-800'
             : 'bg-amber-50 border-amber-200 text-amber-800',
-        itemCountLabel: `${pkLines.length} Komponen`,
+        itemCountLabel: t('manufacturing.detail.itemCountComp', { n: pkLines.length }),
         pickingId: pk.id,
         pickingStatus: pk.status,
         lines: pkLines.map((pl) => {
           const comp = productMap.get(pl.componentId);
           return {
             id: `pl-${pl.id}`,
-            name: `${comp?.sku ? `[${comp.sku}] ` : ''}${comp?.name || `Komponen #${pl.componentId}`}`,
+            name: `${comp?.sku ? `[${comp.sku}] ` : ''}${comp?.name || t('manufacturing.detail.compFallback', { id: pl.componentId })}`,
             lotNumber: pl.lotNumber || undefined,
             fromTo: `${pl.fromLocation} → ${pl.toLocation}`,
             qtyText: `${formatQty(pl.qtyPickedActual || 0)} / ${formatQty(pl.qtyRequested)} ${comp?.uom || ''}`,
@@ -1036,11 +1044,11 @@ export function ManufacturingOrderDetailView({
       rows.push({
         rowId: `gr-${gr.id}`,
         kind: 'po_gr',
-        kindLabel: 'Penerimaan PO (IN)',
+        kindLabel: t('manufacturing.detail.kindGr'),
         reference: gr.grNumber,
-        fromLocation: 'Partners/Vendors',
+        fromLocation: t('manufacturing.detail.locVendors'),
         toLocation: gr.locationCode || `${activeCompanyCode}/Stock`,
-        contact: client?.name || 'Gudang RM',
+        contact: client?.name || t('manufacturing.detail.contactWarehouseRm'),
         vendor: supplier?.name || po?.poNumber || '',
         scheduledDate: gr.receivedDate || selectedMo.scheduledDate,
         isOverdue: !isDone && !isRejected && Boolean(gr.receivedDate) && gr.receivedDate < todayIso,
@@ -1048,24 +1056,24 @@ export function ManufacturingOrderDetailView({
         companyName:
           (gr.companyId && companyMap.get(gr.companyId)?.legalName) || defaultCompanyName,
         statusLabel: isDone
-          ? 'Done'
+          ? t('manufacturing.detail.grStatusDone')
           : isRejected
-            ? 'Ditolak'
+            ? t('manufacturing.detail.grStatusRejected')
             : gr.status === 'quarantined' || gr.status === 'qc_pending' || gr.status === 'qc_in_progress'
-              ? 'Uji QC Masuk'
-              : 'Ready',
+              ? t('manufacturing.detail.grStatusQc')
+              : t('manufacturing.detail.grStatusReady'),
         statusTone: isDone
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : isRejected
             ? 'bg-rose-50 border-rose-200 text-rose-700'
             : 'bg-sky-50 border-sky-200 text-sky-800',
-        itemCountLabel: `${grLines.length} Item`,
+        itemCountLabel: t('manufacturing.detail.itemCountItems', { n: grLines.length }),
         poId: po?.id,
         lines: grLines.map((gl) => {
           const comp = productMap.get(gl.productId);
           return {
             id: `gl-${gl.id}`,
-            name: `${comp?.sku ? `[${comp.sku}] ` : ''}${comp?.name || `Item #${gl.productId}`}`,
+            name: `${comp?.sku ? `[${comp.sku}] ` : ''}${comp?.name || t('manufacturing.detail.itemFallback', { id: gl.productId })}`,
             lotNumber: gl.lotNumber || undefined,
             fromTo: `Vendor → ${gr.locationCode}`,
             qtyText: `${formatQty(gl.qtyReceived)} / ${formatQty(gl.qtyOrderedRef)} ${gl.uom || comp?.uom || ''}`,
@@ -1085,22 +1093,29 @@ export function ManufacturingOrderDetailView({
       rows.push({
         rowId: `po-${po.id}`,
         kind: 'po_gr',
-        kindLabel: 'PO Bahan MO',
+        kindLabel: t('manufacturing.detail.kindPo'),
         reference: po.poNumber,
-        fromLocation: 'Partners/Vendors',
+        fromLocation: t('manufacturing.detail.locVendors'),
         toLocation: po.deliveryLocationCode || `${activeCompanyCode}/Stock`,
-        contact: client?.name || 'Purchasing',
+        contact: client?.name || t('manufacturing.detail.contactPurchasing'),
         vendor: supplier?.name || '',
         scheduledDate: po.expectedDate || selectedMo.scheduledDate,
         isOverdue: !isDone && Boolean(po.expectedDate) && po.expectedDate < todayIso,
         sourceDocument: selectedMo.moNumber,
         companyName:
           (po.companyId && companyMap.get(po.companyId)?.legalName) || defaultCompanyName,
-        statusLabel: isDone ? 'Done' : po.state === 'ordered' ? 'Ready (PO)' : 'Draft RFQ',
+        statusLabel: isDone
+          ? t('manufacturing.detail.poStatusDone')
+          : po.state === 'ordered'
+            ? t('manufacturing.detail.poStatusOrdered')
+            : t('manufacturing.detail.poStatusDraftRfq'),
         statusTone: isDone
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : 'bg-sky-50 border-sky-200 text-sky-800',
-        itemCountLabel: poLines.length > 0 ? `${poLines.length} Baris` : '1 Item',
+        itemCountLabel:
+          poLines.length > 0
+            ? t('manufacturing.detail.itemCountLines', { n: poLines.length })
+            : t('manufacturing.detail.oneItem'),
         poId: po.id,
         lines:
           poLines.length > 0
@@ -1129,39 +1144,47 @@ export function ManufacturingOrderDetailView({
       const comp = productMap.get(pr.componentId);
       const buyerCo = companyMap.get(pr.buyerCompanyId ?? pr.tradingOwnerId ?? 0);
       const convPo = pr.convertedPoId ? linkedPos.find((p) => p.id === pr.convertedPoId) : null;
-      const prSt = PR_STATUS_LABEL[pr.approvalStatus] || {
-        label: pr.approvalStatus,
-        tone: 'text-slate-700',
-      };
+      const prStatusLabel = getStateLabel(PR_STATUS_LABEL, pr.approvalStatus, language).label;
       const isConverted = pr.approvalStatus === 'converted_to_po';
       rows.push({
         rowId: `pr-${pr.id}`,
         kind: 'pr_shortage',
-        kindLabel: 'PR Shortage',
+        kindLabel: t('manufacturing.detail.kindPr'),
         reference: pr.prNumber,
-        fromLocation: `Pengadaan (${buyerCo?.shortName || buyerCo?.code || 'Trading'})`,
+        fromLocation: t('manufacturing.detail.locProcurement', {
+          co: buyerCo?.shortName || buyerCo?.code || 'Trading',
+        }),
         toLocation: `${activeCompanyCode}/RM`,
-        contact: client?.name || 'PPIC',
+        contact: client?.name || t('manufacturing.detail.contactPpic'),
         vendor: convPo
           ? `${partnerMap.get(convPo.supplierId)?.name || ''} (${convPo.poNumber})`.trim()
-          : buyerCo?.shortName || buyerCo?.code || 'Menunggu PO',
+          : buyerCo?.shortName || buyerCo?.code || t('manufacturing.detail.waitingPo'),
         scheduledDate: pr.requiredDate || selectedMo.scheduledDate,
         isOverdue: !isConverted && Boolean(pr.requiredDate) && pr.requiredDate < todayIso,
         sourceDocument: selectedMo.moNumber,
         companyName:
           (pr.companyId && companyMap.get(pr.companyId)?.legalName) || defaultCompanyName,
-        statusLabel: prSt.label,
+        statusLabel: prStatusLabel,
         statusTone: isConverted
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : 'bg-amber-50 border-amber-200 text-amber-800',
-        itemCountLabel: `Shortage ${formatQty(pr.shortageQty)} ${comp?.uom || pr.uom}`,
+        itemCountLabel: t('manufacturing.detail.shortageQtyLabel', {
+          qty: formatQty(pr.shortageQty),
+          uom: comp?.uom || pr.uom,
+        }),
         prId: pr.id,
         lines: [
           {
             id: `pr-line-${pr.id}`,
             name: `${comp?.sku ? `[${comp.sku}] ` : ''}${comp?.name || pr.componentName}`,
-            fromTo: `Req: ${formatQty(pr.requiredQty)} | Avail: ${formatQty(pr.availableQty)}`,
-            qtyText: `Shortage: ${formatQty(pr.shortageQty)} ${comp?.uom || pr.uom}`,
+            fromTo: t('manufacturing.detail.prFromTo', {
+              req: formatQty(pr.requiredQty),
+              avail: formatQty(pr.availableQty),
+            }),
+            qtyText: t('manufacturing.detail.prShortageLine', {
+              qty: formatQty(pr.shortageQty),
+              uom: comp?.uom || pr.uom,
+            }),
             extra: convPo ? `PO: ${convPo.poNumber}` : undefined,
           },
         ],
@@ -1176,26 +1199,26 @@ export function ManufacturingOrderDetailView({
       rows.push({
         rowId: `fgt-${fgt.id}`,
         kind: 'fg_transfer',
-        kindLabel: 'Transfer FG (SFP)',
+        kindLabel: t('manufacturing.detail.kindFg'),
         reference: fgt.transferNumber,
         fromLocation: fgt.fromLocation || `${activeCompanyCode}/Post-Production`,
         toLocation: fgt.toLocation || `${activeCompanyCode}/Stock`,
-        contact: client?.name || 'Gudang FG',
+        contact: client?.name || t('manufacturing.detail.contactWarehouseFg'),
         vendor: '',
         scheduledDate: sched ? sched.slice(0, 10) : selectedMo.scheduledDate,
         isOverdue: false,
         sourceDocument: sourceSo?.orderNumber || selectedMo.moNumber,
         companyName:
           (fgt.companyId && companyMap.get(fgt.companyId)?.legalName) || defaultCompanyName,
-        statusLabel: FG_TRANSFER_STATUS_LABEL[fgt.status]?.label || fgt.status,
+        statusLabel: getStateLabel(FG_TRANSFER_STATUS_LABEL, fgt.status, language).label,
         statusTone: isReceived
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : 'bg-amber-50 border-amber-200 text-amber-800',
-        itemCountLabel: `Lot ${fgt.lotNumber}`,
+        itemCountLabel: t('manufacturing.detail.lotPrefix', { lot: fgt.lotNumber }),
         lines: [
           {
             id: `fgt-line-${fgt.id}`,
-            name: `${fgProd?.sku ? `[${fgProd.sku}] ` : ''}${fgProd?.name || prod?.name || 'Barang Jadi'}`,
+            name: `${fgProd?.sku ? `[${fgProd.sku}] ` : ''}${fgProd?.name || prod?.name || t('manufacturing.detail.fgFallback')}`,
             lotNumber: fgt.lotNumber,
             fromTo: `${fgt.fromLocation} → ${fgt.toLocation}`,
             qtyText: `${formatQty(isReceived ? fgt.actualQtyReceived : fgt.qtyExpected)} ${fgProd?.uom || prod?.uom || ''}`,
@@ -1214,30 +1237,33 @@ export function ManufacturingOrderDetailView({
       rows.push({
         rowId: `ret-${mr.id}`,
         kind: 'return',
-        kindLabel: 'Retur Material',
+        kindLabel: t('manufacturing.detail.kindReturn'),
         reference: mr.returnNumber,
         fromLocation: mr.fromLocation || `${activeCompanyCode}/Production`,
         toLocation: mr.toLocation || `${activeCompanyCode}/RM`,
-        contact: client?.name || 'Produksi',
+        contact: client?.name || t('manufacturing.detail.contactProduction'),
         vendor: '',
         scheduledDate: sched ? sched.slice(0, 10) : selectedMo.scheduledDate,
         isOverdue: false,
         sourceDocument: selectedMo.moNumber,
         companyName:
           (mr.companyId && companyMap.get(mr.companyId)?.legalName) || defaultCompanyName,
-        statusLabel: MATERIAL_RETURN_STATUS_LABEL[mr.status]?.label || mr.status,
+        statusLabel: getStateLabel(MATERIAL_RETURN_STATUS_LABEL, mr.status, language).label,
         statusTone: isDone
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : 'bg-amber-50 border-amber-200 text-amber-800',
-        itemCountLabel: `${mrLines.length} Item`,
+        itemCountLabel: t('manufacturing.detail.itemCountItems', { n: mrLines.length }),
         lines: mrLines.map((rl) => {
           const comp = productMap.get(rl.componentId);
           return {
             id: `rl-${rl.id}`,
-            name: comp?.name || `Komponen #${rl.componentId}`,
+            name: comp?.name || t('manufacturing.detail.compFallback', { id: rl.componentId }),
             lotNumber: rl.lotNumber || undefined,
             qtyText: `${formatQty(rl.qtyReturned)} ${comp?.uom || ''}`,
-            extra: rl.conditionStatus === 'damaged' ? 'Scrap / Rusak' : 'Baik',
+            extra:
+              rl.conditionStatus === 'damaged'
+                ? t('manufacturing.detail.condScrap')
+                : t('manufacturing.detail.condGood'),
           };
         }),
       });
@@ -1251,25 +1277,29 @@ export function ManufacturingOrderDetailView({
       rows.push({
         rowId: `cmr-${cmr.id}`,
         kind: 'cmr',
-        kindLabel: 'Titipan Klien',
+        kindLabel: t('manufacturing.detail.kindCmr'),
         reference: cmr.receiptNumber,
-        fromLocation: 'Klien Maklon',
-        toLocation: `${activeCompanyCode}/Titipan Klien`,
+        fromLocation: t('manufacturing.detail.locClientMaterial'),
+        toLocation: t('manufacturing.detail.locClientOwned', { code: activeCompanyCode }),
         contact: partner?.name || client?.name || '—',
         vendor: partner?.name || '',
         scheduledDate: selectedMo.scheduledDate,
         isOverdue: false,
         sourceDocument: selectedMo.moNumber,
         companyName: defaultCompanyName,
-        statusLabel: isDone ? 'Done' : cmr.state === 'qc_checking' ? 'Uji QC' : 'Menunggu Klien',
+        statusLabel: isDone
+          ? t('manufacturing.detail.cmrStatusDone')
+          : cmr.state === 'qc_checking'
+            ? t('manufacturing.detail.cmrStatusQc')
+            : t('manufacturing.detail.cmrStatusWaiting'),
         statusTone: isDone
           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
           : 'bg-indigo-50 border-indigo-200 text-indigo-800',
-        itemCountLabel: comp?.name || 'Bahan Klien',
+        itemCountLabel: comp?.name || t('manufacturing.detail.clientMatFallback'),
         lines: [
           {
             id: `cmr-line-${cmr.id}`,
-            name: comp?.name || `Komponen #${cmr.productId}`,
+            name: comp?.name || t('manufacturing.detail.compFallback', { id: cmr.productId }),
             lotNumber: cmr.lotNumber || undefined,
             qtyText: `${formatQty(cmr.qtyReceived || 0)} / ${formatQty(cmr.qtyExpected)} ${comp?.uom || ''}`,
           },
@@ -1303,6 +1333,8 @@ export function ManufacturingOrderDetailView({
     productMap,
     partnerMap,
     companyMap,
+    t,
+    language,
   ]);
 
   const moTransfersCount = moTransferRows.length;
@@ -1348,7 +1380,10 @@ export function ManufacturingOrderDetailView({
   const userNameMap = useMemo(() => {
     const map = new Map<number, string>();
     if (data.user?.id) {
-      map.set(data.user.id, data.user.displayName || data.user.email || 'Anda');
+      map.set(
+        data.user.id,
+        data.user.displayName || data.user.email || t('manufacturing.detail.contactYou')
+      );
     }
     (data.registeredUsers || []).forEach((u) => {
       if (u.id) map.set(u.id, u.displayName || u.email);
@@ -1357,7 +1392,7 @@ export function ManufacturingOrderDetailView({
       if (m.id && !map.has(m.id)) map.set(m.id, m.fullName || m.email);
     });
     return map;
-  }, [data.user, data.registeredUsers, data.workspaceMembers]);
+  }, [data.user, data.registeredUsers, data.workspaceMembers, t]);
 
   const hasShortage = moMoves.some(
     (m) =>
@@ -1506,8 +1541,8 @@ export function ManufacturingOrderDetailView({
     if (selectedMo.userId && userNameMap.has(selectedMo.userId)) {
       return userNameMap.get(selectedMo.userId)!;
     }
-    return data.user?.displayName || data.user?.email || 'PPIC & Produksi';
-  }, [selectedMo.validatedByUserId, selectedMo.userId, userNameMap, data.user]);
+    return data.user?.displayName || data.user?.email || t('manufacturing.detail.contactPpicProd');
+  }, [selectedMo.validatedByUserId, selectedMo.userId, userNameMap, data.user, t]);
 
   const pickingLineByComponent = useMemo(() => {
     const map = new Map<number, string>();
@@ -1581,57 +1616,61 @@ export function ManufacturingOrderDetailView({
   const componentSummaryBadge = useMemo(() => {
     if (selectedMo.stage === 'done') {
       return {
-        label: 'Terkonsumsi Lengkap',
+        label: t('manufacturing.detail.compDone'),
         tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
         warn: false,
       };
     }
     if (selectedMo.stage === 'cancelled') {
       return {
-        label: 'Reservasi Dilepas',
+        label: t('manufacturing.detail.compCancelled'),
         tone: 'bg-slate-100 border-slate-200 text-slate-600',
         warn: false,
       };
     }
     if (hasShortage) {
       return {
-        label: MO_MATERIAL_LABEL[selectedMo.materialStatus]?.label || 'Not Available / Stok Kurang',
+        label: MO_MATERIAL_LABEL[selectedMo.materialStatus]
+          ? getStateLabel(MO_MATERIAL_LABEL, selectedMo.materialStatus, language).label
+          : t('manufacturing.detail.compNotAvailable'),
         tone: 'bg-rose-50 border-rose-200 text-rose-700',
         warn: true,
       };
     }
     if (selectedMo.materialStatus === 'ready' || hasConfirmedPicking || moMoves.every((m) => m.status === 'ready' || m.status === 'picked' || m.status === 'consumed')) {
       return {
-        label: 'Tersedia / Alokasi',
+        label: t('manufacturing.detail.compReady'),
         tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
         warn: false,
       };
     }
     return {
-      label: MO_MATERIAL_LABEL[selectedMo.materialStatus]?.label || 'Menunggu Pengecekan',
+      label: MO_MATERIAL_LABEL[selectedMo.materialStatus]
+        ? getStateLabel(MO_MATERIAL_LABEL, selectedMo.materialStatus, language).label
+        : t('manufacturing.detail.compWaitingCheck'),
       tone: 'bg-amber-50 border-amber-200 text-amber-800',
       warn: false,
     };
-  }, [selectedMo.stage, selectedMo.materialStatus, hasShortage, hasConfirmedPicking, moMoves]);
+  }, [selectedMo.stage, selectedMo.materialStatus, hasShortage, hasConfirmedPicking, moMoves, t, language]);
 
   // Next sequential production stage action
   const nextWorkflowStep = useMemo(() => {
     if (selectedMo.stage === 'material_check' && canProduce) {
       return {
         nextStage: 'weighing_mixing',
-        label: 'Mulai Produksi (Timbang & Ekstraksi)',
+        label: t('manufacturing.detail.stepStartProd'),
         blocked: hasShortage || (moMoves.length > 0 && (!hasConfirmedPicking || hasPendingPicking)),
       };
     }
     if (selectedMo.stage === 'weighing_mixing' && canProduce) {
       return {
         nextStage: 'filling_packaging',
-        label: 'Lanjut Filling & Pengemasan',
+        label: t('manufacturing.detail.stepNextFilling'),
         blocked: false,
       };
     }
     return null;
-  }, [selectedMo.stage, canProduce, hasShortage, moMoves.length, hasConfirmedPicking, hasPendingPicking]);
+  }, [selectedMo.stage, canProduce, hasShortage, moMoves.length, hasConfirmedPicking, hasPendingPicking, t]);
 
   // Build grouped activity timeline from real auditLogs + MO milestones + local chatter notes
   const groupedTimeline = useMemo(() => {
@@ -1662,7 +1701,9 @@ export function ManufacturingOrderDetailView({
 
       items.push({
         id: `audit-${log.id}`,
-        authorName: (log.userId && userNameMap.get(log.userId)) || 'Sistem ERP',
+        authorName:
+          (log.userId && userNameMap.get(log.userId)) ||
+          t('manufacturing.detail.contactErpSystem'),
         createdAt: log.createdAt || selectedMo.scheduledDate,
         summary: log.summary,
         details: details.length > 0 ? details : undefined,
@@ -1676,9 +1717,12 @@ export function ManufacturingOrderDetailView({
         authorName:
           (pk.productionReceivedByUserId && userNameMap.get(pk.productionReceivedByUserId)) ||
           (pk.pickedByUserId && userNameMap.get(pk.pickedByUserId)) ||
-          'Gudang & Produksi',
+          t('manufacturing.detail.contactWhAndProd'),
         createdAt: pk.productionReceivedAt || pk.pickedAt || pk.createdAt || selectedMo.scheduledDate,
-        summary: `Picking Komponen ${pk.pickNumber}: ${PICKING_STATUS_LABEL[pk.status]?.label || pk.status}`,
+        summary: t('manufacturing.detail.tlPickSummary', {
+          num: pk.pickNumber,
+          status: getStateLabel(PICKING_STATUS_LABEL, pk.status, language).label,
+        }),
       });
     });
 
@@ -1688,9 +1732,14 @@ export function ManufacturingOrderDetailView({
         authorName:
           (out.leaderUserId && userNameMap.get(out.leaderUserId)) ||
           (out.operatorUserId && userNameMap.get(out.operatorUserId)) ||
-          'Operator Produksi',
+          t('manufacturing.detail.contactProdOperator'),
         createdAt: out.validatedAt || out.reportedAt || selectedMo.scheduledDate,
-        summary: `Output Aktual Lot ${out.batchLotNumber}: ${formatQty(out.actualQtyProduced)} ${prod?.uom || ''} (Yield ${out.yieldPercent ?? 0}%)`,
+        summary: t('manufacturing.detail.tlOutputSummary', {
+          lot: out.batchLotNumber,
+          qty: formatQty(out.actualQtyProduced),
+          uom: prod?.uom || '',
+          yield: out.yieldPercent ?? 0,
+        }),
       });
     });
 
@@ -1700,9 +1749,13 @@ export function ManufacturingOrderDetailView({
         authorName:
           (fg.receivedByUserId && userNameMap.get(fg.receivedByUserId)) ||
           (fg.createdByUserId && userNameMap.get(fg.createdByUserId)) ||
-          'Gudang FG',
+          t('manufacturing.detail.contactWarehouseFg'),
         createdAt: fg.receivedAt || fg.createdAt || selectedMo.scheduledDate,
-        summary: `Transfer FG ${fg.transferNumber} ke ${fg.toLocation}: ${FG_TRANSFER_STATUS_LABEL[fg.status]?.label || fg.status}`,
+        summary: t('manufacturing.detail.tlFgSummary', {
+          num: fg.transferNumber,
+          loc: fg.toLocation,
+          status: getStateLabel(FG_TRANSFER_STATUS_LABEL, fg.status, language).label,
+        }),
       });
     });
 
@@ -1710,9 +1763,13 @@ export function ManufacturingOrderDetailView({
       items.push({
         id: `ret-${mr.id}`,
         authorName:
-          (mr.requestedByUserId && userNameMap.get(mr.requestedByUserId)) || 'Tim Produksi',
+          (mr.requestedByUserId && userNameMap.get(mr.requestedByUserId)) ||
+          t('manufacturing.detail.contactProductionTeam'),
         createdAt: mr.receivedAt || mr.requestedAt || mr.createdAt || selectedMo.scheduledDate,
-        summary: `Retur Material ${mr.returnNumber}: ${MATERIAL_RETURN_STATUS_LABEL[mr.status]?.label || mr.status}`,
+        summary: t('manufacturing.detail.tlRetSummary', {
+          num: mr.returnNumber,
+          status: getStateLabel(MATERIAL_RETURN_STATUS_LABEL, mr.status, language).label,
+        }),
       });
     });
 
@@ -1720,9 +1777,14 @@ export function ManufacturingOrderDetailView({
     if (items.length === 0) {
       items.push({
         id: `created-${selectedMo.id}`,
-        authorName: (selectedMo.userId && userNameMap.get(selectedMo.userId)) || 'PPIC',
+        authorName:
+          (selectedMo.userId && userNameMap.get(selectedMo.userId)) ||
+          t('manufacturing.detail.contactPpic'),
         createdAt: selectedMo.scheduledDate,
-        summary: `Manufacturing Order ${selectedMo.moNumber} dibuat (${MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage})`,
+        summary: t('manufacturing.detail.tlCreatedSummary', {
+          num: selectedMo.moNumber,
+          stage: getStateLabel(MO_STAGE_LABEL, selectedMo.stage, language).label,
+        }),
       });
     }
 
@@ -1733,7 +1795,11 @@ export function ManufacturingOrderDetailView({
         authorName: msg.authorName,
         createdAt: msg.createdAt,
         summary: msg.body,
-        badge: msg.mode === 'note' ? 'Catatan Internal' : 'Pesan',
+        badge:
+          msg.mode === 'note'
+            ? t('manufacturing.detail.badgeInternalNote')
+            : t('manufacturing.detail.badgeMessage'),
+        isInternalNote: msg.mode === 'note',
       });
     });
 
@@ -1749,7 +1815,7 @@ export function ManufacturingOrderDetailView({
 
     const groups = new Map<string, TimelineItem[]>();
     items.forEach((item) => {
-      const label = getDateGroupLabel(item.createdAt);
+      const label = getDateGroupLabel(item.createdAt, language);
       const list = groups.get(label) || [];
       list.push(item);
       groups.set(label, list);
@@ -1766,6 +1832,8 @@ export function ManufacturingOrderDetailView({
     moReturns,
     prod?.uom,
     localChatter,
+    t,
+    language,
   ]);
 
   const handleSendChatter = () => {
@@ -1774,7 +1842,8 @@ export function ManufacturingOrderDetailView({
     const nextMsg: ChatterMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       mode: chatterMode,
-      authorName: data.user?.displayName || data.user?.email || 'User Aktif',
+      authorName:
+        data.user?.displayName || data.user?.email || t('manufacturing.detail.contactActiveUser'),
       body: trimmed,
       createdAt: new Date().toISOString(),
     };
@@ -1882,17 +1951,21 @@ export function ManufacturingOrderDetailView({
     const cleanedLot = normalizeClientLot(moBatchLot);
     const cleanedExp = moExpiry.trim();
     if (selectedMo.stage === 'material_check' && !cleanedLot) {
-      setLotExpiryError('Nomor Lot wajib diisi secara manual.');
+      setLotExpiryError(t('manufacturing.detail.errLotRequired'));
       return;
     }
     if (cleanedExp && cleanedLot && !/^\d{4}-\d{2}-\d{2}$/.test(cleanedExp)) {
-      setLotExpiryError('Format tanggal kedaluwarsa harus YYYY-MM-DD.');
+      setLotExpiryError(t('manufacturing.detail.errExpFormat'));
       return;
     }
     const prodDate = (schedDate || selectedMo.scheduledDate || '').trim();
     if (cleanedExp && prodDate && cleanedExp <= prodDate) {
       setLotExpiryError(
-        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot || selectedMo.moNumber} harus lebih besar dari tanggal produksi (${prodDate}).`
+        t('manufacturing.detail.errExpAfterProd', {
+          exp: cleanedExp,
+          lot: cleanedLot || selectedMo.moNumber,
+          prod: prodDate,
+        })
       );
       return;
     }
@@ -2004,13 +2077,17 @@ export function ManufacturingOrderDetailView({
     const cleanedLot = normalizeClientLot(moBatchLot);
     const cleanedExp = moExpiry.trim();
     if (!cleanedLot) {
-      setLotExpiryError('Nomor Lot wajib diisi secara manual sebelum mengonfirmasi MO.');
+      setLotExpiryError(t('manufacturing.detail.errLotRequiredConfirm'));
       return;
     }
     const prodDate = (schedDate || selectedMo.scheduledDate || '').trim();
     if (cleanedExp && prodDate && cleanedExp <= prodDate) {
       setLotExpiryError(
-        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+        t('manufacturing.detail.errExpAfterProd', {
+          exp: cleanedExp,
+          lot: cleanedLot,
+          prod: prodDate,
+        })
       );
       return;
     }
@@ -2054,7 +2131,7 @@ export function ManufacturingOrderDetailView({
           componentId: mv.componentId,
           componentName: comp
             ? `${comp.sku ? `[${comp.sku}] ` : ''}${comp.name}`
-            : `Komponen #${mv.componentId}`,
+            : t('manufacturing.detail.compFallback', { id: mv.componentId }),
           uom: comp?.uom || '',
           qtyRequired: reqQty,
           qtyPicked: pickedQty,
@@ -2064,7 +2141,7 @@ export function ManufacturingOrderDetailView({
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [moMoves, productMap, moPickings.length, hasPendingPicking]);
+  }, [moMoves, productMap, moPickings.length, hasPendingPicking, t]);
 
   const submitValidationWithShortageCheck = async (payload: {
     outputId?: number;
@@ -2129,7 +2206,9 @@ export function ManufacturingOrderDetailView({
           const refQty = plannedConsumed > maxAllowed ? maxAllowed : minExpected;
           variances.push({
             moveId: mv.id,
-            componentName: productMap.get(mv.componentId)?.name || `Komponen #${mv.componentId}`,
+            componentName:
+              productMap.get(mv.componentId)?.name ||
+              t('manufacturing.detail.compFallback', { id: mv.componentId }),
             qtyRequired: reqQty,
             allowancePct,
             maxAllowed,
@@ -2293,22 +2372,24 @@ export function ManufacturingOrderDetailView({
           ? Math.max(0, Math.floor((woNowMs - new Date(wo.startedAt).getTime()) / 1000))
           : 0;
 
-      let statusLabel = 'Siap';
+      let statusLabel = t('manufacturing.detail.woStatusReady');
       let statusTone = 'bg-sky-50 border-sky-200 text-sky-800';
       if (wo.state === 'done') {
-        statusLabel = 'Selesai';
+        statusLabel = t('manufacturing.detail.woStatusDone');
         statusTone = 'bg-emerald-50 border-emerald-200 text-emerald-700';
       } else if (wo.state === 'cancel') {
-        statusLabel = 'Dibatalkan';
+        statusLabel = t('manufacturing.detail.woStatusCancelled');
         statusTone = 'bg-rose-50 border-rose-200 text-rose-700';
       } else if (wo.state === 'progress') {
-        statusLabel = 'Berjalan';
+        statusLabel = t('manufacturing.detail.woStatusProgress');
         statusTone = 'bg-teal-50 border-teal-200 text-teal-800';
       } else if (wo.state === 'pending') {
-        statusLabel = blocker ? `Menunggu: ${blocker}` : 'Menunggu WO Sebelumnya';
+        statusLabel = blocker
+          ? t('manufacturing.detail.woStatusPendingBlocker', { blocker })
+          : t('manufacturing.detail.woStatusPendingPrev');
         statusTone = 'bg-amber-50 border-amber-200 text-amber-800';
       } else if (wo.state === 'ready') {
-        statusLabel = 'Ready';
+        statusLabel = t('manufacturing.detail.woStatusReady');
         statusTone = 'bg-sky-50 border-sky-200 text-sky-800';
       }
 
@@ -2319,7 +2400,7 @@ export function ManufacturingOrderDetailView({
         workcenter: wc
           ? `${wc.code} — ${wc.name}`
           : wo.workcenterId
-            ? `WC #${wo.workcenterId}`
+            ? t('manufacturing.detail.wcFallback', { id: wo.workcenterId })
             : '—',
         productLabel,
         remainingQty: wo.state === 'done' || wo.state === 'cancel' ? 0 : remainingBatchQty,
@@ -2353,6 +2434,7 @@ export function ManufacturingOrderDetailView({
     client?.name,
     ownerCo?.legalName,
     woNowMs,
+    t,
   ]);
 
   const woTotalExpectedSec = useMemo(
@@ -2428,8 +2510,8 @@ export function ManufacturingOrderDetailView({
           onClick={handleBackArrowClick}
           title={
             detailSubView === 'mo'
-              ? 'Kembali ke daftar Manufacturing Orders'
-              : `Kembali ke Detail ${selectedMo.moNumber}`
+              ? t('manufacturing.detail.bcBackListTitle')
+              : t('manufacturing.detail.bcBackDetailTitle', { num: selectedMo.moNumber })
           }
           style={{ color: accentColor }}
           className="p-1.5 rounded-md hover:bg-slate-100 transition-colors shrink-0"
@@ -2442,7 +2524,7 @@ export function ManufacturingOrderDetailView({
           style={{ color: accentColor }}
           className="font-semibold hover:underline truncate"
         >
-          Manufacturing Orders
+          {t('manufacturing.detail.bcRoot')}
         </button>
         <span className="text-slate-400 font-medium">/</span>
         {detailSubView === 'mo' ? (
@@ -2462,15 +2544,15 @@ export function ManufacturingOrderDetailView({
             <span className="text-slate-400 font-medium">/</span>
             <span className="font-semibold text-slate-900 truncate">
               {detailSubView === 'transfers'
-                ? 'Transfers'
+                ? t('manufacturing.detail.bcTransfers')
                 : detailSubView === 'backorders'
-                  ? 'Backorders'
+                  ? t('manufacturing.detail.bcBackorders')
                   : sourceSo?.orderNumber || `SO #${selectedMo.salesOrderId}`}
             </span>
           </>
         )}
         <span
-          title="Data tersinkronisasi dengan server ERP"
+          title={t('manufacturing.detail.bcSyncedTitle')}
           className="inline-flex items-center text-slate-400 ml-0.5 shrink-0"
         >
           <CloudCheck className="w-4 h-4" />
@@ -2485,7 +2567,7 @@ export function ManufacturingOrderDetailView({
             className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Kembali ke MO</span>
+            <span>{t('manufacturing.detail.bcBackToMo')}</span>
           </button>
         )}
         {detailSubView === 'sale' && sourceSo && onOpenSalesOrder && (
@@ -2495,12 +2577,12 @@ export function ManufacturingOrderDetailView({
             className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            <span>Buka di Modul Penjualan</span>
+            <span>{t('manufacturing.detail.bcOpenInSales')}</span>
           </button>
         )}
         {isTradingCompany && (
           <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold inline-flex items-center gap-1.5">
-            <Lock className="w-3 h-3" /> Read-Only Trading (Dikelola PT SHI)
+            <Lock className="w-3 h-3" /> {t('manufacturing.view.readOnlyTrading')}
           </span>
         )}
       </div>
@@ -2566,7 +2648,9 @@ export function ManufacturingOrderDetailView({
             data={data}
             picking={activePicking}
             busyId={busyId}
-            breadcrumbRootLabel={`Manufacturing Orders / ${selectedMo.moNumber} / Transfers`}
+            breadcrumbRootLabel={t('manufacturing.detail.bcPickBreadcrumbRoot', {
+              num: selectedMo.moNumber,
+            })}
             onBack={() => setSelectedPickingId(null)}
             onCheckAvailability={onCheckComponentPicking}
             onPickComponent={onPickComponent}
@@ -2612,7 +2696,7 @@ export function ManufacturingOrderDetailView({
                   className="px-3.5 py-1.5 text-xs font-semibold text-white rounded-md inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Buat Pick Komponen</span>
+                  <span>{t('manufacturing.detail.trCreatePick')}</span>
                 </button>
               )}
               {onOpenInventoryPicking && (
@@ -2622,7 +2706,7 @@ export function ManufacturingOrderDetailView({
                   className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-[#017E84]" />
-                  <span>Buka Antrean Gudang (Filter MO)</span>
+                  <span>{t('manufacturing.detail.trOpenWhQueue')}</span>
                 </button>
               )}
               {moPrs.length > 0 && (onOpenInventoryReplenishment || onOpenPurchasePr) && (
@@ -2636,7 +2720,7 @@ export function ManufacturingOrderDetailView({
                   className="px-3 py-1.5 text-xs font-medium bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100/70 rounded-md inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Ada PR Shortage ({moPrs.length}) → Replenishment</span>
+                  <span>{t('manufacturing.detail.trPrShortageBtn', { n: moPrs.length })}</span>
                 </button>
               )}
             </div>
@@ -2649,7 +2733,9 @@ export function ManufacturingOrderDetailView({
                   type="text"
                   value={transferSearch}
                   onChange={(e) => setTransferSearch(e.target.value)}
-                  placeholder={`Cari transfer, referensi, komponen di ${selectedMo.moNumber}...`}
+                  placeholder={t('manufacturing.detail.trSearchPlaceholder', {
+                    num: selectedMo.moNumber,
+                  })}
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-500"
                 />
               </div>
@@ -2669,15 +2755,33 @@ export function ManufacturingOrderDetailView({
                 }
                 className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md text-slate-700 focus:outline-none"
               >
-                <option value="all">Semua Jenis ({moTransferRows.length})</option>
-                <option value="pick">Pick Komponen ({moPickings.length})</option>
-                <option value="pr_shortage">PR Shortage ({moPrs.length})</option>
-                <option value="po_gr">
-                  PO / Penerimaan IN ({linkedGrs.length + linkedPos.filter((p) => p.state !== 'cancelled' && !linkedGrs.some((g) => g.poId === p.id)).length})
+                <option value="all">
+                  {t('manufacturing.detail.trFilterAll', { n: moTransferRows.length })}
                 </option>
-                <option value="fg_transfer">Transfer FG ({moFgTransfers.length})</option>
-                <option value="return">Retur Material ({moReturns.length})</option>
-                <option value="cmr">Titipan Klien ({linkedCmrs.length})</option>
+                <option value="pick">
+                  {t('manufacturing.detail.trFilterPick', { n: moPickings.length })}
+                </option>
+                <option value="pr_shortage">
+                  {t('manufacturing.detail.trFilterPr', { n: moPrs.length })}
+                </option>
+                <option value="po_gr">
+                  {t('manufacturing.detail.trFilterPoGr', {
+                    n:
+                      linkedGrs.length +
+                      linkedPos.filter(
+                        (p) => p.state !== 'cancelled' && !linkedGrs.some((g) => g.poId === p.id)
+                      ).length,
+                  })}
+                </option>
+                <option value="fg_transfer">
+                  {t('manufacturing.detail.trFilterFg', { n: moFgTransfers.length })}
+                </option>
+                <option value="return">
+                  {t('manufacturing.detail.trFilterRet', { n: moReturns.length })}
+                </option>
+                <option value="cmr">
+                  {t('manufacturing.detail.trFilterCmr', { n: linkedCmrs.length })}
+                </option>
               </select>
               <select
                 value={transferGroupBy}
@@ -2686,9 +2790,9 @@ export function ManufacturingOrderDetailView({
                 }
                 className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md text-slate-700 focus:outline-none"
               >
-                <option value="">Group By: Tidak Ada</option>
-                <option value="type">Group By: Jenis Dokumen</option>
-                <option value="status">Group By: Status</option>
+                <option value="">{t('manufacturing.detail.trGroupNone')}</option>
+                <option value="type">{t('manufacturing.detail.trGroupType')}</option>
+                <option value="status">{t('manufacturing.detail.trGroupStatus')}</option>
               </select>
               <span className="text-xs font-mono text-slate-500 px-1.5 whitespace-nowrap">
                 {filteredTransferRows.length === 0
@@ -2707,19 +2811,31 @@ export function ManufacturingOrderDetailView({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                     <th className="py-2.5 pl-3 pr-1 w-8"></th>
-                    <th className="py-2.5 px-3">Reference</th>
-                    {visibleTransferCols.from && <th className="py-2.5 px-3">From</th>}
-                    {visibleTransferCols.to && <th className="py-2.5 px-3">To</th>}
-                    {visibleTransferCols.contact && <th className="py-2.5 px-3">Contact</th>}
-                    {visibleTransferCols.vendors && <th className="py-2.5 px-3">Vendors</th>}
+                    <th className="py-2.5 px-3">{t('manufacturing.detail.trColRef')}</th>
+                    {visibleTransferCols.from && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColFrom')}</th>
+                    )}
+                    {visibleTransferCols.to && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColTo')}</th>
+                    )}
+                    {visibleTransferCols.contact && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColContact')}</th>
+                    )}
+                    {visibleTransferCols.vendors && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColVendors')}</th>
+                    )}
                     {visibleTransferCols.scheduledDate && (
-                      <th className="py-2.5 px-3">Scheduled Date</th>
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColSchedDate')}</th>
                     )}
                     {visibleTransferCols.sourceDoc && (
-                      <th className="py-2.5 px-3">Source Document</th>
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColSourceDoc')}</th>
                     )}
-                    {visibleTransferCols.company && <th className="py-2.5 px-3">Company</th>}
-                    {visibleTransferCols.status && <th className="py-2.5 px-3">Status</th>}
+                    {visibleTransferCols.company && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColCompany')}</th>
+                    )}
+                    {visibleTransferCols.status && (
+                      <th className="py-2.5 px-3">{t('manufacturing.detail.trColStatus')}</th>
+                    )}
                     <th
                       ref={transferColMenuRef}
                       className="py-2.5 pr-3 pl-2 text-right relative w-10"
@@ -2727,7 +2843,7 @@ export function ManufacturingOrderDetailView({
                       <button
                         type="button"
                         onClick={() => setTransferColMenuOpen((prev) => !prev)}
-                        title="Atur kolom tabel Transfers"
+                        title={t('manufacturing.detail.trColMenuTitle')}
                         className="p-1 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 inline-flex items-center justify-center"
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -2736,14 +2852,20 @@ export function ManufacturingOrderDetailView({
                         <div className="absolute right-2 top-full mt-1 w-52 bg-white border border-slate-200 rounded-md shadow-xl py-2 px-2.5 z-40 text-left font-normal text-xs space-y-1.5">
                           {(
                             [
-                              { key: 'from', label: 'From' },
-                              { key: 'to', label: 'To' },
-                              { key: 'contact', label: 'Contact' },
-                              { key: 'vendors', label: 'Vendors' },
-                              { key: 'scheduledDate', label: 'Scheduled Date' },
-                              { key: 'sourceDoc', label: 'Source Document' },
-                              { key: 'company', label: 'Company' },
-                              { key: 'status', label: 'Status' },
+                              { key: 'from', label: t('manufacturing.detail.trColFrom') },
+                              { key: 'to', label: t('manufacturing.detail.trColTo') },
+                              { key: 'contact', label: t('manufacturing.detail.trColContact') },
+                              { key: 'vendors', label: t('manufacturing.detail.trColVendors') },
+                              {
+                                key: 'scheduledDate',
+                                label: t('manufacturing.detail.trColSchedDate'),
+                              },
+                              {
+                                key: 'sourceDoc',
+                                label: t('manufacturing.detail.trColSourceDoc'),
+                              },
+                              { key: 'company', label: t('manufacturing.detail.trColCompany') },
+                              { key: 'status', label: t('manufacturing.detail.trColStatus') },
                             ] as const
                           ).map((col) => (
                             <label
@@ -2777,7 +2899,7 @@ export function ManufacturingOrderDetailView({
                         colSpan={visibleTransferColCount}
                         className="py-10 text-center text-slate-400"
                       >
-                        Belum ada dokumen transfer / pemenuhan bahan untuk MO{' '}
+                        {t('manufacturing.detail.trEmptyPrefix')}{' '}
                         <span className="font-mono font-semibold text-slate-600">
                           {selectedMo.moNumber}
                         </span>
@@ -2885,95 +3007,106 @@ export function ManufacturingOrderDetailView({
                                           setSelectedPickingId(row.pickingId!);
                                         }}
                                         className="px-2.5 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 text-[10px] font-semibold whitespace-nowrap"
-                                      >
-                                        Buka Transfer
-                                      </button>
-                                    )}
-                                    {row.pickingId &&
-                                      row.pickingStatus === 'picked_by_warehouse' &&
-                                      !isTradingCompany &&
-                                      canProduce &&
-                                      onConfirmPickingReceipt && (
-                                        <button
-                                          type="button"
-                                          disabled={busyId === `confirm-pick-${row.pickingId}`}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onConfirmPickingReceipt(row.pickingId!);
-                                          }}
-                                          style={{ backgroundColor: accentColor }}
-                                          className="px-2.5 py-1 rounded text-white hover:opacity-95 text-[10px] font-semibold whitespace-nowrap disabled:opacity-60"
                                         >
-                                          Terima di Produksi
+                                          {t('manufacturing.detail.trOpenTransfer')}
                                         </button>
                                       )}
-                                  </div>
-                                </td>
-                              </tr>
-                              {isExpanded && (
-                                <tr className="bg-slate-50/70">
-                                  <td colSpan={visibleTransferColCount} className="px-8 py-3">
-                                    <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
-                                      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                        <span className="font-semibold text-slate-800">
-                                          Rincian Item {row.reference} ({row.lines.length} baris)
-                                        </span>
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          {row.pickingId && (
-                                            <button
-                                              type="button"
-                                              onClick={() => setSelectedPickingId(row.pickingId!)}
-                                              className="px-3 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 font-semibold"
-                                            >
-                                              Buka Form Internal Transfer →
-                                            </button>
-                                          )}
-                                          {row.pickingId &&
-                                            row.pickingStatus === 'picked_by_warehouse' &&
-                                            !isTradingCompany &&
-                                            canProduce &&
-                                            onConfirmPickingReceipt && (
+                                      {row.pickingId &&
+                                        row.pickingStatus === 'picked_by_warehouse' &&
+                                        !isTradingCompany &&
+                                        canProduce &&
+                                        onConfirmPickingReceipt && (
+                                          <button
+                                            type="button"
+                                            disabled={busyId === `confirm-pick-${row.pickingId}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onConfirmPickingReceipt(row.pickingId!);
+                                            }}
+                                            style={{ backgroundColor: accentColor }}
+                                            className="px-2.5 py-1 rounded text-white hover:opacity-95 text-[10px] font-semibold whitespace-nowrap disabled:opacity-60"
+                                          >
+                                            {t('manufacturing.detail.trReceiveInProd')}
+                                          </button>
+                                        )}
+                                    </div>
+                                  </td>
+                                </tr>
+                                {isExpanded && (
+                                  <tr className="bg-slate-50/70">
+                                    <td colSpan={visibleTransferColCount} className="px-8 py-3">
+                                      <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
+                                        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                          <span className="font-semibold text-slate-800">
+                                            {t('manufacturing.detail.trLineHeader', {
+                                              ref: row.reference,
+                                              n: row.lines.length,
+                                            })}
+                                          </span>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            {row.pickingId && (
                                               <button
                                                 type="button"
-                                                disabled={
-                                                  busyId === `confirm-pick-${row.pickingId}`
-                                                }
-                                                onClick={() =>
-                                                  onConfirmPickingReceipt(row.pickingId!)
-                                                }
-                                                style={{ backgroundColor: accentColor }}
-                                                className="px-3 py-1 rounded text-white hover:opacity-95 font-semibold disabled:opacity-60"
+                                                onClick={() => setSelectedPickingId(row.pickingId!)}
+                                                className="px-3 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 font-semibold"
                                               >
-                                                {busyId === `confirm-pick-${row.pickingId}`
-                                                  ? 'Mengonfirmasi...'
-                                                  : 'Konfirmasi Terima Bahan di Produksi'}
+                                                {t('manufacturing.detail.trOpenInternalForm')}
                                               </button>
                                             )}
-                                          {row.poId && onOpenPurchaseOrder && (
-                                            <button
-                                              type="button"
-                                              onClick={() => onOpenPurchaseOrder(row.poId!)}
-                                              className="text-[#017E84] font-semibold hover:underline"
-                                            >
-                                              Buka PO Terkait →
-                                            </button>
-                                          )}
+                                            {row.pickingId &&
+                                              row.pickingStatus === 'picked_by_warehouse' &&
+                                              !isTradingCompany &&
+                                              canProduce &&
+                                              onConfirmPickingReceipt && (
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    busyId === `confirm-pick-${row.pickingId}`
+                                                  }
+                                                  onClick={() =>
+                                                    onConfirmPickingReceipt(row.pickingId!)
+                                                  }
+                                                  style={{ backgroundColor: accentColor }}
+                                                  className="px-3 py-1 rounded text-white hover:opacity-95 font-semibold disabled:opacity-60"
+                                                >
+                                                  {busyId === `confirm-pick-${row.pickingId}`
+                                                    ? t('manufacturing.detail.trConfirming')
+                                                    : t('manufacturing.detail.trConfirmReceiveProd')}
+                                                </button>
+                                              )}
+                                            {row.poId && onOpenPurchaseOrder && (
+                                              <button
+                                                type="button"
+                                                onClick={() => onOpenPurchaseOrder(row.poId!)}
+                                                className="text-[#017E84] font-semibold hover:underline"
+                                              >
+                                                {t('manufacturing.detail.trOpenLinkedPo')}
+                                              </button>
+                                            )}
+                                          </div>
                                         </div>
-                                      </div>
-                                      {row.lines.length === 0 ? (
-                                        <div className="px-3 py-2.5 text-[11px] text-slate-500">
-                                          Tidak ada rincian item baris tambahan.
-                                        </div>
-                                      ) : (
-                                        <table className="w-full text-left border-collapse text-[11px]">
-                                          <thead>
-                                            <tr className="border-b border-slate-100 text-slate-500">
-                                              <th className="py-1.5 px-3">Produk / Komponen</th>
-                                              <th className="py-1.5 px-3">Lot / Batch</th>
-                                              <th className="py-1.5 px-3">Rute / Keterangan</th>
-                                              <th className="py-1.5 px-3 text-right">Kuantitas</th>
-                                            </tr>
-                                          </thead>
+                                        {row.lines.length === 0 ? (
+                                          <div className="px-3 py-2.5 text-[11px] text-slate-500">
+                                            {t('manufacturing.detail.trNoExtraLines')}
+                                          </div>
+                                        ) : (
+                                          <table className="w-full text-left border-collapse text-[11px]">
+                                            <thead>
+                                              <tr className="border-b border-slate-100 text-slate-500">
+                                                <th className="py-1.5 px-3">
+                                                  {t('manufacturing.detail.trSubColProduct')}
+                                                </th>
+                                                <th className="py-1.5 px-3">
+                                                  {t('manufacturing.detail.trSubColLot')}
+                                                </th>
+                                                <th className="py-1.5 px-3">
+                                                  {t('manufacturing.detail.trSubColRoute')}
+                                                </th>
+                                                <th className="py-1.5 px-3 text-right">
+                                                  {t('manufacturing.detail.trSubColQty')}
+                                                </th>
+                                              </tr>
+                                            </thead>
                                           <tbody className="divide-y divide-slate-100">
                                             {row.lines.map((line) => (
                                               <tr key={line.id}>
@@ -3024,10 +3157,16 @@ export function ManufacturingOrderDetailView({
           {parentBackorderMo && (
             <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div>
-                <div className="text-[11px] font-semibold text-slate-500">MO Induk (Asal Backorder)</div>
+                <div className="text-[11px] font-semibold text-slate-500">
+                  {t('manufacturing.detail.boParentLabel')}
+                </div>
                 <div className="font-mono font-bold text-slate-900 mt-0.5">
-                  {parentBackorderMo.moNumber} • Hasil {formatQty(parentBackorderMo.qtyProduced)} /{' '}
-                  {formatQty(parentBackorderMo.qtyToProduce)} {prod?.uom || ''}
+                  {t('manufacturing.detail.boParentMeta', {
+                    num: parentBackorderMo.moNumber,
+                    produced: formatQty(parentBackorderMo.qtyProduced),
+                    target: formatQty(parentBackorderMo.qtyToProduce),
+                    uom: prod?.uom || '',
+                  })}
                 </div>
               </div>
               {onSelectMo && (
@@ -3041,7 +3180,7 @@ export function ManufacturingOrderDetailView({
                   className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Buka MO Induk</span>
+                  <span>{t('manufacturing.detail.boOpenParent')}</span>
                 </button>
               )}
             </div>
@@ -3050,28 +3189,37 @@ export function ManufacturingOrderDetailView({
           <div className="w-full min-w-0 bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-900">
-                Daftar MO Backorder Turunan dari {selectedMo.moNumber} ({childBackorders.length})
+                {t('manufacturing.detail.boListTitle', {
+                  num: selectedMo.moNumber,
+                  n: childBackorders.length,
+                })}
               </div>
             </div>
             <div className="overflow-x-auto w-full">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-3">No. MO Backorder</th>
-                    <th className="py-2.5 px-3">Produk</th>
-                    <th className="py-2.5 px-3 text-right">Target Qty</th>
-                    <th className="py-2.5 px-3 text-right">Dihasilkan</th>
-                    <th className="py-2.5 px-3">Jadwal</th>
-                    <th className="py-2.5 px-3">Status Bahan</th>
-                    <th className="py-2.5 px-3">Tahap</th>
-                    <th className="py-2.5 px-3 text-right">Aksi</th>
+                    <th className="py-2.5 px-3">{t('manufacturing.detail.boColNo')}</th>
+                    <th className="py-2.5 px-3">{t('manufacturing.view.colProduct')}</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {t('manufacturing.detail.boColTargetQty')}
+                    </th>
+                    <th className="py-2.5 px-3 text-right">
+                      {t('manufacturing.detail.boColProduced')}
+                    </th>
+                    <th className="py-2.5 px-3">{t('manufacturing.detail.boColSchedule')}</th>
+                    <th className="py-2.5 px-3">{t('manufacturing.detail.boColMatStatus')}</th>
+                    <th className="py-2.5 px-3">{t('manufacturing.detail.boColStage')}</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {t('manufacturing.detail.boColAction')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {childBackorders.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-8 px-4 text-center text-slate-500">
-                        Belum ada MO Backorder yang dibuat dari {selectedMo.moNumber}.
+                        {t('manufacturing.detail.boEmpty', { num: selectedMo.moNumber })}
                       </td>
                     </tr>
                   ) : (
@@ -3092,7 +3240,8 @@ export function ManufacturingOrderDetailView({
                           </td>
                           <td className="py-2.5 px-3 text-slate-700">
                             {boProd?.sku ? `[${boProd.sku}] ` : ''}
-                            {boProd?.name || `Produk #${bo.productId}`}
+                            {boProd?.name ||
+                              t('manufacturing.detail.prodFallback', { id: bo.productId })}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
                             {formatQty(bo.qtyToProduce)} {boProd?.uom || ''}
@@ -3107,14 +3256,14 @@ export function ManufacturingOrderDetailView({
                             <span
                               className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${boMat.tone}`}
                             >
-                              {boMat.label}
+                              {getStateLabel(MO_MATERIAL_LABEL, bo.materialStatus, language).label}
                             </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <span
                               className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${boStage.tone}`}
                             >
-                              {boStage.label}
+                              {getStateLabel(MO_STAGE_LABEL, bo.stage, language).label}
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right">
@@ -3128,7 +3277,7 @@ export function ManufacturingOrderDetailView({
                                 style={{ color: accentColor }}
                                 className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-300 rounded hover:bg-slate-50"
                               >
-                                Buka MO
+                                {t('manufacturing.detail.boOpenMo')}
                               </button>
                             )}
                           </td>
@@ -3166,7 +3315,7 @@ export function ManufacturingOrderDetailView({
                       busyId === `consume-mo-${selectedMo.id}`
                     }
                     onClick={handleConfirmDraftPlan}
-                    title="Konfirmasi jadwal & pindah ke tahap Confirmed"
+                    title={t('manufacturing.detail.btnConfirmPlanTitle')}
                     style={{ backgroundColor: accentColor }}
                     className="px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 text-white shadow-xs hover:opacity-95 transition-opacity whitespace-nowrap disabled:opacity-50"
                   >
@@ -3174,7 +3323,7 @@ export function ManufacturingOrderDetailView({
                       busyId === `consume-mo-${selectedMo.id}`) && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>Confirm / Plan</span>
+                    <span>{t('manufacturing.detail.btnConfirmPlan')}</span>
                   </button>
                 )}
                 {canCancelMo && onCancelMo && (
@@ -3187,7 +3336,9 @@ export function ManufacturingOrderDetailView({
                     className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
                   >
                     <span>
-                      {busyId === `cancel-mo-${selectedMo.id}` ? 'Cancelling...' : 'Cancel'}
+                      {busyId === `cancel-mo-${selectedMo.id}`
+                        ? t('manufacturing.detail.btnCancelling')
+                        : t('manufacturing.detail.btnCancel')}
                     </span>
                   </button>
                 )}
@@ -3214,8 +3365,8 @@ export function ManufacturingOrderDetailView({
                     )}
                     <span>
                       {busyId === `recalc-mo-${selectedMo.id}`
-                        ? 'Checking...'
-                        : 'Check Availability'}
+                        ? t('manufacturing.detail.btnChecking')
+                        : t('manufacturing.detail.btnCheckAvail')}
                     </span>
                   </button>
                 )}
@@ -3226,7 +3377,7 @@ export function ManufacturingOrderDetailView({
                     onClick={handleOpenInlineScheduleEditor}
                     className="px-3 py-1.5 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
                   >
-                    Ubah Jadwal
+                    {t('manufacturing.detail.btnChangeSchedule')}
                   </button>
                 )}
 
@@ -3242,12 +3393,14 @@ export function ManufacturingOrderDetailView({
                         onJumpToApp('inventory');
                       }
                     }}
-                    title="Lihat & proses PR Shortage di Inventory → Replenishment"
+                    title={t('manufacturing.detail.btnPrShortageTitle')}
                     className="px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-md whitespace-nowrap inline-flex items-center gap-1.5"
                   >
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>
-                      Ada PR Shortage{moPrs.length > 0 ? ` (${moPrs.length})` : ''} → Replenishment
+                      {t('manufacturing.detail.btnPrShortage', {
+                        count: moPrs.length > 0 ? ` (${moPrs.length})` : '',
+                      })}
                     </span>
                   </button>
                 )}
@@ -3263,7 +3416,7 @@ export function ManufacturingOrderDetailView({
                       className="px-3 py-1.5 text-xs font-semibold bg-[#017E84] hover:bg-[#01666b] text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                     >
                       <PackageCheck className="w-3.5 h-3.5" />
-                      <span>Buat Picking Komponen</span>
+                      <span>{t('manufacturing.detail.btnCreatePicking')}</span>
                     </button>
                   )}
 
@@ -3280,8 +3433,8 @@ export function ManufacturingOrderDetailView({
                     }
                     title={
                       nextWorkflowStep.blocked
-                        ? 'Pastikan picking komponen dari Gudang sudah diterima oleh Produksi'
-                        : 'Mulai proses produksi (Timbang & Ekstraksi)'
+                        ? t('manufacturing.detail.stepStartBlockedTitle')
+                        : t('manufacturing.detail.stepStartTitle')
                     }
                     style={!nextWorkflowStep.blocked ? { backgroundColor: accentColor } : undefined}
                     className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -3293,7 +3446,7 @@ export function ManufacturingOrderDetailView({
                     {busyId === `advance-mo-${selectedMo.id}` && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>Mulai Produksi</span>
+                    <span>{t('manufacturing.detail.btnStartProd')}</span>
                   </button>
                 )}
 
@@ -3305,7 +3458,7 @@ export function ManufacturingOrderDetailView({
                       busyId === `consume-mo-${selectedMo.id}`
                     }
                     onClick={handleValidateInProgressClick}
-                    title="Validasi selesai MO oleh Leader/PPIC (tampilkan konfirmasi jika ada komponen shortage)"
+                    title={t('manufacturing.detail.btnValidateTitle')}
                     style={{ backgroundColor: accentColor }}
                     className="px-3.5 py-1.5 text-xs font-semibold rounded-md text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                   >
@@ -3313,7 +3466,7 @@ export function ManufacturingOrderDetailView({
                       busyId === `consume-mo-${selectedMo.id}`) && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>Validate</span>
+                    <span>{t('manufacturing.detail.btnValidate')}</span>
                   </button>
                 )}
 
@@ -3327,7 +3480,9 @@ export function ManufacturingOrderDetailView({
                     className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
                   >
                     <span>
-                      {busyId === `cancel-mo-${selectedMo.id}` ? 'Cancelling...' : 'Cancel'}
+                      {busyId === `cancel-mo-${selectedMo.id}`
+                        ? t('manufacturing.detail.btnCancelling')
+                        : t('manufacturing.detail.btnCancel')}
                     </span>
                   </button>
                 )}
@@ -3376,7 +3531,7 @@ export function ManufacturingOrderDetailView({
                         }}
                         className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded-md whitespace-nowrap"
                       >
-                        Catat Output
+                        {t('manufacturing.detail.btnRecordOutput')}
                       </button>
                     )}
 
@@ -3386,7 +3541,7 @@ export function ManufacturingOrderDetailView({
                       onClick={handleOpenScrapForm}
                       className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md whitespace-nowrap"
                     >
-                      Scrap
+                      {t('manufacturing.detail.btnScrap')}
                     </button>
                   )}
 
@@ -3398,7 +3553,7 @@ export function ManufacturingOrderDetailView({
                         busyId === `consume-mo-${selectedMo.id}`
                       }
                       onClick={handleValidateInProgressClick}
-                      title="Validasi hasil produksi & konsumsi aktual MO (Leader/PPIC)"
+                      title={t('manufacturing.detail.btnValidateProgressTitle')}
                       style={{ backgroundColor: accentColor }}
                       className="px-3.5 py-1.5 text-xs font-semibold rounded-md text-white shadow-xs hover:opacity-95 inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity disabled:opacity-50"
                     >
@@ -3406,7 +3561,7 @@ export function ManufacturingOrderDetailView({
                         busyId === `consume-mo-${selectedMo.id}`) && (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       )}
-                      <span>Validate</span>
+                      <span>{t('manufacturing.detail.btnValidate')}</span>
                     </button>
                   )}
                 </>
@@ -3424,7 +3579,7 @@ export function ManufacturingOrderDetailView({
                 className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
               >
                 <SquarePen className="w-3.5 h-3.5" />
-                <span>Ubah qty produksi</span>
+                <span>{t('manufacturing.detail.btnChangeQty')}</span>
               </button>
             )}
 
@@ -3437,7 +3592,7 @@ export function ManufacturingOrderDetailView({
                 className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>Pecah Produksi</span>
+                <span>{t('manufacturing.detail.btnSplitMo')}</span>
               </button>
             )}
 
@@ -3451,8 +3606,8 @@ export function ManufacturingOrderDetailView({
                   onClick={() => onResetMoToDraft(selectedMo.id)}
                   title={
                     hasAnyConsumption
-                      ? 'MO sudah memiliki konsumsi/output/picking sehingga tidak dapat dikembalikan ke Draft'
-                      : 'Kembalikan MO ke status Draft'
+                      ? t('manufacturing.detail.btnResetDraftDisabledTitle')
+                      : t('manufacturing.detail.btnResetDraftTitle')
                   }
                   className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -3461,7 +3616,7 @@ export function ManufacturingOrderDetailView({
                   ) : (
                     <RotateCcw className="w-3.5 h-3.5" />
                   )}
-                  <span>Kembali ke Draft</span>
+                  <span>{t('manufacturing.detail.btnResetDraft')}</span>
                 </button>
               )}
           </div>
@@ -3470,7 +3625,7 @@ export function ManufacturingOrderDetailView({
           <div className="flex items-center border border-slate-300 bg-white rounded-md overflow-hidden shrink-0">
             {pipelineKey === 'cancel' ? (
               <div className="px-3.5 py-1.5 text-[11px] font-bold bg-rose-600 text-white tracking-wide">
-                Cancelled
+                {t('manufacturing.detail.pipeCancelled')}
               </div>
             ) : (
               PIPELINE_STAGES.map((st, idx) => {
@@ -3478,7 +3633,10 @@ export function ManufacturingOrderDetailView({
                 return (
                   <div
                     key={st.key}
-                    title={`State Odoo: ${moState} · Rincian Stage: ${MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage}`}
+                    title={t('manufacturing.detail.pipeTitle', {
+                      state: moState,
+                      stage: getStateLabel(MO_STAGE_LABEL, selectedMo.stage, language).label,
+                    })}
                     style={isCurrent ? { backgroundColor: accentColor } : undefined}
                     className={`px-3 py-1.5 text-[11px] tracking-wide inline-flex items-center gap-1.5 transition-colors ${
                       idx > 0 ? 'border-l border-slate-200' : ''
@@ -3489,7 +3647,7 @@ export function ManufacturingOrderDetailView({
                     {isCurrent && (
                       <span className="w-1.5 h-1.5 rounded-full bg-white inline-block shrink-0" />
                     )}
-                    <span>{isCurrent ? st.activeLabel : st.idleLabel}</span>
+                    <span>{t(st.labelKey)}</span>
                   </div>
                 );
               })
@@ -3508,7 +3666,9 @@ export function ManufacturingOrderDetailView({
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {ownerCo && (
                   <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 font-semibold">
-                    Pemilik Stok: {ownerCo.shortName || ownerCo.code}
+                    {t('manufacturing.detail.badgeStockOwner', {
+                      co: ownerCo.shortName || ownerCo.code,
+                    })}
                   </span>
                 )}
                 {selectedMo.bomVersionSnapshot && (
@@ -3525,11 +3685,11 @@ export function ManufacturingOrderDetailView({
                         : 'bg-slate-100 border-slate-200 text-slate-700'
                   }`}
                 >
-                  Konsumsi: {bomConsumptionMode}
+                  {t('manufacturing.detail.badgeConsumption', { mode: bomConsumptionMode })}
                 </span>
                 {selectedMo.splitSequence && selectedMo.splitSequence > 1 && (
                   <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-mono">
-                    Split #{selectedMo.splitSequence}
+                    {t('manufacturing.detail.badgeSplit', { seq: selectedMo.splitSequence })}
                   </span>
                 )}
                 {parentBackorderMo && (
@@ -3538,7 +3698,11 @@ export function ManufacturingOrderDetailView({
                     onClick={() => onSelectMo?.(parentBackorderMo.id)}
                     className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-semibold hover:bg-sky-100/70 inline-flex items-center gap-1"
                   >
-                    <span>Backorder dari {parentBackorderMo.moNumber}</span>
+                    <span>
+                      {t('manufacturing.detail.badgeBackorderFrom', {
+                        num: parentBackorderMo.moNumber,
+                      })}
+                    </span>
                   </button>
                 )}
               </div>
@@ -3558,7 +3722,9 @@ export function ManufacturingOrderDetailView({
                   <ClipboardList className="w-3.5 h-3.5 text-slate-500" />
                   <div className="text-left leading-tight">
                     <div className="font-mono font-bold text-slate-900">{moMoves.length}</div>
-                    <div className="text-[10px] text-slate-500">Allocation</div>
+                    <div className="text-[10px] text-slate-500">
+                      {t('manufacturing.detail.statAllocation')}
+                    </div>
                   </div>
                 </button>
 
@@ -3571,8 +3737,8 @@ export function ManufacturingOrderDetailView({
                   }}
                   title={
                     sourceSo
-                      ? `Buka detail ${sourceSo.orderNumber} di dalam menu Manufacturing`
-                      : 'Tidak ada Sales Order terhubung'
+                      ? t('manufacturing.detail.statSalesTitle', { num: sourceSo.orderNumber })
+                      : t('manufacturing.detail.statSalesEmptyTitle')
                   }
                   className="px-3 py-1.5 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-default flex items-center gap-2 text-xs transition-colors"
                 >
@@ -3581,7 +3747,9 @@ export function ManufacturingOrderDetailView({
                     <div className="font-mono font-bold text-slate-900">
                       {selectedMo.salesOrderId ? 1 : 0}
                     </div>
-                    <div className="text-[10px] text-slate-500">Penjualan</div>
+                    <div className="text-[10px] text-slate-500">
+                      {t('manufacturing.detail.statSales')}
+                    </div>
                   </div>
                 </button>
 
@@ -3595,33 +3763,41 @@ export function ManufacturingOrderDetailView({
                     <div className="font-mono font-bold text-slate-900">
                       {linkedPos.length + linkedCmrs.length + moPrs.length}
                     </div>
-                    <div className="text-[10px] text-slate-500">Sumber MO</div>
+                    <div className="text-[10px] text-slate-500">
+                      {t('manufacturing.detail.statMoSource')}
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setDetailSubView('backorders')}
-                  title={`Lihat MO Backorder terkait (${childBackorders.length} backorder turunan)`}
+                  title={t('manufacturing.detail.statBackordersTitle', {
+                    n: childBackorders.length,
+                  })}
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <Box className="w-3.5 h-3.5 text-slate-500" />
                   <div className="text-left leading-tight">
                     <div className="font-mono font-bold text-slate-900">{childBackorders.length}</div>
-                    <div className="text-[10px] text-slate-500">Backorders</div>
+                    <div className="text-[10px] text-slate-500">
+                      {t('manufacturing.detail.statBackorders')}
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setDetailSubView('transfers')}
-                  title="Tampilkan seluruh dokumen Transfers milik MO ini (tetap di menu Manufacturing)"
+                  title={t('manufacturing.detail.statTransfersTitle')}
                   className="px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors"
                 >
                   <Truck className="w-3.5 h-3.5 text-[#017E84]" />
                   <div className="text-left leading-tight">
                     <div className="font-mono font-bold text-slate-900">{moTransfersCount}</div>
-                    <div className="text-[10px] text-slate-500">Transfers</div>
+                    <div className="text-[10px] text-slate-500">
+                      {t('manufacturing.detail.statTransfers')}
+                    </div>
                   </div>
                 </button>
               </div>
@@ -3634,7 +3810,11 @@ export function ManufacturingOrderDetailView({
                 <button
                   type="button"
                   onClick={() => onToggleStar(selectedMo.id)}
-                  title={isStarred ? 'Hapus dari favorit' : 'Tandai sebagai prioritas'}
+                  title={
+                    isStarred
+                      ? t('manufacturing.detail.starRemove')
+                      : t('manufacturing.detail.starAdd')
+                  }
                   className="p-1 rounded hover:bg-slate-100 transition-colors shrink-0"
                 >
                   <Star
@@ -3655,12 +3835,14 @@ export function ManufacturingOrderDetailView({
                 {/* Left Info Column */}
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Produk</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaProduct')}
+                    </span>
                     {prod ? (
                       <button
                         type="button"
                         onClick={() => setInspectProductId(prod.id)}
-                        title="Lihat ringkasan detail produk di dalam MO"
+                        title={t('manufacturing.detail.metaProductTitle')}
                         className="text-left font-semibold text-[#017E84] hover:underline truncate cursor-pointer"
                       >
                         {prod.sku ? `[${prod.sku}] ` : ''}
@@ -3671,15 +3853,19 @@ export function ManufacturingOrderDetailView({
                     )}
                   </div>
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Bill of Material (BoM)</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaBom')}
+                    </span>
                     <span className="text-slate-900 font-medium truncate">
                       {bom?.code ? `[${bom.code}] ` : ''}
-                      {prod?.name || 'Formula'} (
+                      {prod?.name || t('manufacturing.detail.formulaFallback')} (
                       {selectedMo.bomVersionSnapshot || bom?.version || 'v1.0'})
                     </span>
                   </div>
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Kuantitas</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaQty')}
+                    </span>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       {!isTradingCompany &&
                       selectedMo.stage !== 'done' &&
@@ -3695,7 +3881,7 @@ export function ManufacturingOrderDetailView({
                             onKeyDown={handleNumericKeyDown}
                             onWheel={(e) => e.currentTarget.blur()}
                             onChange={(e) => handleQuantityInputChange(e.target.value)}
-                            aria-label="Kuantitas diproses (Quantity)"
+                            aria-label={t('manufacturing.detail.metaQtyAria')}
                             className="no-spinner w-24 px-2 py-0.5 border border-slate-300 rounded font-mono tabular-nums font-semibold text-slate-900 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600"
                           />
                           <span className="font-mono tabular-nums font-semibold text-slate-700">
@@ -3715,16 +3901,16 @@ export function ManufacturingOrderDetailView({
                                 ) : (
                                   <Check className="w-3 h-3" />
                                 )}
-                                <span>Simpan</span>
+                                <span>{t('common.save')}</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={handleResetConsumedToAuto}
-                                title="Hitung ulang semua Consumed mengikuti rasio BoM dari Quantity"
+                                title={t('manufacturing.detail.metaResetTitle')}
                                 className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-medium inline-flex items-center gap-1"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                <span>Reset</span>
+                                <span>{t('common.reset')}</span>
                               </button>
                             </>
                           )}
@@ -3738,22 +3924,35 @@ export function ManufacturingOrderDetailView({
                       <span className="text-[11px] text-slate-500 shrink-0">
                         {Number(moQtyInput || selectedMo.qtyProduced || 0) > 0 &&
                         Number(selectedMo.qtyToProduce) > 0
-                          ? `Yield ${((Number(moQtyInput || selectedMo.qtyProduced || 0) / Number(selectedMo.qtyToProduce)) * 100).toFixed(1)}%`
-                          : 'To Produce'}
+                          ? t('manufacturing.detail.metaYield', {
+                              pct: (
+                                (Number(moQtyInput || selectedMo.qtyProduced || 0) /
+                                  Number(selectedMo.qtyToProduce)) *
+                                100
+                              ).toFixed(1),
+                            })
+                          : t('manufacturing.detail.metaToProduce')}
                       </span>
                     </div>
                   </div>
                   <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Operator Terlibat</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaOperators')}
+                    </span>
                     <span className="font-medium text-slate-900">
                       {uniqueOperatorsCount > 0
-                        ? `${uniqueOperatorsCount} Operator (${moOutputs.length} Laporan)`
+                        ? t('manufacturing.detail.metaOperatorsVal', {
+                            ops: uniqueOperatorsCount,
+                            reps: moOutputs.length,
+                          })
                         : '0'}
                     </span>
                   </div>
                   {selectedMo.responsibleName && (
                     <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                      <span className="font-semibold text-slate-500">Penanggung Jawab</span>
+                      <span className="font-semibold text-slate-500">
+                        {t('manufacturing.detail.metaResponsible')}
+                      </span>
                       <span className="font-medium text-slate-900">
                         {selectedMo.responsibleName}
                       </span>
@@ -3763,7 +3962,8 @@ export function ManufacturingOrderDetailView({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Nomor Lot <span className="text-rose-600">*</span>
+                          {t('manufacturing.detail.metaLotNo')}{' '}
+                          <span className="text-rose-600">*</span>
                         </label>
                         {canEditHeaderLotExpiry ? (
                           <input
@@ -3775,7 +3975,7 @@ export function ManufacturingOrderDetailView({
                               setLotExpiryError(null);
                             }}
                             onBlur={() => setMoBatchLot((prev) => normalizeClientLot(prev))}
-                            placeholder="Ketik manual nomor lot"
+                            placeholder={t('manufacturing.detail.metaLotPlaceholder')}
                             className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono font-semibold bg-white text-slate-900 uppercase"
                           />
                         ) : (
@@ -3786,7 +3986,8 @@ export function ManufacturingOrderDetailView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Tanggal Kedaluwarsa <span className="text-rose-600">*</span>
+                          {t('manufacturing.detail.metaExpDate')}{' '}
+                          <span className="text-rose-600">*</span>
                         </label>
                         {canEditHeaderLotExpiry ? (
                           <input
@@ -3820,7 +4021,7 @@ export function ManufacturingOrderDetailView({
                           ) : (
                             <Check className="w-3 h-3" />
                           )}
-                          <span>Simpan Lot & ED</span>
+                          <span>{t('manufacturing.detail.metaSaveLotEd')}</span>
                         </button>
                       </div>
                     )}
@@ -3831,20 +4032,25 @@ export function ManufacturingOrderDetailView({
                     )}
                     {headerDiffProductConflictMo && (
                       <div className="text-[11px] px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700">
-                        Nomor lot <strong>{normalizedHeaderLot}</strong> sudah dipakai produk berbeda pada{' '}
+                        {t('manufacturing.detail.warnLotDiffProdPrefix')}
+                        <strong>{normalizedHeaderLot}</strong>
+                        {t('manufacturing.detail.warnLotDiffProdMid')}
                         <strong>{headerDiffProductConflictMo.moNumber}</strong>.
                       </div>
                     )}
                     {!headerDiffProductConflictMo && headerSameProductDupMos.length > 0 && (
                       <div className="text-[11px] px-2 py-1 rounded border border-amber-200 bg-amber-50 text-amber-800">
-                        Peringatan: Lot <strong>{normalizedHeaderLot}</strong> sudah digunakan oleh{' '}
-                        {headerSameProductDupMos.length} MO lain untuk produk yang sama (
-                        {headerSameProductDupMos.map((m) => m.moNumber).join(', ')}).
+                        {t('manufacturing.detail.warnLotSameProdPrefix')}
+                        <strong>{normalizedHeaderLot}</strong>
+                        {t('manufacturing.detail.warnLotSameProdBody', {
+                          count: headerSameProductDupMos.length,
+                          mos: headerSameProductDupMos.map((m) => m.moNumber).join(', '),
+                        })}
                       </div>
                     )}
                     {headerExpirySoon && (
                       <div className="text-[11px] px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800 font-medium">
-                        Peringatan: Tanggal kedaluwarsa kurang dari 6 bulan dari hari ini.
+                        {t('manufacturing.detail.warnExpUnder6m')}
                       </div>
                     )}
                   </div>
@@ -3853,13 +4059,17 @@ export function ManufacturingOrderDetailView({
                 {/* Right Info Column */}
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Tanggal Dibuat</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaCreatedAt')}
+                    </span>
                     <span className="font-mono text-slate-900">
                       {selectedMo.createdAt ? formatDate(selectedMo.createdAt) : '—'}
                     </span>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Tanggal Jadwal</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaSchedDate')}
+                    </span>
                     {editingScheduleDate &&
                     canPlanMo &&
                     (selectedMo.stage === 'draft' || selectedMo.stage === 'material_check') &&
@@ -3884,7 +4094,7 @@ export function ManufacturingOrderDetailView({
                           ) : (
                             <Check className="w-3 h-3" />
                           )}
-                          <span>Simpan</span>
+                          <span>{t('common.save')}</span>
                         </button>
                         <button
                           type="button"
@@ -3894,7 +4104,7 @@ export function ManufacturingOrderDetailView({
                           }}
                           className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-medium"
                         >
-                          Batal
+                          {t('common.cancel')}
                         </button>
                       </div>
                     ) : (
@@ -3903,7 +4113,7 @@ export function ManufacturingOrderDetailView({
                         {(isScheduleOverdue || hasShortage) && (
                           <AlertTriangle
                             className="w-3.5 h-3.5 text-rose-500 shrink-0"
-                            aria-label="Jadwal terdampak keterlambatan atau kekurangan bahan"
+                            aria-label={t('manufacturing.detail.metaSchedAlertAria')}
                           />
                         )}
                         {canPlanMo &&
@@ -3912,7 +4122,7 @@ export function ManufacturingOrderDetailView({
                             <button
                               type="button"
                               onClick={handleOpenInlineScheduleEditor}
-                              title="Ubah Tanggal Jadwal"
+                              title={t('manufacturing.detail.metaEditSchedTitle')}
                               className="p-0.5 text-slate-400 hover:text-slate-700 rounded transition-colors"
                             >
                               <SquarePen className="w-3.5 h-3.5" />
@@ -3922,19 +4132,25 @@ export function ManufacturingOrderDetailView({
                     )}
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Estimasi Selesai</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaEstFinish')}
+                    </span>
                     <span className="font-mono text-slate-900">
                       {estCompletionDate ? formatDate(estCompletionDate) : '—'}
                     </span>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Tanggal Selesai</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaCompletedAt')}
+                    </span>
                     <span className="font-mono text-slate-900">
                       {selectedMo.completedAt ? formatDate(selectedMo.completedAt) : '—'}
                     </span>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Status Komponen</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaCompStatus')}
+                    </span>
                     <div>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${componentSummaryBadge.tone}`}
@@ -3947,17 +4163,23 @@ export function ManufacturingOrderDetailView({
                     </div>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Penanggung Jawab</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaResponsible')}
+                    </span>
                     <span className="text-slate-900 font-medium truncate">{picName}</span>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Perusahaan</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaCompany')}
+                    </span>
                     <span className="text-slate-900 font-medium truncate">
                       {data.activeCompany?.legalName || '—'}
                     </span>
                   </div>
                   <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                    <span className="font-semibold text-slate-500">Pemilik Akses</span>
+                    <span className="font-semibold text-slate-500">
+                      {t('manufacturing.detail.metaAccessOwner')}
+                    </span>
                     <span className="text-slate-900 font-medium truncate">
                       {ownerCo?.legalName || client?.name || data.activeCompany?.legalName || '—'}
                     </span>
@@ -3983,7 +4205,7 @@ export function ManufacturingOrderDetailView({
                     }`}
                   >
                     {activeTab === 'components' && <Check className="w-3.5 h-3.5" />}
-                    <span>Komponen (Components)</span>
+                    <span>{t('manufacturing.detail.tabComponents')}</span>
                   </button>
                   <button
                     type="button"
@@ -4000,7 +4222,7 @@ export function ManufacturingOrderDetailView({
                     }`}
                   >
                     {activeTab === 'work_orders' && <Check className="w-3.5 h-3.5" />}
-                    <span>Work Orders (Rute Kerja)</span>
+                    <span>{t('manufacturing.detail.tabWorkOrders')}</span>
                   </button>
                   <button
                     type="button"
@@ -4017,7 +4239,7 @@ export function ManufacturingOrderDetailView({
                     }`}
                   >
                     {activeTab === 'misc' && <Check className="w-3.5 h-3.5" />}
-                    <span>Lain-lain (Miscellaneous)</span>
+                    <span>{t('manufacturing.detail.tabMisc')}</span>
                   </button>
                 </div>
 
@@ -4028,20 +4250,20 @@ export function ManufacturingOrderDetailView({
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 font-semibold">
-                            <th className="py-2.5 pr-3">Produk</th>
-                            <th className="py-2.5 px-3">Dari Lokasi</th>
-                            <th className="py-2.5 px-3 text-right">Target Konsumsi</th>
-                            <th className="py-2.5 px-3">Satuan</th>
-                            <th className="py-2.5 px-3 text-right">Dicadangkan (Reserved)</th>
-                            <th className="py-2.5 px-3 text-right">Terpakai (Consumed)</th>
-                            <th className="py-2.5 pl-3">Status Stok</th>
+                            <th className="py-2.5 pr-3">{t('manufacturing.detail.compColProduct')}</th>
+                            <th className="py-2.5 px-3">{t('manufacturing.detail.compColFromLoc')}</th>
+                            <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.compColTarget')}</th>
+                            <th className="py-2.5 px-3">{t('manufacturing.detail.compColUom')}</th>
+                            <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.compColReserved')}</th>
+                            <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.compColConsumed')}</th>
+                            <th className="py-2.5 pl-3">{t('manufacturing.detail.compColStockStatus')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {moMoves.length === 0 ? (
                             <tr>
                               <td colSpan={7} className="py-6 text-center text-slate-400">
-                                Belum ada baris komponen terdaftar pada MO ini.
+                                {t('manufacturing.detail.compEmpty')}
                               </td>
                             </tr>
                           ) : (
@@ -4050,9 +4272,9 @@ export function ManufacturingOrderDetailView({
                               const fromLoc =
                                 pickingLineByComponent.get(mv.componentId) ||
                                 (mv.supplySource === 'client_provided'
-                                  ? `${activeCompanyCode}/Titipan Klien`
+                                  ? t('manufacturing.detail.locClientOwned', { code: activeCompanyCode })
                                   : mv.supplySource === 'trading_owned'
-                                    ? `${activeCompanyCode}/Milik Trading`
+                                    ? t('manufacturing.detail.locTradingOwned', { code: activeCompanyCode })
                                     : `${activeCompanyCode}/Pre-Production`);
                               const reservedQty = Number(
                                 mv.qtyReserved ??
@@ -4086,14 +4308,14 @@ export function ManufacturingOrderDetailView({
                                     <button
                                       type="button"
                                       onClick={() => setInspectProductId(mv.componentId)}
-                                      title="Lihat ringkasan detail komponen di dalam MO"
+                                      title={t('manufacturing.detail.compDetailTitle')}
                                       className="text-left hover:text-[#017E84] hover:underline transition-colors cursor-pointer"
                                     >
                                       <span className="font-mono text-slate-500 mr-1">
                                         {comp?.sku ? `[${comp.sku}]` : ''}
                                       </span>
                                       <span className="font-medium">
-                                        {comp?.name || `Komponen #${mv.componentId}`}
+                                        {comp?.name || t('manufacturing.detail.compFallback', { id: mv.componentId })}
                                       </span>
                                     </button>
                                   </td>
@@ -4117,7 +4339,7 @@ export function ManufacturingOrderDetailView({
                                       <div className="inline-flex items-center justify-end gap-1">
                                         {manualConsumedIds[mv.id] && (
                                           <span
-                                            title="Diubah manual per baris"
+                                            title={t('manufacturing.detail.compManualChangedTitle')}
                                             className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
                                           />
                                         )}
@@ -4132,7 +4354,7 @@ export function ManufacturingOrderDetailView({
                                           onChange={(e) =>
                                             handleManualConsumedChange(mv.id, e.target.value)
                                           }
-                                          aria-label={`Terpakai untuk ${comp?.name || mv.componentId}`}
+                                          aria-label={t('manufacturing.detail.compConsumedAria', { name: comp?.name || String(mv.componentId) })}
                                           className={`no-spinner w-24 px-2 py-0.5 border border-slate-200 hover:border-slate-300 focus:border-emerald-600 rounded font-mono tabular-nums text-right bg-white focus:outline-none ${
                                             effectiveConsumedNum > 0
                                               ? 'text-emerald-600 font-semibold'
@@ -4155,37 +4377,37 @@ export function ManufacturingOrderDetailView({
                                   <td className="py-2.5 pl-3">
                                     {mv.status === 'ready' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
-                                        Tersedia / Alokasi
+                                        {t('manufacturing.detail.compStReady')}
                                       </span>
                                     )}
                                     {mv.status === 'picked' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-semibold">
-                                        Sudah Dipick
+                                        {t('manufacturing.detail.compStPicked')}
                                       </span>
                                     )}
                                     {mv.status === 'consumed' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
-                                        Terkonsumsi
+                                        {t('manufacturing.detail.compStConsumed')}
                                       </span>
                                     )}
                                     {mv.status === 'shortage_pr' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold">
-                                        Kurang Stok
+                                        {t('manufacturing.detail.compStShortagePr')}
                                       </span>
                                     )}
                                     {mv.status === 'shortage_po' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-semibold">
-                                        Menunggu PO
+                                        {t('manufacturing.detail.compStShortagePo')}
                                       </span>
                                     )}
                                     {mv.status === 'shortage_client' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold">
-                                        Menunggu Bahan Klien
+                                        {t('manufacturing.detail.compStShortageClient')}
                                       </span>
                                     )}
                                     {mv.status === 'cancelled' && (
                                       <span className="inline-flex px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 text-[11px] font-semibold">
-                                        Dibatalkan
+                                        {t('manufacturing.detail.compStCancelled')}
                                       </span>
                                     )}
                                   </td>
@@ -4211,26 +4433,26 @@ export function ManufacturingOrderDetailView({
                               className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
                             >
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Add a line</span>
+                              <span>{t('manufacturing.detail.compAddLine')}</span>
                             </button>
                           ) : (
                             <div className="mt-1 p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-2.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[11px] font-semibold text-slate-800">
-                                  Tambah Komponen Manual / Opsional Khusus MO Ini (Tidak Mengubah Master BoM)
+                                  {t('manufacturing.detail.compAddTitle')}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => setAddLineOpen(false)}
                                   className="text-[11px] text-slate-500 hover:text-slate-800"
                                 >
-                                  Tutup
+                                  {t('common.close')}
                                 </button>
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
                                 <div className="sm:col-span-5">
                                   <label className="block text-[11px] text-slate-600 mb-1">
-                                    Produk Komponen
+                                    {t('manufacturing.detail.compAddProduct')}
                                   </label>
                                   <select
                                     value={addLineCompId}
@@ -4247,7 +4469,7 @@ export function ManufacturingOrderDetailView({
                                 </div>
                                 <div className="sm:col-span-2">
                                   <label className="block text-[11px] text-slate-600 mb-1">
-                                    Target Qty
+                                    {t('manufacturing.detail.compAddTargetQty')}
                                   </label>
                                   <input
                                     type="number"
@@ -4263,7 +4485,7 @@ export function ManufacturingOrderDetailView({
                                 </div>
                                 <div className="sm:col-span-2">
                                   <label className="block text-[11px] text-slate-600 mb-1">
-                                    Consumed
+                                    {t('manufacturing.detail.compAddConsumed')}
                                   </label>
                                   <input
                                     type="number"
@@ -4279,7 +4501,7 @@ export function ManufacturingOrderDetailView({
                                 </div>
                                 <div className="sm:col-span-3">
                                   <label className="block text-[11px] text-slate-600 mb-1">
-                                    Sumber Bahan
+                                    {t('manufacturing.bom.supplySource')}
                                   </label>
                                   <select
                                     value={addLineSupplySource}
@@ -4293,9 +4515,9 @@ export function ManufacturingOrderDetailView({
                                     }
                                     className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                                   >
-                                    <option value="factory_stock">Stok Pabrik (SHI)</option>
-                                    <option value="client_provided">Titipan Klien</option>
-                                    <option value="trading_owned">Milik Trading</option>
+                                    <option value="factory_stock">{t('manufacturing.bom.sourceFactory')}</option>
+                                    <option value="client_provided">{t('manufacturing.bom.sourceClient')}</option>
+                                    <option value="trading_owned">{t('manufacturing.detail.prdOwnTrading')}</option>
                                   </select>
                                 </div>
                               </div>
@@ -4305,7 +4527,7 @@ export function ManufacturingOrderDetailView({
                                   onClick={() => setAddLineOpen(false)}
                                   className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[11px] font-semibold"
                                 >
-                                  Batal
+                                  {t('common.cancel')}
                                 </button>
                                 <button
                                   type="button"
@@ -4321,7 +4543,7 @@ export function ManufacturingOrderDetailView({
                                   ) : (
                                     <Plus className="w-3 h-3" />
                                   )}
-                                  <span>Simpan ke MO</span>
+                                  <span>{t('manufacturing.detail.compAddSaveToMo')}</span>
                                 </button>
                               </div>
                             </div>
@@ -4344,8 +4566,8 @@ export function ManufacturingOrderDetailView({
                       onAdvanceStage && (
                         <div className="border border-emerald-200 bg-emerald-50/70 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                           <div className="text-xs text-emerald-950">
-                            <span className="font-semibold">Seluruh Work Order Selesai.</span>{' '}
-                            Lanjutkan batch ke tahap Lolos QC sebelum Leader memvalidasi selesai MO.
+                            <span className="font-semibold">{t('manufacturing.detail.woAllDoneBannerTitle')}</span>{' '}
+                            {t('manufacturing.detail.woAllDoneBannerDesc')}
                           </div>
                           <button
                             type="button"
@@ -4361,7 +4583,7 @@ export function ManufacturingOrderDetailView({
                             className="px-3.5 py-1.5 rounded text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Lolos QC (Siap Validasi)</span>
+                            <span>{t('manufacturing.detail.woPassQcBtn')}</span>
                           </button>
                         </div>
                       )}
@@ -4372,18 +4594,18 @@ export function ManufacturingOrderDetailView({
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] text-slate-600 font-semibold whitespace-nowrap">
-                              <th className="py-2.5 px-3">Seq</th>
-                              <th className="py-2.5 px-3">Operation</th>
-                              <th className="py-2.5 px-3">Work Center</th>
-                              <th className="py-2.5 px-3">Product</th>
-                              <th className="py-2.5 px-3 text-right">Remaining Quantity</th>
-                              <th className="py-2.5 px-3">Scheduled Start</th>
-                              <th className="py-2.5 px-3">Sale order</th>
-                              <th className="py-2.5 px-3">Customer</th>
-                              <th className="py-2.5 px-3 text-right">Expected Duration</th>
-                              <th className="py-2.5 px-3 text-right">Real Duration</th>
-                              <th className="py-2.5 px-3">Status</th>
-                              <th className="py-2.5 px-3 text-right">Aksi</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColSeq')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColOp')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColWc')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColProduct')}</th>
+                              <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.woColRemQty')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColSchedStart')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColSo')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColCustomer')}</th>
+                              <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.woColExpDur')}</th>
+                              <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.woColRealDur')}</th>
+                              <th className="py-2.5 px-3">{t('manufacturing.detail.woColStatus')}</th>
+                              <th className="py-2.5 px-3 text-right">{t('manufacturing.detail.woColAction')}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -4391,8 +4613,8 @@ export function ManufacturingOrderDetailView({
                               <tr>
                                 <td colSpan={12} className="py-6 px-4 text-center text-slate-500">
                                   {selectedMo.stage === 'draft'
-                                    ? 'Work Order akan dibuat otomatis dari Operasi Routing BoM saat MO dikonfirmasi (Confirm / Plan).'
-                                    : 'Belum ada Work Order untuk MO ini. Tambahkan operasi routing di BoM atau klik "Add a line" di bawah.'}
+                                    ? t('manufacturing.detail.woEmptyDraft')
+                                    : t('manufacturing.detail.woEmptyActive')}
                                 </td>
                               </tr>
                             )}
@@ -4488,16 +4710,16 @@ export function ManufacturingOrderDetailView({
                                                   title={
                                                     row.state === 'pending'
                                                       ? row.blockerName
-                                                        ? `Menunggu ${row.blockerName} selesai`
-                                                        : 'Menunggu Work Order sebelumnya selesai'
+                                                        ? t('manufacturing.detail.woStartWaitBlocker', { name: row.blockerName })
+                                                        : t('manufacturing.detail.woStartWaitPrev')
                                                       : selectedMo.stage === 'draft'
-                                                        ? 'Konfirmasi jadwal MO terlebih dahulu'
-                                                        : 'Mulai Work Order'
+                                                        ? t('manufacturing.detail.woStartConfirmFirst')
+                                                        : t('manufacturing.detail.woStartTitle')
                                                   }
                                                   className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                                 >
                                                   <Play className="w-3 h-3" />
-                                                  <span>Start</span>
+                                                  <span>{t('manufacturing.detail.woBtnStart')}</span>
                                                 </button>
                                               )}
                                             {row.state === 'progress' && onPauseMoWorkorder && (
@@ -4505,11 +4727,11 @@ export function ManufacturingOrderDetailView({
                                                 type="button"
                                                 disabled={!canMutateRow || isBusyRow}
                                                 onClick={() => onPauseMoWorkorder(row.id)}
-                                                title="Pause Work Order & simpan durasi sementara"
+                                                title={t('manufacturing.detail.woPauseTitle')}
                                                 className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                               >
                                                 <Pause className="w-3 h-3" />
-                                                <span>Pause</span>
+                                                <span>{t('manufacturing.detail.woBtnPause')}</span>
                                               </button>
                                             )}
                                             {(row.state === 'progress' || row.state === 'ready') &&
@@ -4518,11 +4740,11 @@ export function ManufacturingOrderDetailView({
                                                   type="button"
                                                   disabled={!canMutateRow || isBusyRow}
                                                   onClick={() => onDoneMoWorkorder(row.id)}
-                                                  title="Selesaikan Work Order & buka Work Order berikutnya"
+                                                  title={t('manufacturing.detail.woDoneTitle')}
                                                   className="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                                 >
                                                   <Check className="w-3 h-3" />
-                                                  <span>Done</span>
+                                                  <span>{t('manufacturing.detail.woBtnDone')}</span>
                                                 </button>
                                               )}
                                           </>
@@ -4551,32 +4773,32 @@ export function ManufacturingOrderDetailView({
                                         className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
                                       >
                                         <Plus className="w-3.5 h-3.5" />
-                                        <span>Add a line</span>
+                                        <span>{t('manufacturing.detail.compAddLine')}</span>
                                       </button>
                                     ) : (
                                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-slate-50/70 p-2.5 rounded border border-slate-200">
                                         <div className="sm:col-span-4">
                                           <label className="block text-[11px] text-slate-600 mb-1">
-                                            Operation
+                                            {t('manufacturing.detail.woColOp')}
                                           </label>
                                           <input
                                             type="text"
                                             value={woAddOp}
                                             onChange={(e) => setWoAddOp(e.target.value)}
-                                            placeholder="Contoh: Sortir Sekunder / QC Visual"
+                                            placeholder={t('manufacturing.detail.woAddOpPlaceholder')}
                                             className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
                                           />
                                         </div>
                                         <div className="sm:col-span-3">
                                           <label className="block text-[11px] text-slate-600 mb-1">
-                                            Work Center
+                                            {t('manufacturing.detail.woColWc')}
                                           </label>
                                           <select
                                             value={woAddWcId}
                                             onChange={(e) => setWoAddWcId(Number(e.target.value))}
                                             className="w-full px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-900"
                                           >
-                                            <option value={0}>Pilih Workcenter...</option>
+                                            <option value={0}>{t('manufacturing.detail.woAddWcPlaceholder')}</option>
                                             {activeWorkcenters.map((wc) => (
                                               <option key={wc.id} value={wc.id}>
                                                 {wc.code} — {wc.name}
@@ -4586,7 +4808,7 @@ export function ManufacturingOrderDetailView({
                                         </div>
                                         <div className="sm:col-span-2">
                                           <label className="block text-[11px] text-slate-600 mb-1">
-                                            Expected (Menit)
+                                            {t('manufacturing.detail.woAddExpMin')}
                                           </label>
                                           <input
                                             type="number"
@@ -4605,7 +4827,7 @@ export function ManufacturingOrderDetailView({
                                             onClick={() => setWoAddOpen(false)}
                                             className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold"
                                           >
-                                            Batal
+                                            {t('common.cancel')}
                                           </button>
                                           <button
                                             type="button"
@@ -4619,8 +4841,8 @@ export function ManufacturingOrderDetailView({
                                             className="px-3 py-1 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50"
                                           >
                                             {busyId === `wo-add-${selectedMo.id}`
-                                              ? 'Menyimpan...'
-                                              : 'Simpan Baris'}
+                                              ? t('common.saving')
+                                              : t('manufacturing.detail.woAddSaveLine')}
                                           </button>
                                         </div>
                                       </div>
@@ -4634,7 +4856,7 @@ export function ManufacturingOrderDetailView({
                                 colSpan={8}
                                 className="py-2.5 px-3 text-right text-[11px] font-sans font-semibold text-slate-600"
                               >
-                                Total Durasi Work Orders
+                                {t('manufacturing.detail.woTotalDurLabel')}
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
                                 {formatMmSs(woTotalExpectedSec)}
@@ -4659,19 +4881,19 @@ export function ManufacturingOrderDetailView({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="font-semibold text-slate-900">
-                              Catat Output Produksi Aktual &amp; Validasi Selesai MO (Leader)
+                              {t('manufacturing.detail.outCardTitle')}
                             </div>
                             <span className="text-[11px] text-slate-500">
-                              Stage saat ini:{' '}
+                              {t('manufacturing.detail.outCurrentStage')}{' '}
                               <strong>
-                                {MO_STAGE_LABEL[selectedMo.stage]?.label || selectedMo.stage}
+                                {getStateLabel(MO_STAGE_LABEL, selectedMo.stage, language).label}
                               </strong>
                             </span>
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Qty Aktual
+                                {t('manufacturing.detail.outActualQty')}
                               </label>
                               <input
                                 type="number"
@@ -4687,7 +4909,7 @@ export function ManufacturingOrderDetailView({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Reject
+                                {t('manufacturing.detail.outReject')}
                               </label>
                               <input
                                 type="number"
@@ -4703,7 +4925,7 @@ export function ManufacturingOrderDetailView({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Waste / Susut
+                                {t('manufacturing.detail.outWaste')}
                               </label>
                               <input
                                 type="number"
@@ -4719,7 +4941,7 @@ export function ManufacturingOrderDetailView({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Nomor Lot <span className="text-rose-600">*</span>
+                                {t('manufacturing.detail.metaLotNo')} <span className="text-rose-600">*</span>
                               </label>
                               <input
                                 type="text"
@@ -4730,13 +4952,13 @@ export function ManufacturingOrderDetailView({
                                   setOutLotError(null);
                                 }}
                                 onBlur={() => setOutBatchLot((prev) => normalizeClientLot(prev))}
-                                placeholder="Ketik manual nomor lot"
+                                placeholder={t('manufacturing.detail.metaLotPlaceholder')}
                                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono bg-white text-slate-900 uppercase"
                               />
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Tanggal Kedaluwarsa <span className="text-rose-600">*</span>
+                                {t('manufacturing.detail.metaExpDate')} <span className="text-rose-600">*</span>
                               </label>
                               <input
                                 type="date"
@@ -4757,25 +4979,28 @@ export function ManufacturingOrderDetailView({
                           )}
                           {outSameProductDupMos.length > 0 && (
                             <div className="text-[11px] px-2.5 py-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800">
-                              Peringatan: Lot <strong>{normalizedOutLot}</strong> sudah digunakan oleh MO lain untuk produk yang sama (
-                              {outSameProductDupMos.map((m) => m.moNumber).join(', ')}).
+                              {t('manufacturing.detail.warnLotSameProdPrefix')}
+                              <strong>{normalizedOutLot}</strong>
+                              {t('manufacturing.detail.warnLotSameProdShort', {
+                                mos: outSameProductDupMos.map((m) => m.moNumber).join(', '),
+                              })}
                             </div>
                           )}
                           {outExpirySoon && (
                             <div className="text-[11px] px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-800 font-medium">
-                              Peringatan: Tanggal kedaluwarsa kurang dari 6 bulan dari hari ini.
+                              {t('manufacturing.detail.warnExpUnder6m')}
                             </div>
                           )}
                           <input
                             type="text"
-                            placeholder="Catatan produksi / deviasi batch..."
+                            placeholder={t('manufacturing.detail.outNotesPlaceholder')}
                             value={outNotes}
                             onChange={(e) => setOutNotes(e.target.value)}
                             className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="text-[11px] font-mono text-slate-600">
-                              Estimasi Yield:{' '}
+                              {t('manufacturing.detail.outEstYield')}{' '}
                               <span className="font-bold" style={{ color: accentColor }}>
                                 {Number(selectedMo.qtyToProduce) > 0
                                   ? ((outActual / Number(selectedMo.qtyToProduce)) * 100).toFixed(2)
@@ -4792,17 +5017,23 @@ export function ManufacturingOrderDetailView({
                                     const cleanedLot = normalizeClientLot(outBatchLot);
                                     const cleanedExp = outExpiry.trim();
                                     if (!cleanedLot) {
-                                      setOutLotError('Nomor Lot wajib diisi secara manual.');
+                                      setOutLotError(t('manufacturing.detail.errLotRequired'));
                                       return;
                                     }
                                     if (!cleanedExp) {
-                                      setOutLotError(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanedLot}`);
+                                      setOutLotError(
+                                        t('manufacturing.detail.errExpRequiredForLot', { lot: cleanedLot })
+                                      );
                                       return;
                                     }
                                     const prodDate = (selectedMo.scheduledDate || todayIso || '').trim();
                                     if (prodDate && cleanedExp <= prodDate) {
                                       setOutLotError(
-                                        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+                                        t('manufacturing.detail.errExpAfterProd', {
+                                          exp: cleanedExp,
+                                          lot: cleanedLot,
+                                          prod: prodDate,
+                                        })
                                       );
                                       return;
                                     }
@@ -4820,8 +5051,8 @@ export function ManufacturingOrderDetailView({
                                   className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded disabled:opacity-60"
                                 >
                                   {busyId === `output-mo-${selectedMo.id}`
-                                    ? 'Menyimpan...'
-                                    : 'Laporkan Output Operator'}
+                                    ? t('common.saving')
+                                    : t('manufacturing.detail.outReportBtn')}
                                 </button>
                               )}
                               {canValidateMo && onValidateMoCompletion && (
@@ -4837,17 +5068,23 @@ export function ManufacturingOrderDetailView({
                                     const cleanedLot = normalizeClientLot(outBatchLot);
                                     const cleanedExp = outExpiry.trim();
                                     if (!cleanedLot) {
-                                      setOutLotError('Nomor Lot wajib diisi secara manual.');
+                                      setOutLotError(t('manufacturing.detail.errLotRequired'));
                                       return;
                                     }
                                     if (!cleanedExp) {
-                                      setOutLotError(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanedLot}`);
+                                      setOutLotError(
+                                        t('manufacturing.detail.errExpRequiredForLot', { lot: cleanedLot })
+                                      );
                                       return;
                                     }
                                     const prodDate = (selectedMo.scheduledDate || todayIso || '').trim();
                                     if (prodDate && cleanedExp <= prodDate) {
                                       setOutLotError(
-                                        `Tanggal kedaluwarsa (${cleanedExp}) untuk lot ${cleanedLot} harus lebih besar dari tanggal produksi (${prodDate}).`
+                                        t('manufacturing.detail.errExpAfterProd', {
+                                          exp: cleanedExp,
+                                          lot: cleanedLot,
+                                          prod: prodDate,
+                                        })
                                       );
                                       return;
                                     }
@@ -4869,8 +5106,8 @@ export function ManufacturingOrderDetailView({
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   <span>
                                     {busyId === `validate-mo-${selectedMo.id}`
-                                      ? 'Memvalidasi...'
-                                      : 'Leader Validasi Selesai MO → FG Staging'}
+                                      ? t('manufacturing.detail.outValidating')
+                                      : t('manufacturing.detail.outLeaderValidateBtn')}
                                   </span>
                                 </button>
                               )}
@@ -4883,17 +5120,17 @@ export function ManufacturingOrderDetailView({
                     {moOutputs.length > 0 && (
                       <div className="border border-slate-200 rounded-lg overflow-hidden">
                         <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-                          Riwayat Output Produksi ({moOutputs.length})
+                          {t('manufacturing.detail.outHistoryTitle', { n: moOutputs.length })}
                         </div>
                         <table className="w-full text-left border-collapse">
                           <thead>
                             <tr className="border-b border-slate-200 text-[11px] text-slate-500">
-                              <th className="py-2 px-3">Lot</th>
-                              <th className="py-2 px-3 text-right">Aktual</th>
-                              <th className="py-2 px-3 text-right">Reject</th>
-                              <th className="py-2 px-3 text-right">Waste</th>
-                              <th className="py-2 px-3 text-right">Yield</th>
-                              <th className="py-2 px-3">Status</th>
+                              <th className="py-2 px-3">{t('manufacturing.detail.outHistColLot')}</th>
+                              <th className="py-2 px-3 text-right">{t('manufacturing.detail.outHistColActual')}</th>
+                              <th className="py-2 px-3 text-right">{t('manufacturing.detail.outHistColReject')}</th>
+                              <th className="py-2 px-3 text-right">{t('manufacturing.detail.outHistColWaste')}</th>
+                              <th className="py-2 px-3 text-right">{t('manufacturing.detail.outHistColYield')}</th>
+                              <th className="py-2 px-3">{t('manufacturing.detail.outHistColStatus')}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -4913,7 +5150,9 @@ export function ManufacturingOrderDetailView({
                                   {out.yieldPercent ?? 0}%
                                 </td>
                                 <td className="py-2 px-3 font-semibold text-emerald-700">
-                                  {out.status === 'validated' ? 'Tervalidasi Leader' : 'Dilaporkan'}
+                                  {out.status === 'validated'
+                                    ? t('manufacturing.detail.outStatusValidated')
+                                    : t('manufacturing.detail.outStatusReported')}
                                 </td>
                               </tr>
                             ))}
@@ -4928,12 +5167,12 @@ export function ManufacturingOrderDetailView({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-emerald-900">
-                              Serah Terima Barang Jadi (WH-SHI/FG-Production → WH-SHI/FG)
+                              {t('manufacturing.detail.fgCardTitle')}
                             </span>
                             {selectedMo.stage === 'done' &&
                               moFgTransfers.some((f) => f.status === 'pending_warehouse') && (
                                 <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
-                                  Staging FG Produksi → Menunggu Terima Gudang FG
+                                  {t('manufacturing.detail.fgStagingBadge')}
                                 </span>
                               )}
                           </div>
@@ -4946,14 +5185,12 @@ export function ManufacturingOrderDetailView({
                             }
                             className="text-[11px] font-semibold text-[#017E84] hover:underline"
                           >
-                            Terima FG di Modul Inventaris →
+                            {t('manufacturing.detail.fgReceiveInInv')}
                           </button>
                         </div>
                         {moFgTransfers.map((fgt) => {
-                          const fSt = FG_TRANSFER_STATUS_LABEL[fgt.status] || {
-                            label: fgt.status,
-                            tone: 'text-slate-700',
-                          };
+                          const fStTone = FG_TRANSFER_STATUS_LABEL[fgt.status]?.tone || 'text-slate-700';
+                          const fStLabel = getStateLabel(FG_TRANSFER_STATUS_LABEL, fgt.status, language).label;
                           return (
                             <div
                               key={fgt.id}
@@ -4963,8 +5200,7 @@ export function ManufacturingOrderDetailView({
                                 <span className="font-mono font-semibold text-[#017E84]">
                                   {fgt.transferNumber}
                                 </span>{' '}
-                                · Lot <span className="font-mono">{fgt.lotNumber}</span> · Qty
-                                Transfer:{' '}
+                                · {t('manufacturing.detail.fgLotLabel')} <span className="font-mono">{fgt.lotNumber}</span> · {t('manufacturing.detail.fgQtyTransferLabel')}{' '}
                                 <strong>
                                   {formatQty(
                                     fgt.status === 'received'
@@ -4972,10 +5208,10 @@ export function ManufacturingOrderDetailView({
                                       : fgt.qtyExpected
                                   )}
                                 </strong>{' '}
-                                · Lokasi: <span className="font-mono">{fgt.toLocation}</span>
+                                · {t('manufacturing.detail.fgLocLabel')} <span className="font-mono">{fgt.toLocation}</span>
                               </div>
-                              <span className={`font-semibold text-[11px] ${fSt.tone}`}>
-                                {fSt.label}
+                              <span className={`font-semibold text-[11px] ${fStTone}`}>
+                                {fStLabel}
                               </span>
                             </div>
                           );
@@ -4991,7 +5227,7 @@ export function ManufacturingOrderDetailView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-semibold text-slate-900 flex items-center gap-1.5">
                           <RotateCcw className="w-3.5 h-3.5 text-[#017E84]" />
-                          Retur Sisa Material &amp; Scrap ke Gudang ({moReturns.length})
+                          {t('manufacturing.detail.retCardTitle', { n: moReturns.length })}
                         </div>
                         {canProduce && onCreateMaterialReturn && moMoves.length > 0 && (
                           <button
@@ -5007,7 +5243,9 @@ export function ManufacturingOrderDetailView({
                             }}
                             className="px-2.5 py-1 rounded border border-[#017E84] text-[#017E84] hover:bg-teal-50 font-semibold text-[11px]"
                           >
-                            {retOpen ? 'Tutup Form Retur' : '+ Ajukan Retur / Scrap'}
+                            {retOpen
+                              ? t('manufacturing.detail.retCloseForm')
+                              : t('manufacturing.detail.retOpenForm')}
                           </button>
                         )}
                       </div>
@@ -5016,7 +5254,7 @@ export function ManufacturingOrderDetailView({
                         <div className="p-3 rounded bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end">
                           <div className="sm:col-span-2">
                             <label className="block text-[11px] text-slate-600 mb-1">
-                              Komponen Sisa / Limbah
+                              {t('manufacturing.detail.retCompLabel')}
                             </label>
                             <select
                               value={retComponentId}
@@ -5025,7 +5263,7 @@ export function ManufacturingOrderDetailView({
                             >
                               {moMoves.map((mv) => (
                                 <option key={mv.id} value={mv.componentId}>
-                                  {productMap.get(mv.componentId)?.name} (Picked:{' '}
+                                  {productMap.get(mv.componentId)?.name} ({t('manufacturing.detail.retPickedLabel')}{' '}
                                   {formatQty(mv.qtyPicked || 0)})
                                 </option>
                               ))}
@@ -5033,7 +5271,7 @@ export function ManufacturingOrderDetailView({
                           </div>
                           <div>
                             <label className="block text-[11px] text-slate-600 mb-1">
-                              Qty Retur
+                              {t('manufacturing.detail.retQtyLabel')}
                             </label>
                             <input
                               type="number"
@@ -5049,7 +5287,7 @@ export function ManufacturingOrderDetailView({
                           </div>
                           <div>
                             <label className="block text-[11px] text-slate-600 mb-1">
-                              Kondisi
+                              {t('manufacturing.detail.retCondLabel')}
                             </label>
                             <select
                               value={retCondition}
@@ -5058,8 +5296,8 @@ export function ManufacturingOrderDetailView({
                               }
                               className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
                             >
-                              <option value="good">Baik (WH-SHI/RM)</option>
-                              <option value="damaged">Rusak / Scrap (WH-SHI/Scrap)</option>
+                              <option value="good">{t('manufacturing.detail.retCondGood')}</option>
+                              <option value="damaged">{t('manufacturing.detail.retCondDamaged')}</option>
                             </select>
                           </div>
                           <button
@@ -5083,16 +5321,14 @@ export function ManufacturingOrderDetailView({
                             }}
                             className="px-3 py-1.5 bg-[#017E84] text-white font-semibold rounded hover:bg-[#01666b] disabled:opacity-60"
                           >
-                            Kirim Retur
+                            {t('manufacturing.detail.retSubmitBtn')}
                           </button>
                         </div>
                       )}
 
                       {moReturns.map((mr) => {
-                        const rSt = MATERIAL_RETURN_STATUS_LABEL[mr.status] || {
-                          label: mr.status,
-                          tone: 'text-slate-700',
-                        };
+                        const rStTone = MATERIAL_RETURN_STATUS_LABEL[mr.status]?.tone || 'text-slate-700';
+                        const rStLabel = getStateLabel(MATERIAL_RETURN_STATUS_LABEL, mr.status, language).label;
                         return (
                           <div
                             key={mr.id}
@@ -5100,10 +5336,10 @@ export function ManufacturingOrderDetailView({
                           >
                             <div>
                               <span className="font-mono font-semibold">{mr.returnNumber}</span> ·{' '}
-                              {mr.notes || 'Retur sisa produksi'}
+                              {mr.notes || t('manufacturing.detail.retDefaultNote')}
                             </div>
-                            <span className={`font-semibold text-[11px] ${rSt.tone}`}>
-                              {rSt.label}
+                            <span className={`font-semibold text-[11px] ${rStTone}`}>
+                              {rStLabel}
                             </span>
                           </div>
                         );
@@ -5120,25 +5356,25 @@ export function ManufacturingOrderDetailView({
                       {/* Left Column */}
                       <div className="space-y-2.5">
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Operation Type</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscOpType')}</span>
                           <span className="font-medium text-[#017E84] truncate">
-                            {data.activeCompany?.legalName || 'PT. Sentra Herbal Internasional'}: Manufacturing
+                            {t('manufacturing.detail.miscOpTypeVal', { co: data.activeCompany?.legalName || 'PT. Sentra Herbal Internasional' })}
                           </span>
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Components Location</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscCompLoc')}</span>
                           <span className="font-mono text-[#017E84] truncate">
                             {componentsLocationLabel}
                           </span>
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Finished Products Location</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscFgLoc')}</span>
                           <span className="font-mono text-[#017E84] truncate">
                             {finishedLocationLabel}
                           </span>
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Sale order</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscSo')}</span>
                           {sourceSo ? (
                             <button
                               type="button"
@@ -5152,19 +5388,19 @@ export function ManufacturingOrderDetailView({
                           )}
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Customer</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscCustomer')}</span>
                           <span className="font-medium text-[#017E84] truncate">
                             {client?.name || ownerCo?.legalName || '—'}
                           </span>
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Commitment Date</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscCommitmentDate')}</span>
                           <span className="font-mono text-slate-800">
                             {sourceSo?.commitmentDate ? formatDate(sourceSo.commitmentDate) : '—'}
                           </span>
                         </div>
                         <div className="grid grid-cols-[165px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Customer Reference</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscCustRef')}</span>
                           <span className="font-mono text-slate-900 truncate">
                             {sourceSo?.customerOrderRef || sourceSo?.tradingPoRef || '—'}
                           </span>
@@ -5174,7 +5410,7 @@ export function ManufacturingOrderDetailView({
                       {/* Right Column */}
                       <div className="space-y-2.5">
                         <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Source</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscSource')}</span>
                           <span className="font-mono text-slate-900 truncate">
                             {sourceSo?.orderNumber ||
                               (selectedMo.salesOrderId
@@ -5183,7 +5419,7 @@ export function ManufacturingOrderDetailView({
                           </span>
                         </div>
                         <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Deadline</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscDeadline')}</span>
                           <span
                             className={`font-mono ${
                               isScheduleOverdue ? 'text-rose-600 font-semibold' : 'text-slate-900'
@@ -5197,7 +5433,7 @@ export function ManufacturingOrderDetailView({
                           </span>
                         </div>
                         <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-                          <span className="font-semibold text-slate-500">Component ETA</span>
+                          <span className="font-semibold text-slate-500">{t('manufacturing.detail.miscCompEta')}</span>
                           <span className="font-mono text-slate-800">
                             {componentEtaDate ? formatDate(componentEtaDate) : '—'}
                           </span>
@@ -5210,17 +5446,19 @@ export function ManufacturingOrderDetailView({
                       <div className="space-y-2">
                         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
                           <Settings2 className="w-3.5 h-3.5" />
-                          Traceability &amp; Snapshot Produksi
+                          {t('manufacturing.detail.miscTraceTitle')}
                         </div>
                         <div className="flex justify-between gap-2 border-b border-slate-200/70 pb-1.5">
-                          <span className="text-slate-500">BoM Snapshot</span>
+                          <span className="text-slate-500">{t('manufacturing.detail.miscBomSnapshot')}</span>
                           <span className="font-mono text-slate-800">
-                            {selectedMo.bomVersionSnapshot || bom?.version || 'v1.0'} (Basis{' '}
-                            {formatQty(selectedMo.bomBatchSizeSnapshot || bom?.batchSize || 0)})
+                            {t('manufacturing.detail.miscBasis', {
+                              ver: selectedMo.bomVersionSnapshot || bom?.version || 'v1.0',
+                              size: formatQty(selectedMo.bomBatchSizeSnapshot || bom?.batchSize || 0),
+                            })}
                           </span>
                         </div>
                         <div className="flex justify-between gap-2">
-                          <span className="text-slate-500">Catatan PPIC</span>
+                          <span className="text-slate-500">{t('manufacturing.detail.miscPpicNotes')}</span>
                           <span className="text-slate-800 text-right">
                             {selectedMo.planningNotes || '—'}
                           </span>
@@ -5229,14 +5467,14 @@ export function ManufacturingOrderDetailView({
 
                       <div className="space-y-2">
                         <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                          Catatan Uji QC / CPOBAB
+                          {t('manufacturing.detail.miscQcLabel')}
                         </label>
                         <textarea
                           rows={3}
                           disabled={isTradingCompany}
                           value={qcInput}
                           onChange={(e) => setQcInput(e.target.value)}
-                          placeholder="Catat hasil uji IPC, homogenitas, pH, organoleptik, atau standar CPOBAB..."
+                          placeholder={t('manufacturing.detail.miscQcPlaceholder')}
                           className="w-full px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-slate-500 disabled:bg-slate-100"
                         />
                       </div>
@@ -5253,7 +5491,7 @@ export function ManufacturingOrderDetailView({
             <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-slate-500" />
               <h3 className="text-xs font-bold text-slate-900 tracking-wide">
-                Riwayat Aktivitas &amp; Catatan
+                {t('manufacturing.detail.chatHeader')}
               </h3>
             </div>
 
@@ -5278,7 +5516,7 @@ export function ManufacturingOrderDetailView({
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>Kirim Pesan</span>
+                <span>{t('manufacturing.detail.chatSendMsg')}</span>
               </button>
               <button
                 type="button"
@@ -5290,7 +5528,7 @@ export function ManufacturingOrderDetailView({
                 }`}
               >
                 <NotebookPen className="w-3.5 h-3.5" />
-                <span>Log Catatan</span>
+                <span>{t('manufacturing.detail.chatLogNote')}</span>
               </button>
             </div>
 
@@ -5317,12 +5555,12 @@ export function ManufacturingOrderDetailView({
                                 {entry.authorName}
                               </span>
                               <span className="text-[11px] text-slate-400">
-                                · {formatRelativeTimeId(entry.createdAt)}
+                                · {formatRelativeTimeId(entry.createdAt, language)}
                               </span>
                               {entry.badge && (
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[10px] font-semibold ${
-                                    entry.badge === 'Catatan Internal'
+                                    entry.isInternalNote
                                       ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                       : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                   }`}
@@ -5367,15 +5605,15 @@ export function ManufacturingOrderDetailView({
                   onChange={(e) => setChatterDraft(e.target.value)}
                   placeholder={
                     chatterMode === 'note'
-                      ? 'Tulis catatan internal di sini...'
-                      : 'Tulis pesan atau catatan internal di sini...'
+                      ? t('manufacturing.detail.chatPlaceholderNote')
+                      : t('manufacturing.detail.chatPlaceholderMsg')
                   }
                   className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-500"
                 />
                 <button
                   type="submit"
                   disabled={!chatterDraft.trim()}
-                  title="Kirim"
+                  title={t('manufacturing.detail.chatSendTitle')}
                   style={chatterDraft.trim() ? { backgroundColor: accentColor, borderColor: accentColor } : undefined}
                   className={`p-2 rounded-md border transition-colors disabled:opacity-40 shrink-0 ${
                     chatterDraft.trim()
@@ -5400,7 +5638,7 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={`Detail Produk ${inspectedProductDetail.product.name}`}
+            aria-label={t('manufacturing.detail.prdAria', { name: inspectedProductDetail.product.name })}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col"
           >
@@ -5420,15 +5658,15 @@ export function ManufacturingOrderDetailView({
                     className="px-2 py-0.5 rounded border font-semibold"
                   >
                     {inspectedProductDetail.product.category === 'finished_good'
-                      ? 'Produk Jadi (FG)'
+                      ? t('manufacturing.detail.prdCatFg')
                       : inspectedProductDetail.product.category === 'raw_material'
-                        ? 'Bahan Baku'
+                        ? t('manufacturing.detail.prdCatRaw')
                         : inspectedProductDetail.product.category === 'packaging'
-                          ? 'Kemasan'
+                          ? t('manufacturing.detail.prdCatPkg')
                           : inspectedProductDetail.product.category}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-medium">
-                    Konteks MO: {selectedMo.moNumber}
+                    {t('manufacturing.detail.prdMoContext', { num: selectedMo.moNumber })}
                   </span>
                 </div>
                 <h3 className="text-base font-bold text-slate-900 leading-snug break-words">
@@ -5438,8 +5676,8 @@ export function ManufacturingOrderDetailView({
               <button
                 type="button"
                 onClick={() => setInspectProductId(null)}
-                title="Tutup detail produk"
-                aria-label="Tutup detail produk"
+                title={t('manufacturing.detail.prdCloseTitle')}
+                aria-label={t('manufacturing.detail.prdCloseTitle')}
                 className="p-1.5 rounded-md border border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50 shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -5452,53 +5690,55 @@ export function ManufacturingOrderDetailView({
               <div className="border border-slate-200 rounded-lg p-4 space-y-2.5 bg-white">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
                   <Package className="w-3.5 h-3.5" />
-                  <span>Informasi Ringkas Produk</span>
+                  <span>{t('manufacturing.detail.prdGeneralTitle')}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
                   <div className="border-b border-slate-100 pb-1.5">
-                    <div className="text-[11px] text-slate-500">Kode / SKU</div>
+                    <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdSkuLabel')}</div>
                     <div className="font-mono font-semibold text-slate-900">
                       {inspectedProductDetail.product.sku || '—'}
                     </div>
                   </div>
                   <div className="border-b border-slate-100 pb-1.5">
-                    <div className="text-[11px] text-slate-500">Satuan (UoM)</div>
+                    <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdUomLabel')}</div>
                     <div className="font-semibold text-slate-900">
                       {inspectedProductDetail.product.uom || '—'}
                     </div>
                   </div>
                   <div className="border-b border-slate-100 pb-1.5">
-                    <div className="text-[11px] text-slate-500">Tipe Produk</div>
+                    <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdTypeLabel')}</div>
                     <div className="font-medium text-slate-900">
                       {inspectedProductDetail.product.productType === 'service'
-                        ? 'Jasa (Service)'
+                        ? t('manufacturing.detail.prdTypeService')
                         : inspectedProductDetail.product.productType === 'combo'
-                          ? 'Paket (Combo)'
-                          : 'Barang (Storable Goods)'}
+                          ? t('manufacturing.detail.prdTypeCombo')
+                          : t('manufacturing.detail.prdTypeGoods')}
                     </div>
                   </div>
                   <div className="border-b border-slate-100 pb-1.5">
-                    <div className="text-[11px] text-slate-500">Kepemilikan</div>
+                    <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdOwnershipLabel')}</div>
                     <div className="font-medium text-slate-900">
                       {inspectedProductDetail.product.ownership === 'client_consigned'
-                        ? 'Titipan Klien'
+                        ? t('manufacturing.detail.prdOwnClient')
                         : inspectedProductDetail.product.ownership === 'trading_owned'
-                          ? 'Milik Trading'
-                          : 'Stok Pabrik'}
+                          ? t('manufacturing.detail.prdOwnTrading')
+                          : t('manufacturing.detail.prdOwnFactory')}
                     </div>
                   </div>
                   {inspectedProductDetail.product.barcode && (
                     <div className="border-b border-slate-100 pb-1.5">
-                      <div className="text-[11px] text-slate-500">Barcode</div>
+                      <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdBarcode')}</div>
                       <div className="font-mono text-slate-900">
                         {inspectedProductDetail.product.barcode}
                       </div>
                     </div>
                   )}
                   <div className="border-b border-slate-100 pb-1.5">
-                    <div className="text-[11px] text-slate-500">Pelacakan Lot</div>
+                    <div className="text-[11px] text-slate-500">{t('manufacturing.detail.prdLotTracking')}</div>
                     <div className="font-medium text-slate-900">
-                      {inspectedProductDetail.product.requiresLot ? 'Wajib Lot / Batch' : 'Standar'}
+                      {inspectedProductDetail.product.requiresLot
+                        ? t('manufacturing.detail.prdLotRequired')
+                        : t('manufacturing.detail.prdLotStandard')}
                     </div>
                   </div>
                 </div>
@@ -5508,18 +5748,18 @@ export function ManufacturingOrderDetailView({
               {inspectedProductDetail.moMove && (
                 <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/70 space-y-2">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                    Pemakaian pada {selectedMo.moNumber}
+                    {t('manufacturing.detail.prdUsageIn', { num: selectedMo.moNumber })}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <div className="bg-white border border-slate-200 rounded p-2.5">
-                      <div className="text-[10px] text-slate-500">Dibutuhkan</div>
+                      <div className="text-[10px] text-slate-500">{t('manufacturing.detail.prdUsedNeeded')}</div>
                       <div className="font-mono font-bold text-slate-900 mt-0.5">
                         {formatQty(inspectedProductDetail.moMove.qtyRequired)}{' '}
                         {inspectedProductDetail.product.uom}
                       </div>
                     </div>
                     <div className="bg-white border border-slate-200 rounded p-2.5">
-                      <div className="text-[10px] text-slate-500">Reserved</div>
+                      <div className="text-[10px] text-slate-500">{t('manufacturing.detail.prdUsedReserved')}</div>
                       <div className="font-mono font-bold text-slate-900 mt-0.5">
                         {formatQty(
                           inspectedProductDetail.moMove.qtyReserved ??
@@ -5529,7 +5769,7 @@ export function ManufacturingOrderDetailView({
                       </div>
                     </div>
                     <div className="bg-white border border-slate-200 rounded p-2.5">
-                      <div className="text-[10px] text-slate-500">Consumed</div>
+                      <div className="text-[10px] text-slate-500">{t('manufacturing.detail.prdUsedConsumed')}</div>
                       <div className="font-mono font-bold text-emerald-700 mt-0.5">
                         {formatQty(
                           consumedByMoveId[inspectedProductDetail.moMove.id] ??
@@ -5548,30 +5788,32 @@ export function ManufacturingOrderDetailView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
                     <Box className="w-3.5 h-3.5" />
-                    <span>Ketersediaan Stok</span>
+                    <span>{t('manufacturing.detail.prdStockAvailTitle')}</span>
                   </div>
                   <span className="text-[11px] text-slate-500 font-mono">
-                    Min. Stok: {formatQty(inspectedProductDetail.product.minStock || 0)}{' '}
-                    {inspectedProductDetail.product.uom}
+                    {t('manufacturing.detail.prdMinStock', {
+                      qty: formatQty(inspectedProductDetail.product.minStock || 0),
+                      uom: inspectedProductDetail.product.uom,
+                    })}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70">
-                    <div className="text-[10px] text-slate-500">On Hand</div>
+                    <div className="text-[10px] text-slate-500">{t('manufacturing.detail.prdOnHand')}</div>
                     <div className="font-mono font-bold text-slate-900 mt-0.5">
                       {formatQty(inspectedProductDetail.totalOnHand)}{' '}
                       {inspectedProductDetail.product.uom}
                     </div>
                   </div>
                   <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70">
-                    <div className="text-[10px] text-slate-500">Reserved</div>
+                    <div className="text-[10px] text-slate-500">{t('manufacturing.detail.prdReserved')}</div>
                     <div className="font-mono font-bold text-amber-700 mt-0.5">
                       {formatQty(inspectedProductDetail.totalReserved)}{' '}
                       {inspectedProductDetail.product.uom}
                     </div>
                   </div>
                   <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/60">
-                    <div className="text-[10px] text-emerald-700">Tersedia</div>
+                    <div className="text-[10px] text-emerald-700">{t('manufacturing.detail.prdAvailable')}</div>
                     <div className="font-mono font-bold text-emerald-800 mt-0.5">
                       {formatQty(inspectedProductDetail.totalAvailable)}{' '}
                       {inspectedProductDetail.product.uom}
@@ -5584,10 +5826,10 @@ export function ManufacturingOrderDetailView({
                     <table className="w-full text-left border-collapse text-[11px]">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
-                          <th className="py-1.5 px-2.5">Lot</th>
-                          <th className="py-1.5 px-2.5">Lokasi</th>
-                          <th className="py-1.5 px-2.5 text-right">On Hand</th>
-                          <th className="py-1.5 px-2.5 text-right">Reserved</th>
+                          <th className="py-1.5 px-2.5">{t('manufacturing.detail.prdColLot')}</th>
+                          <th className="py-1.5 px-2.5">{t('manufacturing.detail.prdColLoc')}</th>
+                          <th className="py-1.5 px-2.5 text-right">{t('manufacturing.detail.prdColOnHand')}</th>
+                          <th className="py-1.5 px-2.5 text-right">{t('manufacturing.detail.prdColReserved')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -5612,7 +5854,7 @@ export function ManufacturingOrderDetailView({
                   </div>
                 ) : (
                   <div className="text-[11px] text-slate-500 italic">
-                    Belum ada lot stok aktif untuk produk ini pada scope perusahaan aktif.
+                    {t('manufacturing.detail.prdNoActiveLots')}
                   </div>
                 )}
               </div>
@@ -5625,8 +5867,8 @@ export function ManufacturingOrderDetailView({
                     <Layers className="w-3.5 h-3.5" />
                     <span>
                       {inspectedProductDetail.ownBoms.length > 0
-                        ? `Bill of Materials (${inspectedProductDetail.ownBoms.length})`
-                        : `Dipakai pada Bill of Materials (${inspectedProductDetail.usedInBoms.length})`}
+                        ? t('manufacturing.detail.prdOwnBomsTitle', { n: inspectedProductDetail.ownBoms.length })
+                        : t('manufacturing.detail.prdUsedInBomsTitle', { n: inspectedProductDetail.usedInBoms.length })}
                     </span>
                   </div>
 
@@ -5651,14 +5893,17 @@ export function ManufacturingOrderDetailView({
                                 {b.code} · {b.version || 'v1.0'}
                                 {isActiveMoBom && (
                                   <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-sans">
-                                    Dipakai MO Ini
+                                    {t('manufacturing.detail.prdUsedByMo')}
                                   </span>
                                 )}
                               </div>
                               <div className="text-[11px] text-slate-600 mt-0.5">
-                                Basis Batch: {formatQty(b.batchSize)}{' '}
-                                {inspectedProductDetail.product.uom} · {b.dosageForm} · {lineCount}{' '}
-                                Komponen
+                                {t('manufacturing.detail.prdBomMeta', {
+                                  size: formatQty(b.batchSize),
+                                  uom: inspectedProductDetail.product.uom,
+                                  dosage: b.dosageForm,
+                                  lines: lineCount,
+                                })}
                               </div>
                             </div>
                           </div>
@@ -5681,11 +5926,14 @@ export function ManufacturingOrderDetailView({
                                 [{parentBom.code}]
                               </span>{' '}
                               <span className="text-slate-700">
-                                {parentProd?.name || `BoM #${parentBom.id}`}
+                                {parentProd?.name || t('manufacturing.detail.bomFallback', { id: parentBom.id })}
                               </span>
                             </div>
                             <span className="font-mono text-[11px] font-semibold text-slate-900 shrink-0">
-                              {formatQty(qtyPerBatch)} {inspectedProductDetail.product.uom} / batch
+                              {t('manufacturing.detail.prdPerBatch', {
+                                qty: formatQty(qtyPerBatch),
+                                uom: inspectedProductDetail.product.uom,
+                              })}
                             </span>
                           </div>
                         );
@@ -5699,7 +5947,7 @@ export function ManufacturingOrderDetailView({
             {/* Drawer Footer */}
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
               <span className="text-[11px] text-slate-500">
-                Menutup panel mengembalikan ke form {selectedMo.moNumber}.
+                {t('manufacturing.detail.prdFooterHint', { num: selectedMo.moNumber })}
               </span>
               <button
                 type="button"
@@ -5707,7 +5955,7 @@ export function ManufacturingOrderDetailView({
                 style={{ backgroundColor: accentColor }}
                 className="px-4 py-1.5 rounded-md text-xs font-semibold text-white hover:opacity-95 transition-opacity shrink-0"
               >
-                Tutup
+                {t('common.close')}
               </button>
             </div>
           </div>
@@ -5719,13 +5967,13 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Konfirmasi Penyelesaian MO Dengan Shortage"
+            aria-label={t('manufacturing.detail.shAria')}
             className="w-full max-w-xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 bg-amber-50 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-amber-900">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Peringatan Shortage / Komponen Belum Dipick</span>
+                <span>{t('manufacturing.detail.shTitle')}</span>
               </div>
               <button
                 type="button"
@@ -5740,18 +5988,20 @@ export function ManufacturingOrderDetailView({
             </div>
             <div className="p-5 space-y-3">
               <p className="text-slate-700 leading-relaxed">
-                Masih terdapat <strong>{shortageOrUnpickedMoves.length} komponen</strong> pada{' '}
-                <span className="font-mono font-semibold">{selectedMo.moNumber}</span> yang berstatus
-                shortage atau belum selesai dipicking dari gudang:
+                {t('manufacturing.detail.shBodyPrefix')}
+                <strong>{t('manufacturing.detail.shBodyCount', { n: shortageOrUnpickedMoves.length })}</strong>
+                {t('manufacturing.detail.shBodyMid')}
+                <span className="font-mono font-semibold">{selectedMo.moNumber}</span>
+                {t('manufacturing.detail.shBodySuffix')}
               </p>
               <div className="max-h-48 overflow-y-auto border border-slate-200 rounded overflow-hidden">
                 <table className="w-full text-left border-collapse text-[11px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                      <th className="py-1.5 px-2.5">Komponen</th>
-                      <th className="py-1.5 px-2.5 text-right">Target</th>
-                      <th className="py-1.5 px-2.5 text-right">Dipick</th>
-                      <th className="py-1.5 px-2.5 text-right">Selisih</th>
+                      <th className="py-1.5 px-2.5">{t('manufacturing.detail.shColComp')}</th>
+                      <th className="py-1.5 px-2.5 text-right">{t('manufacturing.detail.shColTarget')}</th>
+                      <th className="py-1.5 px-2.5 text-right">{t('manufacturing.detail.shColPicked')}</th>
+                      <th className="py-1.5 px-2.5 text-right">{t('manufacturing.detail.shColDiff')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -5775,14 +6025,16 @@ export function ManufacturingOrderDetailView({
                 </table>
               </div>
               <div className="p-3 rounded border border-teal-200 bg-teal-50 text-teal-900 text-[11px] leading-relaxed">
-                Jika Anda melanjutkan <strong>Validate (Done)</strong>:
+                {t('manufacturing.detail.shInfoIntro')}
                 <ul className="list-disc pl-4 mt-1 space-y-0.5">
-                  <li>Komponen MO akan dipotong/dikonsumsi &amp; reservasi terbuka akan dilepas.</li>
+                  <li>{t('manufacturing.detail.shInfoBullet1')}</li>
                   <li>
-                    Hasil Barang Jadi masuk ke lokasi staging{' '}
-                    <span className="font-mono font-semibold">WH-SHI/FG-Production</span> (milik{' '}
-                    <strong>{ownerCo?.shortName || 'Trading'}</strong>) dan menunggu konfirmasi serah
-                    terima Gudang sebelum tersedia di <span className="font-mono">WH-SHI/FG</span>.
+                    {t('manufacturing.detail.shInfoBullet2Pre')}
+                    <span className="font-mono font-semibold">WH-SHI/FG-Production</span>
+                    {t('manufacturing.detail.shInfoBullet2Owner')}
+                    <strong>{ownerCo?.shortName || 'Trading'}</strong>
+                    {t('manufacturing.detail.shInfoBullet2Mid')}
+                    <span className="font-mono">WH-SHI/FG</span>.
                   </li>
                 </ul>
               </div>
@@ -5796,7 +6048,7 @@ export function ManufacturingOrderDetailView({
                 }}
                 className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -5816,7 +6068,7 @@ export function ManufacturingOrderDetailView({
                 {busyId === `validate-mo-${selectedMo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Ya, Lanjutkan Validate (Done)</span>
+                <span>{t('manufacturing.detail.shConfirmBtn')}</span>
               </button>
             </div>
           </div>
@@ -5829,13 +6081,13 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Konfirmasi Backorder Produksi Partial"
+            aria-label={t('manufacturing.detail.boDlgAria')}
             className="w-full max-w-lg bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <Box className="w-4 h-4 text-[#017E84] shrink-0" />
-                <span>Buat Backorder untuk Sisa Produksi?</span>
+                <span>{t('manufacturing.detail.boDlgTitle')}</span>
               </div>
               <button
                 type="button"
@@ -5851,28 +6103,28 @@ export function ManufacturingOrderDetailView({
 
             <div className="p-5 space-y-3">
               <p className="text-slate-700 leading-relaxed">
-                Hasil produksi aktual pada{' '}
+                {t('manufacturing.detail.boDlgDescPre')}
                 <span className="font-mono font-semibold text-slate-900">
                   {selectedMo.moNumber}
-                </span>{' '}
-                lebih kecil dari target rencana produksi:
+                </span>
+                {t('manufacturing.detail.boDlgDescPost')}
               </p>
 
               <div className="grid grid-cols-3 gap-2 p-3 rounded-md border border-slate-200 bg-slate-50">
                 <div>
-                  <div className="text-[11px] text-slate-500">Target MO</div>
+                  <div className="text-[11px] text-slate-500">{t('manufacturing.detail.boDlgTarget')}</div>
                   <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
                     {formatQty(pendingBackorderPayload.targetQty)} {prod?.uom || ''}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500">Hasil Aktual</div>
+                  <div className="text-[11px] text-slate-500">{t('manufacturing.detail.boDlgActual')}</div>
                   <div className="font-mono font-bold text-emerald-700 tabular-nums mt-0.5">
                     {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500">Sisa Belum Jadi</div>
+                  <div className="text-[11px] text-slate-500">{t('manufacturing.detail.boDlgRemaining')}</div>
                   <div className="font-mono font-bold text-amber-700 tabular-nums mt-0.5">
                     {formatQty(pendingBackorderPayload.remainingQty)} {prod?.uom || ''}
                   </div>
@@ -5881,49 +6133,49 @@ export function ManufacturingOrderDetailView({
 
               <div className="space-y-2 text-[11px] text-slate-600 leading-relaxed">
                 <div className="p-2.5 rounded border border-slate-200 bg-white">
-                  <span className="font-semibold text-slate-900">Opsi A — Buat Backorder:</span>{' '}
-                  MO ini menjadi <strong>Done</strong> untuk{' '}
+                  <span className="font-semibold text-slate-900">{t('manufacturing.detail.boDlgOptATitle')}</span>{' '}
+                  {t('manufacturing.detail.boDlgOptABodyPre')}
+                  <strong>{t('manufacturing.detail.pipeDone')}</strong>{' '}
                   <strong>
                     {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
                   </strong>
-                  , dan sistem otomatis membuat MO Backorder baru untuk sisa{' '}
+                  {t('manufacturing.detail.boDlgOptABodyMid')}
                   <strong>
                     {formatQty(pendingBackorderPayload.remainingQty)} {prod?.uom || ''}
-                  </strong>{' '}
-                  (terkait ke {selectedMo.moNumber}).
+                  </strong>
+                  {t('manufacturing.detail.boDlgOptABodyPost', { num: selectedMo.moNumber })}
                 </div>
                 <div className="p-2.5 rounded border border-slate-200 bg-white">
                   <span className="font-semibold text-slate-900">
-                    Opsi B — Tidak, tutup MO ini saja:
+                    {t('manufacturing.detail.boDlgOptBTitle')}
                   </span>{' '}
-                  MO ini ditutup partial pada{' '}
+                  {t('manufacturing.detail.boDlgOptBBodyPre')}
                   <strong>
                     {formatQty(pendingBackorderPayload.actualQty)} {prod?.uom || ''}
-                  </strong>{' '}
-                  tanpa membuat MO baru.
+                  </strong>
+                  {t('manufacturing.detail.boDlgOptBBodyPost')}
                 </div>
               </div>
 
               {pendingBackorderPayload.actualQty <= 0 && (
                 <div className="p-2.5 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px]">
-                  Hasil aktual masih 0. Isi kuantitas hasil aktual &gt; 0 jika ingin membuat
-                  Backorder.
+                  {t('manufacturing.detail.boDlgZeroWarn')}
                 </div>
               )}
 
               <div className="p-3 rounded border border-slate-200 bg-slate-50 space-y-1.5">
                 <label className="block text-[11px] font-semibold text-slate-700">
-                  Nomor Lot untuk MO Backorder (Opsional saat Draft, wajib manual sebelum konfirmasi)
+                  {t('manufacturing.detail.boDlgLotLabel')}
                 </label>
                 <input
                   type="text"
                   value={backorderLotInput}
                   onChange={(e) => setBackorderLotInput(e.target.value)}
-                  placeholder="Kosongkan untuk diisi manual nanti pada draft MO"
+                  placeholder={t('manufacturing.detail.boDlgLotPlaceholder')}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono text-xs text-slate-900 uppercase"
                 />
                 <div className="text-[10px] text-slate-500">
-                  Split sequence naik otomatis ke #{Number(selectedMo.splitSequence || 1) + 1}.
+                  {t('manufacturing.detail.boDlgSeqHint', { seq: Number(selectedMo.splitSequence || 1) + 1 })}
                 </div>
               </div>
             </div>
@@ -5937,7 +6189,7 @@ export function ManufacturingOrderDetailView({
                 }}
                 className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -5954,7 +6206,7 @@ export function ManufacturingOrderDetailView({
                 }}
                 className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-100 disabled:opacity-60"
               >
-                Tidak, tutup MO ini saja
+                {t('manufacturing.detail.boDlgCloseOnly')}
               </button>
               <button
                 type="button"
@@ -5980,7 +6232,7 @@ export function ManufacturingOrderDetailView({
                 {busyId === `validate-mo-${selectedMo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Buat Backorder</span>
+                <span>{t('manufacturing.detail.boDlgCreateBtn')}</span>
               </button>
             </div>
           </div>
@@ -5993,11 +6245,13 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Ubah qty produksi"
+            aria-label={t('manufacturing.detail.cqAria')}
             className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="font-bold text-slate-900">Ubah qty produksi — {selectedMo.moNumber}</div>
+              <div className="font-bold text-slate-900">
+                {t('manufacturing.detail.cqTitle', { num: selectedMo.moNumber })}
+              </div>
               <button
                 type="button"
                 onClick={() => setChangeQtyModalOpen(false)}
@@ -6008,12 +6262,13 @@ export function ManufacturingOrderDetailView({
             </div>
             <div className="p-5 space-y-3">
               <p className="text-slate-600 leading-relaxed">
-                Mengubah target qty produksi akan otomatis menghitung ulang seluruh baris{' '}
-                <strong>mo_material_moves</strong> mengikuti formula BoM dan mereservasi ulang lot FEFO.
+                {t('manufacturing.detail.cqDescPre')}
+                <strong>mo_material_moves</strong>
+                {t('manufacturing.detail.cqDescPost')}
               </p>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Qty Produksi Baru ({prod?.uom || 'Unit'})
+                  {t('manufacturing.detail.cqLabel', { uom: prod?.uom || 'Unit' })}
                 </label>
                 <input
                   type="number"
@@ -6033,7 +6288,7 @@ export function ManufacturingOrderDetailView({
                 onClick={() => setChangeQtyModalOpen(false)}
                 className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -6051,7 +6306,7 @@ export function ManufacturingOrderDetailView({
                 style={{ backgroundColor: accentColor }}
                 className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-50"
               >
-                Simpan &amp; Hitung Ulang
+                {t('manufacturing.detail.cqSaveBtn')}
               </button>
             </div>
           </div>
@@ -6064,13 +6319,13 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Pecah Produksi"
+            aria-label={t('manufacturing.detail.spAria')}
             className="w-full max-w-5xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs flex flex-col max-h-[90vh]"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <Layers className="w-4 h-4" style={{ color: accentColor }} />
-                <span>Pecah Produksi — {selectedMo.moNumber}</span>
+                <span>{t('manufacturing.detail.spTitle', { num: selectedMo.moNumber })}</span>
               </div>
               <button
                 type="button"
@@ -6084,20 +6339,20 @@ export function ManufacturingOrderDetailView({
             <div className="p-5 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
                 <div className="md:col-span-2">
-                  <div className="text-[11px] font-semibold text-slate-500">Produk Jadi</div>
+                  <div className="text-[11px] font-semibold text-slate-500">{t('manufacturing.detail.spFgLabel')}</div>
                   <div className="font-semibold text-slate-900 truncate">
-                    {prod ? `[${prod.sku}] ${prod.name}` : `Produk #${selectedMo.productId}`}
+                    {prod ? `[${prod.sku}] ${prod.name}` : t('manufacturing.detail.prodFallback', { id: selectedMo.productId })}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] font-semibold text-slate-500">Qty Produksi</div>
+                  <div className="text-[11px] font-semibold text-slate-500">{t('manufacturing.detail.spQtyLabel')}</div>
                   <div className="font-mono font-bold text-slate-900">
                     {formatQty(splitTotalTarget)} {prod?.uom || 'Unit'}
                   </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
-                    Ukuran Batch Maksimum
+                    {t('manufacturing.detail.spMaxBatch')}
                   </label>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -6124,23 +6379,23 @@ export function ManufacturingOrderDetailView({
                       }}
                       className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold whitespace-nowrap"
                     >
-                      Bagi
+                      {t('manufacturing.detail.spDivideBtn')}
                     </button>
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] font-semibold text-slate-500">Jumlah Split</div>
+                  <div className="text-[11px] font-semibold text-slate-500">{t('manufacturing.detail.spCountLabel')}</div>
                   <div className="font-mono font-bold text-slate-900">
-                    {splitCountComputed} bagian
+                    {t('manufacturing.detail.spCountParts', { n: splitCountComputed })}
                   </div>
                 </div>
               </div>
 
               {splitLotRequired && (
                 <div className="px-3 py-2 rounded border border-sky-200 bg-sky-50 text-sky-900 text-[11px]">
-                  MO berstatus <strong>Confirmed</strong>: setiap baris wajib mengisi{' '}
-                  <strong>Nomor Lot</strong> manual. Tanggal kedaluwarsa bersifat wajib jika diisi
-                  dan harus lebih besar dari tanggal jadwal.
+                  {t('manufacturing.detail.spConfirmedPre')}
+                  <strong>{t('manufacturing.detail.metaLotNo')}</strong>
+                  {t('manufacturing.detail.spConfirmedPost')}
                 </div>
               )}
 
@@ -6155,17 +6410,17 @@ export function ManufacturingOrderDetailView({
                     <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
                       <th className="px-2.5 py-2 w-10">#</th>
                       <th className="px-2.5 py-2 w-28">
-                        Qty <span className="text-rose-600">*</span>
+                        {t('manufacturing.detail.spColQty')} <span className="text-rose-600">*</span>
                       </th>
-                      <th className="px-2.5 py-2 w-44">Penanggung Jawab</th>
+                      <th className="px-2.5 py-2 w-44">{t('manufacturing.detail.spColResp')}</th>
                       <th className="px-2.5 py-2 w-36">
-                        Tanggal Jadwal <span className="text-rose-600">*</span>
+                        {t('manufacturing.detail.spColSched')} <span className="text-rose-600">*</span>
                       </th>
                       <th className="px-2.5 py-2 w-44">
-                        Nomor Lot {splitLotRequired && <span className="text-rose-600">*</span>}
+                        {t('manufacturing.detail.spColLot')} {splitLotRequired && <span className="text-rose-600">*</span>}
                       </th>
-                      <th className="px-2.5 py-2 w-36">Tanggal Kedaluwarsa</th>
-                      <th className="px-2.5 py-2 w-12 text-center">Aksi</th>
+                      <th className="px-2.5 py-2 w-36">{t('manufacturing.detail.spColExp')}</th>
+                      <th className="px-2.5 py-2 w-12 text-center">{t('manufacturing.detail.spColAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -6174,7 +6429,7 @@ export function ManufacturingOrderDetailView({
                       return (
                         <tr key={row.id} className="align-top bg-white hover:bg-slate-50/70">
                           <td className="px-2.5 py-2 font-mono text-slate-500">
-                            {idx === 0 ? `${idx + 1} (asal)` : idx + 1}
+                            {idx === 0 ? t('manufacturing.detail.spOriginTag', { idx: idx + 1 }) : idx + 1}
                           </td>
                           <td className="px-2.5 py-1.5">
                             <input
@@ -6199,7 +6454,7 @@ export function ManufacturingOrderDetailView({
                               type="text"
                               list="mo-split-responsible-list"
                               value={row.responsibleName}
-                              placeholder="Pilih / ketik nama"
+                              placeholder={t('manufacturing.detail.spRespPlaceholder')}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setSplitRows((prev) =>
@@ -6231,7 +6486,11 @@ export function ManufacturingOrderDetailView({
                             <input
                               type="text"
                               value={row.batchLotNumber}
-                              placeholder={splitLotRequired ? 'Wajib isi manual' : 'Opsional (draft)'}
+                              placeholder={
+                                splitLotRequired
+                                  ? t('manufacturing.detail.spLotReqPlaceholder')
+                                  : t('manufacturing.detail.spLotOptPlaceholder')
+                              }
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setSplitRows((prev) =>
@@ -6270,7 +6529,7 @@ export function ManufacturingOrderDetailView({
                             />
                             {rowExpSoon && (
                               <div className="mt-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                                ED &lt; 6 bulan
+                                {t('manufacturing.detail.warnExpUnder6mShort')}
                               </div>
                             )}
                           </td>
@@ -6283,7 +6542,7 @@ export function ManufacturingOrderDetailView({
                                 setSplitError(null);
                               }}
                               className="p-1 rounded text-rose-600 hover:bg-rose-50 disabled:opacity-30"
-                              title="Hapus baris"
+                              title={t('manufacturing.detail.spDeleteRowTitle')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -6320,15 +6579,15 @@ export function ManufacturingOrderDetailView({
                   className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Baris</span>
+                  <span>{t('manufacturing.detail.spAddRow')}</span>
                 </button>
 
                 <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
                   <span className="text-slate-600">
-                    Total Baris: <strong className="text-slate-900">{splitRowsSum.toFixed(2)}</strong>
+                    {t('manufacturing.detail.spTotalRow')} <strong className="text-slate-900">{splitRowsSum.toFixed(2)}</strong>
                   </span>
                   <span className="text-slate-600">
-                    Target MO: <strong className="text-slate-900">{splitTotalTarget.toFixed(2)}</strong>
+                    {t('manufacturing.detail.spTargetMo')} <strong className="text-slate-900">{splitTotalTarget.toFixed(2)}</strong>
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded border font-semibold ${
@@ -6337,7 +6596,7 @@ export function ManufacturingOrderDetailView({
                         : 'bg-rose-50 border-rose-200 text-rose-700'
                     }`}
                   >
-                    Sisa Selisih: {splitDiff.toFixed(2)}
+                    {t('manufacturing.detail.spDiffLabel', { diff: splitDiff.toFixed(2) })}
                   </span>
                 </div>
               </div>
@@ -6355,7 +6614,7 @@ export function ManufacturingOrderDetailView({
                 onClick={() => setSplitModalOpen(false)}
                 className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -6372,27 +6631,35 @@ export function ManufacturingOrderDetailView({
                   for (let i = 0; i < cleanedLines.length; i += 1) {
                     const line = cleanedLines[i];
                     if (!Number.isFinite(line.qty) || line.qty <= 0) {
-                      setSplitError(`Baris #${i + 1}: Qty harus lebih dari 0.`);
+                      setSplitError(t('manufacturing.detail.spErrQtyPos', { row: i + 1 }));
                       return;
                     }
                     if (!/^\d{4}-\d{2}-\d{2}$/.test(line.scheduledDate)) {
-                      setSplitError(`Baris #${i + 1}: Tanggal jadwal wajib berformat YYYY-MM-DD.`);
+                      setSplitError(t('manufacturing.detail.spErrSchedFmt', { row: i + 1 }));
                       return;
                     }
                     if (splitLotRequired && !line.batchLotNumber) {
-                      setSplitError(`Baris #${i + 1}: Nomor Lot wajib diisi secara manual.`);
+                      setSplitError(t('manufacturing.detail.spErrLotReq', { row: i + 1 }));
                       return;
                     }
                     if (line.expiryDate && line.expiryDate <= line.scheduledDate) {
                       setSplitError(
-                        `Baris #${i + 1}: Tanggal kedaluwarsa (${line.expiryDate}) harus lebih besar dari tanggal jadwal (${line.scheduledDate}).`
+                        t('manufacturing.detail.spErrExpAfterSched', {
+                          row: i + 1,
+                          exp: line.expiryDate,
+                          sched: line.scheduledDate,
+                        })
                       );
                       return;
                     }
                   }
                   if (Math.abs(splitDiff) > 0.001) {
                     setSplitError(
-                      `Total qty baris (${splitRowsSum.toFixed(2)}) harus sama persis dengan qty MO (${splitTotalTarget.toFixed(2)}). Selisih: ${splitDiff.toFixed(2)}.`
+                      t('manufacturing.detail.spErrTotalMismatch', {
+                        sum: splitRowsSum.toFixed(2),
+                        target: splitTotalTarget.toFixed(2),
+                        diff: splitDiff.toFixed(2),
+                      })
                     );
                     return;
                   }
@@ -6407,7 +6674,7 @@ export function ManufacturingOrderDetailView({
                     setSplitModalOpen(false);
                   } catch (err) {
                     setSplitError(
-                      err instanceof Error ? err.message : 'Gagal memecah Manufacturing Order.'
+                      err instanceof Error ? err.message : t('manufacturing.detail.spErrFailed')
                     );
                   }
                 }}
@@ -6417,7 +6684,7 @@ export function ManufacturingOrderDetailView({
                 {busyId === `split-mo-${selectedMo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Pecah</span>
+                <span>{t('manufacturing.detail.spSubmitBtn')}</span>
               </button>
             </div>
           </div>
@@ -6430,7 +6697,7 @@ export function ManufacturingOrderDetailView({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Kontrol Konsumsi Bahan BoM"
+            aria-label={t('manufacturing.detail.cvAria')}
             className="w-full max-w-2xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs"
           >
             <div
@@ -6444,8 +6711,8 @@ export function ManufacturingOrderDetailView({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>
                   {consumptionWarnBlocked
-                    ? 'Konsumsi Diblokir (Kebijakan BoM: Strict)'
-                    : `Peringatan Selisih Konsumsi (Kebijakan BoM: ${bomConsumptionMode})`}
+                    ? t('manufacturing.detail.cvTitleStrict')
+                    : t('manufacturing.detail.cvTitleWarn', { mode: bomConsumptionMode })}
                 </span>
               </div>
               <button
@@ -6462,19 +6729,19 @@ export function ManufacturingOrderDetailView({
             <div className="p-5 space-y-3">
               <p className="text-slate-700 leading-relaxed">
                 {consumptionWarnBlocked
-                  ? 'Terdapat komponen yang pemakaian aktualnya di luar batas target + allowance BoM. Kebijakan Strict memblokir penutupan MO kecuali untuk role Manager / Admin.'
-                  : 'Terdapat perbedaan antara pemakaian aktual (qty_consumed) dan batas target + allowance BoM. Periksa rincian berikut sebelum mengonfirmasi penutupan MO:'}
+                  ? t('manufacturing.detail.cvDescStrict')
+                  : t('manufacturing.detail.cvDescWarn')}
               </p>
               <div className="border border-slate-200 rounded overflow-hidden">
                 <table className="w-full text-left text-[11px] border-collapse">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <tr>
-                      <th className="py-2 px-3">Komponen</th>
-                      <th className="py-2 px-3 text-right">Target</th>
-                      <th className="py-2 px-3 text-right">Allowance</th>
-                      <th className="py-2 px-3 text-right">Maks. Diizinkan</th>
-                      <th className="py-2 px-3 text-right">Aktual</th>
-                      <th className="py-2 px-3 text-right">Selisih</th>
+                      <th className="py-2 px-3">{t('manufacturing.detail.cvColComp')}</th>
+                      <th className="py-2 px-3 text-right">{t('manufacturing.detail.cvColTarget')}</th>
+                      <th className="py-2 px-3 text-right">{t('manufacturing.detail.cvColAllow')}</th>
+                      <th className="py-2 px-3 text-right">{t('manufacturing.detail.cvColMax')}</th>
+                      <th className="py-2 px-3 text-right">{t('manufacturing.detail.cvColActual')}</th>
+                      <th className="py-2 px-3 text-right">{t('manufacturing.detail.cvColDiff')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -6516,7 +6783,7 @@ export function ManufacturingOrderDetailView({
                 }}
                 className="px-3.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 font-medium"
               >
-                {consumptionWarnBlocked ? 'Tutup' : 'Batal'}
+                {consumptionWarnBlocked ? t('common.close') : t('common.cancel')}
               </button>
               {!consumptionWarnBlocked && (
                 <button
@@ -6536,7 +6803,7 @@ export function ManufacturingOrderDetailView({
                   style={{ backgroundColor: accentColor }}
                   className="px-4 py-1.5 rounded text-white font-semibold hover:opacity-95 disabled:opacity-60"
                 >
-                  Konfirmasi Selisih &amp; Tutup MO
+                  {t('manufacturing.detail.cvConfirmBtn')}
                 </button>
               )}
             </div>
