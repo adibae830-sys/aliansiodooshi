@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 
 interface SalesSubViewsProps {
   subMenu: string;
@@ -43,78 +44,76 @@ interface SalesConfigMeta {
   shippingMethods: Array<{ id: string; name: string; provider: string; marginRate: string; active: boolean }>;
 }
 
-const DEFAULT_META: SalesConfigMeta = {
-  tags: [
-    { id: 't1', name: 'Maklon OEM', color: '#2E7D32' },
-    { id: 't2', name: 'Registrasi BPOM Baru', color: '#017E84' },
-    { id: 't3', name: 'Prioritas CPOBAB', color: '#D97706' },
-    { id: 't4', name: 'Repeat Order', color: '#714B67' },
-  ],
-  categories: [
-    { id: 'c1', name: 'Semua / Produk Jadi Herbal', parent: 'Semua', route: 'Manufacture (MTO)' },
-    { id: 'c2', name: 'Semua / Ekstrak & Simplisia', parent: 'Semua', route: 'Buy' },
-    { id: 'c3', name: 'Semua / Kemasan & Primer', parent: 'Semua', route: 'Buy / Client Consigned' },
-  ],
-  attributes: [
-    { id: 'a1', name: 'Bentuk Sediaan', displayType: 'Radio', values: ['Kapsul', 'Kapsul Lunak', 'Sirup / Cair', 'Serbuk Sachet', 'Madu Herbal'] },
-    { id: 'a2', name: 'Kemasan Primer', displayType: 'Pills', values: ['Botol HDPE 60 Kapsul', 'Blister 10 Strip', 'Botol Kaca 120ml', 'Sachet Aluminium'] },
-    { id: 'a3', name: 'Sertifikasi Halal & BPOM', displayType: 'Select', values: ['TR BPOM + Halal MUI', 'MD BPOM + Halal', 'Kosmetik NA'] },
-  ],
-  uoms: [
-    { id: 'u1', name: 'Unit', category: 'Unit', ratio: '1.00' },
-    { id: 'u2', name: 'Botol', category: 'Unit', ratio: '1.00' },
-    { id: 'u3', name: 'Box', category: 'Unit', ratio: '12.00' },
-    { id: 'u4', name: 'Kg', category: 'Berat', ratio: '1.00' },
-    { id: 'u5', name: 'Gram', category: 'Berat', ratio: '0.001' },
-    { id: 'u6', name: 'Liter', category: 'Volume', ratio: '1.00' },
-  ],
-  pricelists: [
-    { id: 'pl1', name: 'Daftar Harga Standar (IDR)', currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 500 },
-    { id: 'pl2', name: 'Harga Kontrak Mitra Tahunan (IDR)', currency: 'IDR', discountPolicy: 'Tampilkan harga publik & diskon', minQty: 2000 },
-  ],
-  loyaltyPrograms: [
-    { id: 'lp1', name: 'Diskon Volume Batch >= 5.000 Unit (5%)', type: 'Promotions', reward: 'Potongan 5% Kontrak', active: true },
-    { id: 'lp2', name: 'Program Prioritas Repeat Order', type: 'Loyalty Cards', reward: 'Prioritas Jadwal Kirim', active: true },
-  ],
-  activityTypes: [
-    { id: 'at1', name: 'Follow-up Penawaran & MOQ', delayDays: 2, defaultUser: 'Tim Penjualan' },
-    { id: 'at2', name: 'Konfirmasi Desain Kemasan & BPOM', delayDays: 5, defaultUser: 'Tim Regulasi' },
-    { id: 'at3', name: 'Pengingat Pembayaran DP', delayDays: 3, defaultUser: 'Akuntansi' },
-    { id: 'at4', name: 'Konfirmasi Jadwal Pengiriman', delayDays: 1, defaultUser: 'Logistik' },
-  ],
-  shippingMethods: [
-    { id: 'sm1', name: 'Armada Pengiriman Internal', provider: 'Fixed Price', marginRate: 'Sesuai Rute', active: true },
-    { id: 'sm2', name: 'Cargo Darat / Ekspedisi Lintas Daerah', provider: 'Based on Rules', marginRate: 'Sesuai Berat (Kg)', active: true },
-    { id: 'sm3', name: 'Ambil Sendiri di Gudang', provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
-  ],
-};
-
-function getDefaultMeta(data: ErpWorkspace): SalesConfigMeta {
+function getDefaultMeta(
+  data: ErpWorkspace,
+  t: ReturnType<typeof useI18n>['t']
+): SalesConfigMeta {
   const isTrading = data.activeCompany?.companyRole === 'trading';
   const companyLabel = data.activeCompany?.shortName || data.user?.companyName || 'ERP';
   const primaryWh = data.warehouses?.[0];
-  const whName = primaryWh ? `${primaryWh.name} (${primaryWh.code})` : `Gudang ${companyLabel}`;
+  const whName = primaryWh
+    ? `${primaryWh.name} (${primaryWh.code})`
+    : t('sales.sub.whFallback', { company: companyLabel });
   const whLocation =
-    primaryWh?.address || data.activeCompany?.address || data.appSettings?.companyAddress || 'Lokasi Perusahaan';
+    primaryWh?.address ||
+    data.activeCompany?.address ||
+    data.appSettings?.companyAddress ||
+    t('sales.sub.companyLocFallback');
 
   return {
-    ...DEFAULT_META,
+    tags: [
+      { id: 't1', name: 'Maklon OEM', color: '#2E7D32' },
+      { id: 't2', name: t('sales.sub.tagBpomNew'), color: '#017E84' },
+      { id: 't3', name: t('sales.sub.tagPriorityCpobab'), color: '#D97706' },
+      { id: 't4', name: 'Repeat Order', color: '#714B67' },
+    ],
+    categories: [
+      { id: 'c1', name: t('sales.sub.catFinishedHerbal'), parent: t('common.all'), route: 'Manufacture (MTO)' },
+      { id: 'c2', name: t('sales.sub.catExtract'), parent: t('common.all'), route: 'Buy' },
+      { id: 'c3', name: t('sales.sub.catPackaging'), parent: t('common.all'), route: 'Buy / Client Consigned' },
+    ],
+    attributes: [
+      { id: 'a1', name: t('sales.sub.attrDosage'), displayType: 'Radio', values: ['Kapsul', 'Kapsul Lunak', 'Sirup / Cair', 'Serbuk Sachet', 'Madu Herbal'] },
+      { id: 'a2', name: t('sales.sub.attrPackaging'), displayType: 'Pills', values: ['Botol HDPE 60 Kapsul', 'Blister 10 Strip', 'Botol Kaca 120ml', 'Sachet Aluminium'] },
+      { id: 'a3', name: t('sales.sub.attrCert'), displayType: 'Select', values: ['TR BPOM + Halal MUI', 'MD BPOM + Halal', 'Kosmetik NA'] },
+    ],
+    uoms: [
+      { id: 'u1', name: 'Unit', category: 'Unit', ratio: '1.00' },
+      { id: 'u2', name: 'Botol', category: 'Unit', ratio: '1.00' },
+      { id: 'u3', name: 'Box', category: 'Unit', ratio: '12.00' },
+      { id: 'u4', name: 'Kg', category: t('sales.sub.uomCatWeight'), ratio: '1.00' },
+      { id: 'u5', name: 'Gram', category: t('sales.sub.uomCatWeight'), ratio: '0.001' },
+      { id: 'u6', name: 'Liter', category: t('sales.sub.uomCatVolume'), ratio: '1.00' },
+    ],
     pricelists: isTrading
       ? [
-          { id: 'pl1', name: `Daftar Harga Jual Standar ${companyLabel} (IDR)`, currency: 'IDR', discountPolicy: 'Diskon termasuk dalam harga', minQty: 1 },
-          { id: 'pl2', name: `Harga Distributor & Grosir ${companyLabel}`, currency: 'IDR', discountPolicy: 'Tampilkan harga publik & diskon', minQty: 500 },
+          { id: 'pl1', name: t('sales.sub.plTradingStd', { company: companyLabel }), currency: 'IDR', discountPolicy: t('sales.sub.discountIncluded'), minQty: 1 },
+          { id: 'pl2', name: t('sales.sub.plTradingWholesale', { company: companyLabel }), currency: 'IDR', discountPolicy: t('sales.sub.discountPublic'), minQty: 500 },
         ]
-      : DEFAULT_META.pricelists,
+      : [
+          { id: 'pl1', name: t('sales.sub.plStandard'), currency: 'IDR', discountPolicy: t('sales.sub.discountIncluded'), minQty: 500 },
+          { id: 'pl2', name: t('sales.sub.plAnnual'), currency: 'IDR', discountPolicy: t('sales.sub.discountPublic'), minQty: 2000 },
+        ],
+    loyaltyPrograms: [
+      { id: 'lp1', name: t('sales.sub.loyaltyVol'), type: 'Promotions', reward: t('sales.sub.loyaltyVolReward'), active: true },
+      { id: 'lp2', name: t('sales.sub.loyaltyRepeat'), type: 'Loyalty Cards', reward: t('sales.sub.loyaltyRepeatReward'), active: true },
+    ],
+    activityTypes: [
+      { id: 'at1', name: t('sales.sub.actFollowup'), delayDays: 2, defaultUser: t('sales.sub.teamSalesDefault') },
+      { id: 'at2', name: t('sales.sub.actPackaging'), delayDays: 5, defaultUser: t('sales.sub.teamRegulatory') },
+      { id: 'at3', name: t('sales.sub.actDpReminder'), delayDays: 3, defaultUser: t('app.invoicing') },
+      { id: 'at4', name: t('sales.sub.actDeliverySched'), delayDays: 1, defaultUser: t('sales.sub.teamLogistics') },
+    ],
     shippingMethods: [
-      { id: 'sm1', name: `Armada Pengiriman ${companyLabel}`, provider: 'Fixed Price', marginRate: 'Sesuai Rute', active: true },
-      { id: 'sm2', name: 'Cargo Darat / Ekspedisi Lintas Daerah', provider: 'Based on Rules', marginRate: 'Sesuai Berat (Kg)', active: true },
-      { id: 'sm3', name: `Ambil Sendiri di ${whName} (${whLocation})`, provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
+      { id: 'sm1', name: t('sales.sub.shipInternalCompany', { company: companyLabel }), provider: 'Fixed Price', marginRate: t('sales.sub.rateByRoute'), active: true },
+      { id: 'sm2', name: t('sales.sub.shipCargo'), provider: 'Based on Rules', marginRate: t('sales.sub.rateByWeight'), active: true },
+      { id: 'sm3', name: t('sales.sub.shipPickupWh', { wh: whName, loc: whLocation }), provider: 'Fixed Price', marginRate: 'Rp 0', active: true },
     ],
   };
 }
 
-function loadMeta(data: ErpWorkspace): SalesConfigMeta {
-  const fallback = getDefaultMeta(data);
+function loadMeta(data: ErpWorkspace, t: ReturnType<typeof useI18n>['t']): SalesConfigMeta {
+  const fallback = getDefaultMeta(data, t);
   try {
     const raw = localStorage.getItem(STORAGE_SALES_META_KEY);
     if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<SalesConfigMeta>) };
@@ -140,7 +139,8 @@ export function OdooSalesSubViews({
   onOpenQuotationList,
   onNotify,
 }: SalesSubViewsProps) {
-  const [meta, setMeta] = useState<SalesConfigMeta>(() => loadMeta(data));
+  const { t } = useI18n();
+  const [meta, setMeta] = useState<SalesConfigMeta>(() => loadMeta(data, t));
   const [newItemText, setNewItemText] = useState('');
   const [newItemExtra, setNewItemExtra] = useState('');
 
@@ -163,16 +163,16 @@ export function OdooSalesSubViews({
     const scopeLabel = (scope?: string | null) => {
       switch (scope) {
         case 'trading_customer':
-          return `Penjualan Customer (${activeCompanyLabel})`;
+          return t('sales.sub.teamCustScope', { company: activeCompanyLabel });
         case 'maklon_jasa_only':
-          return 'Tim Jasa Maklon Murni (Toll Manufacturing)';
+          return t('sales.sub.teamMaklonOnly');
         case 'maklon_internal':
-          return 'Tim Order Internal & Intercompany';
+          return t('sales.sub.teamIntercompany');
         case 'maklon_jasa_and_material':
         default:
           return isTradingCompany
-            ? `Tim Penjualan & Distribusi ${activeCompanyLabel}`
-            : `Tim Maklon B2B & OEM (${activeCompanyLabel})`;
+            ? t('sales.sub.teamTradingDist', { company: activeCompanyLabel })
+            : t('sales.sub.teamMaklonB2b', { company: activeCompanyLabel });
       }
     };
 
@@ -198,7 +198,7 @@ export function OdooSalesSubViews({
       const bucketName = scopeLabel(so.soScope);
       const existing = teamGroups.get(bucketName) ?? {
         name: bucketName,
-        leader: data.user.displayName || data.user.email || 'PIC Penjualan',
+        leader: data.user.displayName || data.user.email || t('sales.sub.salesPic'),
         openQuotations: 0,
         ordersToInvoice: 0,
         monthlyRevenue: 0,
@@ -222,11 +222,11 @@ export function OdooSalesSubViews({
 
     if (teamGroups.size === 0) {
       const defaultTeamName = isTradingCompany
-        ? `Tim Penjualan & Distribusi ${activeCompanyLabel}`
-        : `Tim Maklon B2B & OEM (${activeCompanyLabel})`;
+        ? t('sales.sub.teamTradingDist', { company: activeCompanyLabel })
+        : t('sales.sub.teamMaklonB2b', { company: activeCompanyLabel });
       teamGroups.set(defaultTeamName, {
         name: defaultTeamName,
-        leader: data.user.displayName || data.user.email || 'PIC Penjualan',
+        leader: data.user.displayName || data.user.email || t('sales.sub.salesPic'),
         openQuotations: 0,
         ordersToInvoice: 0,
         monthlyRevenue: 0,
@@ -241,18 +241,18 @@ export function OdooSalesSubViews({
 
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {teams.map((t) => {
-          const pct = Math.min(100, Math.round((t.monthlyRevenue / Math.max(1, t.target)) * 100));
+        {teams.map((team) => {
+          const pct = Math.min(100, Math.round((team.monthlyRevenue / Math.max(1, team.target)) * 100));
           return (
             <div
-              key={t.name}
+              key={team.name}
               className="bg-white border border-slate-200 rounded p-5 space-y-4 hover:border-[#2E7D32]/50 transition-colors"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">{t.name}</h3>
+                  <h3 className="text-sm font-bold text-slate-900">{team.name}</h3>
                   <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5" /> PIC: {t.leader}
+                    <Users className="w-3.5 h-3.5" /> PIC: {team.leader}
                   </p>
                 </div>
                 {onOpenQuotationList && (
@@ -262,35 +262,35 @@ export function OdooSalesSubViews({
                     className="px-3 py-1.5 text-xs font-semibold text-white rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Buka Pipeline
+                    {t('sales.sub.openPipeline')}
                   </button>
                 )}
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
                 <div>
-                  <div className="text-slate-500 text-[11px]">Penawaran</div>
+                  <div className="text-slate-500 text-[11px]">{t('sales.sub.quotations')}</div>
                   <div className="font-mono font-bold text-slate-900 text-sm">
-                    {t.openQuotations}
+                    {team.openQuotations}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500 text-[11px]">Siap Difakturkan</div>
+                  <div className="text-slate-500 text-[11px]">{t('sales.sub.toInvoice')}</div>
                   <div className="font-mono font-bold text-[#017E84] text-sm">
-                    {t.ordersToInvoice}
+                    {team.ordersToInvoice}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500 text-[11px]">Omzet Tercapai</div>
+                  <div className="text-slate-500 text-[11px]">{t('sales.sub.revenueAchieved')}</div>
                   <div className="font-mono font-bold text-[#2E7D32] text-sm">
-                    {formatIDR(t.monthlyRevenue)}
+                    {formatIDR(team.monthlyRevenue)}
                   </div>
                 </div>
               </div>
 
               <div>
                 <div className="flex justify-between text-[11px] text-slate-500 mb-1">
-                  <span>Target Penjualan</span>
+                  <span>{t('sales.sub.salesTarget')}</span>
                   <span className="font-mono">{pct}%</span>
                 </div>
                 <div className="h-2 bg-slate-100 rounded overflow-hidden">
@@ -316,19 +316,21 @@ export function OdooSalesSubViews({
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs">
           <span className="font-semibold text-slate-800 flex items-center gap-2">
             <Package className="w-4 h-4 text-[#2E7D32]" />
-            Daftar Varian Produk Jadi &amp; Sediaan Maklon
+            {t('sales.sub.variantsTitle')}
           </span>
-          <span className="text-slate-500">{finished.length} Varian Aktif</span>
+          <span className="text-slate-500">
+            {t('sales.sub.activeVariants', { n: finished.length })}
+          </span>
         </div>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-              <th className="py-2.5 px-4">SKU Varian</th>
-              <th className="py-2.5 px-4">Nama Produk</th>
-              <th className="py-2.5 px-4">Klien Pemilik Merek</th>
-              <th className="py-2.5 px-4">Atribut Sediaan</th>
-              <th className="py-2.5 px-4 text-right">Harga Jual</th>
-              <th className="py-2.5 px-4 text-right">Satuan</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colVariantSku')}</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colProductName')}</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colBrandOwner')}</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colDosageAttr')}</th>
+              <th className="py-2.5 px-4 text-right">{t('sales.sub.colSalePrice')}</th>
+              <th className="py-2.5 px-4 text-right">{t('sales.sub.colUom')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -345,9 +347,11 @@ export function OdooSalesSubViews({
                     {p.sku}
                   </td>
                   <td className="py-2.5 px-4 font-medium text-slate-900">{p.name}</td>
-                  <td className="py-2.5 px-4 text-slate-600">{owner?.name || 'Produk Umum'}</td>
                   <td className="py-2.5 px-4 text-slate-600">
-                    {bom?.dosageForm || 'Sediaan Herbal'}
+                    {owner?.name || t('sales.sub.generalProduct')}
+                  </td>
+                  <td className="py-2.5 px-4 text-slate-600">
+                    {bom?.dosageForm || t('sales.sub.herbalDosage')}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
                     {formatIDR(p.salePrice)}
@@ -367,13 +371,13 @@ export function OdooSalesSubViews({
       <div className="space-y-4">
         <div className="bg-white border border-slate-200 rounded overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-800">Daftar Harga (Pricelists)</span>
+            <span className="font-semibold text-slate-800">{t('sales.sub.pricelistsTitle')}</span>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={newItemText}
                 onChange={(e) => setNewItemText(e.target.value)}
-                placeholder="Nama daftar harga baru..."
+                placeholder={t('sales.sub.newPricelistPlaceholder')}
                 className="px-2.5 py-1 border border-slate-300 rounded text-xs"
               />
               <button
@@ -388,28 +392,28 @@ export function OdooSalesSubViews({
                         id: `pl-${Date.now()}`,
                         name: newItemText.trim(),
                         currency: 'IDR',
-                        discountPolicy: 'Diskon termasuk dalam harga',
+                        discountPolicy: t('sales.sub.discountIncluded'),
                         minQty: 100,
                       },
                     ],
                   });
                   setNewItemText('');
-                  onNotify?.('ok', 'Daftar Harga baru ditambahkan.');
+                  onNotify?.('ok', t('sales.sub.pricelistAdded'));
                 }}
                 className="px-3 py-1 text-white font-semibold rounded flex items-center gap-1"
                 style={{ backgroundColor: accentColor }}
               >
-                <Plus className="w-3.5 h-3.5" /> Tambah
+                <Plus className="w-3.5 h-3.5" /> {t('common.add')}
               </button>
             </div>
           </div>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 px-4">Nama Daftar Harga</th>
-                <th className="py-2.5 px-4">Mata Uang</th>
-                <th className="py-2.5 px-4">Kebijakan Diskon</th>
-                <th className="py-2.5 px-4 text-right">Min. MOQ</th>
+                <th className="py-2.5 px-4">{t('sales.sub.colPricelistName')}</th>
+                <th className="py-2.5 px-4">{t('sales.sub.colCurrency')}</th>
+                <th className="py-2.5 px-4">{t('sales.sub.colDiscountPolicy')}</th>
+                <th className="py-2.5 px-4 text-right">{t('sales.sub.colMinMoq')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -434,17 +438,19 @@ export function OdooSalesSubViews({
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs">
           <span className="font-semibold text-slate-800 flex items-center gap-2">
             <Award className="w-4 h-4 text-[#2E7D32]" />
-            Program Diskon &amp; Loyalitas Klien Maklon
+            {t('sales.sub.loyaltyTitle')}
           </span>
-          <span className="text-slate-500">{meta.loyaltyPrograms.length} Program</span>
+          <span className="text-slate-500">
+            {t('sales.sub.programCount', { n: meta.loyaltyPrograms.length })}
+          </span>
         </div>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-              <th className="py-2.5 px-4">Nama Program</th>
-              <th className="py-2.5 px-4">Jenis Program</th>
-              <th className="py-2.5 px-4">Benefit / Hadiah</th>
-              <th className="py-2.5 px-4">Status</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colProgramName')}</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colProgramType')}</th>
+              <th className="py-2.5 px-4">{t('sales.sub.colReward')}</th>
+              <th className="py-2.5 px-4">{t('common.status')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -468,7 +474,7 @@ export function OdooSalesSubViews({
                       lp.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
                     }`}
                   >
-                    {lp.active ? 'Aktif' : 'Nonaktif'}
+                    {lp.active ? t('common.active') : t('sales.sub.inactive')}
                   </button>
                 </td>
               </tr>
@@ -485,7 +491,7 @@ export function OdooSalesSubViews({
       {subMenu === 'config_settings' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h2 className="text-base font-semibold text-slate-900">Pengaturan Sales</h2>
+            <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.settingsTitle')}</h2>
             {onSaveSalesConfig && (
               <button
                 type="button"
@@ -495,17 +501,17 @@ export function OdooSalesSubViews({
                 style={{ backgroundColor: accentColor }}
               >
                 <Save className="w-3.5 h-3.5" />
-                {busyId === 'save-settings' ? 'Menyimpan...' : 'Simpan Pengaturan'}
+                {busyId === 'save-settings' ? t('common.saving') : t('sales.sub.saveSettings')}
               </button>
             )}
           </div>
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
               <div className="font-semibold text-slate-800">
-                Otomatis Buat Manufacturing Order (Make-to-Order)
+                {t('sales.sub.autoMtoTitle')}
               </div>
               <div className="text-slate-500 mt-0.5">
-                Langsung buat MO &amp; cek stok bahan pabrik/klien saat Sales Order dikonfirmasi.
+                {t('sales.sub.autoMtoDesc')}
               </div>
             </div>
             <input
@@ -518,7 +524,7 @@ export function OdooSalesSubViews({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Default Syarat DP (%)
+                {t('sales.sub.defaultDpLabel')}
               </label>
               <input
                 type="number"
@@ -529,7 +535,7 @@ export function OdooSalesSubViews({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Standar Lead Time Produksi (Hari)
+                {t('sales.sub.defaultLeadDaysLabel')}
               </label>
               <input
                 type="number"
@@ -544,23 +550,27 @@ export function OdooSalesSubViews({
 
       {subMenu === 'config_team' && (
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Tim Penjualan — {activeCompanyLabel}</h2>
+          <h2 className="text-base font-semibold text-slate-900">
+            {t('sales.sub.teamConfigTitle', { company: activeCompanyLabel })}
+          </h2>
           <div className="divide-y divide-slate-100 border border-slate-200 rounded">
             <div className="p-3.5 flex justify-between items-center">
               <div>
                 <div className="font-semibold text-slate-900">
                   {isTradingCompany
-                    ? `Tim Penjualan & Distribusi (${activeCompanyLabel})`
-                    : `Tim Maklon B2B & OEM (${activeCompanyLabel})`}
+                    ? t('sales.sub.teamTradingDist', { company: activeCompanyLabel })
+                    : t('sales.sub.teamMaklonB2b', { company: activeCompanyLabel })}
                 </div>
                 <div className="text-slate-500">
                   {isTradingCompany
-                    ? 'Penanganan order penjualan customer, surat jalan, dan penagihan faktur.'
-                    : 'Penanganan penawaran maklon, kontrak OEM/toll manufacturing, dan jadwal produksi.'}
+                    ? t('sales.sub.teamTradingDesc')
+                    : t('sales.sub.teamMaklonDesc')}
                 </div>
               </div>
               <span className="font-mono text-[#017E84] font-semibold">
-                {data.salesOrders.filter((s) => s.state !== 'cancelled').length} Order Aktif
+                {t('sales.sub.activeOrdersCount', {
+                  n: data.salesOrders.filter((s) => s.state !== 'cancelled').length,
+                })}
               </span>
             </div>
           </div>
@@ -571,14 +581,14 @@ export function OdooSalesSubViews({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Tag className="w-4 h-4 text-[#2E7D32]" /> Tag Penjualan
+              <Tag className="w-4 h-4 text-[#2E7D32]" /> {t('sales.sub.tagsTitle')}
             </h2>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newItemText}
                 onChange={(e) => setNewItemText(e.target.value)}
-                placeholder="Nama tag baru..."
+                placeholder={t('sales.sub.newTagPlaceholder')}
                 className="px-2.5 py-1 border border-slate-300 rounded"
               />
               <button
@@ -594,18 +604,18 @@ export function OdooSalesSubViews({
                 className="px-3 py-1 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}
               >
-                Tambah Tag
+                {t('sales.sub.addTag')}
               </button>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {meta.tags.map((t) => (
+            {meta.tags.map((tag) => (
               <span
-                key={t.id}
+                key={tag.id}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-medium"
               >
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                {t.name}
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tag.color }} />
+                {tag.name}
               </span>
             ))}
           </div>
@@ -614,16 +624,22 @@ export function OdooSalesSubViews({
 
       {subMenu === 'config_template' && (
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Template Penawaran Maklon</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.quoteTemplateTitle')}</h2>
           <div className="divide-y divide-slate-100 border border-slate-200 rounded">
             {data.boms.map((b) => (
               <div key={b.id} className="p-3.5 flex items-center justify-between">
                 <div>
                   <div className="font-semibold text-slate-900">
-                    Template Penawaran — {productMap.get(b.productId)?.name}
+                    {t('sales.sub.quoteTemplateItem', {
+                      name: productMap.get(b.productId)?.name || '-',
+                    })}
                   </div>
                   <div className="text-slate-500">
-                    {b.dosageForm} · Basis {formatQty(b.batchSize)} unit · {b.bpomStatus}
+                    {t('sales.sub.quoteTemplateMeta', {
+                      form: b.dosageForm,
+                      qty: formatQty(b.batchSize),
+                      bpom: b.bpomStatus,
+                    })}
                   </div>
                 </div>
                 <span className="font-mono text-slate-700 font-semibold">{b.code}</span>
@@ -636,13 +652,13 @@ export function OdooSalesSubViews({
       {subMenu === 'config_categories' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Kategori Produk</h2>
+            <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.categoriesTitle')}</h2>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newItemText}
                 onChange={(e) => setNewItemText(e.target.value)}
-                placeholder="Nama kategori..."
+                placeholder={t('sales.sub.newCategoryPlaceholder')}
                 className="px-2.5 py-1 border border-slate-300 rounded"
               />
               <button
@@ -653,7 +669,12 @@ export function OdooSalesSubViews({
                     ...meta,
                     categories: [
                       ...meta.categories,
-                      { id: `c-${Date.now()}`, name: `Semua / ${newItemText.trim()}`, parent: 'Semua', route: 'Manufacture (MTO)' },
+                      {
+                        id: `c-${Date.now()}`,
+                        name: t('sales.sub.catAllPrefix', { name: newItemText.trim() }),
+                        parent: t('common.all'),
+                        route: 'Manufacture (MTO)',
+                      },
                     ],
                   });
                   setNewItemText('');
@@ -661,16 +682,16 @@ export function OdooSalesSubViews({
                 className="px-3 py-1 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}
               >
-                Tambah
+                {t('common.add')}
               </button>
             </div>
           </div>
           <table className="w-full text-left border border-slate-200">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                <th className="py-2 px-3">Kategori</th>
-                <th className="py-2 px-3">Induk</th>
-                <th className="py-2 px-3">Rute Produksi</th>
+                <th className="py-2 px-3">{t('sales.sub.colCategory')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colParent')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colProdRoute')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -688,13 +709,15 @@ export function OdooSalesSubViews({
 
       {subMenu === 'config_attributes' && (
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Atribut Produk &amp; Sediaan</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.attributesTitle')}</h2>
           <div className="divide-y divide-slate-200 border border-slate-200 rounded">
             {meta.attributes.map((attr) => (
               <div key={attr.id} className="p-3.5 space-y-1.5">
                 <div className="flex justify-between">
                   <span className="font-semibold text-slate-900">{attr.name}</span>
-                  <span className="text-slate-500">Tipe Tampilan: {attr.displayType}</span>
+                  <span className="text-slate-500">
+                    {t('sales.sub.displayType', { type: attr.displayType })}
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {attr.values.map((v) => (
@@ -712,13 +735,13 @@ export function OdooSalesSubViews({
       {subMenu === 'config_uom' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Satuan Ukuran (UoM)</h2>
+            <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.uomTitle')}</h2>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newItemText}
                 onChange={(e) => setNewItemText(e.target.value)}
-                placeholder="Nama satuan (misal: Strip)"
+                placeholder={t('sales.sub.newUomPlaceholder')}
                 className="px-2.5 py-1 border border-slate-300 rounded"
               />
               <button
@@ -737,16 +760,16 @@ export function OdooSalesSubViews({
                 className="px-3 py-1 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}
               >
-                Tambah UoM
+                {t('sales.sub.addUom')}
               </button>
             </div>
           </div>
           <table className="w-full text-left border border-slate-200">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                <th className="py-2 px-3">Satuan</th>
-                <th className="py-2 px-3">Kategori</th>
-                <th className="py-2 px-3 text-right">Rasio</th>
+                <th className="py-2 px-3">{t('sales.sub.colUom')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colCategoryLabel')}</th>
+                <th className="py-2 px-3 text-right">{t('sales.sub.colRatio')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -764,34 +787,34 @@ export function OdooSalesSubViews({
 
       {subMenu === 'config_payment' && (
         <div className="space-y-3 text-slate-700">
-          <h2 className="text-base font-semibold text-slate-900">Termin Pembayaran</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.paymentTermsTitle')}</h2>
           <p>
-            <span className="font-semibold">Termin Standar Maklon:</span> DP {defaultDp}% sebelum
-            produksi, Pelunasan {100 - defaultDp}% saat batch lolos QC &amp; siap kirim.
+            <span className="font-semibold">{t('sales.sub.paymentTermsStdLabel')}</span>{' '}
+            {t('sales.sub.paymentTermsStdDesc', { dp: defaultDp, bal: 100 - defaultDp })}
           </p>
           <p>
-            <span className="font-semibold">Metode Pembayaran:</span> Transfer Bank Virtual Account /
-            Giro Perusahaan.
+            <span className="font-semibold">{t('sales.sub.paymentMethodLabel')}</span>{' '}
+            {t('sales.sub.paymentMethodDesc')}
           </p>
         </div>
       )}
 
       {subMenu === 'config_activity_types' && (
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Tipe Aktivitas Penjualan</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t('sales.sub.activityTypesTitle')}</h2>
           <table className="w-full text-left border border-slate-200">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                <th className="py-2 px-3">Nama Aktivitas</th>
-                <th className="py-2 px-3">Batas Waktu</th>
-                <th className="py-2 px-3">Penanggung Jawab Default</th>
+                <th className="py-2 px-3">{t('sales.sub.colActivityName')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colDeadline')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colDefaultOwner')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {meta.activityTypes.map((at) => (
                 <tr key={at.id}>
                   <td className="py-2 px-3 font-medium text-slate-900">{at.name}</td>
-                  <td className="py-2 px-3 font-mono">{at.delayDays} hari</td>
+                  <td className="py-2 px-3 font-mono">{t('sales.sub.daysCount', { n: at.delayDays })}</td>
                   <td className="py-2 px-3 text-slate-600">{at.defaultUser}</td>
                 </tr>
               ))}
@@ -804,14 +827,14 @@ export function OdooSalesSubViews({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Truck className="w-4 h-4 text-[#2E7D32]" /> Metode Pengiriman
+              <Truck className="w-4 h-4 text-[#2E7D32]" /> {t('sales.sub.shippingTitle')}
             </h2>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newItemExtra}
                 onChange={(e) => setNewItemExtra(e.target.value)}
-                placeholder="Nama ekspedisi baru..."
+                placeholder={t('sales.sub.newCarrierPlaceholder')}
                 className="px-2.5 py-1 border border-slate-300 rounded"
               />
               <button
@@ -822,7 +845,7 @@ export function OdooSalesSubViews({
                     ...meta,
                     shippingMethods: [
                       ...meta.shippingMethods,
-                      { id: `sm-${Date.now()}`, name: newItemExtra.trim(), provider: 'Based on Rules', marginRate: 'Sesuai Tarif', active: true },
+                      { id: `sm-${Date.now()}`, name: newItemExtra.trim(), provider: 'Based on Rules', marginRate: t('sales.sub.rateStandard'), active: true },
                     ],
                   });
                   setNewItemExtra('');
@@ -830,17 +853,17 @@ export function OdooSalesSubViews({
                 className="px-3 py-1 text-white font-semibold rounded"
                 style={{ backgroundColor: accentColor }}
               >
-                Tambah
+                {t('common.add')}
               </button>
             </div>
           </div>
           <table className="w-full text-left border border-slate-200">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                <th className="py-2 px-3">Metode Pengiriman</th>
-                <th className="py-2 px-3">Provider</th>
-                <th className="py-2 px-3">Tarif</th>
-                <th className="py-2 px-3">Status</th>
+                <th className="py-2 px-3">{t('sales.sub.shippingTitle')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colProvider')}</th>
+                <th className="py-2 px-3">{t('sales.sub.colRate')}</th>
+                <th className="py-2 px-3">{t('common.status')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -851,7 +874,7 @@ export function OdooSalesSubViews({
                   <td className="py-2 px-3 text-slate-600">{sm.marginRate}</td>
                   <td className="py-2 px-3">
                     <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                      <Check className="w-3.5 h-3.5" /> Aktif
+                      <Check className="w-3.5 h-3.5" /> {t('common.active')}
                     </span>
                   </td>
                 </tr>

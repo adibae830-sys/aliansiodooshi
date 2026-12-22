@@ -216,7 +216,7 @@ export function OdooSalesFormSheet({
   onOpenDelivery,
   onJumpToApp,
 }: OdooSalesFormSheetProps) {
-  useI18n();
+  const { t } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const isTradingRole =
     data.activeCompany?.companyRole === 'trading' ||
@@ -277,7 +277,9 @@ export function OdooSalesFormSheet({
   const [quotationDate, setQuotationDate] = useState<string>(
     selectedSo?.orderDate || todayIso()
   );
-  const [paymentTerm, setPaymentTerm] = useState<string>(selectedSo ? 'DP 50% + Pelunasan' : '');
+  const [paymentTerm, setPaymentTerm] = useState<string>(
+    selectedSo ? 'DP 50% + Pelunasan' : ''
+  );
   const [commitmentDate, setCommitmentDate] = useState<string>(
     selectedSo?.commitmentDate || ''
   );
@@ -442,7 +444,9 @@ export function OdooSalesFormSheet({
       setDpPercent(selectedSo.dpPercent);
       setPaymentTerm(
         selectedSo.paymentTerm ||
-          (selectedSo.dpPercent > 0 ? `DP ${selectedSo.dpPercent}%` : 'Langsung')
+          (selectedSo.dpPercent > 0
+            ? t('sales.form.dpPctLabel', { n: selectedSo.dpPercent })
+            : t('sales.form.immediate'))
       );
       setShippingPolicy(
         selectedSo.shippingPolicy || 'Secepatnya, dengan pesanan yang tertunda'
@@ -480,7 +484,9 @@ export function OdooSalesFormSheet({
             kind: 'product',
             productId: selectedSo.productId ?? bom?.productId ?? null,
             bomId: selectedSo.bomId ?? null,
-            label: prod ? `${prod.name}` : `Formula ${bom?.code || ''}`,
+            label: prod
+              ? `${prod.name}`
+              : t('sales.form.formulaFallback', { code: bom?.code || '' }),
             qty: Number(selectedSo.qtyOrdered),
             qtyDelivered: Number(selectedSo.qtyDelivered || 0),
             qtyInvoiced: Number(selectedSo.qtyInvoiced || 0),
@@ -631,8 +637,8 @@ export function OdooSalesFormSheet({
         bomId: null,
         label:
           kind === 'section'
-            ? 'Bagian Baru'
-            : 'Catatan: Termasuk pengemasan standar CPOBAB',
+            ? t('sales.form.newSectionDefault')
+            : t('sales.form.newNoteDefault'),
         qty: 0,
         uom: '',
         unitPrice: 0,
@@ -684,7 +690,7 @@ export function OdooSalesFormSheet({
 
   const buildPayload = (): SalesOrderPayload | null => {
     if (!clientId) {
-      setValidationError('Pilih Pelanggan terlebih dahulu sebelum menyimpan penawaran.');
+      setValidationError(t('sales.form.valSelectClient'));
       return null;
     }
     const validProductLines = productRows.filter(
@@ -693,8 +699,8 @@ export function OdooSalesFormSheet({
     if (validProductLines.length === 0) {
       setValidationError(
         isTradingRole
-          ? 'Klik "Tambahkan Baris" atau "Katalog" untuk memilih minimal 1 produk.'
-          : 'Klik "Tambahkan Baris" atau "Katalog" untuk memilih minimal 1 produk/formula.'
+          ? t('sales.form.valSelectLineTrading')
+          : t('sales.form.valSelectLineMaklon')
       );
       return null;
     }
@@ -727,7 +733,10 @@ export function OdooSalesFormSheet({
           lineType: l.kind,
           productId: l.productId,
           bomId: l.bomId,
-          description: l.label.trim() || productMap.get(l.productId || 0)?.name || 'Item',
+          description:
+            l.label.trim() ||
+            productMap.get(l.productId || 0)?.name ||
+            t('sales.form.itemFallback'),
           uom: l.uom || 'Unit',
           qtyOrdered: l.kind === 'product' ? Math.max(0.01, Number(l.qty || 1)) : 0,
           unitPrice: l.kind === 'product' ? Math.max(0, Math.round(l.unitPrice || 0)) : 0,
@@ -820,7 +829,9 @@ export function OdooSalesFormSheet({
             lineType: 'product',
             productId: selectedSo.productId,
             bomId: selectedSo.bomId,
-            description: productMap.get(selectedSo.productId)?.name || 'Produk Maklon',
+            description:
+              productMap.get(selectedSo.productId)?.name ||
+              t('sales.form.maklonProductFallback'),
             uom: productMap.get(selectedSo.productId)?.uom || 'Unit',
             qtyOrdered: Number(selectedSo.qtyOrdered || 0),
             qtyDelivered: Number(selectedSo.qtyDelivered || 0),
@@ -994,10 +1005,10 @@ export function OdooSalesFormSheet({
   })();
 
   const statusSteps = [
-    { key: 'draft', label: 'Quotation' },
-    { key: 'sent', label: 'Quotation Sent' },
-    { key: 'order', label: 'Sales Order' },
-    { key: 'locked', label: 'Locked' },
+    { key: 'draft', label: t('sales.form.statusQuotation') },
+    { key: 'sent', label: t('sales.form.statusQuotationSent') },
+    { key: 'order', label: t('sales.form.statusSalesOrder') },
+    { key: 'locked', label: t('sales.form.statusLocked') },
   ];
 
   const authorName =
@@ -1010,8 +1021,8 @@ export function OdooSalesFormSheet({
         {
           id: 'new-record',
           author: authorName,
-          time: 'Baru saja',
-          body: 'Membuat record baru...',
+          time: t('sales.form.chatterJustNow'),
+          body: t('sales.form.chatterNewRecord'),
           kind: 'system',
         },
       ];
@@ -1023,9 +1034,14 @@ export function OdooSalesFormSheet({
           id: `inv-${inv.id}`,
           author: authorName,
           time: selectedSo.orderDate,
-          body: `Faktur ${inv.invoiceNumber} (${formatIDR(inv.amount)}) dibuat oleh Marketing sesuai barang terkirim — ${
-            inv.state === 'paid' ? 'Lunas' : 'Menunggu Pembayaran'
-          }`,
+          body: t('sales.form.chatterInvCreated', {
+            doc: inv.invoiceNumber,
+            amount: formatIDR(inv.amount),
+            status:
+              inv.state === 'paid'
+                ? t('sales.form.chatterPaid')
+                : t('sales.form.chatterUnpaid'),
+          }),
           kind: 'system',
         });
       });
@@ -1034,7 +1050,11 @@ export function OdooSalesFormSheet({
           id: `do-validated-${selectedSo.id}`,
           author: authorName,
           time: selectedSo.commitmentDate || selectedSo.orderDate,
-          body: `Delivery Order WH/OUT/${selectedSo.orderNumber} divalidasi Gudang (${formatQty(soDeliveredQty)} ${activeProduct?.uom || 'Unit'} terkirim)`,
+          body: t('sales.form.chatterDoValidated', {
+            doc: selectedSo.orderNumber,
+            qty: formatQty(soDeliveredQty),
+            uom: activeProduct?.uom || 'Unit',
+          }),
           kind: 'system',
         });
       }
@@ -1044,7 +1064,7 @@ export function OdooSalesFormSheet({
             id: `locked-${selectedSo.id}`,
             author: authorName,
             time: selectedSo.orderDate,
-            body: 'Sales Order → Locked (Status)',
+            body: t('sales.form.chatterLockedStatus'),
             kind: 'system',
           });
         }
@@ -1054,8 +1074,11 @@ export function OdooSalesFormSheet({
           time: selectedSo.orderDate,
           body:
             linkedMos.length > 0
-              ? `Quotation confirmed · Sales Order dikonfirmasi · ${linkedMos.length} Manufacturing Order (${linkedMos.map((m) => m.moNumber).join(', ')}) terjadwal`
-              : 'Quotation confirmed · Quotation → Sales Order (siap tindak lanjut PO Maklon / Perencanaan Produksi)',
+              ? t('sales.form.chatterConfirmedWithMo', {
+                  n: linkedMos.length,
+                  mos: linkedMos.map((m) => m.moNumber).join(', '),
+                })
+              : t('sales.form.chatterConfirmedNoMo'),
           kind: 'system',
         });
       }
@@ -1063,8 +1086,11 @@ export function OdooSalesFormSheet({
         entries.push({
           id: 'sent',
           author: authorName,
-          time: 'Baru saja',
-          body: `Penawaran ${selectedSo.orderNumber} dikirim ke ${activeClient?.name || 'Pelanggan'}`,
+          time: t('sales.form.chatterJustNow'),
+          body: t('sales.form.chatterSentMsg', {
+            doc: selectedSo.orderNumber,
+            client: activeClient?.name || t('sales.form.labelCustomer'),
+          }),
           kind: 'system',
         });
       }
@@ -1072,7 +1098,7 @@ export function OdooSalesFormSheet({
         id: 'created',
         author: authorName,
         time: selectedSo.orderDate,
-        body: 'Sales Order created',
+        body: t('sales.form.chatterCreatedMsg'),
         kind: 'system',
       });
     }
@@ -1089,6 +1115,7 @@ export function OdooSalesFormSheet({
     hasDeliveryOrder,
     isSoLocked,
     soDeliveredQty,
+    t,
   ]);
 
   const visibleChatter = useMemo(() => {
@@ -1107,19 +1134,19 @@ export function OdooSalesFormSheet({
   }, [clients, clientQuery, activeClient]);
 
   const columnToggleOptions: Array<{ key: keyof ColumnVisibility; label: string }> = [
-    { key: 'product', label: 'SKU Produk' },
-    { key: 'variant', label: 'Varian Produk' },
-    { key: 'route', label: 'Rute' },
-    { key: 'delivered', label: 'Delivered (Terkirim)' },
-    { key: 'invoiced', label: 'Invoiced (Difakturkan)' },
-    { key: 'unit', label: 'Unit (UoM)' },
-    { key: 'leadTime', label: 'Lead Time (Lama Waktu)' },
-    { key: 'tax', label: 'Pajak' },
-    { key: 'unitCost', label: 'Biaya Satuan' },
-    { key: 'margin', label: 'Margin' },
-    { key: 'marginPct', label: 'Margin (%)' },
-    { key: 'subtotalExcl', label: 'Tidak Termasuk Pajak' },
-    { key: 'subtotalIncl', label: 'Termasuk Pajak' },
+    { key: 'product', label: t('sales.form.colProductSku') },
+    { key: 'variant', label: t('sales.form.colVariant') },
+    { key: 'route', label: t('sales.form.colRoute') },
+    { key: 'delivered', label: t('sales.form.optDelivered') },
+    { key: 'invoiced', label: t('sales.form.optInvoiced') },
+    { key: 'unit', label: t('sales.form.optUnit') },
+    { key: 'leadTime', label: t('sales.form.optLeadTime') },
+    { key: 'tax', label: t('sales.form.colTax') },
+    { key: 'unitCost', label: t('sales.form.colUnitCost') },
+    { key: 'margin', label: t('sales.form.colMargin') },
+    { key: 'marginPct', label: t('sales.form.colMarginPct') },
+    { key: 'subtotalExcl', label: t('sales.form.taxExcl') },
+    { key: 'subtotalIncl', label: t('sales.form.taxIncl') },
   ];
 
   const formatLineQtyDecimal = (val: number) =>
@@ -1141,7 +1168,7 @@ export function OdooSalesFormSheet({
                   style={{ backgroundColor: accentColor }}
                 >
                   {busyId === 'save-so' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{busyId === 'save-so' ? 'Menyimpan...' : 'Simpan'}</span>
+                  <span>{busyId === 'save-so' ? t('common.saving') : t('common.save')}</span>
                 </button>
               )}
 
@@ -1155,7 +1182,7 @@ export function OdooSalesFormSheet({
                 }`}
                 style={!isNew && !isDirty ? { backgroundColor: accentColor } : undefined}
               >
-                Kirim
+                {t('sales.form.btnSend')}
               </button>
 
               {!isNew && selectedSo && (
@@ -1180,7 +1207,11 @@ export function OdooSalesFormSheet({
                 {(busyId === 'save-so' || busyId?.startsWith('confirm-so')) && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>{busyId?.startsWith('confirm-so') ? 'Mengonfirmasi...' : 'Konfirmasi'}</span>
+                <span>
+                  {busyId?.startsWith('confirm-so')
+                    ? t('sales.form.btnConfirming')
+                    : t('common.confirm')}
+                </span>
               </button>
 
               <button
@@ -1188,7 +1219,7 @@ export function OdooSalesFormSheet({
                 onClick={() => setPreviewOpen((p) => !p)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
               >
-                Pratinjau
+                {t('sales.form.btnPreview')}
               </button>
 
               {selectedSo && (
@@ -1202,7 +1233,9 @@ export function OdooSalesFormSheet({
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   )}
                   <span>
-                    {busyId === `cancel-so-${selectedSo.id}` ? 'Membatalkan...' : 'Batal'}
+                    {busyId === `cancel-so-${selectedSo.id}`
+                      ? t('sales.form.btnCancelling')
+                      : t('common.cancel')}
                   </span>
                 </button>
               )}
@@ -1234,10 +1267,10 @@ export function OdooSalesFormSheet({
                   )}
                   <span>
                     {busyId === `maklon-po-${selectedSo.id}`
-                      ? 'Menerbitkan PO...'
+                      ? t('sales.form.btnIssuingPo')
                       : linkedMaklonPos.length > 0
-                        ? 'Buat PO Jasa Maklon Lagi ke SHI'
-                        : 'Buat PO Jasa Maklon ke SHI'}
+                        ? t('sales.form.btnCreateMaklonPoAgain')
+                        : t('sales.form.btnCreateMaklonPo')}
                   </span>
                 </button>
               )}
@@ -1260,10 +1293,10 @@ export function OdooSalesFormSheet({
                     )}
                     <span>
                       {busyId === `create-mo-so-${selectedSo.id}`
-                        ? 'Membuat MO...'
+                        ? t('sales.form.btnCreatingMo')
                         : linkedMos.length > 0
-                          ? 'Buat MO Sisa / Split Batch'
-                          : 'Buat MO / Jadwal Batch'}
+                          ? t('sales.form.btnCreateMoSplit')
+                          : t('sales.form.btnCreateMoSchedule')}
                     </span>
                   </button>
                 )}
@@ -1275,7 +1308,7 @@ export function OdooSalesFormSheet({
                   className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Truck className="w-3.5 h-3.5 text-[#2E7D32]" />
-                  <span>Delivery Instruction &amp; Internal DO</span>
+                  <span>{t('sales.form.btnDiInternalDo')}</span>
                 </button>
               )}
 
@@ -1286,7 +1319,7 @@ export function OdooSalesFormSheet({
                   className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Truck className="w-3.5 h-3.5 text-[#017E84]" />
-                  <span>Surat Jalan Customer (DO)</span>
+                  <span>{t('sales.form.btnCustomerDo')}</span>
                 </button>
               )}
 
@@ -1307,7 +1340,7 @@ export function OdooSalesFormSheet({
                     {busyId === `draft-trd-inv-${selectedSo.id}` && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>Buat Draft Faktur Customer</span>
+                    <span>{t('sales.form.btnDraftCustInv')}</span>
                   </button>
                 ) : !isTradingRole && hasValidatedStep6Do && onCreateShiServiceInvoiceDraft ? (
                   <button
@@ -1325,7 +1358,7 @@ export function OdooSalesFormSheet({
                     {busyId === `draft-shi-inv-${selectedSo.id}` && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>Buat Draft Invoice Maklon</span>
+                    <span>{t('sales.form.btnDraftMaklonInv')}</span>
                   </button>
                 ) : onCreateInvoiceForSo ? (
                   <button
@@ -1340,8 +1373,8 @@ export function OdooSalesFormSheet({
                     )}
                     <span>
                       {busyId === 'bulk-inv-so' || busyId === `create-inv-${selectedSo.id}`
-                        ? 'Membuat Faktur...'
-                        : 'Buat Faktur'}
+                        ? t('sales.form.btnCreatingInv')
+                        : t('sales.form.btnCreateInv')}
                     </span>
                   </button>
                 ) : null)}
@@ -1351,7 +1384,7 @@ export function OdooSalesFormSheet({
                 onClick={() => setQuotationSent(true)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
               >
-                Kirim
+                {t('sales.form.btnSend')}
               </button>
 
               {isSoLocked && onUnlockSo && (
@@ -1366,7 +1399,11 @@ export function OdooSalesFormSheet({
                   ) : (
                     <Unlock className="w-3 h-3" />
                   )}
-                  <span>{busyId === `unlock-so-${selectedSo.id}` ? 'Membuka...' : 'Unlock'}</span>
+                  <span>
+                    {busyId === `unlock-so-${selectedSo.id}`
+                      ? t('sales.form.btnUnlocking')
+                      : t('sales.form.btnUnlock')}
+                  </span>
                 </button>
               )}
 
@@ -1382,7 +1419,11 @@ export function OdooSalesFormSheet({
                   ) : (
                     <Lock className="w-3 h-3" />
                   )}
-                  <span>{busyId === `lock-so-${selectedSo.id}` ? 'Mengunci...' : 'Lock'}</span>
+                  <span>
+                    {busyId === `lock-so-${selectedSo.id}`
+                      ? t('sales.form.btnLocking')
+                      : t('sales.form.btnLock')}
+                  </span>
                 </button>
               )}
 
@@ -1401,7 +1442,7 @@ export function OdooSalesFormSheet({
                 onClick={() => setPreviewOpen((p) => !p)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded whitespace-nowrap"
               >
-                Pratinjau
+                {t('sales.form.btnPreview')}
               </button>
 
               {!isSoLocked && soDeliveredQty <= 0 && outInvoices.length === 0 && (
@@ -1415,7 +1456,9 @@ export function OdooSalesFormSheet({
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   )}
                   <span>
-                    {busyId === `cancel-so-${selectedSo.id}` ? 'Membatalkan...' : 'Batal'}
+                    {busyId === `cancel-so-${selectedSo.id}`
+                      ? t('sales.form.btnCancelling')
+                      : t('common.cancel')}
                   </span>
                 </button>
               )}
@@ -1427,7 +1470,7 @@ export function OdooSalesFormSheet({
         <div className="flex items-center border border-slate-300 bg-white rounded overflow-hidden">
           {selectedSo?.state === 'cancelled' ? (
             <div className="px-3.5 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50">
-              Dibatalkan
+              {t('sales.form.statusCancelled')}
             </div>
           ) : (
             statusSteps.map((st, idx) => {
@@ -1469,13 +1512,15 @@ export function OdooSalesFormSheet({
       {previewOpen && (
         <div className="bg-[#E6F2F3] border border-[#017E84]/40 rounded p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
-            <span className="font-semibold text-[#017E84]">Pratinjau Portal Pelanggan:</span>{' '}
+            <span className="font-semibold text-[#017E84]">
+              {t('sales.form.previewPortalTitle')}
+            </span>{' '}
             <span className="text-slate-800">
-              {activeClient?.name || 'Pelanggan belum dipilih'} —{' '}
-              {activeProduct?.name || 'Belum ada produk'} (
+              {activeClient?.name || t('sales.form.previewNoClient')} —{' '}
+              {activeProduct?.name || t('sales.form.previewNoProduct')} (
               {formatQty(primaryLine?.qty || 0)} {activeProduct?.uom || 'Unit'}) · Total{' '}
-              {formatIDR(grandTotal)} · Tanda tangan online{' '}
-              {onlineSignature ? 'Aktif' : 'Nonaktif'}
+              {formatIDR(grandTotal)} · {t('sales.form.previewOnlineSig')}{' '}
+              {onlineSignature ? t('sales.form.previewOn') : t('sales.form.previewOff')}
             </span>
           </div>
           <button
@@ -1515,7 +1560,7 @@ export function OdooSalesFormSheet({
                       {linkedMaklonPos.length}
                     </div>
                     <div className="text-[10px] text-slate-600 mt-0.5">
-                      PO Maklon ({linkedMaklonPos[0].poNumber})
+                      {t('sales.form.smartPoMaklon', { doc: linkedMaklonPos[0].poNumber })}
                     </div>
                   </div>
                 </button>
@@ -1541,15 +1586,17 @@ export function OdooSalesFormSheet({
                     <div className="text-[10px] text-slate-500 mt-0.5">
                       {isTradingRole
                         ? linkedCustomerDos.length > 0
-                          ? `Surat Jalan (${linkedCustomerDos[0].suratJalanNumber})`
+                          ? t('sales.form.smartSuratJalan', {
+                              doc: linkedCustomerDos[0].suratJalanNumber,
+                            })
                           : hasValidatedStep6Do
-                            ? 'Siap Surat Jalan'
-                            : 'Delivery'
+                            ? t('sales.form.smartReadyDo')
+                            : t('sales.form.smartDelivery')
                         : linkedInternalDos.length > 0
                           ? `Internal DO (${linkedInternalDos[0].doNumber})`
                           : linkedDis.length > 0
                             ? `DI (${linkedDis[0].diNumber})`
-                            : `Delivery ${soDeliveredQty > 0 ? '(Tervalidasi)' : ''}`}
+                            : `${t('sales.form.smartDelivery')} ${soDeliveredQty > 0 ? t('sales.form.smartValidated') : ''}`}
                     </div>
                   </div>
                 </button>
@@ -1566,7 +1613,9 @@ export function OdooSalesFormSheet({
                     <div className="font-mono font-semibold text-slate-900 leading-none">
                       {outInvoices.length}
                     </div>
-                    <div className="text-[10px] text-slate-600 mt-0.5">Invoices</div>
+                    <div className="text-[10px] text-slate-600 mt-0.5">
+                      {t('sales.form.smartInvoices')}
+                    </div>
                   </div>
                 </button>
               )}
@@ -1579,9 +1628,11 @@ export function OdooSalesFormSheet({
                 <Globe className="w-4 h-4 text-slate-600" />
                 <div className="text-left">
                   <div className="text-[11px] font-medium text-slate-700 leading-tight">
-                    Customer
+                    {t('sales.form.smartCustomer')}
                   </div>
-                  <div className="text-[10px] text-slate-500">Preview</div>
+                  <div className="text-[10px] text-slate-500">
+                    {t('sales.form.smartPreview')}
+                  </div>
                 </div>
               </button>
 
@@ -1597,13 +1648,15 @@ export function OdooSalesFormSheet({
                       {linkedMos.length}
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      Manufacturing{' '}
+                      {t('sales.form.smartMfg')}{' '}
                       {linkedMos.every((m) => m.stage === 'draft')
-                        ? '(Draft PPIC)'
+                        ? t('sales.form.smartDraftPpic')
                         : linkedMos.some((m) => m.stage === 'draft')
-                          ? `(${linkedMos.filter((m) => m.stage === 'draft').length} Draft)`
+                          ? t('sales.form.smartDraftCount', {
+                              n: linkedMos.filter((m) => m.stage === 'draft').length,
+                            })
                           : linkedMos.length > 1
-                            ? `(${linkedMos.length} Batch)`
+                            ? t('sales.form.smartBatchCount', { n: linkedMos.length })
                             : ''}
                     </div>
                   </div>
@@ -1616,7 +1669,7 @@ export function OdooSalesFormSheet({
             {/* Document Title + Scope Tag */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-                {isNew ? 'Baru' : selectedSo?.orderNumber}
+                {isNew ? t('sales.form.titleNew') : selectedSo?.orderNumber}
               </h2>
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span
@@ -1626,7 +1679,9 @@ export function OdooSalesFormSheet({
                       : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   }`}
                 >
-                  {isTradingRole ? 'Sales Order Customer (Trading)' : 'Sales Order Jasa Maklon (PT SHI)'}
+                  {isTradingRole
+                    ? t('sales.form.scopeTrading')
+                    : t('sales.form.scopeMaklon')}
                 </span>
                 {!isNew && selectedSo?.planningStatus && selectedSo.planningStatus !== 'not_applicable' && (
                   <span
@@ -1641,12 +1696,12 @@ export function OdooSalesFormSheet({
                     }`}
                   >
                     {selectedSo.planningStatus === 'mo_created'
-                      ? 'MO Sudah Lengkap'
+                      ? t('sales.form.planMoComplete')
                       : selectedSo.planningStatus === 'partial_mo'
-                        ? 'MO Sebagian — Buat Sisa Batch'
+                        ? t('sales.form.planMoPartial')
                         : selectedSo.planningStatus === 'ready_for_mo'
-                          ? 'Siap Buat MO (Step 4)'
-                          : 'Perencanaan: Draft'}
+                          ? t('sales.form.planReadyMo')
+                          : t('sales.form.planDraft')}
                   </span>
                 )}
               </div>
@@ -1662,20 +1717,20 @@ export function OdooSalesFormSheet({
                 <div className="mt-4 bg-[#E6F2F3]/70 border border-[#017E84]/30 rounded px-4 py-3 text-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
-                      Entitas Trading Pemberi Maklon
+                      {t('sales.form.icTradingEntity')}
                     </div>
                     <div className="font-semibold text-slate-900 mt-0.5 inline-flex items-center gap-1.5">
                       <Building2 className="w-3.5 h-3.5 text-[#017E84]" />
                       {selectedSo.tradingCompanyId
                         ? companyMap.get(selectedSo.tradingCompanyId)?.legalName ||
                           companyMap.get(selectedSo.tradingCompanyId)?.shortName ||
-                          `Company #${selectedSo.tradingCompanyId}`
+                          t('sales.form.companyFallback', { id: selectedSo.tradingCompanyId })
                         : '-'}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
-                      No. PO Maklon Trading
+                      {t('sales.form.icTradingPo')}
                     </div>
                     <div className="font-mono font-semibold text-slate-900 mt-0.5">
                       {selectedSo.tradingPoRef || '-'}
@@ -1683,7 +1738,7 @@ export function OdooSalesFormSheet({
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
-                      Customer Akhir (Brand Owner)
+                      {t('sales.form.icFinalCustomer')}
                     </div>
                     <div className="font-semibold text-slate-900 mt-0.5">
                       {selectedSo.finalCustomerId
@@ -1693,7 +1748,7 @@ export function OdooSalesFormSheet({
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-[#017E84]">
-                      Ref. Order Customer
+                      {t('sales.form.icCustomerRef')}
                     </div>
                     <div className="font-mono text-slate-800 mt-0.5">
                       {selectedSo.customerOrderRef || '-'}
@@ -1707,7 +1762,9 @@ export function OdooSalesFormSheet({
               {/* Left Column */}
               <div className="space-y-2.5">
                 <div className="grid grid-cols-3 items-center gap-2">
-                  <label className="font-semibold text-slate-800">Pelanggan</label>
+                  <label className="font-semibold text-slate-800">
+                    {t('sales.form.labelCustomer')}
+                  </label>
                   <div ref={clientBoxRef} className="col-span-2 relative">
                     {isEditable ? (
                       <>
@@ -1721,7 +1778,7 @@ export function OdooSalesFormSheet({
                               setClientId(0);
                               setClientDropdownOpen(true);
                             }}
-                            placeholder="Ketik untuk mencari pelanggan..."
+                            placeholder={t('sales.form.phSearchCustomer')}
                             className="w-full py-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
                           />
                           <ChevronDown
@@ -1756,7 +1813,7 @@ export function OdooSalesFormSheet({
                             ))}
                             {filteredClients.length === 0 && (
                               <div className="px-3 py-2 text-[11px] text-slate-400">
-                                Pelanggan tidak ditemukan
+                                {t('sales.form.emptyCustomerSearch')}
                               </div>
                             )}
                             <div className="border-t border-slate-100 mt-1 pt-1">
@@ -1768,7 +1825,7 @@ export function OdooSalesFormSheet({
                                 }}
                                 className="w-full text-left px-3 py-1.5 text-xs font-medium text-[#017E84] hover:bg-slate-50"
                               >
-                                + Tambah Pelanggan Baru...
+                                {t('sales.form.addNewCustomer')}
                               </button>
                             </div>
                           </div>
@@ -1784,7 +1841,9 @@ export function OdooSalesFormSheet({
 
                 {activeClient?.bpomRegPrefix && (
                   <div className="grid grid-cols-3 items-center gap-2">
-                    <span className="font-semibold text-slate-600">Prefix BPOM</span>
+                    <span className="font-semibold text-slate-600">
+                      {t('sales.form.labelBpomPrefix')}
+                    </span>
                     <span className="col-span-2 font-mono text-slate-700">
                       {activeClient.bpomRegPrefix}
                     </span>
@@ -1792,14 +1851,16 @@ export function OdooSalesFormSheet({
                 )}
 
                 <div className="grid grid-cols-3 items-center gap-2">
-                  <label className="font-semibold text-slate-800">Ref. Order Customer</label>
+                  <label className="font-semibold text-slate-800">
+                    {t('sales.form.icCustomerRef')}
+                  </label>
                   <div className="col-span-2">
                     {isEditable ? (
                       <input
                         type="text"
                         value={clientRef}
                         onChange={(e) => setClientRef(e.target.value)}
-                        placeholder="No. PO / Referensi dari customer..."
+                        placeholder={t('sales.form.phCustomerRef')}
                         className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800 placeholder:text-slate-400"
                       />
                     ) : (
@@ -1813,7 +1874,7 @@ export function OdooSalesFormSheet({
               <div className="space-y-2.5">
                 <div className="grid grid-cols-3 items-center gap-2">
                   <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                    Kedaluwarsa
+                    {t('sales.form.labelExpiry')}
                     <HelpCircle className="w-3 h-3 text-[#017E84]" />
                   </label>
                   <div className="col-span-2">
@@ -1834,7 +1895,7 @@ export function OdooSalesFormSheet({
 
                 <div className="grid grid-cols-3 items-center gap-2">
                   <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                    Tanggal Penawaran
+                    {t('sales.form.labelQuotationDate')}
                     <HelpCircle className="w-3 h-3 text-[#017E84]" />
                   </label>
                   <div className="col-span-2">
@@ -1854,7 +1915,9 @@ export function OdooSalesFormSheet({
                 </div>
 
                 <div className="grid grid-cols-3 items-center gap-2">
-                  <label className="font-semibold text-slate-800">Termin Pembayaran</label>
+                  <label className="font-semibold text-slate-800">
+                    {t('sales.form.labelPaymentTerm')}
+                  </label>
                   <div className="col-span-2">
                     {isEditable ? (
                       <select
@@ -1864,20 +1927,30 @@ export function OdooSalesFormSheet({
                           paymentTerm ? 'text-slate-800' : 'text-slate-400'
                         }`}
                       >
-                        <option value="">Langsung</option>
-                        <option value="DP 50% + Pelunasan">DP 50% + Pelunasan</option>
-                        <option value="Net 14 Hari">Net 14 Hari</option>
-                        <option value="Net 30 Hari">Net 30 Hari</option>
+                        <option value="">{t('sales.form.immediate')}</option>
+                        <option value="DP 50% + Pelunasan">
+                          {t('sales.form.defaultPaymentTerm')}
+                        </option>
+                        <option value="Net 14 Hari">{t('sales.form.net14')}</option>
+                        <option value="Net 30 Hari">{t('sales.form.net30')}</option>
                       </select>
                     ) : (
-                      <span className="text-slate-600">{paymentTerm || 'Langsung'}</span>
+                      <span className="text-slate-600">
+                        {paymentTerm === 'DP 50% + Pelunasan'
+                          ? t('sales.form.defaultPaymentTerm')
+                          : paymentTerm === 'Net 14 Hari'
+                            ? t('sales.form.net14')
+                            : paymentTerm === 'Net 30 Hari'
+                              ? t('sales.form.net30')
+                              : paymentTerm || t('sales.form.immediate')}
+                      </span>
                     )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-3 items-center gap-2">
                   <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                    Tanggal Pengiriman
+                    {t('sales.form.labelDeliveryDate')}
                     <HelpCircle className="w-3 h-3 text-[#017E84]" />
                   </label>
                   <div className="col-span-2">
@@ -1910,7 +1983,7 @@ export function OdooSalesFormSheet({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Detail Order
+                  {t('sales.form.tabOrderLines')}
                 </button>
                 <button
                   type="button"
@@ -1921,7 +1994,7 @@ export function OdooSalesFormSheet({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Info Lainnya
+                  {t('sales.form.tabOtherInfo')}
                 </button>
               </div>
 
@@ -1936,7 +2009,7 @@ export function OdooSalesFormSheet({
                         : 'bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Tidak Termasuk Pajak
+                    {t('sales.form.taxExcl')}
                   </button>
                   <button
                     type="button"
@@ -1947,7 +2020,7 @@ export function OdooSalesFormSheet({
                         : 'bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
-                    Termasuk Pajak
+                    {t('sales.form.taxIncl')}
                   </button>
                 </div>
               )}
@@ -1961,37 +2034,83 @@ export function OdooSalesFormSheet({
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-700 font-semibold">
                         <th className="py-2.5 w-6" />
-                        {cols.product && <th className="py-2.5 pr-3 whitespace-nowrap">SKU Produk</th>}
-                        <th className="py-2.5 pr-3 whitespace-nowrap">Produk</th>
-                        {cols.variant && <th className="py-2.5 px-3 whitespace-nowrap">Varian Produk</th>}
-                        {cols.route && <th className="py-2.5 px-3 whitespace-nowrap">Rute</th>}
-                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Kuantitas</th>
+                        {cols.product && (
+                          <th className="py-2.5 pr-3 whitespace-nowrap">
+                            {t('sales.form.colProductSku')}
+                          </th>
+                        )}
+                        <th className="py-2.5 pr-3 whitespace-nowrap">
+                          {t('sales.form.colProduct')}
+                        </th>
+                        {cols.variant && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            {t('sales.form.colVariant')}
+                          </th>
+                        )}
+                        {cols.route && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            {t('sales.form.colRoute')}
+                          </th>
+                        )}
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {t('sales.form.colQty')}
+                        </th>
                         {cols.delivered && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Delivered</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colDelivered')}
+                          </th>
                         )}
                         {cols.invoiced && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Invoiced</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colInvoiced')}
+                          </th>
                         )}
                         {cols.leadTime && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Lead Time</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colLeadTime')}
+                          </th>
                         )}
-                        {cols.unit && <th className="py-2.5 px-3 whitespace-nowrap">Unit</th>}
-                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Harga Satuan</th>
+                        {cols.unit && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            {t('sales.form.colUnit')}
+                          </th>
+                        )}
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {t('sales.form.colUnitPrice')}
+                        </th>
                         {cols.unitCost && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Biaya Satuan</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colUnitCost')}
+                          </th>
                         )}
-                        {cols.tax && <th className="py-2.5 px-3 whitespace-nowrap">Pajak</th>}
-                        {cols.margin && <th className="py-2.5 px-3 text-right whitespace-nowrap">Margin</th>}
+                        {cols.tax && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            {t('sales.form.colTax')}
+                          </th>
+                        )}
+                        {cols.margin && (
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colMargin')}
+                          </th>
+                        )}
                         {cols.marginPct && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Margin (%)</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.colMarginPct')}
+                          </th>
                         )}
                         {cols.subtotalExcl && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Tdk Termasuk Pajak</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.taxExclShort')}
+                          </th>
                         )}
                         {cols.subtotalIncl && (
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Termasuk Pajak</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {t('sales.form.taxIncl')}
+                          </th>
                         )}
-                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Subtotal</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {t('sales.form.colSubtotal')}
+                        </th>
                         <th className="py-2.5 pl-2 w-8 text-right">
                           <div ref={colMenuRef} className="relative inline-block">
                             <button
@@ -2001,7 +2120,7 @@ export function OdooSalesFormSheet({
                                 if (!colMenuOpen) updateColMenuPosition();
                                 setColMenuOpen((o) => !o);
                               }}
-                              title="Atur Kolom Tabel Detail Order"
+                              title={t('sales.form.colToggleTitle')}
                               className={`p-1 rounded border transition-colors ${
                                 colMenuOpen
                                   ? 'border-[#017E84] bg-[#E6F2F3] text-[#017E84]'
@@ -2024,7 +2143,7 @@ export function OdooSalesFormSheet({
                                   className="fixed w-56 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-[80] text-left font-normal overflow-y-auto"
                                 >
                                   <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
-                                    Tampilkan Kolom Detail Order
+                                    {t('sales.form.colToggleMenuHeader')}
                                   </div>
                                   {columnToggleOptions.map((opt) => {
                                     const checked = cols[opt.key];
@@ -2155,7 +2274,9 @@ export function OdooSalesFormSheet({
                                       line.productId ? 'text-slate-900' : 'text-slate-400'
                                     }`}
                                   >
-                                    <option value={0}>Pilih Produk Jadi (Tanpa BoM)...</option>
+                                    <option value={0}>
+                                      {t('sales.form.phSelectFinishedGood')}
+                                    </option>
                                     {sellableProducts.map((p) => (
                                       <option key={p.id} value={p.id}>
                                         [{p.sku}] {p.name}
@@ -2175,8 +2296,10 @@ export function OdooSalesFormSheet({
                                   >
                                     <option value={0}>
                                       {line.productId && !line.bomId
-                                        ? `${rowProd?.name || line.label} (Pilih BoM...)`
-                                        : 'Pilih Produk / Formula BoM...'}
+                                        ? t('sales.form.phSelectBomExisting', {
+                                            name: rowProd?.name || line.label,
+                                          })
+                                        : t('sales.form.phSelectBom')}
                                     </option>
                                     {sellableBoms.map((b) => {
                                       const p = productMap.get(b.productId);
@@ -2210,7 +2333,9 @@ export function OdooSalesFormSheet({
 
                             {cols.route && (
                               <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                {isTradingRole ? 'Maklon ke PT SHI' : 'Manufacture (Perencanaan Terpisah)'}
+                                {isTradingRole
+                                  ? t('sales.form.routeMaklonShi')
+                                  : t('sales.form.routeManufacture')}
                               </td>
                             )}
 
@@ -2312,8 +2437,8 @@ export function OdooSalesFormSheet({
                                     className="px-2 py-0.5 text-[11px] bg-slate-100 border border-slate-200 rounded text-slate-700 focus:outline-none focus:border-[#017E84]"
                                   >
                                     <option value={0}>-</option>
-                                    <option value={11}>11% (PPN)</option>
-                                    <option value={12}>12% (Non-Luxury)</option>
+                                    <option value={11}>{t('sales.form.taxPpn11')}</option>
+                                    <option value={12}>{t('sales.form.taxNonLux12')}</option>
                                   </select>
                                 ) : (
                                   <span className="text-[11px] text-slate-600">
@@ -2383,28 +2508,28 @@ export function OdooSalesFormSheet({
                       onClick={() => addProductLine(0)}
                       className="hover:underline"
                     >
-                      Tambahkan Baris
+                      {t('sales.form.addLine')}
                     </button>
                     <button
                       type="button"
                       onClick={() => addTextRow('section')}
                       className="hover:underline"
                     >
-                      Tambahkan Bagian
+                      {t('sales.form.addSection')}
                     </button>
                     <button
                       type="button"
                       onClick={() => addTextRow('note')}
                       className="hover:underline"
                     >
-                      Tambahkan Catatan
+                      {t('sales.form.addNote')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setCatalogOpen((c) => !c)}
                       className="hover:underline inline-flex items-center gap-1 ml-2"
                     >
-                      <BookOpen className="w-3.5 h-3.5" /> Katalog
+                      <BookOpen className="w-3.5 h-3.5" /> {t('sales.form.catalog')}
                     </button>
                   </div>
                 )}
@@ -2423,8 +2548,8 @@ export function OdooSalesFormSheet({
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-semibold text-slate-800">
                         {isTradingRole
-                          ? 'Pilih Produk Jadi (Penjualan Customer Trading)'
-                          : 'Pilih Produk & Formula BoM Maklon'}
+                          ? t('sales.form.catalogTitleTrading')
+                          : t('sales.form.catalogTitleMaklon')}
                       </span>
                       <button
                         type="button"
@@ -2437,7 +2562,7 @@ export function OdooSalesFormSheet({
                     {isTradingRole ? (
                       sellableProducts.length === 0 ? (
                         <div className="text-xs text-slate-500 py-2">
-                          Belum ada produk jadi yang dapat dijual (Can be Sold).
+                          {t('sales.form.catalogEmptyTrading')}
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -2461,7 +2586,7 @@ export function OdooSalesFormSheet({
                       )
                     ) : sellableBoms.length === 0 ? (
                       <div className="text-xs text-slate-500 py-2">
-                        Belum ada formula BoM untuk produk yang dapat dijual (Can be Sold).
+                        {t('sales.form.catalogEmptyMaklon')}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -2497,7 +2622,7 @@ export function OdooSalesFormSheet({
                       disabled={!isEditable}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Syarat dan ketentuan..."
+                      placeholder={t('sales.form.phTerms')}
                       className="w-full text-xs text-slate-700 placeholder:text-slate-400 border-b border-slate-200 focus:border-[#2E7D32] focus:outline-none py-1.5 resize-none bg-transparent disabled:opacity-80"
                     />
                   </div>
@@ -2505,28 +2630,28 @@ export function OdooSalesFormSheet({
                   <div className="flex justify-end">
                     <div className="w-72 space-y-1.5 text-xs">
                       <div className="flex justify-between text-slate-700">
-                        <span>Jumlah Sebelum Pajak:</span>
+                        <span>{t('sales.form.labelUntaxed')}</span>
                         <span className="font-mono tabular-nums font-medium">
                           {formatIDR(untaxedAmount)}
                         </span>
                       </div>
                       {taxAmount > 0 && (
                         <div className="flex justify-between text-slate-700">
-                          <span>Pajak Barang:</span>
+                          <span>{t('sales.form.labelTaxAmount')}</span>
                           <span className="font-mono tabular-nums font-medium">
                             {formatIDR(taxAmount)}
                           </span>
                         </div>
                       )}
                       <div className="flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
-                        <span>Total:</span>
+                        <span>{t('sales.form.labelTotal')}</span>
                         <span className="font-mono tabular-nums">
                           {formatIDR(grandTotal)}
                         </span>
                       </div>
                       {orderLines.length > 0 && (
                         <div className="flex justify-between text-slate-500 pt-1">
-                          <span>Margin ({marginPct}%):</span>
+                          <span>{t('sales.form.labelMarginPct', { pct: marginPct })}</span>
                           <span className="font-mono tabular-nums">
                             {formatIDR(marginValue)}
                           </span>
@@ -2545,12 +2670,12 @@ export function OdooSalesFormSheet({
                 <div className="space-y-8">
                   <section>
                     <h3 className="text-[11px] font-bold tracking-wider uppercase text-slate-800 border-b border-slate-200 pb-1.5 mb-3">
-                      KONFIRMASI
+                      {t('sales.form.secConfirmation')}
                     </h3>
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Tanda tangan online
+                          {t('sales.form.labelOnlineSig')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2571,7 +2696,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Uang Muka
+                          {t('sales.form.labelDownPayment')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2 flex items-center gap-2">
@@ -2599,12 +2724,12 @@ export function OdooSalesFormSheet({
 
                   <section>
                     <h3 className="text-[11px] font-bold tracking-wider uppercase text-slate-800 border-b border-slate-200 pb-1.5 mb-3">
-                      PENAGIHAN
+                      {t('sales.form.secInvoicing')}
                     </h3>
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Posisi Fiskal
+                          {t('sales.form.labelFiscalPos')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2614,15 +2739,21 @@ export function OdooSalesFormSheet({
                             className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
                           >
                             <option value="">-</option>
-                            <option value="Reguler PKP (PPN 11%)">Reguler PKP (PPN 11%)</option>
-                            <option value="Bebas Pajak / Ekspor">Bebas Pajak / Ekspor</option>
-                            <option value="Non-PKP">Non-PKP</option>
+                            <option value="Reguler PKP (PPN 11%)">
+                              {t('sales.form.fpRegularPkp')}
+                            </option>
+                            <option value="Bebas Pajak / Ekspor">
+                              {t('sales.form.fpExportTaxFree')}
+                            </option>
+                            <option value="Non-PKP">{t('sales.form.fpNonPkp')}</option>
                           </select>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Metode Pembayaran</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelPaymentMethod')}
+                        </span>
                         <div className="col-span-2">
                           <select
                             value={paymentMethod}
@@ -2630,16 +2761,18 @@ export function OdooSalesFormSheet({
                             className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
                           >
                             <option value="">-</option>
-                            <option value="Transfer Bank / VA">Transfer Bank / VA</option>
-                            <option value="Giro Perusahaan">Giro Perusahaan</option>
-                            <option value="Tunai">Tunai</option>
+                            <option value="Transfer Bank / VA">
+                              {t('sales.form.pmBankTransfer')}
+                            </option>
+                            <option value="Giro Perusahaan">{t('sales.form.pmGiro')}</option>
+                            <option value="Tunai">{t('sales.form.pmCash')}</option>
                           </select>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Project
+                          {t('sales.form.labelProject')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2654,7 +2787,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Jurnal
+                          {t('sales.form.labelJournal')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2671,12 +2804,12 @@ export function OdooSalesFormSheet({
 
                   <section>
                     <h3 className="text-[11px] font-bold tracking-wider uppercase text-slate-800 border-b border-slate-200 pb-1.5 mb-3">
-                      PELACAKAN
+                      {t('sales.form.secTracking')}
                     </h3>
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Dokumen Sumber
+                          {t('sales.form.labelSourceDoc')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2691,7 +2824,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Kampanye
+                          {t('sales.form.labelCampaign')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2706,7 +2839,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-600 inline-flex items-center gap-1">
-                          Media
+                          {t('sales.form.labelMedia')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2721,7 +2854,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Sumber
+                          {t('sales.form.labelUtmSource')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2741,11 +2874,13 @@ export function OdooSalesFormSheet({
                 <div className="space-y-8">
                   <section>
                     <h3 className="text-[11px] font-bold tracking-wider uppercase text-slate-800 border-b border-slate-200 pb-1.5 mb-3">
-                      SALES
+                      {t('sales.form.secSales')}
                     </h3>
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Penjual</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelSalesperson')}
+                        </span>
                         <div className="col-span-2">
                           <input
                             type="text"
@@ -2758,22 +2893,32 @@ export function OdooSalesFormSheet({
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Tim Penjualan</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelSalesTeam')}
+                        </span>
                         <div className="col-span-2">
                           <select
                             value={salesTeam}
                             onChange={(e) => setSalesTeam(e.target.value)}
                             className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
                           >
-                            <option value="Penjualan">Penjualan</option>
-                            <option value="Penjualan Maklon B2B">Penjualan Maklon B2B</option>
-                            <option value="Penjualan OEM Herbal">Penjualan OEM Herbal</option>
+                            <option value="Penjualan">
+                              {t('sales.form.defaultSalesTeam')}
+                            </option>
+                            <option value="Penjualan Maklon B2B">
+                              {t('sales.form.teamMaklonB2b')}
+                            </option>
+                            <option value="Penjualan OEM Herbal">
+                              {t('sales.form.teamOemHerbal')}
+                            </option>
                           </select>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Template</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelTemplate')}
+                        </span>
                         <div className="col-span-2">
                           <select
                             disabled={!isEditable}
@@ -2798,7 +2943,9 @@ export function OdooSalesFormSheet({
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Referensi Pelanggan</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelClientRef')}
+                        </span>
                         <div className="col-span-2">
                           <input
                             type="text"
@@ -2810,7 +2957,9 @@ export function OdooSalesFormSheet({
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Label</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelTags')}
+                        </span>
                         <div className="col-span-2">
                           <input
                             type="text"
@@ -2825,12 +2974,12 @@ export function OdooSalesFormSheet({
 
                   <section>
                     <h3 className="text-[11px] font-bold tracking-wider uppercase text-slate-800 border-b border-slate-200 pb-1.5 mb-3">
-                      PENGIRIMAN
+                      {t('sales.form.secShipping')}
                     </h3>
                     <div className="space-y-3">
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Incoterm
+                          {t('sales.form.labelIncoterm')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2840,15 +2989,17 @@ export function OdooSalesFormSheet({
                             className="w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
                           >
                             <option value="">-</option>
-                            <option value="EXW">EXW - Ambil di Pabrik</option>
-                            <option value="DDP">DDP - Kirim ke Gudang Klien</option>
+                            <option value="EXW">{t('sales.form.incotermExw')}</option>
+                            <option value="DDP">{t('sales.form.incotermDdp')}</option>
                             <option value="FOB">FOB</option>
                           </select>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Lokasi Incoterm</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelIncotermLoc')}
+                        </span>
                         <div className="col-span-2">
                           <input
                             type="text"
@@ -2860,7 +3011,9 @@ export function OdooSalesFormSheet({
                       </div>
 
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <span className="font-semibold text-slate-800">Gudang</span>
+                        <span className="font-semibold text-slate-800">
+                          {t('sales.form.labelWarehouse')}
+                        </span>
                         <div className="col-span-2 text-slate-700">
                           {data.user.companyName}
                         </div>
@@ -2868,7 +3021,7 @@ export function OdooSalesFormSheet({
 
                       <div className="grid grid-cols-3 items-center gap-2">
                         <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                          Kebijakan Pengiriman
+                          {t('sales.form.labelShippingPolicy')}
                           <HelpCircle className="w-3 h-3 text-[#017E84]" />
                         </span>
                         <div className="col-span-2">
@@ -2878,10 +3031,10 @@ export function OdooSalesFormSheet({
                             className="w-full py-1 border-b border-slate-200 focus:border-[#2E7D32] focus:outline-none bg-transparent text-slate-800"
                           >
                             <option value="Secepatnya, dengan pesanan yang tertunda">
-                              Secepatnya, dengan pesanan yang tertunda
+                              {t('sales.form.shipAsapBackorder')}
                             </option>
                             <option value="Ketika semua produk siap">
-                              Ketika semua produk siap
+                              {t('sales.form.shipAllReady')}
                             </option>
                           </select>
                         </div>
@@ -2906,14 +3059,14 @@ export function OdooSalesFormSheet({
                 className="px-3 py-1.5 text-white font-semibold rounded transition-colors"
                 style={{ backgroundColor: accentColor }}
               >
-                Kirim pesan
+                {t('sales.form.chatterSendMessage')}
               </button>
               <button
                 type="button"
                 onClick={() => setChatterMode((m) => (m === 'note' ? 'closed' : 'note'))}
                 className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded transition-colors"
               >
-                Log catatan
+                {t('sales.form.chatterLogNote')}
               </button>
               <button
                 type="button"
@@ -2921,7 +3074,7 @@ export function OdooSalesFormSheet({
                 className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded transition-colors inline-flex items-center gap-1"
               >
                 <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                Aktivitas
+                {t('sales.form.chatterActivities')}
               </button>
             </div>
 
@@ -2929,7 +3082,7 @@ export function OdooSalesFormSheet({
               <button
                 type="button"
                 onClick={() => setChatterSearchOpen((o) => !o)}
-                title="Cari catatan"
+                title={t('sales.form.chatterSearchTitle')}
                 className="hover:text-slate-900"
               >
                 <Search className="w-3.5 h-3.5" />
@@ -2947,7 +3100,7 @@ export function OdooSalesFormSheet({
               type="text"
               value={chatterSearch}
               onChange={(e) => setChatterSearch(e.target.value)}
-              placeholder="Cari di riwayat chatter..."
+              placeholder={t('sales.form.chatterSearchPh')}
               className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded focus:outline-none focus:border-[#2E7D32]"
             />
           )}
@@ -2963,12 +3116,15 @@ export function OdooSalesFormSheet({
               <div className="flex items-center gap-1.5 font-semibold text-slate-700">
                 {chatterMode === 'note' ? (
                   <>
-                    <FileText className="w-3.5 h-3.5 text-amber-700" /> Catatan Internal
+                    <FileText className="w-3.5 h-3.5 text-amber-700" />{' '}
+                    {t('sales.form.chatterInternalNote')}
                   </>
                 ) : (
                   <>
-                    <MessageSquare className="w-3.5 h-3.5 text-[#2E7D32]" /> Kirim Pesan ke{' '}
-                    {activeClient?.name || 'Pelanggan'}
+                    <MessageSquare className="w-3.5 h-3.5 text-[#2E7D32]" />{' '}
+                    {t('sales.form.chatterSendMsgTo', {
+                      name: activeClient?.name || t('sales.form.labelCustomer'),
+                    })}
                   </>
                 )}
               </div>
@@ -2978,8 +3134,8 @@ export function OdooSalesFormSheet({
                 onChange={(e) => setChatterInput(e.target.value)}
                 placeholder={
                   chatterMode === 'note'
-                    ? 'Tulis catatan internal tim maklon...'
-                    : 'Tulis pesan untuk pelanggan...'
+                    ? t('sales.form.chatterNotePh')
+                    : t('sales.form.chatterMsgPh')
                 }
                 className="w-full p-2 bg-white border border-slate-300 rounded focus:outline-none focus:border-[#2E7D32]"
               />
@@ -2989,7 +3145,7 @@ export function OdooSalesFormSheet({
                   onClick={() => setChatterMode('closed')}
                   className="px-3 py-1 text-slate-600 hover:text-slate-900"
                 >
-                  Tutup
+                  {t('common.close')}
                 </button>
                 <button
                   type="button"
@@ -2997,7 +3153,7 @@ export function OdooSalesFormSheet({
                   className="px-3 py-1 text-white font-semibold rounded inline-flex items-center gap-1"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <Send className="w-3 h-3" /> Kirim
+                  <Send className="w-3 h-3" /> {t('sales.form.btnSend')}
                 </button>
               </div>
             </div>
@@ -3006,7 +3162,9 @@ export function OdooSalesFormSheet({
           <div>
             <div className="flex items-center gap-3 my-2">
               <div className="flex-1 h-px bg-slate-200" />
-              <span className="text-[11px] font-medium text-slate-400">Hari Ini</span>
+              <span className="text-[11px] font-medium text-slate-400">
+                {t('sales.form.chatterToday')}
+              </span>
               <div className="flex-1 h-px bg-slate-200" />
             </div>
 
@@ -3056,10 +3214,10 @@ export function OdooSalesFormSheet({
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Factory className="w-4 h-4 text-[#2E7D32]" />
-                  Buat Manufacturing Order (MO) — {selectedSo.orderNumber}
+                  {t('sales.form.moTitle', { doc: selectedSo.orderNumber })}
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Pilih formula BoM aktif per baris SO dan bagi menjadi beberapa batch produksi jika diperlukan. Kebutuhan bahan & PR shortage dihitung otomatis.
+                  {t('sales.form.moSubtitle')}
                 </p>
               </div>
               <button
@@ -3081,7 +3239,7 @@ export function OdooSalesFormSheet({
               {linkedMos.length > 0 && (
                 <div className="p-3 rounded bg-slate-50 border border-slate-200">
                   <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
-                    MO Terjadwal Sebelumnya ({linkedMos.length}):
+                    {t('sales.form.moPrevScheduled', { n: linkedMos.length })}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {linkedMos.map((m) => (
@@ -3113,15 +3271,18 @@ export function OdooSalesFormSheet({
                       <div>
                         <div className="font-semibold text-slate-900 text-sm">{line.productName}</div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
-                          Order: {formatQty(line.orderedQty)} {line.uom} · Sudah Dijadwalkan:{' '}
-                          {formatQty(line.scheduledAlready)} · Sisa:{' '}
+                          {t('sales.form.moOrderLabel')} {formatQty(line.orderedQty)} {line.uom} ·{' '}
+                          {t('sales.form.moScheduledLabel')} {formatQty(line.scheduledAlready)} ·{' '}
+                          {t('sales.form.moRemainingLabel')}{' '}
                           <span className="font-semibold text-[#2E7D32]">
                             {formatQty(line.remainingQty)} {line.uom}
                           </span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <label className="text-[11px] font-medium text-slate-600">BoM Aktif:</label>
+                        <label className="text-[11px] font-medium text-slate-600">
+                          {t('sales.form.moActiveBomLabel')}
+                        </label>
                         <select
                           value={line.bomId || ''}
                           onChange={(e) => {
@@ -3132,10 +3293,13 @@ export function OdooSalesFormSheet({
                           }}
                           className="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white"
                         >
-                          <option value="">-- Pilih BoM --</option>
+                          <option value="">{t('sales.form.moSelectBom')}</option>
                           {productBoms.map((b) => (
                             <option key={b.id} value={b.id}>
-                              {b.code} ({b.version || 'v1.0'}) {b.isActive !== false ? '★ Aktif' : `(${b.versionStatus || 'arsip'})`}
+                              {b.code} ({b.version || 'v1.0'}){' '}
+                              {b.isActive !== false
+                                ? t('sales.form.moBomActiveBadge')
+                                : `(${b.versionStatus || t('sales.form.moBomArchiveFallback')})`}
                             </option>
                           ))}
                         </select>
@@ -3144,16 +3308,16 @@ export function OdooSalesFormSheet({
 
                     {line.remainingQty <= 0 ? (
                       <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-3 py-2">
-                        Seluruh kuantitas baris SO ini sudah dibuatkan Manufacturing Order.
+                        {t('sales.form.moAllScheduled')}
                       </div>
                     ) : (
                       <div className="space-y-2">
                         <div className="grid grid-cols-[120px_140px_150px_1fr_70px] gap-2 text-[11px] font-semibold text-slate-600 px-1">
-                          <div>Qty Batch</div>
-                          <div>Tanggal Target</div>
-                          <div>No. Lot (Opsional)</div>
-                          <div>Catatan Batch</div>
-                          <div className="text-right">Aksi</div>
+                          <div>{t('sales.form.moColQtyBatch')}</div>
+                          <div>{t('sales.form.moColTargetDate')}</div>
+                          <div>{t('sales.form.moColLotOpt')}</div>
+                          <div>{t('sales.form.moColBatchNote')}</div>
+                          <div className="text-right">{t('sales.form.moColAction')}</div>
                         </div>
                         {line.batches.map((batch, bIdx) => (
                           <div
@@ -3204,7 +3368,7 @@ export function OdooSalesFormSheet({
                             />
                             <input
                               type="text"
-                              placeholder="Auto"
+                              placeholder={t('sales.form.moPhAuto')}
                               value={batch.batchLotNumber}
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -3225,7 +3389,7 @@ export function OdooSalesFormSheet({
                             />
                             <input
                               type="text"
-                              placeholder="Catatan produksi batch..."
+                              placeholder={t('sales.form.moPhBatchNote')}
                               value={batch.notes}
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -3262,7 +3426,7 @@ export function OdooSalesFormSheet({
                                   }
                                   className="px-2 py-1 text-rose-600 hover:bg-rose-50 rounded text-[11px]"
                                 >
-                                  Hapus
+                                  {t('common.delete')}
                                 </button>
                               )}
                             </div>
@@ -3295,14 +3459,18 @@ export function OdooSalesFormSheet({
                             }}
                             className="text-[#017E84] hover:underline font-medium text-[11px]"
                           >
-                            + Split Tambah Batch Produksi
+                            {t('sales.form.moAddSplitBatch')}
                           </button>
                           <div
                             className={`text-[11px] font-mono ${
                               plannedSum > line.remainingQty + 0.001 ? 'text-rose-600 font-semibold' : 'text-slate-600'
                             }`}
                           >
-                            Total direncanakan: {formatQty(plannedSum)} / {formatQty(line.remainingQty)} {line.uom}
+                            {t('sales.form.moTotalPlanned', {
+                              planned: formatQty(plannedSum),
+                              rem: formatQty(line.remainingQty),
+                              uom: line.uom,
+                            })}
                           </div>
                         </div>
                       </div>
@@ -3318,7 +3486,7 @@ export function OdooSalesFormSheet({
                 onClick={() => setMoPlannerOpen(false)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-white"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -3328,13 +3496,19 @@ export function OdooSalesFormSheet({
                   for (const line of moPlanLines) {
                     const activeBatches = line.batches.filter((b) => Number(b.qtyToProduce) > 0);
                     if (activeBatches.length > 0 && !line.bomId) {
-                      setMoPlannerError(`Produk "${line.productName}" belum memiliki BoM terpilih.`);
+                      setMoPlannerError(
+                        t('sales.form.valMoBomMissing', { name: line.productName })
+                      );
                       return;
                     }
                     const sum = activeBatches.reduce((s, b) => s + Number(b.qtyToProduce), 0);
                     if (sum > line.remainingQty + 0.001) {
                       setMoPlannerError(
-                        `Total batch (${sum}) melebihi sisa SO (${line.remainingQty}) untuk ${line.productName}.`
+                        t('sales.form.valMoExceedsRemaining', {
+                          sum,
+                          rem: line.remainingQty,
+                          name: line.productName,
+                        })
                       );
                       return;
                     }
@@ -3355,7 +3529,7 @@ export function OdooSalesFormSheet({
                     }))
                     .filter((p) => p.batches.length > 0);
                   if (plans.length === 0) {
-                    setMoPlannerError('Masukkan minimal 1 batch dengan kuantitas > 0.');
+                    setMoPlannerError(t('sales.form.valMoMinBatch'));
                     return;
                   }
                   const createdMoId = await onCreateMoFromSo(selectedSo.id, { plans });
@@ -3369,7 +3543,7 @@ export function OdooSalesFormSheet({
                 {busyId === `create-mo-so-${selectedSo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Terbitkan MO & Cek Bahan</span>
+                <span>{t('sales.form.moSubmitBtn')}</span>
               </button>
             </div>
           </div>

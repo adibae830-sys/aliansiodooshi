@@ -89,10 +89,10 @@ assert(
 );
 assert(
   queueSrc.includes('const shouldShowBanner = unprocessedCount > 0 && !dismissed;') &&
-    queueSrc.includes('PO Jasa Maklon Masuk dari Trading ({unprocessedCount} Belum Diproses)') &&
-    queueSrc.includes('Tinjau {unprocessedCount} PO') &&
-    queueSrc.includes('Riwayat PO Maklon') &&
-    queueSrc.includes('Buka / Buat Draft SO SHI'),
+    queueSrc.includes("t('sales.maklon.bannerTitle', { n: unprocessedCount })") &&
+    queueSrc.includes("t('sales.maklon.reviewPos', { n: unprocessedCount })") &&
+    queueSrc.includes("t('sales.maklon.tabHistory')") &&
+    queueSrc.includes("t('sales.maklon.openCreateDraft')"),
   'M6 TradingMaklonPoQueue implements auto-hide banner, single-row copy, review button, drawer, and history tab'
 );
 

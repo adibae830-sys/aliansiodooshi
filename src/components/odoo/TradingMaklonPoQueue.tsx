@@ -17,7 +17,8 @@ import type {
   PurchaseOrderLine,
   SalesOrder,
 } from '../../types/erp';
-import { formatIDR, formatQty, SO_STATE_LABEL } from '../../lib/format';
+import { formatIDR, formatQty, getStateLabel, SO_STATE_LABEL } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { findLinkedSoForPo } from '../../lib/tradingMaklonPos';
 import { UI_CONTRAST } from '../../lib/uiContrastTokens';
 
@@ -54,7 +55,8 @@ export interface TradingMaklonPoQueueProps {
 function summarizePoItems(
   po: PurchaseOrder,
   purchaseOrderLines: PurchaseOrderLine[],
-  productMap: Map<number, Pick<Product, 'id' | 'name'>>
+  productMap: Map<number, Pick<Product, 'id' | 'name'>>,
+  serviceFallback: string
 ): string {
   const poLines = purchaseOrderLines.filter((l) => l.purchaseOrderId === po.id);
   if (poLines.length > 0) {
@@ -62,7 +64,7 @@ function summarizePoItems(
       .map((l) => `${l.description} (${formatQty(Number(l.qtyOrdered))} ${l.uom})`)
       .join(', ');
   }
-  return `${productMap.get(po.productId ?? 0)?.name || 'Jasa Maklon'} (${formatQty(Number(po.qty))})`;
+  return `${productMap.get(po.productId ?? 0)?.name || serviceFallback} (${formatQty(Number(po.qty))})`;
 }
 
 export function TradingMaklonPoQueue({
@@ -86,7 +88,9 @@ export function TradingMaklonPoQueue({
   onOpenSalesOrder,
   onPoProcessed,
 }: TradingMaklonPoQueueProps) {
+  const { t, language } = useI18n();
   const [processingPoId, setProcessingPoId] = useState<number | null>(null);
+  const serviceFallback = t('sales.maklon.serviceFallback');
   const unprocessedCount = unprocessedPos.length;
   const processedCount = processedPos.length;
 
@@ -138,7 +142,7 @@ export function TradingMaklonPoQueue({
             <aside
               role="dialog"
               aria-modal="true"
-              aria-label="Antrean PO Jasa Maklon Masuk dari Trading"
+              aria-label={t('sales.maklon.drawerAria')}
               className="relative z-10 w-full max-w-xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl h-full flex flex-col text-xs"
             >
               {/* Drawer Header */}
@@ -152,19 +156,19 @@ export function TradingMaklonPoQueue({
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                      PO Jasa Maklon Masuk dari Trading
+                      {t('sales.maklon.title')}
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-300 truncate">
                       {unprocessedCount > 0
-                        ? `${unprocessedCount} PO belum diproses menjadi Draft SO PT SHI`
-                        : 'Seluruh PO Jasa Maklon sudah diproses'}
+                        ? t('sales.maklon.subtitlePending', { n: unprocessedCount })
+                        : t('sales.maklon.subtitleAllDone')}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onDrawerOpenChange(false)}
-                  aria-label="Tutup panel PO Maklon"
+                  aria-label={t('sales.maklon.closePanelAria')}
                   className="p-1.5 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-colors shrink-0"
                 >
                   <X className="w-4 h-4" />
@@ -183,7 +187,7 @@ export function TradingMaklonPoQueue({
                   }`}
                 >
                   <Inbox className="w-3.5 h-3.5" />
-                  <span>Belum Diproses</span>
+                  <span>{t('sales.maklon.tabUnprocessed')}</span>
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
                       unprocessedCount > 0
@@ -205,7 +209,7 @@ export function TradingMaklonPoQueue({
                   }`}
                 >
                   <History className="w-3.5 h-3.5" />
-                  <span>Riwayat PO Maklon</span>
+                  <span>{t('sales.maklon.tabHistory')}</span>
                   <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums bg-slate-100 text-slate-600">
                     {processedCount}
                   </span>
@@ -219,10 +223,10 @@ export function TradingMaklonPoQueue({
                     <div className="bg-white border border-slate-200 rounded-md p-8 text-center space-y-2.5">
                       <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                       <div className="text-sm font-semibold text-slate-900">
-                        Antrean Bersih
+                        {t('sales.maklon.emptyTitle')}
                       </div>
                       <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
-                        Semua PO Jasa Maklon dari Trading sudah dibuatkan Draft SO atau selesai diproses.
+                        {t('sales.maklon.emptyDesc')}
                       </p>
                       {processedCount > 0 && (
                         <button
@@ -231,7 +235,7 @@ export function TradingMaklonPoQueue({
                           className="mt-1 px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium inline-flex items-center gap-1.5"
                         >
                           <History className="w-3.5 h-3.5" />
-                          <span>Lihat Riwayat PO Maklon ({processedCount})</span>
+                          <span>{t('sales.maklon.viewHistoryBtn', { n: processedCount })}</span>
                         </button>
                       )}
                     </div>
@@ -240,7 +244,12 @@ export function TradingMaklonPoQueue({
                       const buyerCo = po.buyerCompanyId
                         ? companyMap.get(po.buyerCompanyId)
                         : undefined;
-                      const itemSummary = summarizePoItems(po, purchaseOrderLines, productMap);
+                      const itemSummary = summarizePoItems(
+                        po,
+                        purchaseOrderLines,
+                        productMap,
+                        serviceFallback
+                      );
                       const isBusy =
                         processingPoId === po.id || busyId === `shi-so-from-po-${po.id}`;
 
@@ -260,7 +269,7 @@ export function TradingMaklonPoQueue({
                                   {po.poNumber}
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/35 text-[10px] font-semibold">
-                                  Belum Diproses
+                                  {t('sales.maklon.badgeUnprocessed')}
                                 </span>
                               </div>
                               <div className="text-[11px] font-medium text-slate-700 truncate">
@@ -275,7 +284,7 @@ export function TradingMaklonPoQueue({
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                             <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                              Target: {po.expectedDate || '-'} · {formatIDR(po.totalCost)}
+                              {t('sales.maklon.targetLabel')}: {po.expectedDate || '-'} · {formatIDR(po.totalCost)}
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -288,7 +297,7 @@ export function TradingMaklonPoQueue({
                                   }}
                                   className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
                                 >
-                                  Lihat PO
+                                  {t('sales.maklon.viewPo')}
                                 </button>
                               )}
                               {onCreateShiSoFromPo && (
@@ -301,7 +310,9 @@ export function TradingMaklonPoQueue({
                                 >
                                   {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
                                   <span>
-                                    {isBusy ? 'Membuat Draft...' : 'Buka / Buat Draft SO SHI'}
+                                    {isBusy
+                                      ? t('sales.maklon.creatingDraft')
+                                      : t('sales.maklon.openCreateDraft')}
                                   </span>
                                 </button>
                               )}
@@ -313,20 +324,22 @@ export function TradingMaklonPoQueue({
                   )
                 ) : processedPos.length === 0 ? (
                   <div className="bg-white border border-slate-200 rounded-md p-8 text-center text-slate-500">
-                    Belum ada riwayat PO Jasa Maklon yang selesai diproses.
+                    {t('sales.maklon.historyEmpty')}
                   </div>
                 ) : (
                   processedPos.map((po) => {
                     const buyerCo = po.buyerCompanyId
                       ? companyMap.get(po.buyerCompanyId)
                       : undefined;
-                    const itemSummary = summarizePoItems(po, purchaseOrderLines, productMap);
+                    const itemSummary = summarizePoItems(
+                      po,
+                      purchaseOrderLines,
+                      productMap,
+                      serviceFallback
+                    );
                     const linkedSo = findLinkedSoForPo(po.id, salesOrders);
                     const soMeta = linkedSo
-                      ? SO_STATE_LABEL[linkedSo.state] || {
-                          label: linkedSo.state,
-                          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-                        }
+                      ? getStateLabel(SO_STATE_LABEL, linkedSo.state, language)
                       : null;
 
                     return (
@@ -361,7 +374,7 @@ export function TradingMaklonPoQueue({
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                           <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-                            Target: {po.expectedDate || '-'} · {formatIDR(po.totalCost)}
+                            {t('sales.maklon.targetLabel')}: {po.expectedDate || '-'} · {formatIDR(po.totalCost)}
                           </span>
                           <div className="flex items-center gap-1.5">
                             {onOpenPurchaseOrder && (
@@ -373,7 +386,7 @@ export function TradingMaklonPoQueue({
                                 }}
                                 className="px-2.5 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
                               >
-                                Lihat PO
+                                {t('sales.maklon.viewPo')}
                               </button>
                             )}
                             {linkedSo && onOpenSalesOrder && (
@@ -385,7 +398,7 @@ export function TradingMaklonPoQueue({
                                 }}
                                 className="px-2.5 py-1 text-[11px] font-semibold bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded inline-flex items-center gap-1"
                               >
-                                <span>Buka SO {linkedSo.orderNumber}</span>
+                                <span>{t('sales.maklon.openSo', { doc: linkedSo.orderNumber })}</span>
                                 <ChevronRight className="w-3 h-3" />
                               </button>
                             )}
@@ -407,17 +420,17 @@ export function TradingMaklonPoQueue({
       {shouldShowBanner && (
         <div
           role="region"
-          aria-label="Antrean PO Jasa Maklon Masuk dari Trading"
+          aria-label={t('sales.maklon.drawerAria')}
           className="mx-4 mb-2.5 bg-teal-50/90 border border-teal-200/90 dark:bg-emerald-950/60 dark:border-emerald-500/40 rounded-md px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs"
         >
           <div className="flex items-center gap-2 min-w-0">
             <Factory className="w-4 h-4 text-[#017E84] dark:text-emerald-300 shrink-0" />
             <span className="font-semibold text-slate-900 dark:text-emerald-100 truncate">
-              PO Jasa Maklon Masuk dari Trading ({unprocessedCount} Belum Diproses)
+              {t('sales.maklon.bannerTitle', { n: unprocessedCount })}
             </span>
             {hasNewItems && (
               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wide shrink-0">
-                Baru
+                {t('sales.maklon.badgeNew')}
               </span>
             )}
           </div>
@@ -440,7 +453,7 @@ export function TradingMaklonPoQueue({
                     busyId === `shi-so-from-po-${unprocessedPos[0].id}`) && (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   )}
-                <span>Terima PO Trading • Buat Draft SO Jasa Maklon PT SHI</span>
+                <span>{t('sales.maklon.bannerAction')}</span>
               </button>
             )}
 
@@ -452,14 +465,14 @@ export function TradingMaklonPoQueue({
               }}
               className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded whitespace-nowrap"
             >
-              Tinjau {unprocessedCount} PO
+              {t('sales.maklon.reviewPos', { n: unprocessedCount })}
             </button>
 
             <button
               type="button"
               onClick={onDismiss}
-              title="Sembunyikan untuk sesi ini"
-              aria-label="Sembunyikan banner PO Maklon untuk sesi ini"
+              title={t('sales.maklon.hideSession')}
+              aria-label={t('sales.maklon.hideBannerAria')}
               className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
