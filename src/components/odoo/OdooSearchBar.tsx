@@ -266,13 +266,13 @@ export function OdooSearchBar({
             ? 'Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit'
             : undefined
         }
-        className={`w-full min-h-[34px] flex flex-wrap items-center gap-1.5 px-2.5 py-1 border rounded-md bg-white transition-colors ${
+        className={`w-full min-h-[34px] flex flex-wrap items-center gap-1.5 px-2.5 py-1 border rounded-md bg-white dark:bg-slate-800/95 transition-colors ${
           open
-            ? 'border-[#2E7D32] ring-1 ring-[#2E7D32]/30'
-            : 'border-slate-300 hover:border-slate-400'
+            ? 'border-[#2E7D32] dark:border-emerald-400 ring-1 ring-[#2E7D32]/30 dark:ring-emerald-400/30'
+            : 'border-slate-300 dark:border-slate-600 hover:border-slate-400 dark:hover:border-slate-500'
         }`}
       >
-        <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 shrink-0" />
 
         {hasFilterColumn &&
           activeFilters.map((fk) => {
@@ -280,25 +280,25 @@ export function OdooSearchBar({
             return (
               <span
                 key={fk}
-                className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 bg-emerald-50 text-[11px] font-medium whitespace-nowrap"
+                className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-[11px] font-medium whitespace-nowrap"
               >
                 {shortTag ? (
                   <span className="px-1.5 py-0.5 bg-[#2E7D32] text-white font-bold leading-none flex items-center justify-center">
                     {shortTag}
                   </span>
                 ) : (
-                  <span className="pl-1.5 text-[#2E7D32] flex items-center">
+                  <span className="pl-1.5 text-[#2E7D32] dark:text-emerald-400 flex items-center">
                     <Filter className="w-2.5 h-2.5" />
                   </span>
                 )}
-                <span className="px-1.5 py-0.5 text-slate-800 leading-none">
+                <span className="px-1.5 py-0.5 text-slate-800 dark:text-emerald-200 leading-none">
                   {filterLabelMap.get(fk) || fk}
                 </span>
                 <button
                   type="button"
                   onClick={() => onToggleFilter(fk)}
                   aria-label={`Hapus filter ${filterLabelMap.get(fk) || fk}`}
-                  className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 leading-none"
+                  className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 leading-none"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -311,14 +311,14 @@ export function OdooSearchBar({
           customFilters.map((cf) => (
             <span
               key={cf.id}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/30 bg-emerald-50 text-emerald-800 text-[11px] font-medium whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-medium whitespace-nowrap"
             >
               <Filter className="w-2.5 h-2.5" />
               {cf.fieldLabel}: &quot;{cf.value}&quot;
               <button
                 type="button"
                 onClick={() => onRemoveCustomFilter(cf.id)}
-                className="hover:text-rose-700"
+                className="hover:text-rose-700 dark:hover:text-rose-400"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -326,13 +326,13 @@ export function OdooSearchBar({
           ))}
 
         {hasGroupColumn && groupBy && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 bg-teal-50 text-teal-800 text-[11px] font-medium whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 dark:border-teal-400/40 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 text-[11px] font-medium whitespace-nowrap">
             <Layers className="w-2.5 h-2.5" />
             {groupLabelMap.get(groupBy) || groupBy}
             <button
               type="button"
               onClick={() => onChangeGroupBy('')}
-              className="hover:text-rose-700"
+              className="hover:text-rose-700 dark:hover:text-rose-400"
             >
               <X className="w-3 h-3" />
             </button>
@@ -346,7 +346,7 @@ export function OdooSearchBar({
           onDoubleClick={hasPanel ? () => setOpen(true) : undefined}
           placeholder={placeholder}
           aria-label={placeholder}
-          className="flex-1 min-w-[90px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+          className="flex-1 min-w-[90px] text-xs bg-transparent focus:outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400"
         />
 
         {search && (
@@ -355,7 +355,7 @@ export function OdooSearchBar({
             onClick={() => onSearchChange('')}
             title="Hapus pencarian"
             aria-label="Hapus pencarian"
-            className="p-0.5 text-slate-400 hover:text-rose-600 rounded shrink-0"
+            className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -366,7 +366,7 @@ export function OdooSearchBar({
             type="button"
             onClick={() => setOpen((o) => !o)}
             title="Buka Filter, Dikelompokkan & Favorit (atau klik 2x kotak pencarian)"
-            className="p-0.5 text-slate-400 hover:text-[#017E84] rounded shrink-0"
+            className="p-0.5 text-slate-400 hover:text-[#017E84] dark:hover:text-teal-300 rounded shrink-0"
           >
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
@@ -376,13 +376,13 @@ export function OdooSearchBar({
       {/* Multi-Column Odoo Search Panel */}
       {hasPanel && open && (
         <div
-          className={`absolute left-1/2 -translate-x-1/2 top-full mt-1.5 ${panelWidthClass} bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs`}
+          className={`absolute left-1/2 -translate-x-1/2 top-full mt-1.5 ${panelWidthClass} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl z-50 grid grid-cols-1 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-700 text-xs`}
         >
           {/* COLUMN 1: FILTER */}
           {hasFilterColumn && (
           <div className="py-2.5 max-h-[75vh] overflow-y-auto">
-            <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-[#714B67]" />
+            <div className="px-3.5 pb-2 font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-[#714B67] dark:text-purple-300" />
               <span>Filter</span>
             </div>
 

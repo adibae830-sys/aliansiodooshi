@@ -36,7 +36,7 @@ export function OdooSelectionBar({
   printActions = [],
   menuActions = [],
   printLabel = 'Cetak',
-  menuLabel = 'Aksi',
+  menuLabel = 'Tindakan',
   disabled = false,
   className = '',
 }: OdooSelectionBarProps) {

@@ -1,10 +1,12 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Ban,
   BarChart2,
   Building2,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,12 +20,15 @@ import {
   Layers,
   List,
   Loader2,
+  Lock,
   Mail,
   MapPin,
   MoreVertical,
   Plus,
   Printer,
+  Receipt,
   Search,
+  Send,
   Settings,
   SlidersHorizontal,
   Star,
@@ -40,7 +45,8 @@ import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooExportDialog, ExportDialogField, ExportDialogTemplate } from './OdooExportDialog';
-import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { OdooListToolbar } from './OdooListToolbar';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { OdooSalesSubViews } from './OdooSalesSubViews';
@@ -1586,91 +1592,29 @@ export function OdooSalesView({
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Odoo Sales Control Panel */}
-      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Baru + Title / Form Breadcrumb + Save/Discard */}
-        <div className="flex items-center gap-2.5">
-          {showNewButton && (
-            <button
-              type="button"
-              onClick={handleNewAction}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                viewMode === 'form'
-                  ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
-                  : 'text-white'
-              }`}
-              style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
-            >
-              {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
-              Baru
-            </button>
-          )}
+      {/* Odoo Sales Control Panel (unified OdooListToolbar) */}
+      <OdooListToolbar
+        leftContent={
+          <div className="flex items-center gap-2.5">
+            {showNewButton && (
+              <button
+                type="button"
+                onClick={handleNewAction}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  viewMode === 'form'
+                    ? 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    : 'text-white'
+                }`}
+                style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
+              >
+                {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
+                Baru
+              </button>
+            )}
 
-          {viewMode === 'form' ? (
-            <div className="flex items-center gap-2">
-              <div className="leading-tight">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode('list');
-                    setSelectedSoId(null);
-                    setIsCreatingNew(false);
-                  }}
-                  className="text-[11px] font-medium text-[#017E84] hover:underline block"
-                >
-                  {subTitleMap[subMenu]}
-                </button>
-                <div className="flex items-center gap-1 text-xs font-semibold text-slate-900 font-mono">
-                  <span>{isCreatingNew ? 'Baru' : selectedSo?.orderNumber}</span>
-                  <div ref={actionsMenuRef} className="relative inline-block">
-                    <button
-                      type="button"
-                      onClick={() => setShowActionsMenu((p) => !p)}
-                      className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
-                      title="Aksi Dokumen"
-                    >
-                      <MoreVertical className="w-3.5 h-3.5" />
-                    </button>
-                    {showActionsMenu && (
-                      <div className="absolute left-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 text-xs font-sans font-normal">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowActionsMenu(false);
-                            openNewForm();
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                        >
-                          Buat Penawaran Baru
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowActionsMenu(false);
-                            setViewMode('list');
-                            setSelectedSoId(null);
-                            setIsCreatingNew(false);
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                        >
-                          Kembali ke Daftar
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {(isCreatingNew || selectedSo?.state === 'draft') && (
-                <div className="flex items-center gap-1 ml-1">
-                  <button
-                    type="button"
-                    onClick={() => setSaveSignal((s) => s + 1)}
-                    title="Simpan Penawaran"
-                    className="p-1.5 text-slate-600 hover:text-[#2E7D32] hover:bg-[#E9F5EC] rounded transition-colors"
-                  >
-                    <CloudUpload className="w-4 h-4" />
-                  </button>
+            {viewMode === 'form' ? (
+              <div className="flex items-center gap-2">
+                <div className="leading-tight">
                   <button
                     type="button"
                     onClick={() => {
@@ -1678,182 +1622,178 @@ export function OdooSalesView({
                       setSelectedSoId(null);
                       setIsCreatingNew(false);
                     }}
-                    title="Buang Perubahan & Kembali"
-                    className="p-1.5 text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
+                    className="text-[11px] font-medium text-[#017E84] dark:text-teal-400 hover:underline block"
                   >
-                    <X className="w-4 h-4" />
+                    {subTitleMap[subMenu]}
                   </button>
+                  <div className="flex items-center gap-1 text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
+                    <span>{isCreatingNew ? 'Baru' : selectedSo?.orderNumber}</span>
+                    <div ref={actionsMenuRef} className="relative inline-block">
+                      <button
+                        type="button"
+                        onClick={() => setShowActionsMenu((p) => !p)}
+                        className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded"
+                        title="Tindakan Dokumen"
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                      {showActionsMenu && (
+                        <div className="absolute left-0 top-full mt-1 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40 text-xs font-sans font-normal">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowActionsMenu(false);
+                              openNewForm();
+                            }}
+                            className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <span>Buat Penawaran Baru</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowActionsMenu(false);
+                              setViewMode('list');
+                              setSelectedSoId(null);
+                              setIsCreatingNew(false);
+                            }}
+                            className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <span>Kembali ke Daftar</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div ref={actionsMenuRef} className="flex items-center gap-1 relative">
-              <div className="text-sm font-semibold text-slate-900">
-                {subTitleMap[subMenu]}
+
+                {(isCreatingNew || selectedSo?.state === 'draft') && (
+                  <div className="flex items-center gap-1 ml-1">
+                    <button
+                      type="button"
+                      onClick={() => setSaveSignal((s) => s + 1)}
+                      title="Simpan Penawaran"
+                      className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-[#2E7D32] dark:hover:text-emerald-300 hover:bg-[#E9F5EC] dark:hover:bg-emerald-950/50 rounded transition-colors"
+                    >
+                      <CloudUpload className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('list');
+                        setSelectedSoId(null);
+                        setIsCreatingNew(false);
+                      }}
+                      title="Buang Perubahan & Kembali"
+                      className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
-              {isOrderListMenu && (
-                <button
-                  type="button"
-                  onClick={() => setShowActionsMenu((p) => !p)}
-                  className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
-                  title="Aksi Penawaran"
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {showActionsMenu && (
-                <div className="absolute left-0 top-full mt-1 w-48 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 text-xs">
+            ) : (
+              <div ref={actionsMenuRef} className="flex items-center gap-1 relative">
+                <h1 className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                  {subTitleMap[subMenu]}
+                </h1>
+                {isOrderListMenu && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowActionsMenu(false);
-                      openNewForm();
-                    }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                    onClick={() => setShowActionsMenu((p) => !p)}
+                    className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded"
+                    title="Tindakan Penawaran"
                   >
-                    Buat Penawaran Baru
+                    <MoreVertical className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowActionsMenu(false);
-                      setActiveFilters([]);
-                      setCustomFilters([]);
-                      setGroupBy('');
-                      setSearch('');
-                    }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                  >
-                    Reset Filter &amp; Pencarian
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Center Search Bar with Double-Click 3-Column Odoo Search Menu */}
-        {viewMode !== 'form' &&
-          !isReportMenu &&
-          !isConfigMenu &&
-          !isOrderListMenu &&
-          !isSubViewMenu && (
-          <OdooSearchBar
-            storageKey={`herbamaklon_sales_${subMenu}`}
-            accentColor={accentColor}
-            search={search}
-            onSearchChange={setSearch}
-            filterSections={
-              subMenu === 'products'
-                ? [
-                    [
-                      { key: 'client_owned', label: 'Produk Khusus Klien' },
-                      { key: 'general', label: 'Produk Umum' },
-                    ],
-                    [{ key: 'high_price', label: 'Harga Jual ≥ Rp 50.000' }],
-                  ]
-                : [
-                    [
-                      { key: 'companies', label: 'Perusahaan' },
-                      { key: 'has_bpom', label: 'Terdaftar BPOM' },
-                      { key: 'has_email', label: 'Memiliki Email' },
-                    ],
-                  ]
-            }
-            activeFilters={subFilters}
-            onToggleFilter={(k) =>
-              setSubFilters((prev) =>
-                prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
-              )
-            }
-            customFilterFields={
-              subMenu === 'products'
-                ? [
-                    { key: 'name', label: 'Nama Produk' },
-                    { key: 'sku', label: 'Referensi Internal (SKU)' },
-                    { key: 'uom', label: 'Satuan' },
-                  ]
-                : [
-                    { key: 'name', label: 'Nama Pelanggan' },
-                    { key: 'city', label: 'Kota' },
-                    { key: 'bpom', label: 'Prefix BPOM' },
-                  ]
-            }
-            customFilters={subCustomFilters}
-            onAddCustomFilter={(rule) =>
-              setSubCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
-            }
-            onRemoveCustomFilter={(id) =>
-              setSubCustomFilters((prev) => prev.filter((item) => item.id !== id))
-            }
-            groupOptions={
-              subMenu === 'products'
-                ? [
-                    { key: 'owner', label: 'Klien Pemilik' },
-                    { key: 'uom', label: 'Satuan (UoM)' },
-                  ]
-                : [
-                    { key: 'city', label: 'Kota' },
-                    { key: 'bpom', label: 'Status BPOM' },
-                  ]
-            }
-            groupBy={subGroupBy}
-            onChangeGroupBy={setSubGroupBy}
-            onApplyAll={({ filters, groupBy: g, query }) => {
-              setSubFilters(filters);
-              setSubGroupBy(g);
-              setSearch(query);
-            }}
-          />
-        )}
-
-        {viewMode !== 'form' &&
+                )}
+                {showActionsMenu && (
+                  <div className="absolute left-0 top-full mt-1 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionsMenu(false);
+                        openNewForm();
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <span>Buat Penawaran Baru</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionsMenu(false);
+                        setActiveFilters([]);
+                        setCustomFilters([]);
+                        setGroupBy('');
+                        setSearch('');
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                    >
+                      <X className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <span>Reset Filter &amp; Pencarian</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        }
+        selection={
+          viewMode !== 'form' &&
           !isReportMenu &&
           !isConfigMenu &&
           isOrderListMenu &&
-          soSelection.count > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-1.5 flex-1">
-              <OdooSelectionBar
-                count={soSelection.count}
-                onClear={soSelection.clear}
-                menuLabel="Tindakan"
-                primaryActions={[
+          soSelection.count > 0
+            ? {
+                count: soSelection.count,
+                onClear: soSelection.clear,
+                menuLabel: 'Tindakan',
+                primaryActions: [
                   {
                     id: 'bulk-invoice',
                     label: busyId === 'bulk-inv-so' ? 'Membuat Faktur...' : 'Buat Faktur',
                     disabled: busyId === 'bulk-inv-so',
-                    icon: busyId === 'bulk-inv-so' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : undefined,
+                    icon:
+                      busyId === 'bulk-inv-so' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Receipt className="w-3.5 h-3.5 shrink-0" />
+                      ),
                     onClick: async () => {
                       await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
                       soSelection.clear();
                     },
                   },
-                ]}
-                printActions={[
+                ],
+                printActions: [
                   {
                     id: 'print-so',
                     label: 'Cetak',
-                    icon: <Printer className="w-3.5 h-3.5" />,
+                    icon: <Printer className="w-3.5 h-3.5 shrink-0" />,
                     onClick: () => setShowPrintModal(true),
                   },
-                ]}
-                menuActions={[
+                ],
+                menuActions: [
                   {
                     id: 'export',
                     label: 'Ekspor',
-                    icon: <Upload className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => setShowExportModal(true),
                   },
                   {
                     id: 'spreadsheet-csv',
                     label: 'Masukkan di spreadsheet',
-                    icon: <Table2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    icon: <Table2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: exportQuickSpreadsheetCsv,
                   },
                   {
                     id: 'duplicate',
                     label: 'Gandakan',
-                    icon: <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    icon: <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: async () => {
                       await onDuplicateSo(selectedOrderList.map((o) => o.id));
                       soSelection.clear();
@@ -1863,12 +1803,13 @@ export function OdooSalesView({
                     id: 'delete',
                     label: 'Hapus',
                     danger: true,
-                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    icon: <Trash2 className="w-3.5 h-3.5 shrink-0" />,
                     onClick: () => setShowDeleteModal(true),
                   },
                   {
                     id: 'cancel',
                     label: 'Batal',
+                    icon: <Ban className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: async () => {
                       await onBulkCancelSo(selectedOrderList.map((o) => o.id));
                       soSelection.clear();
@@ -1877,6 +1818,7 @@ export function OdooSalesView({
                   {
                     id: 'create-invoice',
                     label: 'Buat faktur',
+                    icon: <Receipt className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: async () => {
                       await onCreateInvoiceForSo(selectedOrderList.map((o) => o.id));
                       soSelection.clear();
@@ -1885,6 +1827,7 @@ export function OdooSalesView({
                   {
                     id: 'followers',
                     label: 'Tambahkan/Hapus Pengikut',
+                    icon: <UserPlus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => {
                       setFollowerInput('');
                       setShowFollowersModal(true);
@@ -1893,6 +1836,7 @@ export function OdooSalesView({
                   {
                     id: 'email',
                     label: 'Kirim email',
+                    icon: <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => {
                       const orderNums = selectedOrderList.map((o) => o.orderNumber).join(', ');
                       setEmailSubject(`Penawaran & Order Maklon (${orderNums})`);
@@ -1905,6 +1849,7 @@ export function OdooSalesView({
                   {
                     id: 'mark-sent',
                     label: 'Tandai sebagai Terkirim',
+                    icon: <Send className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: async () => {
                       const readyIds = selectedOrderList
                         .filter((o) => o.state === 'ready' || o.state === 'in_production')
@@ -1935,6 +1880,7 @@ export function OdooSalesView({
                   {
                     id: 'confirm',
                     label: 'Konfirmasi Pesanan',
+                    icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
                     onClick: async () => {
                       const draftIds = selectedOrderList
                         .filter((o) => o.state === 'draft')
@@ -1950,6 +1896,7 @@ export function OdooSalesView({
                   {
                     id: 'close-invoicing',
                     label: 'Tutup Pemfakturan',
+                    icon: <Lock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
                     onClick: () => {
                       setClosedInvoicingIds((prev) => {
                         const next = { ...prev };
@@ -1965,568 +1912,282 @@ export function OdooSalesView({
                       soSelection.clear();
                     },
                   },
-                ]}
-              />
-            </div>
-          )}
-
-        {viewMode !== 'form' &&
-          !isReportMenu &&
-          !isConfigMenu &&
-          isOrderListMenu &&
-          selectedOrderList.length === 0 && (
-          <div ref={searchContainerRef} className="relative flex-1 max-w-xl mx-auto">
-            <div
-              onDoubleClick={() => setShowSearchMenu(true)}
-              title="Klik 2x untuk membuka menu Filter, Dikelompokkan & Favorit"
-              className={`w-full min-h-[32px] flex flex-wrap items-center gap-1.5 px-3 py-1 border rounded-full bg-white transition-colors ${
-                showSearchMenu
-                  ? 'border-[#017E84] ring-1 ring-[#017E84]/30'
-                  : 'border-[#017E84]/45 hover:border-[#017E84]'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-
-              {isOrderListMenu &&
-                activeFilters.map((fk) => (
-                  <span
-                    key={fk}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
-                  >
-                    <Filter className="w-2.5 h-2.5" />
-                    {FILTER_LABELS[fk]}
-                    <button
-                      type="button"
-                      onClick={() => toggleFilter(fk)}
-                      className="hover:text-rose-700"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-
-              {isOrderListMenu &&
-                customFilters.map((cf) => (
-                  <span
-                    key={cf.id}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E7D32]/12 text-[#2E7D32] text-[11px] font-medium whitespace-nowrap"
-                  >
-                    <Filter className="w-2.5 h-2.5" />
-                    {cf.field}: &quot;{cf.value}&quot;
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCustomFilters((prev) => prev.filter((item) => item.id !== cf.id))
-                      }
-                      className="hover:text-rose-700"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-
-              {isOrderListMenu && groupBy && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#017E84]/12 text-[#017E84] text-[11px] font-medium whitespace-nowrap">
-                  <Layers className="w-2.5 h-2.5" />
-                  {GROUP_LABELS[groupBy] || groupBy.replace('custom:', '')}
-                  <button
-                    type="button"
-                    onClick={() => setGroupBy('')}
-                    className="hover:text-rose-700"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
+                ],
+              }
+            : undefined
+        }
+        searchBar={
+          viewMode !== 'form' && !isReportMenu && !isConfigMenu && !isSubViewMenu ? (
+            isOrderListMenu ? (
+              <OdooSearchBar
+                storageKey={`herbamaklon_sales_${subMenu}`}
+                accentColor={accentColor}
+                search={search}
+                onSearchChange={(val) => {
+                  setSearch(val);
                   setPage(0);
                 }}
-                onDoubleClick={() => setShowSearchMenu(true)}
-                placeholder="Cari ..."
-                className="flex-1 min-w-[100px] text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+                filterSections={[
+                  [{ key: 'my_quotations', label: FILTER_LABELS.my_quotations }],
+                  [
+                    { key: 'quotations_only', label: FILTER_LABELS.quotations_only },
+                    { key: 'sales_orders', label: FILTER_LABELS.sales_orders },
+                    { key: 'not_cancelled', label: FILTER_LABELS.not_cancelled },
+                  ],
+                  [
+                    { key: 'to_confirm', label: FILTER_LABELS.to_confirm },
+                    { key: 'to_deliver', label: FILTER_LABELS.to_deliver },
+                    { key: 'to_invoice', label: FILTER_LABELS.to_invoice },
+                    { key: 'to_upsell', label: FILTER_LABELS.to_upsell },
+                  ],
+                  [
+                    {
+                      key: 'created_date',
+                      label: 'Tanggal dibuat',
+                      children: [
+                        { key: 'created_today', label: 'Hari Ini' },
+                        { key: 'created_7d', label: '7 Hari Terakhir' },
+                        { key: 'created_month', label: 'Bulan Ini' },
+                        { key: 'created_year', label: 'Tahun Ini' },
+                      ],
+                    },
+                    { key: 'expired', label: FILTER_LABELS.expired },
+                  ],
+                ]}
+                activeFilters={activeFilters}
+                onToggleFilter={(k) => toggleFilter(k as SalesFilterKey)}
+                customFilterFields={[
+                  { key: 'client', label: 'Pelanggan' },
+                  { key: 'orderNumber', label: 'Nomor' },
+                  { key: 'product', label: 'Produk' },
+                  { key: 'status', label: 'Status' },
+                ]}
+                customFilters={customFilters.map((cf) => ({
+                  id: cf.id,
+                  field: cf.field,
+                  fieldLabel:
+                    cf.field === 'client'
+                      ? 'Pelanggan'
+                      : cf.field === 'orderNumber'
+                        ? 'Nomor'
+                        : cf.field === 'product'
+                          ? 'Produk'
+                          : 'Status',
+                  value: cf.value,
+                }))}
+                onAddCustomFilter={(rule) => {
+                  const v = rule.value.trim();
+                  if (!v) return;
+                  setPage(0);
+                  setCustomFilters((prev) => [
+                    ...prev,
+                    {
+                      id: `cf-${Date.now()}`,
+                      field: rule.field as CustomFilterRule['field'],
+                      value: v,
+                    },
+                  ]);
+                }}
+                onRemoveCustomFilter={(id) =>
+                  setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+                }
+                groupOptions={[
+                  { key: 'salesperson', label: 'Penjual' },
+                  { key: 'client', label: 'Pelanggan' },
+                  {
+                    key: 'order_date_grp',
+                    label: 'Tanggal Order',
+                    children: [
+                      { key: 'orderDate_year', label: 'Tahun' },
+                      { key: 'orderDate_month', label: 'Bulan' },
+                      { key: 'orderDate_day', label: 'Hari' },
+                    ],
+                  },
+                  { key: 'paymentMethod', label: 'Metode Pembayaran' },
+                  { key: 'status', label: 'Status', section: 'custom' },
+                  { key: 'invoiceStatus', label: 'Status Faktur', section: 'custom' },
+                  { key: 'product', label: 'Produk Maklon', section: 'custom' },
+                  { key: 'dpPercent', label: 'Termin DP', section: 'custom' },
+                  ...customFields.map((cf) => ({
+                    key: `custom:${cf}`,
+                    label: cf,
+                    section: 'custom' as const,
+                  })),
+                ]}
+                groupBy={groupBy}
+                onChangeGroupBy={(g) => setGroupBy(g as SalesGroupByKey)}
+                onApplyAll={({ filters, groupBy: g, query }) => {
+                  setPage(0);
+                  setActiveFilters(filters as SalesFilterKey[]);
+                  setGroupBy(g as SalesGroupByKey);
+                  setSearch(query);
+                }}
               />
-
-              {isOrderListMenu && (
-                <button
-                  type="button"
-                  onClick={() => setShowSearchMenu((o) => !o)}
-                  title="Buka Filter, Pengelompokan & Favorit (atau klik 2x kotak pencarian)"
-                  className="p-0.5 text-slate-400 hover:text-[#017E84] rounded"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* 3-COLUMN ODOO SEARCH PANEL (Matches image_3c47c250.png) */}
-            {isOrderListMenu && showSearchMenu && (
-              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[min(95vw,690px)] bg-white border border-slate-200 rounded-md shadow-xl z-50 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
-                {/* COLUMN 1: FILTER */}
-                <div className="py-2.5">
-                  <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                    <Filter className="w-3.5 h-3.5 text-[#714B67]" />
-                    <span>Filter</span>
-                  </div>
-
+            ) : (
+              <OdooSearchBar
+                storageKey={`herbamaklon_sales_${subMenu}`}
+                accentColor={accentColor}
+                search={search}
+                onSearchChange={setSearch}
+                filterSections={
+                  subMenu === 'products'
+                    ? [
+                        [
+                          { key: 'client_owned', label: 'Produk Khusus Klien' },
+                          { key: 'general', label: 'Produk Umum' },
+                        ],
+                        [{ key: 'high_price', label: 'Harga Jual ≥ Rp 50.000' }],
+                      ]
+                    : [
+                        [
+                          { key: 'companies', label: 'Perusahaan' },
+                          { key: 'has_bpom', label: 'Terdaftar BPOM' },
+                          { key: 'has_email', label: 'Memiliki Email' },
+                        ],
+                      ]
+                }
+                activeFilters={subFilters}
+                onToggleFilter={(k) =>
+                  setSubFilters((prev) =>
+                    prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]
+                  )
+                }
+                customFilterFields={
+                  subMenu === 'products'
+                    ? [
+                        { key: 'name', label: 'Nama Produk' },
+                        { key: 'sku', label: 'Referensi Internal (SKU)' },
+                        { key: 'uom', label: 'Satuan' },
+                      ]
+                    : [
+                        { key: 'name', label: 'Nama Pelanggan' },
+                        { key: 'city', label: 'Kota' },
+                        { key: 'bpom', label: 'Prefix BPOM' },
+                      ]
+                }
+                customFilters={subCustomFilters}
+                onAddCustomFilter={(rule) =>
+                  setSubCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+                }
+                onRemoveCustomFilter={(id) =>
+                  setSubCustomFilters((prev) => prev.filter((item) => item.id !== id))
+                }
+                groupOptions={
+                  subMenu === 'products'
+                    ? [
+                        { key: 'owner', label: 'Klien Pemilik' },
+                        { key: 'uom', label: 'Satuan (UoM)' },
+                      ]
+                    : [
+                        { key: 'city', label: 'Kota' },
+                        { key: 'bpom', label: 'Status BPOM' },
+                      ]
+                }
+                groupBy={subGroupBy}
+                onChangeGroupBy={setSubGroupBy}
+                onApplyAll={({ filters, groupBy: g, query }) => {
+                  setSubFilters(filters);
+                  setSubGroupBy(g);
+                  setSearch(query);
+                }}
+              />
+            )
+          ) : undefined
+        }
+        rightContent={
+          isOrderListMenu && viewMode !== 'form' ? (
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <span className="font-mono tabular-nums whitespace-nowrap">
+                  {rangeStart}-{rangeEnd} / {totalFiltered}
+                </span>
+                <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
                   <button
                     type="button"
-                    onClick={() => toggleFilter('my_quotations')}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    disabled={safePage <= 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                   >
-                    <span>Penawaran Saya</span>
-                    {activeFilters.includes('my_quotations') && (
-                      <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
-                    )}
+                    <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
-                  <div className="space-y-0.5">
-                    {(
-                      ['quotations_only', 'sales_orders', 'not_cancelled'] as SalesFilterKey[]
-                    ).map((fk) => (
-                      <button
-                        key={fk}
-                        type="button"
-                        onClick={() => toggleFilter(fk)}
-                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                      >
-                        <span>{FILTER_LABELS[fk]}</span>
-                        {activeFilters.includes(fk) && (
-                          <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
-                  <div className="space-y-0.5">
-                    {(
-                      ['to_confirm', 'to_deliver', 'to_invoice', 'to_upsell'] as SalesFilterKey[]
-                    ).map((fk) => (
-                      <button
-                        key={fk}
-                        type="button"
-                        onClick={() => toggleFilter(fk)}
-                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                      >
-                        <span>{FILTER_LABELS[fk]}</span>
-                        {activeFilters.includes(fk) && (
-                          <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCreatedDateSub((s) => !s)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>Tanggal dibuat</span>
-                      <span className="text-[10px] text-slate-500">
-                        {showCreatedDateSub ? '▾' : '▸'}
-                      </span>
-                    </button>
-                    {showCreatedDateSub && (
-                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                        {(
-                          [
-                            { k: 'created_today', label: 'Hari Ini' },
-                            { k: 'created_7d', label: '7 Hari Terakhir' },
-                            { k: 'created_month', label: 'Bulan Ini' },
-                            { k: 'created_year', label: 'Tahun Ini' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.k}
-                            type="button"
-                            onClick={() => toggleFilter(opt.k)}
-                            className="w-full py-0.5 text-left hover:text-[#2E7D32] flex items-center justify-between text-slate-600"
-                          >
-                            <span>{opt.label}</span>
-                            {activeFilters.includes(opt.k) && (
-                              <Check className="w-3 h-3 text-[#2E7D32]" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
                   <button
                     type="button"
-                    onClick={() => toggleFilter('expired')}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                   >
-                    <span>Kedaluwarsa</span>
-                    {activeFilters.includes('expired') && (
-                      <Check className="w-3.5 h-3.5 text-[#2E7D32]" />
-                    )}
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </button>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
-                  <button
-                    type="button"
-                    onClick={() => setShowCustomFilterForm((v) => !v)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 font-medium text-slate-700"
-                  >
-                    Filter Kustom...
-                  </button>
-
-                  {showCustomFilterForm && (
-                    <div className="px-3.5 pt-2 pb-1 space-y-1.5 bg-slate-50 border-t border-slate-100 mt-1">
-                      <select
-                        value={customFilterField}
-                        onChange={(e) =>
-                          setCustomFilterField(e.target.value as CustomFilterRule['field'])
-                        }
-                        className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                      >
-                        <option value="client">Pelanggan</option>
-                        <option value="orderNumber">Nomor</option>
-                        <option value="product">Produk</option>
-                        <option value="status">Status</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={customFilterVal}
-                        onChange={(e) => setCustomFilterVal(e.target.value)}
-                        placeholder="Mengandung teks..."
-                        className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={addCustomFilter}
-                        className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                        style={{ backgroundColor: accentColor }}
-                      >
-                        Terapkan Filter
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
-                <div className="py-2.5">
-                  <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#017E84]" />
-                    <span>Dikelompokkan berdasarkan</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGroupBy((g) => (g === 'salesperson' ? '' : 'salesperson'))
-                    }
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Penjual</span>
-                    {groupBy === 'salesperson' && (
-                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setGroupBy((g) => (g === 'client' ? '' : 'client'))}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Pelanggan</span>
-                    {groupBy === 'client' && (
-                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                    )}
-                  </button>
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setShowOrderDateGroupSub((s) => !s)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>Tanggal Order</span>
-                      <span className="text-[10px] text-slate-500">
-                        {showOrderDateGroupSub ? '▾' : '▸'}
-                      </span>
-                    </button>
-                    {showOrderDateGroupSub && (
-                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                        {(
-                          [
-                            { k: 'orderDate_year', label: 'Tahun' },
-                            { k: 'orderDate_month', label: 'Bulan' },
-                            { k: 'orderDate_day', label: 'Hari' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.k}
-                            type="button"
-                            onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
-                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                          >
-                            <span>{opt.label}</span>
-                            {groupBy === opt.k && (
-                              <Check className="w-3 h-3 text-[#017E84]" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGroupBy((g) => (g === 'paymentMethod' ? '' : 'paymentMethod'))
-                    }
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                  >
-                    <span>Metode Pembayaran</span>
-                    {groupBy === 'paymentMethod' && (
-                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
-                    )}
-                  </button>
-
-                  <div className="my-1.5 border-t border-slate-100" />
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomGroupSub((s) => !s)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>Kelompok Kustom</span>
-                      <span className="text-[10px] text-slate-500">
-                        {showCustomGroupSub ? '▾' : '▸'}
-                      </span>
-                    </button>
-                    {showCustomGroupSub && (
-                      <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                        {(
-                          [
-                            { k: 'status', label: 'Status' },
-                            { k: 'invoiceStatus', label: 'Status Faktur' },
-                            { k: 'product', label: 'Produk Maklon' },
-                            { k: 'dpPercent', label: 'Termin DP' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.k}
-                            type="button"
-                            onClick={() => setGroupBy((g) => (g === opt.k ? '' : opt.k))}
-                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                          >
-                            <span>{opt.label}</span>
-                            {groupBy === opt.k && (
-                              <Check className="w-3 h-3 text-[#017E84]" />
-                            )}
-                          </button>
-                        ))}
-                        {customFields.map((cf) => (
-                          <button
-                            key={cf}
-                            type="button"
-                            onClick={() =>
-                              setGroupBy((g) =>
-                                g === `custom:${cf}` ? '' : (`custom:${cf}` as SalesGroupByKey)
-                              )
-                            }
-                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                          >
-                            <span>{cf}</span>
-                            {groupBy === `custom:${cf}` && (
-                              <Check className="w-3 h-3 text-[#017E84]" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* COLUMN 3: FAVORIT */}
-                <div className="py-2.5 flex flex-col justify-between">
-                  <div>
-                    <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
-                      <span>Favorit</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowSaveFavForm((s) => !s)}
-                      className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
-                    >
-                      <span>Save search</span>
-                      <span className="text-[10px] text-slate-500">▾</span>
-                    </button>
-
-                    {showSaveFavForm && (
-                      <div className="px-3.5 py-2 bg-slate-50 border-y border-slate-100 space-y-1.5 mt-1">
-                        <input
-                          type="text"
-                          value={favNameInput}
-                          onChange={(e) => setFavNameInput(e.target.value)}
-                          placeholder="Nama pencarian favorit..."
-                          className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={saveFavoriteSearch}
-                          className="w-full py-1 rounded text-[11px] font-semibold text-white"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          Simpan
-                        </button>
-                      </div>
-                    )}
-
-                    {favorites.length > 0 && (
-                      <div className="mt-1.5 divide-y divide-slate-100">
-                        {favorites.map((fav) => (
-                          <div
-                            key={fav.id}
-                            className="px-3.5 py-1 flex items-center justify-between hover:bg-slate-50"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => applyFavorite(fav)}
-                              className="text-left text-slate-700 hover:text-[#2E7D32] truncate flex-1"
-                            >
-                              {fav.name}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFavorites((prev) => prev.filter((f) => f.id !== fav.id))
-                              }
-                              className="text-slate-400 hover:text-rose-600 ml-2"
-                              title="Hapus"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="px-3.5 pt-3 border-t border-slate-100 mt-3 text-[11px] text-slate-400">
-                    Tips: Klik 2x bilah pencarian kapan saja untuk membuka menu ini.
-                  </div>
                 </div>
               </div>
-            )}
-          </div>
-        )}
 
-        {/* Right: Pager + Multi-View Switcher (matching image_f51d7ab5.png) OR Form Pager */}
-        {isOrderListMenu && viewMode !== 'form' && (
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
+                {(
+                  [
+                    { id: 'list', title: 'Daftar', icon: List },
+                    { id: 'kanban', title: 'Kanban', icon: Columns3 },
+                    { id: 'map', title: 'Sebaran Wilayah', icon: MapPin },
+                    { id: 'calendar', title: 'Kalender Pengiriman', icon: Calendar },
+                    { id: 'pivot', title: 'Tabel Pivot', icon: Table2 },
+                    { id: 'chart', title: 'Grafik Penjualan', icon: BarChart2 },
+                    { id: 'activity', title: 'Jadwal Aktivitas', icon: Clock },
+                  ] as const
+                ).map((v, idx) => {
+                  const Icon = v.icon;
+                  const active = viewMode === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      title={v.title}
+                      onClick={() => setViewMode(v.id)}
+                      className={`p-1.5 transition-colors ${
+                        idx > 0 ? 'border-l border-slate-300 dark:border-slate-600' : ''
+                      } ${
+                        active
+                          ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
+                          : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : isOrderListMenu && viewMode === 'form' && !isCreatingNew && selectedSo ? (
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 shrink-0">
               <span className="font-mono tabular-nums">
-                {rangeStart}-{rangeEnd} / {totalFiltered}
+                {currentIdx + 1} / {data.salesOrders.length}
               </span>
-              <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
+              <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
                 <button
                   type="button"
-                  disabled={safePage <= 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="p-1.5 hover:bg-slate-100 disabled:opacity-40"
+                  disabled={currentIdx <= 0}
+                  onClick={() => {
+                    if (currentIdx > 0) setSelectedSoId(data.salesOrders[currentIdx - 1].id);
+                  }}
+                  className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                  className="p-1.5 border-l border-slate-300 hover:bg-slate-100 disabled:opacity-40"
+                  disabled={currentIdx < 0 || currentIdx >= data.salesOrders.length - 1}
+                  onClick={() => {
+                    if (currentIdx < data.salesOrders.length - 1) {
+                      setSelectedSoId(data.salesOrders[currentIdx + 1].id);
+                    }
+                  }}
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
-
-            <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
-              {(
-                [
-                  { id: 'list', title: 'Daftar', icon: List },
-                  { id: 'kanban', title: 'Kanban', icon: Columns3 },
-                  { id: 'map', title: 'Sebaran Wilayah', icon: MapPin },
-                  { id: 'calendar', title: 'Kalender Pengiriman', icon: Calendar },
-                  { id: 'pivot', title: 'Tabel Pivot', icon: Table2 },
-                  { id: 'chart', title: 'Grafik Penjualan', icon: BarChart2 },
-                  { id: 'activity', title: 'Jadwal Aktivitas', icon: Clock },
-                ] as const
-              ).map((v, idx) => {
-                const Icon = v.icon;
-                const active = viewMode === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    title={v.title}
-                    onClick={() => setViewMode(v.id)}
-                    className={`p-1.5 transition-colors ${
-                      idx > 0 ? 'border-l border-slate-300' : ''
-                    } ${
-                      active
-                        ? 'bg-slate-200 text-slate-900'
-                        : 'bg-white text-slate-500 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {isOrderListMenu && viewMode === 'form' && !isCreatingNew && selectedSo && (
-          <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
-            <span className="font-mono tabular-nums">
-              {currentIdx + 1} / {data.salesOrders.length}
-            </span>
-            <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
-              <button
-                type="button"
-                disabled={currentIdx <= 0}
-                onClick={() => {
-                  if (currentIdx > 0) setSelectedSoId(data.salesOrders[currentIdx - 1].id);
-                }}
-                className="p-1.5 hover:bg-slate-100 disabled:opacity-40"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={currentIdx < 0 || currentIdx >= data.salesOrders.length - 1}
-                onClick={() => {
-                  if (currentIdx < data.salesOrders.length - 1) {
-                    setSelectedSoId(data.salesOrders[currentIdx + 1].id);
-                  }
-                }}
-                className="p-1.5 border-l border-slate-300 hover:bg-slate-100 disabled:opacity-40"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Body */}
       <div

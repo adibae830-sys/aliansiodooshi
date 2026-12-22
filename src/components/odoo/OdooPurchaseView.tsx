@@ -4,15 +4,18 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Ban,
   BarChart3,
   Building2,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
+  Copy,
   Download,
   ExternalLink,
   Factory,
@@ -21,12 +24,16 @@ import {
   List,
   Loader2,
   Lock,
+  Mail,
   MessageCircle,
   MoreVertical,
+  Plus,
   Printer,
   Receipt,
+  Send,
   SlidersHorizontal,
   Star,
+  Table2,
   Trash2,
   Upload,
   X,
@@ -49,6 +56,8 @@ import {
 } from '../../lib/format';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
+import { UI_CONTRAST } from '../../lib/uiContrastTokens';
+import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { OdooAppKey } from './OdooAppSwitcher';
 import {
   OdooPurchaseFormSheet,
@@ -57,7 +66,8 @@ import {
 } from './OdooPurchaseFormSheet';
 import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
 import { OdooExportDialog, ExportDialogField } from './OdooExportDialog';
-import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { OdooListToolbar } from './OdooListToolbar';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
@@ -313,6 +323,9 @@ export function OdooPurchaseView({
     'all' | 'rfq' | 'sent' | 'late_rfq' | 'unacked' | 'late_receipt'
   >('all');
   const [kpiScope, setKpiScope] = useState<'all' | 'mine'>('all');
+  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
+  const kpiMenuRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
 
   // Column configurator (persisted in localStorage)
@@ -323,7 +336,9 @@ export function OdooPurchaseView({
   const [rfqDateSort, setRfqDateSort] = useState<'none' | 'desc' | 'asc'>('none');
 
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
-  const [bulkBusy, setBulkBusy] = useState<'bills' | 'delete' | 'pdf_po' | 'pdf_rfq' | null>(null);
+  const [bulkBusy, setBulkBusy] = useState<
+    'bills' | 'delete' | 'pdf_po' | 'pdf_rfq' | 'duplicate' | 'cancel' | 'send' | 'confirm' | 'email' | null
+  >(null);
   const [bulkNotice, setBulkNotice] = useState<{
     tone: 'success' | 'error';
     text: string;
@@ -331,6 +346,9 @@ export function OdooPurchaseView({
   const [showExportModal, setShowExportModal] = useState(false);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
   const [bulkResultModal, setBulkResultModal] = useState<{
     title: string;
     summary: string;
@@ -341,6 +359,17 @@ export function OdooPurchaseView({
       message: string;
     }>;
   } | null>(null);
+
+  useEffect(() => {
+    if (!showKpiRangeMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (kpiMenuRef.current && !kpiMenuRef.current.contains(e.target as Node)) {
+        setShowKpiRangeMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showKpiRangeMenu]);
 
   const togglePoCol = (key: PoColKey) => {
     setColVisibility((prev) => {
@@ -518,9 +547,35 @@ export function OdooPurchaseView({
     return map;
   }, [data.invoices]);
 
+  const thirtyDaysAgoMs = todayDateObj.getTime() - 30 * 86400000;
+  const kpiRangeStartMs =
+    kpiRange === '7d'
+      ? sevenDaysAgoMs
+      : kpiRange === '30d'
+        ? thirtyDaysAgoMs
+        : kpiRange === 'month'
+          ? new Date(todayDateObj.getFullYear(), todayDateObj.getMonth(), 1).getTime()
+          : 0;
+  const kpiRangeLabel =
+    kpiRange === '7d'
+      ? '7 hari terakhir'
+      : kpiRange === '30d'
+        ? '30 hari terakhir'
+        : kpiRange === 'month'
+          ? 'Bulan ini'
+          : 'Semua waktu';
+  const kpiPeriodSuffix =
+    kpiRange === '7d'
+      ? '7 Hari Terakhir'
+      : kpiRange === '30d'
+        ? '30 Hari Terakhir'
+        : kpiRange === 'month'
+          ? 'Bulan Ini'
+          : 'Semua Waktu';
+
   const poAuditMetrics = useMemo(() => {
     const confirmTsByPoId = new Map<number, number>();
-    const sentLast7DaysPoIds = new Set<number>();
+    const sentInRangePoIds = new Set<number>();
     for (const log of data.auditLogs || []) {
       if (log.entityType !== 'purchase_order' || !log.entityId || !log.createdAt) continue;
       const ts = new Date(log.createdAt).getTime();
@@ -529,14 +584,14 @@ export function OdooPurchaseView({
         const prev = confirmTsByPoId.get(log.entityId);
         if (prev === undefined || ts < prev) confirmTsByPoId.set(log.entityId, ts);
       }
-      if (log.action === 'send_po' && ts >= sevenDaysAgoMs) {
-        sentLast7DaysPoIds.add(log.entityId);
+      if (log.action === 'send_po' && ts >= kpiRangeStartMs) {
+        sentInRangePoIds.add(log.entityId);
       }
     }
-    return { confirmTsByPoId, sentLast7DaysPoIds };
-  }, [data.auditLogs, sevenDaysAgoMs]);
+    return { confirmTsByPoId, sentInRangePoIds };
+  }, [data.auditLogs, kpiRangeStartMs]);
 
-  // Odoo 19 KPI matrix (All RFQs vs My RFQs)
+  // Odoo 19 KPI matrix (Semua RFQ vs RFQ Saya)
   const myPos = data.purchaseOrders.filter(isMyPo);
   const countAllToSend = data.purchaseOrders.filter((p) => p.state === 'rfq').length;
   const countAllWaiting = data.purchaseOrders.filter((p) => p.state === 'sent').length;
@@ -545,9 +600,9 @@ export function OdooPurchaseView({
   const countMyWaiting = myPos.filter((p) => p.state === 'sent').length;
   const countMyLate = myPos.filter(isLateRfqPo).length;
 
-  // Odoo 19 Right 4 KPI metrics (all computed from real data)
+  // Odoo 19 Right 4 KPI metrics (real data, respects kpiRange)
   const totalConfirmedOrDone = data.purchaseOrders.filter(
-    (p) => p.state === 'ordered' || p.state === 'received'
+    (p) => p.state === 'ordered' || p.state === 'received' || p.state === 'locked'
   );
   const onTimeCount = totalConfirmedOrDone.filter(
     (p) => p.state === 'received' || p.expectedDate >= todayIso
@@ -557,22 +612,28 @@ export function OdooPurchaseView({
       ? Math.round((onTimeCount / totalConfirmedOrDone.length) * 100)
       : 100;
   const nonCancelledPos = data.purchaseOrders.filter((p) => p.state !== 'cancelled');
-  const avgOrderBase = totalConfirmedOrDone.length > 0 ? totalConfirmedOrDone : nonCancelledPos;
+  const confirmedInRange = totalConfirmedOrDone.filter((po) => {
+    if (kpiRange === 'all') return true;
+    const confirmTs = poAuditMetrics.confirmTsByPoId.get(po.id);
+    const refTs =
+      confirmTs ?? (po.createdAt ? new Date(po.createdAt).getTime() : Number.NaN);
+    return !Number.isNaN(refTs) && refTs >= kpiRangeStartMs;
+  });
+  const avgOrderBase =
+    confirmedInRange.length > 0
+      ? confirmedInRange
+      : totalConfirmedOrDone.length > 0
+        ? totalConfirmedOrDone
+        : nonCancelledPos;
   const avgOrderValue =
     avgOrderBase.length > 0
       ? Math.round(avgOrderBase.reduce((s, p) => s + p.totalCost, 0) / avgOrderBase.length)
       : 0;
 
-  const purchasedLast7Days = totalConfirmedOrDone.reduce((sum, po) => {
-    const confirmTs = poAuditMetrics.confirmTsByPoId.get(po.id);
-    const refTs =
-      confirmTs ?? (po.createdAt ? new Date(po.createdAt).getTime() : Number.NaN);
-    if (!Number.isNaN(refTs) && refTs >= sevenDaysAgoMs) return sum + po.totalCost;
-    return sum;
-  }, 0);
+  const purchasedLast7Days = confirmedInRange.reduce((sum, po) => sum + po.totalCost, 0);
 
   const leadTimeDaysList: number[] = [];
-  for (const po of totalConfirmedOrDone) {
+  for (const po of confirmedInRange) {
     const confirmTs = poAuditMetrics.confirmTsByPoId.get(po.id);
     const createdTs = po.createdAt ? new Date(po.createdAt).getTime() : Number.NaN;
     if (confirmTs !== undefined && !Number.isNaN(createdTs) && confirmTs >= createdTs) {
@@ -585,12 +646,14 @@ export function OdooPurchaseView({
       : null;
 
   const rfqsSentLast7Days =
-    poAuditMetrics.sentLast7DaysPoIds.size > 0
-      ? poAuditMetrics.sentLast7DaysPoIds.size
+    poAuditMetrics.sentInRangePoIds.size > 0
+      ? poAuditMetrics.sentInRangePoIds.size
       : data.purchaseOrders.filter((po) => {
-          if (po.state !== 'sent' || !po.createdAt) return false;
+          if (po.state !== 'sent') return false;
+          if (kpiRange === 'all') return true;
+          if (!po.createdAt) return false;
           const ts = new Date(po.createdAt).getTime();
-          return !Number.isNaN(ts) && ts >= sevenDaysAgoMs;
+          return !Number.isNaN(ts) && ts >= kpiRangeStartMs;
         }).length;
 
   const getPoSourceDocs = (po: PurchaseOrder): string => {
@@ -869,24 +932,51 @@ export function OdooPurchaseView({
   const toggleSelectPo = poSelection.toggle;
   const clearPoSelection = poSelection.clear;
 
+  const isReadOnlyIcOnShi = (po: PurchaseOrder) =>
+    isShiCompany && po.poScope === 'intercompany_maklon';
+
   const deletableSelectedPos = useMemo(
     () =>
       selectedPos.filter(
-        (po) =>
-          (po.state === 'rfq' || po.state === 'cancelled') &&
-          !(isShiCompany && po.poScope === 'intercompany_maklon')
+        (po) => (po.state === 'rfq' || po.state === 'cancelled') && !isReadOnlyIcOnShi(po)
       ),
     [selectedPos, isShiCompany]
   );
   const nonDeletableSelectedPos = useMemo(
     () =>
       selectedPos.filter(
-        (po) =>
-          !(
-            (po.state === 'rfq' || po.state === 'cancelled') &&
-            !(isShiCompany && po.poScope === 'intercompany_maklon')
-          )
+        (po) => !((po.state === 'rfq' || po.state === 'cancelled') && !isReadOnlyIcOnShi(po))
       ),
+    [selectedPos, isShiCompany]
+  );
+  const duplicableSelectedPos = useMemo(
+    () => selectedPos.filter((po) => !isReadOnlyIcOnShi(po)),
+    [selectedPos, isShiCompany]
+  );
+  const cancellableSelectedPos = useMemo(
+    () =>
+      selectedPos.filter(
+        (po) =>
+          po.state !== 'cancelled' &&
+          po.state !== 'received' &&
+          po.state !== 'locked' &&
+          !isReadOnlyIcOnShi(po)
+      ),
+    [selectedPos, isShiCompany]
+  );
+  const markSentEligiblePos = useMemo(
+    () => selectedPos.filter((po) => po.state === 'rfq' && !isReadOnlyIcOnShi(po)),
+    [selectedPos, isShiCompany]
+  );
+  const confirmEligiblePos = useMemo(
+    () =>
+      selectedPos.filter(
+        (po) => (po.state === 'rfq' || po.state === 'sent') && !isReadOnlyIcOnShi(po)
+      ),
+    [selectedPos, isShiCompany]
+  );
+  const emailEligiblePos = useMemo(
+    () => selectedPos.filter((po) => !isReadOnlyIcOnShi(po)),
     [selectedPos, isShiCompany]
   );
 
@@ -1108,6 +1198,179 @@ export function OdooPurchaseView({
       setBulkBusy(null);
     }
   };
+
+  const exportQuickSpreadsheetCsv = () => {
+    if (selectedPos.length === 0) return;
+    const headers = [
+      'Referensi',
+      'Vendor',
+      'Perusahaan',
+      'Tanggal RFQ',
+      'Deadline Order',
+      'Dokumen Sumber',
+      'Total',
+      'Status',
+    ];
+    const rows = selectedPos.map((po) => [
+      po.poNumber,
+      partnerMap.get(po.supplierId)?.name || '-',
+      companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0)?.shortName || '-',
+      po.createdAt ? formatDate(po.createdAt) : '-',
+      po.expectedDate ? formatDate(po.expectedDate) : '-',
+      getPoSourceDocs(po),
+      Number(po.totalCost || 0),
+      PO_STATE_LABEL[po.state]?.label || po.state,
+    ]);
+    const blob = buildCsvBlob(headers, rows);
+    triggerBlobDownload(blob, `spreadsheet_purchase_${new Date().toISOString().slice(0, 10)}.csv`);
+    setBulkNotice({
+      tone: 'success',
+      text: `${selectedPos.length} baris PO dimasukkan ke spreadsheet CSV.`,
+    });
+  };
+
+  const handleBulkDuplicatePos = async () => {
+    if (duplicableSelectedPos.length === 0) return;
+    setBulkBusy('duplicate');
+    setBulkNotice(null);
+    const results: Array<{ poId: number; poNumber: string; ok: boolean; message: string }> = [];
+    let okCount = 0;
+    for (const po of duplicableSelectedPos) {
+      try {
+        const lines = poLinesByPoId.get(po.id) || [];
+        await onCreatePo({
+          supplierId: po.supplierId,
+          productId: po.productId ?? undefined,
+          qty: Number(po.qty),
+          unitCost: Number(po.unitCost),
+          expectedDate: po.expectedDate || todayIso,
+          sourceMoId: po.sourceMoId ?? null,
+          sourceSalesOrderId: po.sourceSalesOrderId ?? null,
+          poScope:
+            (po.poScope as 'trading_procurement' | 'intercompany_maklon' | 'shi_operational') ||
+            undefined,
+          buyerCompanyId: po.buyerCompanyId ?? null,
+          deliveryWarehouseId: po.deliveryWarehouseId ?? null,
+          deliveryLocationCode: po.deliveryLocationCode ?? null,
+          shippingAddress: po.shippingAddress ?? null,
+          vendorRef: po.vendorRef ? `${po.vendorRef} (Salinan)` : null,
+          notes: po.notes ? `${po.notes}\n[Digandakan dari ${po.poNumber}]` : `Digandakan dari ${po.poNumber}`,
+          state: 'rfq',
+          lines:
+            lines.length > 0
+              ? lines.map((l) => ({
+                  productId: l.productId,
+                  sourceSoLineId: l.sourceSoLineId ?? null,
+                  description: l.description,
+                  uom: l.uom,
+                  qtyOrdered: Number(l.qtyOrdered),
+                  unitCost: Number(l.unitCost),
+                  taxRate: Number(l.taxRate ?? 0),
+                }))
+              : undefined,
+        });
+        okCount += 1;
+        results.push({ poId: po.id, poNumber: po.poNumber, ok: true, message: 'Berhasil digandakan sebagai RFQ.' });
+      } catch (err) {
+        results.push({
+          poId: po.id,
+          poNumber: po.poNumber,
+          ok: false,
+          message: err instanceof Error ? err.message : 'Gagal menggandakan PO.',
+        });
+      }
+    }
+    setBulkBusy(null);
+    if (okCount > 0) poSelection.clear();
+    setBulkResultModal({
+      title: 'Ringkasan Gandakan Purchase Order',
+      summary: `${okCount} berhasil digandakan, ${results.length - okCount} gagal dari ${results.length} PO.`,
+      results,
+    });
+  };
+
+  const handleBulkStateTransition = async (
+    kind: 'cancel' | 'send' | 'confirm',
+    targetState: 'cancelled' | 'sent' | 'ordered',
+    eligible: PurchaseOrder[],
+    title: string,
+    okMsg: string
+  ) => {
+    if (eligible.length === 0) return;
+    setBulkBusy(kind);
+    setBulkNotice(null);
+    const results: Array<{ poId: number; poNumber: string; ok: boolean; message: string }> = [];
+    let okCount = 0;
+    for (const po of eligible) {
+      try {
+        await onUpdatePoState(po.id, targetState);
+        okCount += 1;
+        results.push({ poId: po.id, poNumber: po.poNumber, ok: true, message: okMsg });
+      } catch (err) {
+        results.push({
+          poId: po.id,
+          poNumber: po.poNumber,
+          ok: false,
+          message: err instanceof Error ? err.message : 'Gagal memperbarui status PO.',
+        });
+      }
+    }
+    setBulkBusy(null);
+    if (okCount > 0) poSelection.clear();
+    if (selectedPos.length === 1 && okCount === 1 && results.length === 1) {
+      setBulkNotice({ tone: 'success', text: `${results[0].poNumber}: ${okMsg}` });
+    } else {
+      setBulkResultModal({
+        title,
+        summary: `${okCount} berhasil, ${results.length - okCount} gagal dari ${results.length} PO.`,
+        results,
+      });
+    }
+  };
+
+  const handleOpenPoEmailModal = () => {
+    const nums = selectedPos.map((p) => p.poNumber).join(', ');
+    setEmailSubject(`Permintaan Penawaran / Order Pembelian (${nums})`);
+    setEmailBody(
+      `Yth. Bapak/Ibu Vendor,\n\nBersama ini kami kirimkan dokumen pembelian berikut: ${nums}.\nMohon konfirmasi ketersediaan, harga, serta estimasi pengiriman.\n\nHormat kami,\n${buyerName}`
+    );
+    setShowEmailModal(true);
+  };
+
+  const handleConfirmSendPoEmail = async () => {
+    const rfqsToMarkSent = markSentEligiblePos;
+    setBulkBusy('email');
+    try {
+      for (const po of rfqsToMarkSent) {
+        await onUpdatePoState(po.id, 'sent');
+      }
+      setShowEmailModal(false);
+      setBulkNotice({
+        tone: 'success',
+        text:
+          rfqsToMarkSent.length > 0
+            ? `Email disiapkan & ${rfqsToMarkSent.length} RFQ ditandai sebagai Terkirim.`
+            : `Email untuk ${selectedPos.length} dokumen PO berhasil dikirim.`,
+      });
+      poSelection.clear();
+    } catch (err) {
+      setBulkNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui status RFQ setelah mengirim email.',
+      });
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const filteredTotalSum = useMemo(
+    () => filteredPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0),
+    [filteredPos]
+  );
+  const filteredUntaxedSum = useMemo(
+    () => filteredPos.reduce((sum, po) => sum + Number(getPoUntaxed(po) || 0), 0),
+    [filteredPos, poLinesByPoId]
+  );
 
   const visiblePoColCount =
     2 + PO_COL_OPTIONS.reduce((count, opt) => count + (colVisibility[opt.key] ? 1 : 0), 0);
@@ -1340,427 +1603,524 @@ export function OdooPurchaseView({
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Control Panel matching Odoo Purchase Screenshots */}
-      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {isOrderMenu && viewMode === 'list' && selectedCount > 0 ? (
-            <OdooSelectionBar
-              count={selectedCount}
-              onClear={clearPoSelection}
-              disabled={bulkBusy !== null}
-              primaryActions={[
-                {
-                  id: 'bulk-bills',
-                  label: bulkBusy === 'bills' ? 'Membuat Tagihan...' : 'Buat Tagihan',
-                  disabled: !onBulkCreateVendorBills,
-                  icon:
-                    bulkBusy === 'bills' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Receipt className="w-3.5 h-3.5" />
-                    ),
-                  onClick: handleBulkCreateBills,
-                },
-              ]}
-              printActions={[
-                {
-                  id: 'print-po',
-                  label: 'Purchase Order',
-                  disabled: !onBulkPrintPosPdf,
-                  icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
-                  onClick: () => handleBulkPrint('purchase_order'),
-                },
-                {
-                  id: 'print-rfq',
-                  label: 'Request for Quotation',
-                  disabled: !onBulkPrintPosPdf,
-                  icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
-                  onClick: () => handleBulkPrint('rfq'),
-                },
-              ]}
-              menuActions={[
-                {
-                  id: 'export',
-                  label: 'Ekspor',
-                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
-                  onClick: () => setShowExportModal(true),
-                },
-                {
-                  id: 'whatsapp',
-                  label: 'Pesan WhatsApp',
-                  icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
-                  onClick: () => setShowWhatsAppModal(true),
-                },
-                {
-                  id: 'delete',
-                  label: 'Hapus',
-                  danger: true,
-                  disabled: !onBulkDeletePos,
-                  icon: <Trash2 className="w-3.5 h-3.5" />,
-                  onClick: () => setShowDeleteConfirmModal(true),
-                },
-              ]}
-            />
-          ) : (
-            <>
-              {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
-                <button
-                  onClick={() => {
-                    if (subMenu === 'products') {
-                      setSelectedProductId(null);
-                      setProductFormMode('new');
-                    } else if (subMenu === 'vendors') onOpenNewPartner();
-                    else openNewRfq();
-                  }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
-                    viewMode === 'form'
-                      ? 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                      : 'text-white'
-                  }`}
-                  style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
-                >
-                  Baru
-                </button>
-              )}
-
-              {isOrderMenu && viewMode !== 'form' && (
-                <>
-                  <button
-                    onClick={() => setShowUploadModal(true)}
-                    className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-                  >
-                    Unggah
-                  </button>
-                  {viewMode === 'list' && (
-                    <button
-                      type="button"
-                      onClick={() => setShowExportModal(true)}
-                      title="Ekspor semua hasil filter"
-                      className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Ekspor</span>
-                    </button>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          {viewMode === 'form' && isOrderMenu ? (
-            <div className="leading-tight ml-1">
+      {/* Control Panel (unified OdooListToolbar matching Sales > Orders) */}
+      <OdooListToolbar
+        leftContent={
+          <div className="flex flex-wrap items-center gap-2">
+            {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
               <button
+                type="button"
                 onClick={() => {
-                  setViewMode('list');
-                  setSelectedPoId(null);
-                  setIsCreatingNew(false);
+                  if (subMenu === 'products') {
+                    setSelectedProductId(null);
+                    setProductFormMode('new');
+                  } else if (subMenu === 'vendors') onOpenNewPartner();
+                  else openNewRfq();
                 }}
-                className="text-[11px] font-medium text-[#017E84] hover:underline block"
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  viewMode === 'form'
+                    ? 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    : 'text-white'
+                }`}
+                style={viewMode === 'form' ? undefined : { backgroundColor: accentColor }}
               >
-                {subTitleMap[subMenu]}
+                {viewMode !== 'form' && <Plus className="w-3.5 h-3.5" />}
+                <span>Baru</span>
               </button>
-              <div className="text-xs font-semibold text-slate-900 font-mono">
-                {isCreatingNew ? 'Baru' : selectedPo?.poNumber}
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1 ml-1">
-              <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
-                {subTitleMap[subMenu]}
-              </h1>
-              <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* Centered 3-Column Odoo Search Bar */}
-        {viewMode !== 'form' && subMenu !== 'reporting' && !subMenu.startsWith('config_') && (
-          <OdooSearchBar
-            storageKey={`herbamaklon_purchase_${subMenu}`}
-            accentColor={accentColor}
-            search={search}
-            onSearchChange={setSearch}
-            filterSections={
-              isOrderMenu
-                ? [
-                    [{ key: 'my_purchases', label: 'Order Pembelian Saya' }],
-                    [
-                      { key: 'rfq', label: 'PPw' },
-                      { key: 'sent', label: 'PPw Dikirim' },
-                      { key: 'ordered', label: 'Order Pembelian' },
-                      { key: 'received', label: 'Diterima' },
-                    ],
-                    [
-                      { key: 'to_approve', label: 'Untuk Disetujui' },
-                      { key: 'late_rfq', label: 'PPw Terlambat' },
-                      { key: 'late_receipt', label: 'Penerimaan Terlambat' },
-                      { key: 'unacked', label: 'Tidak Diakui' },
-                    ],
-                    [
-                      {
-                        key: 'rfq_date',
-                        label: 'Tanggal RFQ',
-                        children: [
-                          { key: 'rfq_today', label: 'Hari Ini' },
-                          { key: 'rfq_7d', label: '7 Hari Terakhir' },
-                          { key: 'rfq_month', label: 'Bulan Ini' },
-                        ],
-                      },
-                      {
-                        key: 'order_date',
-                        label: 'Tanggal Order',
-                        children: [
-                          { key: 'date_today', label: 'Hari Ini' },
-                          { key: 'date_7d', label: '7 Hari Terakhir' },
-                          { key: 'date_month', label: 'Bulan Ini' },
-                          { key: 'date_year', label: 'Tahun Ini' },
-                        ],
-                      },
-                    ],
-                  ]
-                : subMenu === 'vendors'
-                  ? [
-                      [
-                        { key: 'both', label: 'Vendor & Klien Maklon' },
-                        { key: 'has_email', label: 'Memiliki Email' },
-                      ],
-                    ]
-                  : subMenu === 'cmr'
-                    ? [
-                        [
-                          { key: 'waiting_client', label: 'Menunggu Klien' },
-                          { key: 'qc_checking', label: 'Proses QC' },
-                          { key: 'received', label: 'Diterima' },
-                        ],
-                      ]
-                    : subMenu === 'pr_shortage'
-                      ? [
-                          [
-                            { key: 'pending_approval', label: 'Menunggu Persetujuan' },
-                            { key: 'approved', label: 'Disetujui (Siap PO)' },
-                            { key: 'rejected', label: 'Ditolak' },
-                          ],
-                        ]
-                      : subMenu === 'vendor_returns'
-                        ? [
-                            [
-                              { key: 'waiting_purchasing', label: 'Menunggu Purchasing' },
-                              { key: 'contacted', label: 'Vendor Dihubungi' },
-                              { key: 'waiting_pickup', label: 'Menunggu Pickup' },
-                              { key: 'partially_returned', label: 'Retur Parsial' },
-                              { key: 'completed', label: 'Selesai' },
-                            ],
-                          ]
-                        : [
-                        [
-                          { key: 'raw_material', label: 'Bahan Baku Herbal' },
-                          { key: 'packaging', label: 'Kemasan & Botol' },
-                        ],
-                        [
-                          { key: 'factory', label: 'Milik Pabrik' },
-                          { key: 'client_consigned', label: 'Titipan Klien' },
-                        ],
-                      ]
-            }
-            activeFilters={
-              kpiFilter !== 'all' && !activeFilters.includes(kpiFilter)
-                ? [...activeFilters, kpiFilter]
-                : activeFilters
-            }
-            onToggleFilter={togglePoFilter}
-            customFilterFields={
-              isOrderMenu
-                ? [
-                    { key: 'vendor', label: 'Vendor' },
-                    { key: 'poNumber', label: 'Referensi PO' },
-                    { key: 'product', label: 'Produk Bahan' },
-                    { key: 'sourceMo', label: 'Ref. MO' },
-                  ]
-                : subMenu === 'vendors'
-                  ? [
-                      { key: 'name', label: 'Nama Vendor' },
-                      { key: 'city', label: 'Kota' },
-                      { key: 'email', label: 'Email' },
-                    ]
-                  : subMenu === 'cmr'
-                    ? [
-                        { key: 'receiptNumber', label: 'No. Tanda Terima' },
-                        { key: 'client', label: 'Klien Pemilik' },
-                        { key: 'product', label: 'Produk Bahan' },
-                      ]
-                    : [
-                        { key: 'name', label: 'Nama Bahan / Produk' },
-                        { key: 'sku', label: 'SKU' },
-                        { key: 'uom', label: 'Satuan' },
-                      ]
-            }
-            customFilters={customFilters}
-            onAddCustomFilter={(rule) =>
-              setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
-            }
-            onRemoveCustomFilter={(id) =>
-              setCustomFilters((prev) => prev.filter((item) => item.id !== id))
-            }
-            groupOptions={
-              isOrderMenu
-                ? [
-                    { key: 'vendor', label: 'Vendor' },
-                    { key: 'buyer', label: 'Pembeli' },
-                    { key: 'status', label: 'Status' },
-                    { key: 'rfq_month', label: 'Bulan RFQ' },
-                    {
-                      key: 'order_date_grp',
-                      label: 'Tanggal Order',
-                      children: [
-                        { key: 'date_year', label: 'Tahun' },
-                        { key: 'date_month', label: 'Bulan' },
-                        { key: 'date_day', label: 'Hari' },
-                      ],
-                    },
-                    { key: 'product', label: 'Produk Bahan', section: 'custom' },
-                    { key: 'sourceMo', label: 'Sumber Pengadaan MO', section: 'custom' },
-                  ]
-                : subMenu === 'vendors'
-                  ? [
-                      { key: 'city', label: 'Kota' },
-                      { key: 'partnerType', label: 'Peran Mitra' },
-                    ]
-                  : subMenu === 'cmr'
-                    ? [
-                        { key: 'client', label: 'Klien Pemilik' },
-                        { key: 'status', label: 'Status' },
-                      ]
-                    : [
-                        { key: 'category', label: 'Kategori Bahan' },
-                        { key: 'ownership', label: 'Kepemilikan Stok' },
-                      ]
-            }
-            groupBy={groupBy}
-            onChangeGroupBy={setGroupBy}
-            onApplyAll={({ filters, groupBy: g, query }) => {
-              setKpiFilter('all');
-              setActiveFilters(filters);
-              setGroupBy(g);
-              setSearch(query);
-            }}
-          />
-        )}
-
-        {/* Right Pagination + View Switcher matching Odoo 19 Purchase toolbar */}
-        {isOrderMenu && viewMode !== 'form' && (
-          <div className="flex items-center gap-2 shrink-0">
-            {viewMode === 'list' && (
-              <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                <span className="font-mono tabular-nums whitespace-nowrap">
-                  {totalPoCount === 0
-                    ? '0 / 0'
-                    : `${pageStartIdx + 1}-${pageEndIdx} / ${totalPoCount}`}
-                </span>
-                <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
+            {isOrderMenu && viewMode !== 'form' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(true)}
+                  className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Unggah</span>
+                </button>
+                {viewMode === 'list' && (
                   <button
                     type="button"
-                    disabled={safePage <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    title="Halaman Sebelumnya"
-                    className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                    onClick={() => setShowExportModal(true)}
+                    title="Ekspor semua hasil filter"
+                    className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
-                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ekspor</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={safePage >= totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    title="Halaman Berikutnya"
-                    className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                )}
+              </>
+            )}
+
+            {viewMode === 'form' && isOrderMenu ? (
+              <div className="leading-tight ml-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('list');
+                    setSelectedPoId(null);
+                    setIsCreatingNew(false);
+                  }}
+                  className="text-[11px] font-medium text-[#017E84] dark:text-teal-400 hover:underline block"
+                >
+                  {subTitleMap[subMenu]}
+                </button>
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
+                  {isCreatingNew ? 'Baru' : selectedPo?.poNumber}
                 </div>
               </div>
+            ) : (
+              <div className="flex items-center gap-1 ml-1">
+                <h1 className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                  {subTitleMap[subMenu]}
+                </h1>
+                <MoreVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+              </div>
             )}
-            <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800 shrink-0">
-            <button
-              onClick={() => setViewMode('list')}
-              title="Daftar"
-              className={`p-1.5 ${
-                viewMode === 'list' ? 'bg-slate-200 text-slate-900' : 'text-slate-500 hover:bg-slate-50'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode('kanban')}
-              title="Kanban"
-              className={`p-1.5 border-l border-slate-300 ${
-                viewMode === 'kanban'
-                  ? 'bg-slate-200 text-slate-900'
-                  : 'text-slate-500 hover:bg-slate-50'
-              }`}
-            >
-              <Columns3 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => onChangeSubMenu('config_pricelists')}
-              title="Daftar Harga Vendor"
-              className="p-1.5 border-l border-slate-300 text-slate-500 hover:bg-slate-50"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => onChangeSubMenu('reporting')}
-              title="Analisis Pembelian"
-              className="p-1.5 border-l border-slate-300 text-slate-500 hover:bg-slate-50"
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              title="Jadwal Order"
-              className="p-1.5 border-l border-slate-300 text-slate-500 hover:bg-slate-50"
-            >
-              <Calendar className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => onChangeSubMenu('cmr')}
-              title="Titipan Bahan Klien"
-              className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
-            >
-              <Clock className="w-3.5 h-3.5" />
-            </button>
-            </div>
           </div>
-        )}
-
-        {isOrderMenu && viewMode === 'form' && !isCreatingNew && selectedPo && (
-          <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
-            <span className="font-mono tabular-nums">
-              {currentIdx + 1} / {data.purchaseOrders.length}
-            </span>
-            <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
-              <button
-                disabled={currentIdx <= 0}
-                onClick={() => {
-                  if (currentIdx > 0) setSelectedPoId(data.purchaseOrders[currentIdx - 1].id);
-                }}
-                className="p-1.5 hover:bg-slate-100 disabled:opacity-40"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                disabled={currentIdx < 0 || currentIdx >= data.purchaseOrders.length - 1}
-                onClick={() => {
-                  if (currentIdx < data.purchaseOrders.length - 1) {
-                    setSelectedPoId(data.purchaseOrders[currentIdx + 1].id);
-                  }
-                }}
-                className="p-1.5 border-l border-slate-300 hover:bg-slate-100 disabled:opacity-40"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+        }
+        selection={
+          isOrderMenu && viewMode === 'list' && selectedCount > 0
+            ? {
+                count: selectedCount,
+                onClear: clearPoSelection,
+                disabled: bulkBusy !== null,
+                menuLabel: 'Tindakan',
+                primaryActions: [
+                  {
+                    id: 'bulk-bills',
+                    label: bulkBusy === 'bills' ? 'Membuat Tagihan...' : 'Buat Tagihan',
+                    disabled: !onBulkCreateVendorBills,
+                    icon:
+                      bulkBusy === 'bills' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Receipt className="w-3.5 h-3.5 shrink-0" />
+                      ),
+                    onClick: handleBulkCreateBills,
+                  },
+                ],
+                printActions: [
+                  {
+                    id: 'print-po',
+                    label: 'Purchase Order',
+                    disabled: !onBulkPrintPosPdf,
+                    icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: () => handleBulkPrint('purchase_order'),
+                  },
+                  {
+                    id: 'print-rfq',
+                    label: 'Request for Quotation',
+                    disabled: !onBulkPrintPosPdf,
+                    icon: <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: () => handleBulkPrint('rfq'),
+                  },
+                ],
+                menuActions: [
+                  {
+                    id: 'export',
+                    label: 'Ekspor',
+                    icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: () => setShowExportModal(true),
+                  },
+                  {
+                    id: 'spreadsheet-csv',
+                    label: 'Masukkan di spreadsheet',
+                    icon: <Table2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: exportQuickSpreadsheetCsv,
+                  },
+                  {
+                    id: 'duplicate',
+                    label: bulkBusy === 'duplicate' ? 'Menggandakan...' : 'Gandakan',
+                    disabled: duplicableSelectedPos.length === 0,
+                    title:
+                      duplicableSelectedPos.length === 0
+                        ? 'PO Jasa Maklon dari Trading bersifat baca-saja di PT SHI'
+                        : undefined,
+                    icon: <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: handleBulkDuplicatePos,
+                  },
+                  {
+                    id: 'delete',
+                    label: 'Hapus',
+                    danger: true,
+                    disabled: !onBulkDeletePos || deletableSelectedPos.length === 0,
+                    title:
+                      deletableSelectedPos.length === 0
+                        ? 'Hanya PO berstatus RFQ atau Dibatalkan yang dapat dihapus'
+                        : undefined,
+                    icon: <Trash2 className="w-3.5 h-3.5 shrink-0" />,
+                    onClick: () => setShowDeleteConfirmModal(true),
+                  },
+                  {
+                    id: 'cancel',
+                    label: bulkBusy === 'cancel' ? 'Membatalkan...' : 'Batal',
+                    disabled: cancellableSelectedPos.length === 0,
+                    title:
+                      cancellableSelectedPos.length === 0
+                        ? 'Hanya PO yang belum selesai atau terkunci yang dapat dibatalkan'
+                        : undefined,
+                    icon: <Ban className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: () =>
+                      handleBulkStateTransition(
+                        'cancel',
+                        'cancelled',
+                        cancellableSelectedPos,
+                        'Ringkasan Pembatalan Purchase Order',
+                        'Berhasil dibatalkan.'
+                      ),
+                  },
+                  {
+                    id: 'email',
+                    label: 'Kirim email',
+                    disabled: emailEligiblePos.length === 0,
+                    icon: <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: handleOpenPoEmailModal,
+                  },
+                  {
+                    id: 'mark-sent',
+                    label: bulkBusy === 'send' ? 'Memproses...' : 'Tandai sebagai Terkirim',
+                    disabled: markSentEligiblePos.length === 0,
+                    title:
+                      markSentEligiblePos.length === 0
+                        ? 'Pilih minimal satu PO berstatus RFQ'
+                        : undefined,
+                    icon: <Send className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />,
+                    onClick: () =>
+                      handleBulkStateTransition(
+                        'send',
+                        'sent',
+                        markSentEligiblePos,
+                        'Ringkasan Tandai Terkirim (PPw)',
+                        'Berhasil ditandai sebagai Terkirim.'
+                      ),
+                  },
+                  {
+                    id: 'confirm',
+                    label: bulkBusy === 'confirm' ? 'Mengonfirmasi...' : 'Konfirmasi Pesanan',
+                    disabled: confirmEligiblePos.length === 0,
+                    title:
+                      confirmEligiblePos.length === 0
+                        ? 'Pilih minimal satu PO berstatus RFQ atau PPw Dikirim'
+                        : undefined,
+                    icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
+                    onClick: () =>
+                      handleBulkStateTransition(
+                        'confirm',
+                        'ordered',
+                        confirmEligiblePos,
+                        'Ringkasan Konfirmasi Pesanan (SPB)',
+                        'Berhasil dikonfirmasi menjadi Order Pembelian.'
+                      ),
+                  },
+                  {
+                    id: 'whatsapp',
+                    label: 'Pesan WhatsApp',
+                    icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
+                    onClick: () => setShowWhatsAppModal(true),
+                  },
+                ],
+              }
+            : undefined
+        }
+        searchBar={
+          viewMode !== 'form' && subMenu !== 'reporting' && !subMenu.startsWith('config_') ? (
+            <OdooSearchBar
+              storageKey={`herbamaklon_purchase_${subMenu}`}
+              accentColor={accentColor}
+              search={search}
+              onSearchChange={setSearch}
+              filterSections={
+                isOrderMenu
+                  ? [
+                      [{ key: 'my_purchases', label: 'Order Pembelian Saya' }],
+                      [
+                        { key: 'rfq', label: 'PPw' },
+                        { key: 'sent', label: 'PPw Dikirim' },
+                        { key: 'ordered', label: 'Order Pembelian' },
+                        { key: 'received', label: 'Diterima' },
+                      ],
+                      [
+                        { key: 'to_approve', label: 'Untuk Disetujui' },
+                        { key: 'late_rfq', label: 'PPw Terlambat' },
+                        { key: 'late_receipt', label: 'Penerimaan Terlambat' },
+                        { key: 'unacked', label: 'Tidak Diakui' },
+                      ],
+                      [
+                        {
+                          key: 'rfq_date',
+                          label: 'Tanggal RFQ',
+                          children: [
+                            { key: 'rfq_today', label: 'Hari Ini' },
+                            { key: 'rfq_7d', label: '7 Hari Terakhir' },
+                            { key: 'rfq_month', label: 'Bulan Ini' },
+                          ],
+                        },
+                        {
+                          key: 'order_date',
+                          label: 'Tanggal Order',
+                          children: [
+                            { key: 'date_today', label: 'Hari Ini' },
+                            { key: 'date_7d', label: '7 Hari Terakhir' },
+                            { key: 'date_month', label: 'Bulan Ini' },
+                            { key: 'date_year', label: 'Tahun Ini' },
+                          ],
+                        },
+                      ],
+                    ]
+                  : subMenu === 'vendors'
+                    ? [
+                        [
+                          { key: 'both', label: 'Vendor & Klien Maklon' },
+                          { key: 'has_email', label: 'Memiliki Email' },
+                        ],
+                      ]
+                    : subMenu === 'cmr'
+                      ? [
+                          [
+                            { key: 'waiting_client', label: 'Menunggu Klien' },
+                            { key: 'qc_checking', label: 'Proses QC' },
+                            { key: 'received', label: 'Diterima' },
+                          ],
+                        ]
+                      : subMenu === 'pr_shortage'
+                        ? [
+                            [
+                              { key: 'pending_approval', label: 'Menunggu Persetujuan' },
+                              { key: 'approved', label: 'Disetujui (Siap PO)' },
+                              { key: 'rejected', label: 'Ditolak' },
+                            ],
+                          ]
+                        : subMenu === 'vendor_returns'
+                          ? [
+                              [
+                                { key: 'waiting_purchasing', label: 'Menunggu Purchasing' },
+                                { key: 'contacted', label: 'Vendor Dihubungi' },
+                                { key: 'waiting_pickup', label: 'Menunggu Pickup' },
+                                { key: 'partially_returned', label: 'Retur Parsial' },
+                                { key: 'completed', label: 'Selesai' },
+                              ],
+                            ]
+                          : [
+                              [
+                                { key: 'raw_material', label: 'Bahan Baku Herbal' },
+                                { key: 'packaging', label: 'Kemasan & Botol' },
+                              ],
+                              [
+                                { key: 'factory', label: 'Milik Pabrik' },
+                                { key: 'client_consigned', label: 'Titipan Klien' },
+                              ],
+                            ]
+              }
+              activeFilters={
+                kpiFilter !== 'all' && !activeFilters.includes(kpiFilter)
+                  ? [...activeFilters, kpiFilter]
+                  : activeFilters
+              }
+              onToggleFilter={togglePoFilter}
+              customFilterFields={
+                isOrderMenu
+                  ? [
+                      { key: 'vendor', label: 'Vendor' },
+                      { key: 'poNumber', label: 'Referensi PO' },
+                      { key: 'product', label: 'Produk Bahan' },
+                      { key: 'sourceMo', label: 'Ref. MO' },
+                    ]
+                  : subMenu === 'vendors'
+                    ? [
+                        { key: 'name', label: 'Nama Vendor' },
+                        { key: 'city', label: 'Kota' },
+                        { key: 'email', label: 'Email' },
+                      ]
+                    : subMenu === 'cmr'
+                      ? [
+                          { key: 'receiptNumber', label: 'No. Tanda Terima' },
+                          { key: 'client', label: 'Klien Pemilik' },
+                          { key: 'product', label: 'Produk Bahan' },
+                        ]
+                      : [
+                          { key: 'name', label: 'Nama Bahan / Produk' },
+                          { key: 'sku', label: 'SKU' },
+                          { key: 'uom', label: 'Satuan' },
+                        ]
+              }
+              customFilters={customFilters}
+              onAddCustomFilter={(rule) =>
+                setCustomFilters((prev) => [...prev, { id: `cf-${Date.now()}`, ...rule }])
+              }
+              onRemoveCustomFilter={(id) =>
+                setCustomFilters((prev) => prev.filter((item) => item.id !== id))
+              }
+              groupOptions={
+                isOrderMenu
+                  ? [
+                      { key: 'vendor', label: 'Vendor' },
+                      { key: 'buyer', label: 'Pembeli' },
+                      { key: 'status', label: 'Status' },
+                      { key: 'rfq_month', label: 'Bulan RFQ' },
+                      {
+                        key: 'order_date_grp',
+                        label: 'Tanggal Order',
+                        children: [
+                          { key: 'date_year', label: 'Tahun' },
+                          { key: 'date_month', label: 'Bulan' },
+                          { key: 'date_day', label: 'Hari' },
+                        ],
+                      },
+                      { key: 'product', label: 'Produk Bahan', section: 'custom' },
+                      { key: 'sourceMo', label: 'Sumber Pengadaan MO', section: 'custom' },
+                    ]
+                  : subMenu === 'vendors'
+                    ? [
+                        { key: 'city', label: 'Kota' },
+                        { key: 'partnerType', label: 'Peran Mitra' },
+                      ]
+                    : subMenu === 'cmr'
+                      ? [
+                          { key: 'client', label: 'Klien Pemilik' },
+                          { key: 'status', label: 'Status' },
+                        ]
+                      : [
+                          { key: 'category', label: 'Kategori Bahan' },
+                          { key: 'ownership', label: 'Kepemilikan Stok' },
+                        ]
+              }
+              groupBy={groupBy}
+              onChangeGroupBy={setGroupBy}
+              onApplyAll={({ filters, groupBy: g, query }) => {
+                setKpiFilter('all');
+                setActiveFilters(filters);
+                setGroupBy(g);
+                setSearch(query);
+              }}
+            />
+          ) : undefined
+        }
+        rightContent={
+          isOrderMenu && viewMode !== 'form' ? (
+            <div className="flex items-center gap-2 shrink-0">
+              {viewMode === 'list' && (
+                <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                  <span className="font-mono tabular-nums whitespace-nowrap">
+                    {totalPoCount === 0
+                      ? '0 / 0'
+                      : `${pageStartIdx + 1}-${pageEndIdx} / ${totalPoCount}`}
+                  </span>
+                  <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      title="Halaman Sebelumnya"
+                      className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      title="Halaman Berikutnya"
+                      className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  title="Daftar"
+                  className={`p-1.5 ${
+                    viewMode === 'list'
+                      ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
+                      : 'text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('kanban')}
+                  title="Kanban"
+                  className={`p-1.5 border-l border-slate-300 dark:border-slate-600 ${
+                    viewMode === 'kanban'
+                      ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
+                      : 'text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70'
+                  }`}
+                >
+                  <Columns3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSubMenu('config_pricelists')}
+                  title="Daftar Harga Vendor"
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSubMenu('reporting')}
+                  title="Analisis Pembelian"
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  title="Jadwal Order"
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSubMenu('cmr')}
+                  title="Titipan Bahan Klien"
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/70"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          ) : isOrderMenu && viewMode === 'form' && !isCreatingNew && selectedPo ? (
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 shrink-0">
+              <span className="font-mono tabular-nums">
+                {currentIdx + 1} / {data.purchaseOrders.length}
+              </span>
+              <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
+                <button
+                  type="button"
+                  disabled={currentIdx <= 0}
+                  onClick={() => {
+                    if (currentIdx > 0) setSelectedPoId(data.purchaseOrders[currentIdx - 1].id);
+                  }}
+                  className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={currentIdx < 0 || currentIdx >= data.purchaseOrders.length - 1}
+                  onClick={() => {
+                    if (currentIdx < data.purchaseOrders.length - 1) {
+                      setSelectedPoId(data.purchaseOrders[currentIdx + 1].id);
+                    }
+                  }}
+                  className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      />
 
       {/* BODY */}
       <div className="flex-1">
@@ -1769,58 +2129,58 @@ export function OdooPurchaseView({
           <>
             {viewMode === 'list' && (
               <div className="bg-transparent min-h-[calc(100vh-96px)] flex flex-col">
-                {/* Odoo 19 Requests for Quotation KPI Panel */}
-                <div className="px-4 sm:px-5 py-3 border-b border-[#2E7D32]/12 dark:border-slate-700/80 flex flex-col xl:flex-row xl:items-stretch justify-between gap-3 bg-white/85 dark:bg-slate-900/70 backdrop-blur-xs">
-                  {/* Left Matrix: To Send / Waiting / Late × All RFQs / My RFQs */}
-                  <div className="overflow-x-auto flex-1">
-                    <div className="grid grid-cols-[110px_repeat(3,minmax(92px,1fr))] gap-1.5 min-w-[400px] items-center">
+                {/* Purchase KPI Strip aligned visually with Sales > Orders */}
+                <div className="px-4 py-2.5 bg-white dark:bg-slate-900/75 border-b border-slate-200/70 dark:border-slate-700/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                  {/* Left Matrix: Untuk Dikirim / Menunggu / Terlambat × Semua RFQ / RFQ Saya */}
+                  <div className="overflow-x-auto">
+                    <div className="grid grid-cols-[88px_repeat(3,minmax(108px,1fr))] gap-1.5 min-w-[420px] items-center">
                       <div />
-                      <div className="text-[11px] font-semibold text-center text-slate-600 dark:text-slate-300 px-2">
-                        To Send
+                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+                        Untuk Dikirim
                       </div>
-                      <div className="text-[11px] font-semibold text-center text-slate-600 dark:text-slate-300 px-2">
-                        Waiting
+                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+                        Menunggu
                       </div>
-                      <div className="text-[11px] font-semibold text-center text-slate-600 dark:text-slate-300 px-2">
-                        Late
+                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+                        Terlambat
                       </div>
 
                       <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        All RFQs
+                        Semua RFQ
                       </div>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('all', 'rfq')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'all' && kpiFilter === 'rfq'
-                            ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
-                            : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? UI_CONTRAST.kpiCard.amber.active
+                            : UI_CONTRAST.kpiCard.amber.idle
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        <div className={UI_CONTRAST.kpiCard.amber.value}>
                           {countAllToSend}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('all', 'sent')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'all' && kpiFilter === 'sent'
-                            ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
-                            : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? UI_CONTRAST.kpiCard.indigo.active
+                            : UI_CONTRAST.kpiCard.indigo.idle
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        <div className={UI_CONTRAST.kpiCard.indigo.value}>
                           {countAllWaiting}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('all', 'late_rfq')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'all' && kpiFilter === 'late_rfq'
-                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400'
-                            : 'bg-[#E5ECE6]/85 border-[#2E7D32]/15 hover:bg-[#DAE7DC] dark:bg-slate-800/90 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
+                            : 'bg-[#FDECEF] border-rose-200/80 hover:border-rose-300 dark:bg-slate-800/90 dark:border-slate-700 dark:hover:border-rose-400/50'
                         }`}
                       >
                         <div
@@ -1835,41 +2195,41 @@ export function OdooPurchaseView({
                       </button>
 
                       <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        My RFQs
+                        RFQ Saya
                       </div>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('mine', 'rfq')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'mine' && kpiFilter === 'rfq'
-                            ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
-                            : 'bg-[#EBEDF0]/80 border-slate-200 hover:bg-[#E0E4E9] dark:bg-slate-800/80 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? UI_CONTRAST.kpiCard.amber.active
+                            : 'bg-slate-50 border-slate-200 hover:border-orange-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-amber-500/50'
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        <div className="text-sm font-bold font-mono tabular-nums text-amber-900 dark:text-amber-300">
                           {countMyToSend}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('mine', 'sent')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'mine' && kpiFilter === 'sent'
-                            ? 'bg-[#2E7D32]/15 border-[#2E7D32] dark:bg-emerald-500/20 dark:border-emerald-400'
-                            : 'bg-[#EBEDF0]/80 border-slate-200 hover:bg-[#E0E4E9] dark:bg-slate-800/80 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? UI_CONTRAST.kpiCard.indigo.active
+                            : 'bg-slate-50 border-slate-200 hover:border-violet-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-indigo-400/50'
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        <div className="text-sm font-bold font-mono tabular-nums text-violet-900 dark:text-indigo-300">
                           {countMyWaiting}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleKpiCell('mine', 'late_rfq')}
-                        className={`px-3 py-2 rounded border text-center transition-colors ${
+                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
                           kpiScope === 'mine' && kpiFilter === 'late_rfq'
-                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400'
-                            : 'bg-[#EBEDF0]/80 border-slate-200 hover:bg-[#E0E4E9] dark:bg-slate-800/80 dark:border-slate-700 dark:hover:bg-slate-700/80'
+                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
+                            : 'bg-slate-50 border-slate-200 hover:border-rose-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-rose-400/50'
                         }`}
                       >
                         <div
@@ -1885,39 +2245,83 @@ export function OdooPurchaseView({
                     </div>
                   </div>
 
-                  {/* Right 4 Metric Cards */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 gap-2 xl:w-[420px] shrink-0">
-                    <div className="px-3 py-2 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 flex flex-col justify-center">
-                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-tight">
-                        Avg Order Value
+                  {/* Right KPI Box matching Sales > Orders with Period Filter */}
+                  <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex flex-wrap items-center gap-4 text-xs`}>
+                    <div
+                      ref={kpiMenuRef}
+                      className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setShowKpiRangeMenu((o) => !o)}
+                        className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300 whitespace-nowrap"
+                      >
+                        <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                        <span>{kpiRangeLabel}</span>
+                        <ChevronDown className="w-3 h-3 text-slate-400" />
+                      </button>
+                      {showKpiRangeMenu && (
+                        <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
+                          {(
+                            [
+                              { id: '7d', label: '7 hari terakhir' },
+                              { id: '30d', label: '30 hari terakhir' },
+                              { id: 'month', label: 'Bulan ini' },
+                              { id: 'all', label: 'Semua waktu' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setKpiRange(opt.id);
+                                setShowKpiRangeMenu(false);
+                              }}
+                              className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
+                                kpiRange === opt.id
+                                  ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
+                                  : 'text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {kpiRange === opt.id && <Check className="w-3 h-3" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                        Rata-rata Nilai Order
                       </div>
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {avgOrderBase.length > 0 ? formatIDR(avgOrderValue) : '-'}
                       </div>
                     </div>
-                    <div className="px-3 py-2 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 flex flex-col justify-center">
-                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-tight">
-                        Purchased Last 7 Days
+                    <div>
+                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                        Pembelian {kpiPeriodSuffix}
                       </div>
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {formatIDR(purchasedLast7Days)}
                       </div>
                     </div>
-                    <div className="px-3 py-2 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 flex flex-col justify-center">
-                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-tight">
-                        Lead Time to Purchase
+                    <div>
+                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                        Lead Time Pembelian
                       </div>
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
+                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {avgLeadTimeDays !== null
                           ? `${avgLeadTimeDays.toFixed(1)} hari`
                           : '-'}
                       </div>
                     </div>
-                    <div className="px-3 py-2 rounded bg-[#EBEDF0] dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 flex flex-col justify-center">
-                      <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-tight">
-                        RFQs Sent Last 7 Days
+                    <div>
+                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                        RFQ Terkirim {kpiPeriodSuffix}
                       </div>
-                      <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
+                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
                         {rfqsSentLast7Days}
                       </div>
                     </div>
@@ -2411,6 +2815,45 @@ export function OdooPurchaseView({
                         );
                       })}
                     </tbody>
+
+                    {/* Sticky Total Sum Footer Row matching Sales > Orders */}
+                    {!isLoading &&
+                      filteredPos.length > 0 &&
+                      (colVisibility.total || colVisibility.untaxed) && (
+                        <tfoot className="erp-sticky-tfoot">
+                          <tr className={UI_CONTRAST.tableFooter.row}>
+                            <td className="py-2.5 px-3" />
+                            {colVisibility.priority && <td className="py-2.5 px-2" />}
+                            {colVisibility.reference && (
+                              <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                Total ({filteredPos.length})
+                              </td>
+                            )}
+                            {colVisibility.vendor && <td className="py-2.5 px-3" />}
+                            {colVisibility.company && <td className="py-2.5 px-3" />}
+                            {colVisibility.buyer && <td className="py-2.5 px-3" />}
+                            {colVisibility.rfqDate && <td className="py-2.5 px-3" />}
+                            {colVisibility.deadline && <td className="py-2.5 px-3" />}
+                            {colVisibility.activity && <td className="py-2.5 px-3" />}
+                            {colVisibility.sourceDoc && <td className="py-2.5 px-3" />}
+                            {colVisibility.vendorRef && <td className="py-2.5 px-3" />}
+                            {colVisibility.untaxed && (
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                {formatIDR(filteredUntaxedSum)}
+                              </td>
+                            )}
+                            {colVisibility.total && (
+                              <td className={UI_CONTRAST.tableFooter.totalCell}>
+                                {formatIDR(filteredTotalSum)}
+                              </td>
+                            )}
+                            {colVisibility.hasBackorder && <td className="py-2.5 px-3" />}
+                            {colVisibility.billingStatus && <td className="py-2.5 px-3" />}
+                            {colVisibility.status && <td className="py-2.5 px-3" />}
+                            <td className="py-2.5 px-3" />
+                          </tr>
+                        </tfoot>
+                      )}
                   </table>
 
                   {!isLoading && filteredPos.length === 0 && (
@@ -3704,6 +4147,99 @@ export function OdooPurchaseView({
         onClose={() => setShowExportModal(false)}
         onExported={(msg) => setBulkNotice({ tone: 'success', text: msg })}
       />
+
+      {/* SEND EMAIL MODAL (matching Sales > Orders) */}
+      {showEmailModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowEmailModal(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#017E84] dark:text-teal-400" />
+                <span>Kirim Email Purchase Order / RFQ</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Penerima Vendor:
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedPos.map((po) => {
+                    const vendor = partnerMap.get(po.supplierId);
+                    return (
+                      <span
+                        key={po.id}
+                        className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px]"
+                      >
+                        {vendor?.name || `Vendor #${po.supplierId}`}{' '}
+                        {vendor?.email ? `<${vendor.email}>` : '(email belum diisi)'}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Subjek Email
+                </label>
+                <input
+                  type="text"
+                  value={emailSubject}
+                  onChange={(e) => setEmailSubject(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded focus:outline-none focus:border-[#017E84]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Pesan
+                </label>
+                <textarea
+                  rows={5}
+                  value={emailBody}
+                  onChange={(e) => setEmailBody(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded focus:outline-none focus:border-[#017E84]"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy === 'email'}
+                onClick={handleConfirmSendPoEmail}
+                className="px-4 py-1.5 rounded text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                style={{ backgroundColor: accentColor }}
+              >
+                {bulkBusy === 'email' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Kirim &amp; Tandai Terkirim</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* DELETE CONFIRMATION MODAL */}
       {showDeleteConfirmModal && (
