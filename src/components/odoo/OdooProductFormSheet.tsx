@@ -80,23 +80,17 @@ export interface ProductFormPayload {
   internalTransferDescription?: string | null;
 }
 
-const PRODUCT_ROUTE_OPTIONS: Array<{ key: string; label: string }> = [
-  {
-    key: 'supply_indoherb',
-    label: 'Sentra Herbal Internasional: Supply Product from Indoherb Global Manufacture',
-  },
-  { key: 'terima_cv_shi', label: 'Terima BB/BK dari CV ke SHI Stock' },
-  { key: 'terima_cv_gsf', label: 'Terima BB/BK dari CV ke GSF Stock' },
-  {
-    key: 'supply_greensafa',
-    label: 'Sentra Herbal Internasional: Supply Product from Greensafa',
-  },
-  { key: 'mto', label: 'Replenish on Order (MTO)' },
-  { key: 'dropship_subcontractor', label: 'Dropship Subcontractor on Order' },
-  { key: 'manufacture', label: 'Manufacture' },
-  { key: 'buy', label: 'Buy' },
-  { key: 'resupply_subcontractor', label: 'Resupply Subcontractor on Order' },
-  { key: 'dropship', label: 'Dropship' },
+const PRODUCT_ROUTE_OPTIONS: Array<{ key: string; labelKey: string }> = [
+  { key: 'supply_indoherb', labelKey: 'inventory.productForm.routeSupplyIndoherb' },
+  { key: 'terima_cv_shi', labelKey: 'inventory.productForm.routeTerimaCvShi' },
+  { key: 'terima_cv_gsf', labelKey: 'inventory.productForm.routeTerimaCvGsf' },
+  { key: 'supply_greensafa', labelKey: 'inventory.productForm.routeSupplyGreensafa' },
+  { key: 'mto', labelKey: 'inventory.productForm.routeMto' },
+  { key: 'dropship_subcontractor', labelKey: 'inventory.productForm.routeDropshipSub' },
+  { key: 'manufacture', labelKey: 'inventory.productForm.routeManufacture' },
+  { key: 'buy', labelKey: 'inventory.productForm.routeBuy' },
+  { key: 'resupply_subcontractor', labelKey: 'inventory.productForm.routeResupplySub' },
+  { key: 'dropship', labelKey: 'inventory.productForm.routeDropship' },
 ];
 
 function getDefaultRoutes(cat: string, own: string): string[] {
@@ -117,6 +111,7 @@ interface ChatterEntry {
   id: string;
   author: string;
   time: string;
+  isToday?: boolean;
   body: string;
   kind: 'system' | 'message' | 'note';
 }
@@ -172,7 +167,7 @@ export function OdooProductFormSheet({
   onOpenAddLot,
   onJumpToApp,
 }: OdooProductFormSheetProps) {
-  useI18n();
+  const { t } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
   const userInitial = userName.charAt(0).toUpperCase();
@@ -547,9 +542,7 @@ export function OdooProductFormSheet({
 
   const openSubView = (target: 'forecast' | 'bom' | 'moves') => {
     if (isNew || !selectedProduct) {
-      setValidationError(
-        'Simpan produk terlebih dahulu sebelum membuka Prakiraan, BOM, atau Riwayat Pergerakan.'
-      );
+      setValidationError(t('inventory.productForm.errSaveFirst'));
       return;
     }
     setValidationError(null);
@@ -641,7 +634,7 @@ export function OdooProductFormSheet({
     if (!selectedProduct) return;
     const bom = data.boms.find((b) => b.productId === selectedProduct.id);
     if (!bom) {
-      setValidationError('Produk ini belum memiliki Formula (BoM) terdaftar.');
+      setValidationError(t('inventory.productForm.errNoBom'));
       return;
     }
     const lines = data.bomLines.filter((l) => l.bomId === bom.id);
@@ -665,7 +658,7 @@ export function OdooProductFormSheet({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      setValidationError('Nama produk wajib diisi sebelum menyimpan.');
+      setValidationError(t('inventory.productForm.errNameRequired'));
       return;
     }
     setValidationError(null);
@@ -681,7 +674,7 @@ export function OdooProductFormSheet({
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 1_000_000) {
-      setValidationError('Ukuran gambar maksimal 1 MB.');
+      setValidationError(t('inventory.productForm.errMaxImage'));
       return;
     }
     const reader = new FileReader();
@@ -733,9 +726,9 @@ export function OdooProductFormSheet({
   };
 
   const taxBadgeText = (rate: number) => {
-    if (rate === 12) return '12% (Non-Luxury Good)';
-    if (rate === 11) return '11% (PPN)';
-    return '0% (Bebas Pajak)';
+    if (rate === 12) return t('inventory.productForm.tax12');
+    if (rate === 11) return t('inventory.productForm.tax11');
+    return t('inventory.productForm.tax0');
   };
 
   const systemTimeline: ChatterEntry[] = isNew
@@ -743,8 +736,9 @@ export function OdooProductFormSheet({
         {
           id: 'new-rec',
           author: userName,
-          time: 'Hari Ini',
-          body: 'Membuat record baru...',
+          time: t('inventory.productForm.today'),
+          isToday: true,
+          body: t('inventory.productForm.newRecordBody'),
           kind: 'system',
         },
       ]
@@ -754,8 +748,14 @@ export function OdooProductFormSheet({
               {
                 id: `lot-summary-${selectedProduct.id}`,
                 author: userName,
-                time: 'Hari Ini',
-                body: `Stok aktif: ${formatQty(qtyOnHand)} ${selectedProduct.uom} (${productLots.length} lot) · SKU ${selectedProduct.sku}`,
+                time: t('inventory.productForm.today'),
+                isToday: true,
+                body: t('inventory.productForm.lotSummaryBody', {
+                  qty: formatQty(qtyOnHand),
+                  uom: selectedProduct.uom,
+                  lots: productLots.length,
+                  sku: selectedProduct.sku,
+                }),
                 kind: 'system' as const,
               },
             ]
@@ -815,7 +815,7 @@ export function OdooProductFormSheet({
             onClick={onResetToNew}
             className="px-3 py-1 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded whitespace-nowrap"
           >
-            Baru
+            {t('inventory.productForm.btnNew')}
           </button>
 
           <div className="leading-tight">
@@ -824,17 +824,17 @@ export function OdooProductFormSheet({
               onClick={onBackToList}
               className="text-[11px] font-medium text-[#017E84] hover:underline block"
             >
-              Produk
+              {t('inventory.productForm.breadcrumbProducts')}
             </button>
             <div className="flex items-center gap-1 relative">
               <span className="text-xs font-medium text-slate-800 truncate max-w-[200px]">
-                {isNew ? 'Baru' : name || selectedProduct?.name}
+                {isNew ? t('inventory.productForm.btnNew') : name || selectedProduct?.name}
               </span>
               <button
                 type="button"
                 onClick={() => setShowActionsMenu((p) => !p)}
                 className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
-                title="Aksi Produk"
+                title={t('inventory.productForm.actionsTitle')}
               >
                 <MoreVertical className="w-3.5 h-3.5" />
               </button>
@@ -848,7 +848,7 @@ export function OdooProductFormSheet({
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                   >
-                    Simpan Produk
+                    {t('inventory.productForm.actionSave')}
                   </button>
                   <button
                     type="button"
@@ -858,7 +858,7 @@ export function OdooProductFormSheet({
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                   >
-                    Duplikat / Buat Baru
+                    {t('inventory.productForm.actionDuplicate')}
                   </button>
                   <button
                     type="button"
@@ -868,7 +868,7 @@ export function OdooProductFormSheet({
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-rose-700"
                   >
-                    Tutup Form
+                    {t('inventory.productForm.actionClose')}
                   </button>
                 </div>
               )}
@@ -881,7 +881,7 @@ export function OdooProductFormSheet({
               type="button"
               disabled={isSaving}
               onClick={handleSave}
-              title="Simpan secara manual"
+              title={t('inventory.productForm.saveManualTitle')}
               className="px-2.5 py-1 rounded text-xs font-semibold text-white flex items-center gap-1.5 transition-all disabled:opacity-60 disabled:cursor-wait active:scale-95 whitespace-nowrap"
               style={{ backgroundColor: accentColor }}
             >
@@ -890,12 +890,12 @@ export function OdooProductFormSheet({
               ) : (
                 <CloudUpload className="w-3.5 h-3.5" />
               )}
-              <span>{isSaving ? 'Menyimpan...' : 'Simpan'}</span>
+              <span>{isSaving ? t('common.saving') : t('common.save')}</span>
             </button>
             <button
               type="button"
               onClick={onBackToList}
-              title="Buang perubahan / Kembali ke daftar"
+              title={t('inventory.productForm.discardTitle')}
               className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded"
             >
               <X className="w-4 h-4" />
@@ -911,7 +911,7 @@ export function OdooProductFormSheet({
                 type="button"
                 onClick={() => openSubView('forecast')}
                 className="px-2.5 py-1 hover:bg-slate-50 flex items-center gap-2 text-left whitespace-nowrap"
-                title="Buka Laporan Prakiraan Persediaan"
+                title={t('inventory.productForm.smartForecastTitle')}
               >
                 <TrendingUp className="w-4 h-4 text-slate-600 shrink-0" />
                 <div>
@@ -919,11 +919,13 @@ export function OdooProductFormSheet({
                     <span className="font-mono font-semibold text-slate-900">
                       {formatQty(qtyOnHand)}
                     </span>{' '}
-                    <span className="text-slate-700 font-medium">Di Tangan</span>
+                    <span className="text-slate-700 font-medium">
+                      {t('inventory.productForm.onHand')}
+                    </span>
                   </div>
                   <div className="leading-tight text-[#017E84]">
                     <span className="font-mono font-semibold">{formatQty(forecastedQty)}</span>{' '}
-                    <span>Diprakirakan</span>
+                    <span>{t('inventory.productForm.forecasted')}</span>
                   </div>
                 </div>
               </button>
@@ -933,12 +935,12 @@ export function OdooProductFormSheet({
               type="button"
               onClick={() => openSubView('bom')}
               className="px-2.5 py-1 hover:bg-slate-50 flex items-center gap-2 text-left whitespace-nowrap"
-              title="Kelola Daftar Kebutuhan Material (BOM) produk ini"
+              title={t('inventory.productForm.smartBomTitle')}
             >
               <FlaskConical className="w-4 h-4 text-slate-600 shrink-0" />
               <div>
                 <div className="text-slate-700 font-medium leading-tight">
-                  Daftar Kebutuhan Material (BOM)
+                  {t('inventory.productForm.bomLabel')}
                 </div>
                 <div className="font-mono font-semibold text-slate-900 leading-tight">
                   {bomCount}
@@ -953,7 +955,9 @@ export function OdooProductFormSheet({
             >
               <FileText className="w-4 h-4 text-slate-600 shrink-0" />
               <div>
-                <div className="text-slate-700 font-medium leading-tight">Dokumen</div>
+                <div className="text-slate-700 font-medium leading-tight">
+                  {t('inventory.productForm.documents')}
+                </div>
                 <div className="font-mono font-semibold text-slate-900 leading-tight">
                   {docCount}
                 </div>
@@ -969,10 +973,10 @@ export function OdooProductFormSheet({
                 <CreditCard className="w-4 h-4 text-slate-600 shrink-0" />
                 <div>
                   <div className="font-mono font-semibold text-slate-900 leading-tight">
-                    {formatQty(qtyPurchased)} Dibeli
+                    {t('inventory.productForm.purchased', { qty: formatQty(qtyPurchased) })}
                   </div>
                   <div className="font-mono text-[#017E84] leading-tight">
-                    {formatQty(qtyPurchasedReceived)} Masuk
+                    {t('inventory.productForm.inCount', { qty: formatQty(qtyPurchasedReceived) })}
                   </div>
                 </div>
               </button>
@@ -987,10 +991,10 @@ export function OdooProductFormSheet({
                 <BarChart3 className="w-4 h-4 text-slate-600 shrink-0" />
                 <div>
                   <div className="font-mono font-semibold text-slate-900 leading-tight">
-                    {formatQty(qtySold)} Dijual
+                    {t('inventory.productForm.sold', { qty: formatQty(qtySold) })}
                   </div>
                   <div className="font-mono text-[#017E84] leading-tight">
-                    {formatQty(qtyDelivered)} Keluar
+                    {t('inventory.productForm.outCount', { qty: formatQty(qtyDelivered) })}
                   </div>
                 </div>
               </button>
@@ -1003,7 +1007,9 @@ export function OdooProductFormSheet({
             >
               <RefreshCw className="w-4 h-4 text-slate-600 shrink-0" />
               <div>
-                <div className="text-slate-700 font-medium leading-tight">Aturan Order Ulang</div>
+                <div className="text-slate-700 font-medium leading-tight">
+                  {t('inventory.productForm.reorderRules')}
+                </div>
                 <div className="font-mono font-semibold text-slate-900 leading-tight">
                   {reorderingRulesCount}
                 </div>
@@ -1014,13 +1020,15 @@ export function OdooProductFormSheet({
               type="button"
               onClick={() => openSubView('moves')}
               className="px-2.5 py-1 hover:bg-slate-50 flex items-center gap-2 text-left whitespace-nowrap"
-              title="Lihat Riwayat Pergerakan Stok (Masuk / Keluar)"
+              title={t('inventory.productForm.smartMovesTitle')}
             >
               <ArrowLeftRight className="w-4 h-4 text-slate-600 shrink-0" />
               <div>
-                <div className="font-mono text-slate-700 leading-tight">Masuk: {qtyInMoves}</div>
                 <div className="font-mono text-slate-700 leading-tight">
-                  Keluar: {formatQty(qtyOutMoves)}
+                  {t('inventory.productForm.inColon', { qty: qtyInMoves })}
+                </div>
+                <div className="font-mono text-slate-700 leading-tight">
+                  {t('inventory.productForm.outColon', { qty: formatQty(qtyOutMoves) })}
                 </div>
               </div>
             </button>
@@ -1066,7 +1074,7 @@ export function OdooProductFormSheet({
                   <button
                     type="button"
                     onClick={() => setIsFavorite((f) => !f)}
-                    title="Tandai Favorit"
+                    title={t('inventory.productForm.markFavorite')}
                     className="text-slate-400 hover:text-amber-500 shrink-0"
                   >
                     <Star
@@ -1079,7 +1087,7 @@ export function OdooProductFormSheet({
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="contohnya Kapsul Ekstrak Kunyit"
+                    placeholder={t('inventory.productForm.namePlaceholder')}
                     className="w-full text-2xl font-normal text-slate-900 placeholder:text-slate-300 border-b-2 border-[#017E84]/55 focus:border-[#017E84] pb-1 bg-transparent focus:outline-none"
                   />
                 </div>
@@ -1099,8 +1107,10 @@ export function OdooProductFormSheet({
                       }}
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
-                    <span className="font-semibold text-slate-800">Can be Sold (Penjualan)</span>
-                    <HelpHint text="Centang agar tab Penjualan muncul dan produk dapat ditawarkan serta dijual di modul Sales." />
+                    <span className="font-semibold text-slate-800">
+                      {t('inventory.productForm.canSell')}
+                    </span>
+                    <HelpHint text={t('inventory.productForm.canSellHint')} />
                   </label>
 
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -1117,9 +1127,9 @@ export function OdooProductFormSheet({
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
                     <span className="font-semibold text-slate-800">
-                      Can be Purchased (Pembelian)
+                      {t('inventory.productForm.canPurchase')}
                     </span>
-                    <HelpHint text="Centang agar tab Pembelian muncul dan produk/bahan dapat dibeli dari vendor di modul Purchase." />
+                    <HelpHint text={t('inventory.productForm.canPurchaseHint')} />
                   </label>
 
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -1130,9 +1140,9 @@ export function OdooProductFormSheet({
                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                     />
                     <span className="font-semibold text-slate-800">
-                      Can be Expensed (Biaya Akuntansi)
+                      {t('inventory.productForm.canExpense')}
                     </span>
-                    <HelpHint text="Centang agar produk masuk kategori Biaya/Expense dan dapat dipilih langsung pada Tagihan Vendor di modul Akuntansi." />
+                    <HelpHint text={t('inventory.productForm.canExpenseHint')} />
                   </label>
                 </div>
               </div>
@@ -1149,13 +1159,13 @@ export function OdooProductFormSheet({
                 <button
                   type="button"
                   onClick={() => photoInputRef.current?.click()}
-                  title="Unggah foto produk"
+                  title={t('inventory.productForm.uploadPhotoTitle')}
                   className="w-[72px] h-[72px] border border-slate-200 rounded bg-slate-50/80 hover:border-[#017E84] flex items-center justify-center overflow-hidden relative group"
                 >
                   {photoPreview ? (
                     <img
                       src={photoPreview}
-                      alt={name || 'Produk'}
+                      alt={name || t('inventory.productForm.breadcrumbProducts')}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1168,32 +1178,40 @@ export function OdooProductFormSheet({
             {/* Dynamic Odoo Notebook Tabs (Sales shows only if canSell; Purchase shows only if canPurchase) */}
             <div className="mt-6 flex flex-wrap border-b border-slate-200 gap-1 text-xs">
               {[
-                { key: 'general', label: 'Informasi Umum', visible: true },
-                { key: 'sales', label: 'Penjualan', visible: canSell },
-                { key: 'purchase', label: 'Pembelian', visible: canPurchase },
+                { key: 'general', label: t('inventory.productForm.tabGeneral'), visible: true },
+                { key: 'sales', label: t('inventory.productForm.tabSales'), visible: canSell },
+                {
+                  key: 'purchase',
+                  label: t('inventory.productForm.tabPurchase'),
+                  visible: canPurchase,
+                },
                 {
                   key: 'inventory',
-                  label: 'Stok Persediaan (Inventory)',
+                  label: t('inventory.productForm.tabInventory'),
                   visible: productType !== 'service',
                 },
-                { key: 'accounting', label: 'Akuntansi', visible: true },
+                {
+                  key: 'accounting',
+                  label: t('inventory.productForm.tabAccounting'),
+                  visible: true,
+                },
               ]
-                .filter((t) => t.visible)
-                .map((t) => {
-                  const isActive = activeTab === t.key;
+                .filter((tab) => tab.visible)
+                .map((tab) => {
+                  const isActive = activeTab === tab.key;
                   return (
                     <button
-                      key={t.key}
+                      key={tab.key}
                       type="button"
-                      onClick={() => setActiveTab(t.key as typeof activeTab)}
+                      onClick={() => setActiveTab(tab.key as typeof activeTab)}
                       className={`px-4 py-2 rounded-t transition-colors whitespace-nowrap ${
                         isActive
                           ? 'bg-white border-t-2 border-t-[#714B67] border-x border-slate-200 -mb-px font-medium text-slate-900'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {t.label}
-                      {t.key === 'accounting' && canExpense && (
+                      {tab.label}
+                      {tab.key === 'accounting' && canExpense && (
                         <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
                           · Expense
                         </span>
@@ -1211,14 +1229,14 @@ export function OdooProductFormSheet({
                   <div className="space-y-3.5">
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Tipe Produk
-                        <HelpHint text="Barang: produk fisik yang dikelola stoknya; Layanan: jasa tanpa stok fisik; Kombo: paket gabungan beberapa produk." />
+                        {t('inventory.productForm.productType')}
+                        <HelpHint text={t('inventory.productForm.productTypeHint')} />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-3.5">
                         {[
-                          { val: 'goods', label: 'Barang' },
-                          { val: 'service', label: 'Layanan' },
-                          { val: 'combo', label: 'Kombo' },
+                          { val: 'goods', label: t('inventory.productForm.typeGoods') },
+                          { val: 'service', label: t('inventory.productForm.typeService') },
+                          { val: 'combo', label: t('inventory.productForm.typeCombo') },
                         ].map((opt) => (
                           <label
                             key={opt.val}
@@ -1242,8 +1260,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kebijakan Penagihan
-                        <HelpHint text="Jumlah dipesan: tagih sesuai kuantitas Sales Order; Jumlah terkirim: tagih sesuai kuantitas yang sudah dikirim (DO)." />
+                        {t('inventory.productForm.invoicePolicy')}
+                        <HelpHint text={t('inventory.productForm.invoicePolicyHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1251,21 +1269,25 @@ export function OdooProductFormSheet({
                           onChange={(e) => setInvoicePolicy(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
                         >
-                          <option value="ordered">Jumlah dipesan</option>
-                          <option value="delivered">Jumlah terkirim</option>
+                          <option value="ordered">
+                            {t('inventory.productForm.policyOrdered')}
+                          </option>
+                          <option value="delivered">
+                            {t('inventory.productForm.policyDelivered')}
+                          </option>
                         </select>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Lacak Inventaris
-                        <HelpHint text="Aktifkan untuk mencatat jumlah stok masuk, keluar, dan saldo persediaan produk ini di gudang." />
+                        {t('inventory.productForm.trackInventory')}
+                        <HelpHint text={t('inventory.productForm.trackInventoryHint')} />
                       </label>
                       <div className="col-span-2">
                         <button
                           type="button"
-                          onClick={() => setTrackInventory((t) => !t)}
+                          onClick={() => setTrackInventory((prev) => !prev)}
                           className={`w-9 h-5 rounded-full transition-colors relative ${
                             trackInventory ? 'bg-[#00A04A]' : 'bg-slate-300'
                           }`}
@@ -1281,8 +1303,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kuantitas Di Tangan
-                        <HelpHint text="Total stok fisik produk yang saat ini tersedia di seluruh lokasi gudang aktif." />
+                        {t('inventory.productForm.qtyOnHand')}
+                        <HelpHint text={t('inventory.productForm.qtyOnHandHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         {isNew ? (
@@ -1299,7 +1321,7 @@ export function OdooProductFormSheet({
                             type="button"
                             onClick={() => openSubView('forecast')}
                             className="font-mono tabular-nums text-[#017E84] hover:underline font-medium"
-                            title="Buka Laporan Prakiraan"
+                            title={t('inventory.productForm.openForecastTitle')}
                           >
                             {formatQty(qtyOnHand)}
                           </button>
@@ -1319,8 +1341,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Purchase UoM
-                        <HelpHint text="Satuan default yang digunakan saat membeli bahan atau produk ini dari pemasok (Purchase Order)." />
+                        {t('inventory.productForm.purchaseUom')}
+                        <HelpHint text={t('inventory.productForm.purchaseUomHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1343,8 +1365,8 @@ export function OdooProductFormSheet({
                     {/* HerbaMaklon Ownership Extension integrated seamlessly */}
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kepemilikan
-                        <HelpHint text="Tentukan apakah stok milik pabrik sendiri (Factory) atau bahan titipan maklon milik klien (Client-Consigned)." />
+                        {t('inventory.productForm.ownership')}
+                        <HelpHint text={t('inventory.productForm.ownershipHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1352,9 +1374,9 @@ export function OdooProductFormSheet({
                           onChange={(e) => setOwnership(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
                         >
-                          <option value="factory">Milik Pabrik (WH/Stock/Factory)</option>
+                          <option value="factory">{t('inventory.productForm.ownFactory')}</option>
                           <option value="client_consigned">
-                            Titipan Klien (WH/Stock/Client-Consigned)
+                            {t('inventory.productForm.ownClient')}
                           </option>
                         </select>
                       </div>
@@ -1362,14 +1384,18 @@ export function OdooProductFormSheet({
 
                     {ownership === 'client_consigned' && (
                       <div className="grid grid-cols-3 items-center gap-2">
-                        <label className="font-semibold text-indigo-800">Klien Pemilik</label>
+                        <label className="font-semibold text-indigo-800">
+                          {t('inventory.productForm.ownerClient')}
+                        </label>
                         <div className="col-span-2">
                           <select
                             value={ownerPartnerId}
                             onChange={(e) => setOwnerPartnerId(e.target.value)}
                             className="w-full py-1 border-b border-indigo-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
                           >
-                            <option value="">Pilih Klien Pemilik...</option>
+                            <option value="">
+                              {t('inventory.productForm.selectOwnerClient')}
+                            </option>
                             {clients.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.name}
@@ -1385,8 +1411,8 @@ export function OdooProductFormSheet({
                   <div className="space-y-3">
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Harga Jual
-                        <HelpHint text="Harga dasar penjualan per satuan produk ke pelanggan sebelum pajak (PPN)." />
+                        {t('inventory.productForm.salePrice')}
+                        <HelpHint text={t('inventory.productForm.salePriceHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         <span className="text-slate-600">Rp</span>
@@ -1418,29 +1444,30 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
-                        Pajak Penjualan
-                        <HelpHint text="Tarif PPN default yang diterapkan saat produk ini dijual kepada pelanggan." />
+                        {t('inventory.productForm.salesTax')}
+                        <HelpHint text={t('inventory.productForm.salesTaxHint')} />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setSalesTaxRate(cycleTax(salesTaxRate))}
-                          title="Klik untuk ganti tarif pajak"
+                          title={t('inventory.productForm.clickTaxTitle')}
                           className="px-2.5 py-0.5 bg-[#E2E8F0] hover:bg-slate-300 text-slate-700 rounded-full text-[11px] inline-flex items-center gap-1.5"
                         >
                           <span>{taxBadgeText(salesTaxRate)}</span>
                           <span className="text-slate-500 font-bold">×</span>
                         </button>
                         <span className="text-[11px] text-slate-600 font-mono tabular-nums">
-                          (= {formatTaxIncluded(taxIncludedPrice)} Termasuk Pajak)
+                          (= {formatTaxIncluded(taxIncludedPrice)}{' '}
+                          {t('inventory.productForm.taxIncluded')})
                         </span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Modal (Cost)
-                        <HelpHint text="Harga pokok / biaya standar per unit produk yang digunakan untuk valuasi stok dan perhitungan margin." />
+                        {t('inventory.productForm.costLabel')}
+                        <HelpHint text={t('inventory.productForm.costHint')} />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <span className="text-slate-600">Rp</span>
@@ -1459,7 +1486,7 @@ export function OdooProductFormSheet({
                             onClick={computeFromBom}
                             className="text-[11px] font-semibold text-[#017E84] hover:underline"
                           >
-                            Compute Price from BoM
+                            {t('inventory.productForm.computePriceBom')}
                           </button>
                         )}
                       </div>
@@ -1467,14 +1494,14 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Pajak Pembelian
-                        <HelpHint text="Tarif PPN masukan default yang diterapkan saat membeli produk atau bahan ini dari supplier." />
+                        {t('inventory.productForm.purchaseTax')}
+                        <HelpHint text={t('inventory.productForm.purchaseTaxHint')} />
                       </label>
                       <div className="col-span-2">
                         <button
                           type="button"
                           onClick={() => setPurchaseTaxRate(cycleTax(purchaseTaxRate))}
-                          title="Klik untuk ganti tarif pajak"
+                          title={t('inventory.productForm.clickTaxTitle')}
                           className="px-2.5 py-0.5 bg-[#E2E8F0] hover:bg-slate-300 text-slate-700 rounded-full text-[11px] inline-flex items-center gap-1.5"
                         >
                           <span>{taxBadgeText(purchaseTaxRate)}</span>
@@ -1485,8 +1512,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kategori
-                        <HelpHint text="Klasifikasi produk (Produk Jadi Herbal, Bahan Baku Herbal, atau Kemasan) yang menentukan lokasi gudang dan laporan." />
+                        {t('inventory.productForm.category')}
+                        <HelpHint text={t('inventory.productForm.categoryHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -1494,24 +1521,28 @@ export function OdooProductFormSheet({
                           onChange={(e) => setCategory(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
                         >
-                          <option value="finished_good">Produk Jadi Herbal</option>
-                          <option value="raw_material">Bahan Baku Herbal</option>
-                          <option value="packaging">Kemasan &amp; Botol</option>
+                          <option value="finished_good">
+                            {t('inventory.productForm.catFg')}
+                          </option>
+                          <option value="raw_material">
+                            {t('inventory.productForm.catRm')}
+                          </option>
+                          <option value="packaging">{t('inventory.productForm.catPkg')}</option>
                         </select>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Referensi Internal
-                        <HelpHint text="Kode SKU unik internal perusahaan untuk identifikasi cepat produk di gudang, produksi, dan faktur." />
+                        {t('inventory.productForm.internalRef')}
+                        <HelpHint text={t('inventory.productForm.internalRefHint')} />
                       </label>
                       <div className="col-span-2">
                         <input
                           type="text"
                           value={sku}
                           onChange={(e) => setSku(e.target.value)}
-                          placeholder="SKU otomatis jika dikosongkan"
+                          placeholder={t('inventory.productForm.skuPlaceholder')}
                           className="w-full py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono focus:outline-none"
                         />
                       </div>
@@ -1520,14 +1551,14 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Barcode
-                        <HelpHint text="Kode batang (EAN-13/internal) untuk pemindaian cepat saat penerimaan gudang, QC, atau pengiriman." />
+                        <HelpHint text={t('inventory.productForm.barcodeHint')} />
                       </label>
                       <div className="col-span-2">
                         <input
                           type="text"
                           value={barcode}
                           onChange={(e) => setBarcode(e.target.value)}
-                          placeholder="EAN-13 / Barcode internal"
+                          placeholder={t('inventory.productForm.barcodePlaceholder')}
                           className="w-full py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono focus:outline-none"
                         />
                       </div>
@@ -1535,8 +1566,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Allow Negative Stock
-                        <HelpHint text="Jika dicentang, sistem tetap mengizinkan pengeluaran atau pengiriman barang meski stok di sistem bernilai nol/minus." />
+                        {t('inventory.productForm.allowNegStock')}
+                        <HelpHint text={t('inventory.productForm.allowNegStockHint')} />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1550,8 +1581,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Label
-                        <HelpHint text="Penanda atau tag tambahan untuk mempermudah pencarian dan pengelompokan produk." />
+                        {t('inventory.productForm.tagsLabel')}
+                        <HelpHint text={t('inventory.productForm.tagsHint')} />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -1569,13 +1600,13 @@ export function OdooProductFormSheet({
                 {/* CATATAN INTERNAL */}
                 <div className="pt-2">
                   <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                    CATATAN INTERNAL
+                    {t('inventory.productForm.internalNotesHeader')}
                   </div>
                   <textarea
                     rows={3}
                     value={internalNotes}
                     onChange={(e) => setInternalNotes(e.target.value)}
-                    placeholder="Catatan ini hanya untuk keperluan internal."
+                    placeholder={t('inventory.productForm.internalNotesPlaceholder')}
                     className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                   />
                 </div>
@@ -1587,12 +1618,12 @@ export function OdooProductFormSheet({
               <div className="pt-5 grid grid-cols-1 md:grid-cols-2 gap-10 text-xs">
                 <div>
                   <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-3">
-                    UPSELL &amp; CROSS-SELL
+                    {t('inventory.productForm.upsellHeader')}
                   </div>
                   <div className="grid grid-cols-3 items-start gap-2">
                     <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-1">
-                      Produk Opsional
-                      <HelpHint text="Produk pelengkap atau varian lain yang disarankan kepada pelanggan saat membuat penawaran penjualan." />
+                      {t('inventory.productForm.optionalProducts')}
+                      <HelpHint text={t('inventory.productForm.optionalProductsHint')} />
                     </label>
                     <div className="col-span-2 space-y-2">
                       <select
@@ -1606,7 +1637,7 @@ export function OdooProductFormSheet({
                         className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-600 focus:outline-none"
                       >
                         <option value="">
-                          Rekomendasikan saat &apos;Menambahkan ke Keranjang&apos;...
+                          {t('inventory.productForm.optionalProductsPlaceholder')}
                         </option>
                         {data.products
                           .filter((p) => p.id !== selectedProduct?.id)
@@ -1648,13 +1679,13 @@ export function OdooProductFormSheet({
 
                 <div>
                   <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-3">
-                    DESKRIPSI SINGKAT
+                    {t('inventory.productForm.salesDescHeader')}
                   </div>
                   <textarea
                     rows={4}
                     value={salesNotes}
                     onChange={(e) => setSalesNotes(e.target.value)}
-                    placeholder="Catatan ini ditambahkan ke pesanan penjualan dan faktur."
+                    placeholder={t('inventory.productForm.salesNotesPlaceholder')}
                     className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                   />
                 </div>
@@ -1668,10 +1699,16 @@ export function OdooProductFormSheet({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-800 font-semibold">
-                        <th className="py-2 pr-4">Vendor</th>
-                        <th className="py-2 px-3 text-right">Kuantitas</th>
-                        <th className="py-2 px-3 text-right">Harga Satuan</th>
-                        <th className="py-2 px-3 text-right">Lama Waktu</th>
+                        <th className="py-2 pr-4">{t('inventory.productForm.colVendor')}</th>
+                        <th className="py-2 px-3 text-right">
+                          {t('inventory.productForm.colQty')}
+                        </th>
+                        <th className="py-2 px-3 text-right">
+                          {t('inventory.productForm.colUnitPrice')}
+                        </th>
+                        <th className="py-2 px-3 text-right">
+                          {t('inventory.productForm.colLeadTime')}
+                        </th>
                         <th className="py-2 pl-2 w-8 text-right">
                           <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 inline" />
                         </th>
@@ -1749,7 +1786,9 @@ export function OdooProductFormSheet({
                               }
                               className="w-16 text-right border-b border-slate-200 py-0.5 font-mono tabular-nums focus:outline-none"
                             />{' '}
-                            <span className="text-slate-500">hari</span>
+                            <span className="text-slate-500">
+                              {t('inventory.productForm.days')}
+                            </span>
                           </td>
                           <td className="py-2 pl-2 text-right">
                             <button
@@ -1771,7 +1810,7 @@ export function OdooProductFormSheet({
                             onClick={addVendorLine}
                             className="text-[#017E84] font-medium hover:underline"
                           >
-                            Tambahkan baris
+                            {t('inventory.productForm.addLine')}
                           </button>
                         </td>
                       </tr>
@@ -1782,12 +1821,12 @@ export function OdooProductFormSheet({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-3">
-                      TAGIHAN VENDOR
+                      {t('inventory.productForm.vendorBillHeader')}
                     </div>
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kebijakan Kontrol
-                        <HelpHint text="Menentukan dasar penagihan Tagihan Vendor: berdasarkan jumlah yang dipesan di PO atau jumlah yang benar-benar diterima di gudang." />
+                        {t('inventory.productForm.controlPolicy')}
+                        <HelpHint text={t('inventory.productForm.controlPolicyHint')} />
                       </label>
                       <div className="col-span-2 space-y-2">
                         <label className="flex items-center gap-2 cursor-pointer">
@@ -1798,7 +1837,7 @@ export function OdooProductFormSheet({
                             onChange={() => setPurchaseControlPolicy('ordered')}
                             className="accent-[#017E84]"
                           />
-                          <span>Jumlah yang dipesan</span>
+                          <span>{t('inventory.productForm.ctrlOrdered')}</span>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer">
                           <input
@@ -1808,7 +1847,7 @@ export function OdooProductFormSheet({
                             onChange={() => setPurchaseControlPolicy('received')}
                             className="accent-[#017E84]"
                           />
-                          <span>Jumlah yang diterima</span>
+                          <span>{t('inventory.productForm.ctrlReceived')}</span>
                         </label>
                       </div>
                     </div>
@@ -1816,13 +1855,13 @@ export function OdooProductFormSheet({
 
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-3">
-                      DESKRIPSI PEMBELIAN
+                      {t('inventory.productForm.purchaseDescHeader')}
                     </div>
                     <textarea
                       rows={3}
                       value={purchaseNotes}
                       onChange={(e) => setPurchaseNotes(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke SPB."
+                      placeholder={t('inventory.productForm.purchaseNotesPlaceholder')}
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
@@ -1838,13 +1877,13 @@ export function OdooProductFormSheet({
                   {/* LEFT: OPERATIONS */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      OPERATIONS
+                      {t('inventory.productForm.opsHeader')}
                     </div>
 
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
-                        Routes
-                        <HelpHint text="Menentukan dari mana produk berasal atau diproses (diproduksi sendiri/Manufacture, dibeli/Buy, dibuat saat ada pesanan/MTO, atau suplai antar entitas)." />
+                        {t('inventory.productForm.routesLabel')}
+                        <HelpHint text={t('inventory.productForm.routesHint')} />
                       </label>
                       <div className="col-span-2 space-y-1.5">
                         {PRODUCT_ROUTE_OPTIONS.map((rt) => (
@@ -1858,7 +1897,7 @@ export function OdooProductFormSheet({
                               onChange={() => toggleRoute(rt.key)}
                               className="mt-0.5 w-3.5 h-3.5 rounded accent-[#714B67] shrink-0"
                             />
-                            <span>{rt.label}</span>
+                            <span>{t(rt.labelKey)}</span>
                           </label>
                         ))}
                         <button
@@ -1866,7 +1905,10 @@ export function OdooProductFormSheet({
                           onClick={() => setShowRouteDiagram((v) => !v)}
                           className="pt-1 text-[#017E84] font-semibold hover:underline inline-flex items-center gap-1"
                         >
-                          &rarr; {showRouteDiagram ? 'Tutup Diagram' : 'View Diagram'}
+                          &rarr;{' '}
+                          {showRouteDiagram
+                            ? t('inventory.productForm.closeDiagram')
+                            : t('inventory.productForm.viewDiagram')}
                         </button>
                       </div>
                     </div>
@@ -1874,44 +1916,50 @@ export function OdooProductFormSheet({
                     {showRouteDiagram && (
                       <div className="bg-slate-50 border border-slate-200 rounded p-3 text-[11px] space-y-1.5">
                         <div className="font-semibold text-slate-800">
-                          Alur Rute Produk Aktif:
+                          {t('inventory.productForm.activeRouteTitle')}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
                           {routes.includes('buy') && (
                             <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
-                              Vendor &rarr; Gudang SHI
+                              {t('inventory.productForm.routeNodeBuy')}
                             </span>
                           )}
                           {(routes.includes('terima_cv_shi') || routes.includes('terima_cv_gsf')) && (
                             <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
-                              Titipan Klien CV &rarr; Stok Konsinyasi
+                              {t('inventory.productForm.routeNodeClient')}
                             </span>
                           )}
                           {routes.includes('manufacture') && (
                             <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
-                              Bahan Baku &rarr; Produksi CPOBAB ({manufLeadDays}h) &rarr;{' '}
-                              {warehousePreview}
+                              {t('inventory.productForm.routeNodeMfg', {
+                                days: manufLeadDays,
+                                wh: warehousePreview,
+                              })}
                             </span>
                           )}
                           {routes.includes('mto') && (
                             <span className="px-2 py-0.5 bg-white border border-slate-300 rounded">
-                              Order Sales (MTO) &rarr; Otomatis Trigger MO/PO
+                              {t('inventory.productForm.routeNodeMto')}
                             </span>
                           )}
                           {routes.length === 0 && (
-                            <span className="text-slate-500">Belum ada rute dipilih.</span>
+                            <span className="text-slate-500">
+                              {t('inventory.productForm.noRouteSelected')}
+                            </span>
                           )}
                         </div>
                       </div>
                     )}
 
                     <div className="grid grid-cols-3 items-start gap-2 pt-1">
-                      <label className="font-semibold text-slate-800">Category Routes</label>
+                      <label className="font-semibold text-slate-800">
+                        {t('inventory.productForm.categoryRoutes')}
+                      </label>
                       <div className="col-span-2 flex flex-wrap gap-1.5">
                         {routes.length > 0 ? (
                           routes.map((rk) => {
-                            const label =
-                              PRODUCT_ROUTE_OPTIONS.find((o) => o.key === rk)?.label || rk;
+                            const opt = PRODUCT_ROUTE_OPTIONS.find((o) => o.key === rk);
+                            const label = opt ? t(opt.labelKey) : rk;
                             return (
                               <span
                                 key={rk}
@@ -1931,13 +1979,13 @@ export function OdooProductFormSheet({
                   {/* RIGHT: LOGISTICS */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      LOGISTICS
+                      {t('inventory.productForm.logisticsHeader')}
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Responsible
-                        <HelpHint text="Penanggung jawab operasional yang menangani pengadaan, pergerakan stok, dan penanganan produk ini." />
+                        {t('inventory.productForm.responsible')}
+                        <HelpHint text={t('inventory.productForm.responsibleHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-2">
                         <span className="w-5 h-5 rounded-full bg-[#7C5A2C] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
@@ -1949,8 +1997,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Weight
-                        <HelpHint text="Berat bersih per unit produk dalam kilogram (kg) untuk perhitungan ongkos kirim dan kapasitas muat." />
+                        {t('inventory.productForm.weight')}
+                        <HelpHint text={t('inventory.productForm.weightHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1968,7 +2016,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Volume
-                        <HelpHint text="Volume kemasan per unit produk dalam meter kubik (m³) untuk perencanaan kapasitas ruang gudang dan ekspedisi." />
+                        <HelpHint text={t('inventory.productForm.volumeHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1986,7 +2034,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Manuf. Lead Time
-                        <HelpHint text="Estimasi rata-rata jumlah hari yang dibutuhkan untuk memproduksi produk jadi ini hingga selesai QC." />
+                        <HelpHint text={t('inventory.productForm.manufLeadHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -1998,14 +2046,14 @@ export function OdooProductFormSheet({
                           }
                           className="w-24 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none"
                         />
-                        <span className="text-slate-600">hari</span>
+                        <span className="text-slate-600">{t('inventory.productForm.days')}</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 leading-tight">
-                        Days to prepare Manufacturing Order
-                        <HelpHint text="Waktu tunggu (hari) untuk menyiapkan bahan baku, kemasan, dan jadwal sebelum Manufacturing Order dijalankan." />
+                        {t('inventory.productForm.prepareMoDays')}
+                        <HelpHint text={t('inventory.productForm.prepareMoHint')} />
                       </label>
                       <div className="col-span-2 flex flex-wrap items-center gap-2">
                         <input
@@ -2017,14 +2065,14 @@ export function OdooProductFormSheet({
                           }
                           className="w-24 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none"
                         />
-                        <span className="text-slate-600">hari</span>
+                        <span className="text-slate-600">{t('inventory.productForm.days')}</span>
                         {!isNew && bomCount > 0 && (
                           <button
                             type="button"
                             onClick={computeFromBom}
                             className="text-[11px] font-semibold text-[#017E84] hover:underline"
                           >
-                            Compute from BoM
+                            {t('inventory.productForm.computeFromBom')}
                           </button>
                         )}
                       </div>
@@ -2033,7 +2081,7 @@ export function OdooProductFormSheet({
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Customer Lead Time
-                        <HelpHint text="Janji waktu pengiriman (dalam hari) kepada pelanggan sejak Sales Order dikonfirmasi hingga barang dikirim." />
+                        <HelpHint text={t('inventory.productForm.customerLeadHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2045,14 +2093,14 @@ export function OdooProductFormSheet({
                           }
                           className="w-24 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none"
                         />
-                        <span className="text-slate-600">hari</span>
+                        <span className="text-slate-600">{t('inventory.productForm.days')}</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Minimum Stok
-                        <HelpHint text="Batas stok pengaman (safety stock) minimal di gudang sebelum sistem memberi peringatan pengadaan ulang." />
+                        {t('inventory.productForm.minStock')}
+                        <HelpHint text={t('inventory.productForm.minStockHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2069,7 +2117,9 @@ export function OdooProductFormSheet({
 
                     {isNew && initialQty > 0 && (
                       <div className="grid grid-cols-3 items-center gap-2 pt-1">
-                        <label className="font-semibold text-[#017E84]">Nomor Lot Awal</label>
+                        <label className="font-semibold text-[#017E84]">
+                          {t('inventory.productForm.initialLotNo')}
+                        </label>
                         <div className="col-span-2">
                           <input
                             type="text"
@@ -2089,19 +2139,19 @@ export function OdooProductFormSheet({
                   {/* LEFT: TRACEABILITY */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      TRACEABILITY
+                      {t('inventory.productForm.traceHeader')}
                     </div>
 
                     <div className="grid grid-cols-3 items-start gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1 pt-0.5">
-                        Tracking
-                        <HelpHint text="Metode pelacakan stok sesuai standar CPOBAB: Nomor Seri Unik per unit, Nomor Lot/Batch produksi, atau Tanpa Pelacakan." />
+                        {t('inventory.productForm.tracking')}
+                        <HelpHint text={t('inventory.productForm.trackingHint')} />
                       </label>
                       <div className="col-span-2 space-y-2">
                         {[
-                          { val: 'serial', label: 'By Unique Serial Number' },
-                          { val: 'lot', label: 'By Lots' },
-                          { val: 'none', label: 'No Tracking' },
+                          { val: 'serial', label: t('inventory.productForm.trackSerial') },
+                          { val: 'lot', label: t('inventory.productForm.trackLot') },
+                          { val: 'none', label: t('inventory.productForm.trackNone') },
                         ].map((opt) => (
                           <label
                             key={opt.val}
@@ -2125,8 +2175,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Expiration Date
-                        <HelpHint text="Aktifkan manajemen tanggal kedaluwarsa dan masa simpan (shelf-life) untuk setiap nomor Lot/Batch produk." />
+                        {t('inventory.productForm.expirationDate')}
+                        <HelpHint text={t('inventory.productForm.expirationDateHint')} />
                       </label>
                       <div className="col-span-2">
                         <input
@@ -2139,7 +2189,9 @@ export function OdooProductFormSheet({
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2 pt-1">
-                      <label className="font-semibold text-slate-800">Lokasi Gudang Aktif</label>
+                      <label className="font-semibold text-slate-800">
+                        {t('inventory.productForm.activeWhLoc')}
+                      </label>
                       <div className="col-span-2 font-mono text-[#017E84] font-medium">
                         {warehousePreview}
                       </div>
@@ -2149,13 +2201,13 @@ export function OdooProductFormSheet({
                   {/* RIGHT: DATES */}
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      DATES
+                      {t('inventory.productForm.datesHeader')}
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Expiration Date
-                        <HelpHint text="Jumlah hari sejak tanggal penerimaan atau produksi hingga produk mencapai tanggal kedaluwarsa resmi (Expired)." />
+                        <HelpHint text={t('inventory.productForm.expDaysHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2168,14 +2220,16 @@ export function OdooProductFormSheet({
                           }
                           className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
                         />
-                        <span className="text-slate-600">days after receipt</span>
+                        <span className="text-slate-600">
+                          {t('inventory.productForm.daysAfterReceipt')}
+                        </span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Best Before Date
-                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa di mana kualitas produk mulai menurun namun masih aman digunakan." />
+                        <HelpHint text={t('inventory.productForm.bestBeforeHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2188,14 +2242,16 @@ export function OdooProductFormSheet({
                           }
                           className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
                         />
-                        <span className="text-slate-600">days before expiration date</span>
+                        <span className="text-slate-600">
+                          {t('inventory.productForm.daysBeforeExp')}
+                        </span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Removal Date
-                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa ketika stok wajib ditarik dari rak distribusi (FEFO / Karantina)." />
+                        <HelpHint text={t('inventory.productForm.removalHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2208,14 +2264,16 @@ export function OdooProductFormSheet({
                           }
                           className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
                         />
-                        <span className="text-slate-600">days before expiration date</span>
+                        <span className="text-slate-600">
+                          {t('inventory.productForm.daysBeforeExp')}
+                        </span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
                         Alert Date
-                        <HelpHint text="Jumlah hari sebelum tanggal kedaluwarsa untuk memunculkan peringatan dini kepada tim gudang dan QC." />
+                        <HelpHint text={t('inventory.productForm.alertHint')} />
                       </label>
                       <div className="col-span-2 flex items-center gap-3">
                         <input
@@ -2228,7 +2286,9 @@ export function OdooProductFormSheet({
                           }
                           className="w-20 py-0.5 border-b border-slate-200 focus:border-[#017E84] font-mono tabular-nums focus:outline-none disabled:text-slate-300"
                         />
-                        <span className="text-slate-600">days before expiration date</span>
+                        <span className="text-slate-600">
+                          {t('inventory.productForm.daysBeforeExp')}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -2238,25 +2298,25 @@ export function OdooProductFormSheet({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      DESCRIPTION FOR RECEIPTS
+                      {t('inventory.productForm.descReceiptsHeader')}
                     </div>
                     <textarea
                       rows={3}
                       value={receiptDescription}
                       onChange={(e) => setReceiptDescription(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke order tanda terima (contoh lokasi penyimpanan di gudang)."
+                      placeholder={t('inventory.productForm.descReceiptsPlaceholder')}
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      DESCRIPTION FOR DELIVERY ORDERS
+                      {t('inventory.productForm.descDeliveryHeader')}
                     </div>
                     <textarea
                       rows={3}
                       value={deliveryDescription}
                       onChange={(e) => setDeliveryDescription(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke order pengiriman (Delivery Order)."
+                      placeholder={t('inventory.productForm.descDeliveryPlaceholder')}
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
@@ -2265,13 +2325,13 @@ export function OdooProductFormSheet({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
                   <div>
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      DESCRIPTION FOR INTERNAL TRANSFERS
+                      {t('inventory.productForm.descInternalHeader')}
                     </div>
                     <textarea
                       rows={3}
                       value={internalTransferDescription}
                       onChange={(e) => setInternalTransferDescription(e.target.value)}
-                      placeholder="Catatan ini ditambahkan ke transfer internal (contoh rak pengambilan bahan di gudang)."
+                      placeholder={t('inventory.productForm.descInternalPlaceholder')}
                       className="w-full text-xs text-slate-700 placeholder:text-slate-300 bg-transparent focus:outline-none resize-y"
                     />
                   </div>
@@ -2285,7 +2345,10 @@ export function OdooProductFormSheet({
                 {canExpense && (
                   <div className="bg-amber-50 border border-amber-200 rounded px-4 py-2.5 text-amber-900 flex items-center justify-between gap-3">
                     <div>
-                      <span className="font-bold">Aktif di Biaya / Expense Akuntansi:</span> Produk ini akan menggunakan Akun Beban di bawah saat dicatat pada Tagihan Vendor / Pengeluaran di modul Akuntansi.
+                      <span className="font-bold">
+                        {t('inventory.productForm.expenseBannerTitle')}
+                      </span>{' '}
+                      {t('inventory.productForm.expenseBannerDesc')}
                     </div>
                   </div>
                 )}
@@ -2293,13 +2356,13 @@ export function OdooProductFormSheet({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
                   <div className="space-y-3">
                     <div className="text-[11px] font-bold tracking-wide uppercase text-slate-800 border-b border-slate-200 pb-1 mb-2">
-                      BIAYA DAN PENDAPATAN
+                      {t('inventory.productForm.incomeExpenseHeader')}
                     </div>
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Akun Pendapatan
-                        <HelpHint text="Akun buku besar (COA) yang dikreditkan saat penjualan produk ini ditagihkan pada faktur pelanggan." />
+                        {t('inventory.productForm.incomeAccount')}
+                        <HelpHint text={t('inventory.productForm.incomeAccountHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -2307,7 +2370,7 @@ export function OdooProductFormSheet({
                           onChange={(e) => setIncomeAccount(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
                         >
-                          <option value="">Dari Kategori</option>
+                          <option value="">{t('inventory.productForm.fromCategory')}</option>
                           {incomeAccounts.map((acc) => (
                             <option key={acc.id} value={`${acc.code} ${acc.name}`}>
                               {acc.code} {acc.name}
@@ -2319,8 +2382,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Akun Beban / Expense
-                        <HelpHint text="Akun beban/biaya (COA) yang didebitkan saat produk atau biaya ini dicatat pada Tagihan Vendor atau HPP." />
+                        {t('inventory.productForm.expenseAccount')}
+                        <HelpHint text={t('inventory.productForm.expenseAccountHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -2328,7 +2391,7 @@ export function OdooProductFormSheet({
                           onChange={(e) => setExpenseAccount(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-700 focus:outline-none"
                         >
-                          <option value="">Dari Kategori</option>
+                          <option value="">{t('inventory.productForm.fromCategory')}</option>
                           {expenseAccounts.map((acc) => (
                             <option key={acc.id} value={`${acc.code} ${acc.name}`}>
                               {acc.code} {acc.name}
@@ -2346,8 +2409,8 @@ export function OdooProductFormSheet({
 
                     <div className="grid grid-cols-3 items-center gap-2">
                       <label className="font-semibold text-slate-800 inline-flex items-center gap-1">
-                        Kode Produk
-                        <HelpHint text="Kode referensi barang atau jasa untuk pelaporan pajak dan pembuatan faktur pajak E-Faktur." />
+                        {t('inventory.productForm.efakturCode')}
+                        <HelpHint text={t('inventory.productForm.efakturCodeHint')} />
                       </label>
                       <div className="col-span-2">
                         <select
@@ -2355,12 +2418,18 @@ export function OdooProductFormSheet({
                           onChange={(e) => setEfakturCode(e.target.value)}
                           className="w-full py-1 border-b border-slate-200 focus:border-[#017E84] bg-transparent text-slate-800 focus:outline-none"
                         >
-                          <option value="000000 - Barang">000000 - Barang</option>
-                          <option value="010000 - Jasa Maklon Herbal">010000 - Jasa Maklon Herbal</option>
-                          <option value="020000 - Ekstrak & Bahan Baku">
-                            020000 - Ekstrak &amp; Bahan Baku
+                          <option value="000000 - Barang">
+                            {t('inventory.productForm.efaktur0')}
                           </option>
-                          <option value="030000 - Kemasan Produk">030000 - Kemasan Produk</option>
+                          <option value="010000 - Jasa Maklon Herbal">
+                            {t('inventory.productForm.efaktur1')}
+                          </option>
+                          <option value="020000 - Ekstrak & Bahan Baku">
+                            {t('inventory.productForm.efaktur2')}
+                          </option>
+                          <option value="030000 - Kemasan Produk">
+                            {t('inventory.productForm.efaktur3')}
+                          </option>
                         </select>
                       </div>
                     </div>
@@ -2382,14 +2451,14 @@ export function OdooProductFormSheet({
                   className="px-3 py-1.5 font-semibold text-white rounded"
                   style={{ backgroundColor: accentColor }}
                 >
-                  Kirim pesan
+                  {t('inventory.productForm.chatterSendMsg')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setChatterMode((m) => (m === 'note' ? 'closed' : 'note'))}
                   className="px-3 py-1.5 font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
                 >
-                  Log catatan
+                  {t('inventory.productForm.chatterLogNote')}
                 </button>
                 <button
                   type="button"
@@ -2398,7 +2467,7 @@ export function OdooProductFormSheet({
                   }
                   className="px-3 py-1.5 font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
                 >
-                  Aktivitas
+                  {t('inventory.productForm.chatterActivity')}
                 </button>
               </div>
 
@@ -2407,11 +2476,11 @@ export function OdooProductFormSheet({
                   type="button"
                   onClick={() => setShowChatterSearch((s) => !s)}
                   className="p-1 hover:text-slate-800"
-                  title="Cari riwayat"
+                  title={t('inventory.productForm.chatterSearchTitle')}
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
-                <span className="p-1" title="Lampiran">
+                <span className="p-1" title={t('inventory.productForm.chatterAttachmentTitle')}>
                   <Paperclip className="w-3.5 h-3.5" />
                 </span>
                 <span className="inline-flex items-center gap-1 px-1">
@@ -2426,7 +2495,7 @@ export function OdooProductFormSheet({
                 type="text"
                 value={chatterSearch}
                 onChange={(e) => setChatterSearch(e.target.value)}
-                placeholder="Cari log produk..."
+                placeholder={t('inventory.productForm.chatterSearchPlaceholder')}
                 className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
               />
             )}
@@ -2439,10 +2508,10 @@ export function OdooProductFormSheet({
                   onChange={(e) => setChatterText(e.target.value)}
                   placeholder={
                     chatterMode === 'message'
-                      ? 'Kirim pesan ke follower produk...'
+                      ? t('inventory.productForm.chatterMsgPlaceholder')
                       : chatterMode === 'note'
-                        ? 'Catat log internal tim...'
-                        : 'Jadwalkan aktivitas follow-up produk (BPOM / Uji Stabilitas)...'
+                        ? t('inventory.productForm.chatterNotePlaceholder')
+                        : t('inventory.productForm.chatterActPlaceholder')
                   }
                   className="w-full p-2 border border-slate-200 rounded focus:outline-none focus:border-[#017E84]"
                 />
@@ -2452,7 +2521,7 @@ export function OdooProductFormSheet({
                     onClick={() => setChatterMode('closed')}
                     className="px-2.5 py-1 text-slate-600 hover:text-slate-900"
                   >
-                    Batal
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
@@ -2460,7 +2529,7 @@ export function OdooProductFormSheet({
                     className="px-3 py-1 text-white font-semibold rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Posting
+                    {t('inventory.productForm.chatterPost')}
                   </button>
                 </div>
               </div>
@@ -2470,7 +2539,7 @@ export function OdooProductFormSheet({
             <div className="relative flex items-center justify-center py-1">
               <div className="w-full border-t border-slate-200" />
               <span className="px-3 bg-[#F8F9FA] text-[11px] text-slate-400 whitespace-nowrap">
-                Hari Ini
+                {t('inventory.productForm.today')}
               </span>
               <div className="w-full border-t border-slate-200" />
             </div>
@@ -2484,7 +2553,7 @@ export function OdooProductFormSheet({
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-800">
                       {entry.author}{' '}
-                      {entry.time !== 'Hari Ini' && (
+                      {!entry.isToday && (
                         <span className="font-normal text-[11px] text-slate-400">
                           · {entry.time}
                         </span>

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
-import { formatQty, MO_MATERIAL_LABEL } from '../../lib/format';
+import { formatQty, getStateLabel, MO_MATERIAL_LABEL } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards } from '../ui/Skeleton';
@@ -24,27 +25,27 @@ interface OdooShopFloorViewProps {
 const FLOOR_STAGES = [
   {
     key: 'material_check',
-    label: '1. Cek Bahan',
+    labelKey: 'shopfloor.stage.material_check',
     next: 'weighing_mixing',
-    btn: 'Mulai Timbang & Ekstraksi',
+    btnKey: 'shopfloor.btn.material_check',
   },
   {
     key: 'weighing_mixing',
-    label: '2. Timbang & Ekstraksi',
+    labelKey: 'shopfloor.stage.weighing_mixing',
     next: 'filling_packaging',
-    btn: 'Lanjut Filling & Kemas',
+    btnKey: 'shopfloor.btn.weighing_mixing',
   },
   {
     key: 'filling_packaging',
-    label: '3. Filling & Kemas',
+    labelKey: 'shopfloor.stage.filling_packaging',
     next: 'qc_passed',
-    btn: 'Kirim ke Validasi & QC',
+    btnKey: 'shopfloor.btn.filling_packaging',
   },
   {
     key: 'qc_passed',
-    label: '4. Lolos QC (Siap Masuk FG)',
+    labelKey: 'shopfloor.stage.qc_passed',
     next: '',
-    btn: 'Menunggu Terima FG Gudang',
+    btnKey: 'shopfloor.btn.qc_passed',
   },
 ];
 
@@ -56,6 +57,7 @@ export function OdooShopFloorView({
   onAdvanceStage,
   onJumpToApp,
 }: OdooShopFloorViewProps) {
+  const { t, language } = useI18n();
   const [search, setSearch] = useState('');
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
@@ -79,13 +81,13 @@ export function OdooShopFloorView({
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
       <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm font-semibold text-slate-800 whitespace-nowrap">
-          Lantai Produksi (Shop Floor)
+          {t('shopfloor.title')}
         </div>
         <OdooSearchBar
           search={search}
           onSearchChange={setSearch}
           accentColor={accentColor}
-          placeholder="Cari nomor MO, produk, klien, nomor lot..."
+          placeholder={t('shopfloor.searchPlaceholder')}
           showFilters={false}
           showGroupBy={false}
           showFavorites={false}
@@ -95,7 +97,7 @@ export function OdooShopFloorView({
       </div>
       {isTradingCompany && (
         <div className="mx-4 sm:mx-6 mt-4 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900 font-medium">
-          Mode Hanya Baca (Perusahaan Trading — eksekusi lantai produksi dikelola oleh PT SHI).
+          {t('shopfloor.tradingBanner')}
         </div>
       )}
       {isLoading ? (
@@ -131,10 +133,7 @@ export function OdooShopFloorView({
             mo.stage === 'material_check' &&
             (hasShortage ||
               (moves.length > 0 && (!hasConfirmedPicking || hasPendingPicking)));
-          const matInfo = MO_MATERIAL_LABEL[mo.materialStatus] || {
-            label: mo.materialStatus,
-            tone: '',
-          };
+          const matInfo = getStateLabel(MO_MATERIAL_LABEL, mo.materialStatus, language);
           const isBusy = busyId === `advance-mo-${mo.id}`;
 
           return (
@@ -157,7 +156,7 @@ export function OdooShopFloorView({
                 </p>
 
                 <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <span className="text-slate-600">{floorInfo?.label}</span>
+                  <span className="text-slate-600">{floorInfo ? t(floorInfo.labelKey) : ''}</span>
                   <span className={`font-medium ${matInfo.tone}`}>{matInfo.label}</span>
                 </div>
 
@@ -174,10 +173,10 @@ export function OdooShopFloorView({
                           <span className="text-[11px] text-slate-400">
                             (
                             {mv.supplySource === 'client_provided'
-                              ? 'Klien'
+                              ? t('shopfloor.supply.client')
                               : mv.supplySource === 'trading_owned'
-                                ? 'Trading'
-                                : 'Pabrik'}
+                                ? t('shopfloor.supply.trading')
+                                : t('shopfloor.supply.factory')}
                             )
                           </span>
                         </span>
@@ -193,7 +192,7 @@ export function OdooShopFloorView({
               <div className="mt-5 pt-3 border-t border-slate-100">
                 {isTradingCompany ? (
                   <div className="text-center text-[11px] text-slate-500 py-1.5 bg-slate-50 rounded">
-                    Read-only Trading
+                    {t('shopfloor.readOnlyBadge')}
                   </div>
                 ) : blocked ? (
                   <button
@@ -203,22 +202,22 @@ export function OdooShopFloorView({
                     className="w-full py-2 text-xs font-semibold bg-[#017E84] text-white rounded hover:bg-[#01666b]"
                   >
                     {hasShortage
-                      ? 'Cek PR Shortage / Bahan Klien'
-                      : 'Konfirmasi Picking Komponen di MO'}
+                      ? t('shopfloor.btnCheckShortage')
+                      : t('shopfloor.btnConfirmPicking')}
                   </button>
                 ) : mo.stage === 'filling_packaging' ? (
                   <button
                     onClick={() => onJumpToApp('manufacturing')}
                     className="w-full py-2 text-xs font-semibold bg-[#2E7D32] text-white rounded hover:bg-[#236327]"
                   >
-                    Input Output &amp; Validasi Leader di Manufaktur
+                    {t('shopfloor.btnInputOutput')}
                   </button>
                 ) : mo.stage === 'qc_passed' ? (
                   <button
                     onClick={() => onJumpToApp('inventory')}
                     className="w-full py-2 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700"
                   >
-                    Terima Barang Jadi (FG) di Gudang
+                    {t('shopfloor.btnReceiveFg')}
                   </button>
                 ) : floorInfo && floorInfo.next ? (
                   <button
@@ -227,7 +226,7 @@ export function OdooShopFloorView({
                     className="w-full py-2 text-xs font-semibold bg-[#714B67] text-white rounded hover:bg-[#5d3d54] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
                   >
                     {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{isBusy ? 'Memproses...' : floorInfo.btn}</span>
+                    <span>{isBusy ? t('common.processing') : t(floorInfo.btnKey)}</span>
                   </button>
                 ) : null}
               </div>
@@ -241,11 +240,11 @@ export function OdooShopFloorView({
               hasActiveFilter={Boolean(q)}
               title={
                 q
-                  ? 'Tidak ada batch produksi yang cocok'
-                  : 'Tidak ada batch produksi aktif pada workcenter ini'
+                  ? t('shopfloor.emptyMatch')
+                  : t('shopfloor.emptyActive')
               }
               onReset={() => setSearch('')}
-              resetLabel="Reset Pencarian"
+              resetLabel={t('shopfloor.resetSearch')}
             />
           </div>
         )}

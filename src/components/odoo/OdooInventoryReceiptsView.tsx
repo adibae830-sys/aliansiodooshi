@@ -91,23 +91,24 @@ type ColumnKey =
 
 interface ColumnDef {
   key: ColumnKey;
-  label: string;
+  labelKey?: string;
+  label?: string;
   defaultVisible: boolean;
   isCustom?: boolean;
 }
 
 const DEFAULT_COLUMNS: ColumnDef[] = [
-  { key: 'priority', label: 'Prioritas', defaultVisible: true },
-  { key: 'contact', label: 'Kontak', defaultVisible: true },
-  { key: 'responsible', label: 'Penanggung Jawab', defaultVisible: false },
-  { key: 'scheduledDate', label: 'Tanggal Terjadwal', defaultVisible: true },
-  { key: 'availability', label: 'Ketersediaan Produk', defaultVisible: false },
-  { key: 'deadline', label: 'Batas waktu', defaultVisible: false },
-  { key: 'effectiveDate', label: 'Tanggal Efektif', defaultVisible: false },
-  { key: 'sourceDoc', label: 'Dokumen Sumber', defaultVisible: true },
-  { key: 'backorderOf', label: 'Pesanan tertunda dari', defaultVisible: false },
-  { key: 'operationType', label: 'Tipe Operasi', defaultVisible: false },
-  { key: 'status', label: 'Status', defaultVisible: true },
+  { key: 'priority', labelKey: 'inventory.receipts.colPriority', defaultVisible: true },
+  { key: 'contact', labelKey: 'inventory.receipts.colContact', defaultVisible: true },
+  { key: 'responsible', labelKey: 'inventory.receipts.colResponsible', defaultVisible: false },
+  { key: 'scheduledDate', labelKey: 'inventory.receipts.colScheduledDate', defaultVisible: true },
+  { key: 'availability', labelKey: 'inventory.receipts.colAvailability', defaultVisible: false },
+  { key: 'deadline', labelKey: 'inventory.receipts.colDeadline', defaultVisible: false },
+  { key: 'effectiveDate', labelKey: 'inventory.receipts.colEffectiveDate', defaultVisible: false },
+  { key: 'sourceDoc', labelKey: 'inventory.receipts.colSourceDoc', defaultVisible: true },
+  { key: 'backorderOf', labelKey: 'inventory.receipts.colBackorderOf', defaultVisible: false },
+  { key: 'operationType', labelKey: 'inventory.receipts.colOperationType', defaultVisible: false },
+  { key: 'status', labelKey: 'common.status', defaultVisible: true },
 ];
 
 type FilterKey =
@@ -125,20 +126,20 @@ type FilterKey =
   | 'backorder'
   | 'warnings';
 
-const FILTER_LABELS: Record<FilterKey, string> = {
-  todo: 'Todo',
-  my_transfers: 'Transfer Saya',
-  starred: 'Membintangi',
-  draft: 'Draft',
-  waiting: 'Menunggu',
-  ready: 'Siap',
-  late: 'Terlambat',
-  yesterday: 'Kemarin',
-  today: 'Hari Ini',
-  tomorrow: 'Besok',
-  late_availability: 'Ketersediaan Terlambat',
-  backorder: 'Backorder',
-  warnings: 'Peringatan',
+const FILTER_LABEL_KEYS: Record<FilterKey, string> = {
+  todo: 'inventory.receipts.filterTodo',
+  my_transfers: 'inventory.receipts.filterMyTransfers',
+  starred: 'inventory.receipts.filterStarred',
+  draft: 'inventory.receipts.filterDraft',
+  waiting: 'inventory.receipts.filterWaiting',
+  ready: 'inventory.receipts.filterReady',
+  late: 'inventory.receipts.filterLate',
+  yesterday: 'inventory.receipts.filterYesterday',
+  today: 'inventory.receipts.filterToday',
+  tomorrow: 'inventory.receipts.filterTomorrow',
+  late_availability: 'inventory.receipts.filterLateAvail',
+  backorder: 'inventory.receipts.filterBackorder',
+  warnings: 'inventory.receipts.filterWarnings',
 };
 
 type GroupByKey =
@@ -152,36 +153,6 @@ type GroupByKey =
   | 'operationType'
   | 'property'
   | `custom:${string}`;
-
-const RECEIPT_FILTER_SECTIONS: SearchFilterOption[][] = [
-  [
-    { key: 'todo', label: FILTER_LABELS.todo },
-    { key: 'my_transfers', label: FILTER_LABELS.my_transfers },
-    { key: 'starred', label: FILTER_LABELS.starred },
-  ],
-  [
-    { key: 'draft', label: FILTER_LABELS.draft },
-    { key: 'waiting', label: FILTER_LABELS.waiting },
-    { key: 'ready', label: FILTER_LABELS.ready },
-  ],
-  [
-    { key: 'late', label: FILTER_LABELS.late },
-    { key: 'yesterday', label: FILTER_LABELS.yesterday },
-    { key: 'today', label: FILTER_LABELS.today },
-    { key: 'tomorrow', label: FILTER_LABELS.tomorrow },
-  ],
-  [{ key: 'late_availability', label: FILTER_LABELS.late_availability }],
-  [{ key: 'backorder', label: FILTER_LABELS.backorder }],
-  [{ key: 'warnings', label: FILTER_LABELS.warnings }],
-];
-
-const RECEIPT_CUSTOM_FILTER_FIELDS: SearchCustomFieldOption[] = [
-  { key: 'contact', label: 'Kontak' },
-  { key: 'reference', label: 'Referensi' },
-  { key: 'sourceDoc', label: 'Dokumen Sumber' },
-  { key: 'operationType', label: 'Tipe Operasi' },
-  { key: 'productName', label: 'Produk' },
-];
 
 type ReceiptFilterFieldKey =
   | 'reference'
@@ -241,8 +212,44 @@ export function OdooInventoryReceiptsView({
   onConsumeJumpReceipt,
   onJumpToApp,
 }: OdooInventoryReceiptsViewProps) {
-  useI18n();
+  const { t } = useI18n();
   const isDelivery = mode === 'deliveries';
+
+  const receiptFilterSections: SearchFilterOption[][] = useMemo(
+    () => [
+      [
+        { key: 'todo', label: t(FILTER_LABEL_KEYS.todo) },
+        { key: 'my_transfers', label: t(FILTER_LABEL_KEYS.my_transfers) },
+        { key: 'starred', label: t(FILTER_LABEL_KEYS.starred) },
+      ],
+      [
+        { key: 'draft', label: t(FILTER_LABEL_KEYS.draft) },
+        { key: 'waiting', label: t(FILTER_LABEL_KEYS.waiting) },
+        { key: 'ready', label: t(FILTER_LABEL_KEYS.ready) },
+      ],
+      [
+        { key: 'late', label: t(FILTER_LABEL_KEYS.late) },
+        { key: 'yesterday', label: t(FILTER_LABEL_KEYS.yesterday) },
+        { key: 'today', label: t(FILTER_LABEL_KEYS.today) },
+        { key: 'tomorrow', label: t(FILTER_LABEL_KEYS.tomorrow) },
+      ],
+      [{ key: 'late_availability', label: t(FILTER_LABEL_KEYS.late_availability) }],
+      [{ key: 'backorder', label: t(FILTER_LABEL_KEYS.backorder) }],
+      [{ key: 'warnings', label: t(FILTER_LABEL_KEYS.warnings) }],
+    ],
+    [t]
+  );
+
+  const receiptCustomFilterFields: SearchCustomFieldOption[] = useMemo(
+    () => [
+      { key: 'contact', label: t('inventory.receipts.colContact') },
+      { key: 'reference', label: t('inventory.receipts.colReference') },
+      { key: 'sourceDoc', label: t('inventory.receipts.colSourceDoc') },
+      { key: 'operationType', label: t('inventory.receipts.colOperationType') },
+      { key: 'productName', label: t('inventory.receipts.colProduct') },
+    ],
+    [t]
+  );
   const [showLegacyDeliveries, setShowLegacyDeliveries] = useState(false);
   const storagePrefix = isDelivery ? 'herbamaklon_deliveries' : 'herbamaklon_receipts';
   const STORAGE_COLS_KEY = `${storagePrefix}_cols_v1`;
@@ -427,37 +434,42 @@ export function OdooInventoryReceiptsView({
             kind: 'so',
             rawId: so.id,
             reference: `WH/OUT/${so.orderNumber}`,
-            contact: client?.name || 'Klien Maklon',
+            contact: client?.name || t('inventory.receipts.clientFallback'),
             responsible: userName,
-            productName: prod?.name || 'Produk Jadi Herbal',
+            productName: prod?.name || t('inventory.receipts.fgFallback'),
             qtyDisplay: isDone
               ? `${formatQty(deliveredNum)} / ${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`
               : `${formatQty(so.qtyOrdered)} ${prod?.uom || 'Unit'}`,
             scheduledDate: sched,
             availability: isDone
-              ? `Tervalidasi (${formatQty(deliveredNum)} ${prod?.uom || 'Unit'})`
+              ? t('inventory.receipts.availValidated', {
+                  qty: `${formatQty(deliveredNum)} ${prod?.uom || 'Unit'}`,
+                })
               : isMoDone
-                ? 'Produksi Selesai · Siap Validasi'
+                ? t('inventory.receipts.availProdDone')
                 : linkedMo
-                  ? `MO ${linkedMo.moNumber} (${linkedMo.stage}) · Siap Validasi`
-                  : 'Siap Validasi Gudang',
+                  ? t('inventory.receipts.availMoReady', {
+                      mo: linkedMo.moNumber,
+                      stage: linkedMo.stage,
+                    })
+                  : t('inventory.receipts.availReadyWh'),
             deadline: sched,
             effectiveDate: isDone ? sched : '-',
             sourceDoc: so.orderNumber,
             backorderOf: '-',
-            operationType: 'Order Pengiriman',
+            operationType: t('inventory.receipts.opDelivery'),
             country: client?.city || 'Indonesia',
             property:
               prod?.ownership === 'client_consigned'
-                ? 'Maklon Klien (Client-Owned)'
-                : 'Produk Jadi Pabrik',
+                ? t('inventory.receipts.propClientFg')
+                : t('inventory.receipts.propFactoryFg'),
             status,
             statusLabel:
               status === 'done'
-                ? 'Selesai'
+                ? t('inventory.receipts.statusDone')
                 : status === 'ready'
-                  ? 'Siap'
-                  : 'Menunggu',
+                  ? t('inventory.receipts.statusReady')
+                  : t('inventory.receipts.statusWaiting'),
             canValidate: !isDone,
             isWarning: !isDone && sched < todayIso,
           });
@@ -484,27 +496,31 @@ export function OdooInventoryReceiptsView({
         kind: 'cmr',
         rawId: cmr.id,
         reference: cmr.receiptNumber,
-        contact: client?.name || 'Klien Maklon',
+        contact: client?.name || t('inventory.receipts.clientFallback'),
         responsible: userName,
-        productName: prod?.name || 'Bahan Titipan',
+        productName: prod?.name || t('inventory.receipts.clientMatFallback'),
         qtyDisplay: `${formatQty(cmr.qtyExpected)} ${prod?.uom || 'Unit'}`,
         scheduledDate: sched,
         availability:
           cmr.state === 'received'
-            ? 'Tersedia'
+            ? t('inventory.receipts.availAvailable')
             : cmr.state === 'qc_checking'
-              ? 'Proses QC'
-              : 'Menunggu Pengiriman Klien',
+              ? t('inventory.receipts.availQcProcess')
+              : t('inventory.receipts.availWaitingClient'),
         deadline: sched,
         effectiveDate: cmr.state === 'received' ? todayIso : '-',
-        sourceDoc: mo?.moNumber || 'Titipan Klien',
+        sourceDoc: mo?.moNumber || t('inventory.receipts.srcClientConsigned'),
         backorderOf: '-',
-        operationType: 'Penerimaan Bahan Klien',
+        operationType: t('inventory.receipts.opClientReceipt'),
         country: client?.city || 'Indonesia',
-        property: 'Titipan Klien (Client-Consigned)',
+        property: t('inventory.receipts.propClientConsigned'),
         status,
         statusLabel:
-          status === 'done' ? 'Selesai' : status === 'ready' ? 'Siap' : 'Menunggu',
+          status === 'done'
+            ? t('inventory.receipts.statusDone')
+            : status === 'ready'
+              ? t('inventory.receipts.statusReady')
+              : t('inventory.receipts.statusWaiting'),
         canValidate: cmr.state !== 'received',
         isWarning: cmr.state === 'waiting_client' && sched < todayIso,
       });
@@ -558,26 +574,29 @@ export function OdooInventoryReceiptsView({
               reference: gr.grNumber,
               contact: sup?.name || 'Vendor',
               responsible: userName,
-              productName: prod?.name || 'Bahan Baku',
+              productName: prod?.name || t('inventory.receipts.rawMatFallback'),
               qtyDisplay: `${formatQty(qtyReceivedSum || Number(po.qty || 0))} ${prod?.uom || 'Unit'}`,
               scheduledDate: gr.receivedDate || sched,
-              availability: gr.status === 'completed' ? 'Tersedia' : gr.status,
+              availability:
+                gr.status === 'completed'
+                  ? t('inventory.receipts.availAvailable')
+                  : gr.status,
               deadline: sched,
               effectiveDate: gr.receivedDate || '-',
               sourceDoc: po.poNumber,
               backorderOf: isBackorder ? po.poNumber : '-',
-              operationType: 'Penerimaan Pembelian Pabrik',
+              operationType: t('inventory.receipts.opFactoryReceipt'),
               country: sup?.city || 'Indonesia',
-              property: 'Stok Pabrik (Factory)',
+              property: t('inventory.receipts.propFactoryStock'),
               status,
               statusLabel:
                 status === 'done'
-                  ? 'Selesai'
+                  ? t('inventory.receipts.statusDone')
                   : status === 'ready'
-                    ? 'Siap'
+                    ? t('inventory.receipts.statusReady')
                     : status === 'draft'
-                      ? 'Draft'
-                      : 'Menunggu',
+                      ? t('inventory.receipts.statusDraft')
+                      : t('inventory.receipts.statusWaiting'),
               canValidate: gr.status !== 'completed',
               isWarning: status !== 'done' && sched < todayIso,
             });
@@ -601,31 +620,31 @@ export function OdooInventoryReceiptsView({
           reference: `WH/IN/${po.poNumber}`,
           contact: sup?.name || 'Vendor',
           responsible: userName,
-          productName: prod?.name || 'Bahan Baku',
+          productName: prod?.name || t('inventory.receipts.rawMatFallback'),
           qtyDisplay: `${formatQty(po.qty)} ${prod?.uom || 'Unit'}`,
           scheduledDate: sched,
           availability:
             po.state === 'received'
-              ? 'Tersedia'
+              ? t('inventory.receipts.availAvailable')
               : po.state === 'ordered' || po.state === 'locked'
-                ? 'Siap Diterima'
-                : 'Draft RFQ',
+                ? t('inventory.receipts.availReadyReceive')
+                : t('inventory.receipts.availDraftRfq'),
           deadline: sched,
           effectiveDate: po.state === 'received' ? sched : '-',
           sourceDoc: po.poNumber,
           backorderOf: '-',
-          operationType: 'Penerimaan Pembelian Pabrik',
+          operationType: t('inventory.receipts.opFactoryReceipt'),
           country: sup?.city || 'Indonesia',
-          property: 'Stok Pabrik (Factory)',
+          property: t('inventory.receipts.propFactoryStock'),
           status,
           statusLabel:
             status === 'done'
-              ? 'Selesai'
+              ? t('inventory.receipts.statusDone')
               : status === 'ready'
-                ? 'Siap'
+                ? t('inventory.receipts.statusReady')
                 : status === 'draft'
-                  ? 'Draft'
-                  : 'Menunggu',
+                  ? t('inventory.receipts.statusDraft')
+                  : t('inventory.receipts.statusWaiting'),
           canValidate: po.state !== 'received',
           isWarning: status !== 'done' && sched < todayIso,
         });
@@ -645,6 +664,7 @@ export function OdooInventoryReceiptsView({
     productMap,
     todayIso,
     userName,
+    t,
   ]);
 
   // Apply search, preset filters, and custom filters
@@ -730,23 +750,23 @@ export function OdooInventoryReceiptsView({
 
   const receiptGroupOptions: SearchGroupOption[] = useMemo(
     () => [
-      { key: 'status', label: 'Status' },
+      { key: 'status', label: t('common.status') },
       {
         key: 'scheduledDate',
-        label: 'Tanggal Terjadwal',
+        label: t('inventory.receipts.colScheduledDate'),
         children: [
-          { key: 'scheduledDate_day', label: 'Hari' },
-          { key: 'scheduledDate_month', label: 'Bulan' },
-          { key: 'scheduledDate_year', label: 'Tahun' },
+          { key: 'scheduledDate_day', label: t('inventory.receipts.groupDay') },
+          { key: 'scheduledDate_month', label: t('inventory.receipts.groupMonth') },
+          { key: 'scheduledDate_year', label: t('inventory.receipts.groupYear') },
         ],
       },
-      { key: 'sourceDoc', label: 'Dokumen Sumber' },
-      { key: 'country', label: 'Negara Tujuan' },
-      { key: 'operationType', label: 'Tipe Operasi' },
+      { key: 'sourceDoc', label: t('inventory.receipts.colSourceDoc') },
+      { key: 'country', label: t('inventory.receipts.groupCountry') },
+      { key: 'operationType', label: t('inventory.receipts.colOperationType') },
       {
         key: 'property',
-        label: 'Properti',
-        children: [{ key: 'property', label: 'Kepemilikan Bahan' }],
+        label: t('inventory.receipts.groupProperty'),
+        children: [{ key: 'property', label: t('inventory.receipts.groupOwnership') }],
       },
       ...customFields.map((cf) => ({
         key: `custom:${cf}`,
@@ -754,7 +774,7 @@ export function OdooInventoryReceiptsView({
         section: 'custom' as const,
       })),
     ],
-    [customFields]
+    [customFields, t]
   );
 
   const handleToggleFilter = (key: string) => {
@@ -790,7 +810,7 @@ export function OdooInventoryReceiptsView({
     }
     const map = new Map<string, UnifiedReceiptRow[]>();
     filteredRows.forEach((row) => {
-      let label = 'Lainnya';
+      let label = t('inventory.receipts.groupOther');
       if (groupBy === 'status') label = row.statusLabel;
       else if (groupBy === 'scheduledDate_day') label = row.scheduledDate;
       else if (groupBy === 'scheduledDate_month') label = row.scheduledDate.slice(0, 7);
@@ -801,14 +821,14 @@ export function OdooInventoryReceiptsView({
       else if (groupBy === 'property') label = row.property;
       else if (groupBy.startsWith('custom:')) {
         const fieldName = groupBy.replace('custom:', '');
-        label = customValues[row.id]?.[fieldName] || '(Kosong)';
+        label = customValues[row.id]?.[fieldName] || t('inventory.receipts.groupEmpty');
       }
       const list = map.get(label) || [];
       list.push(row);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([groupLabel, rows]) => ({ groupLabel, rows }));
-  }, [filteredRows, groupBy, customValues]);
+  }, [filteredRows, groupBy, customValues, t]);
 
   const allChecked =
     filteredRows.length > 0 && filteredRows.every((r) => selectedIds[r.id]);
@@ -852,7 +872,7 @@ export function OdooInventoryReceiptsView({
               setStarredIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }))
             }
             className="text-slate-300 hover:text-amber-500"
-            title="Tandai Prioritas"
+            title={t('inventory.receipts.markPriority')}
           >
             <Star
               className={`w-3.5 h-3.5 ${
@@ -933,7 +953,7 @@ export function OdooInventoryReceiptsView({
                   [row.id]: { ...(prev[row.id] || {}), [cf]: e.target.value },
                 }))
               }
-              placeholder="Isi..."
+              placeholder={t('inventory.receipts.customValPlaceholder')}
               className="w-28 text-xs border-b border-transparent hover:border-slate-200 focus:border-[#017E84] bg-transparent focus:outline-none py-0.5"
             />
           </td>
@@ -959,7 +979,9 @@ export function OdooInventoryReceiptsView({
                     uom: prod?.uom || 'Unit',
                     qtyOrdered: qtyOrd,
                     qtyToDeliver: qtyOrd,
-                    moInfo: linkedMo ? `${linkedMo.moNumber} (${linkedMo.stage})` : 'Siap Validasi',
+                    moInfo: linkedMo
+                      ? `${linkedMo.moNumber} (${linkedMo.stage})`
+                      : t('inventory.receipts.readyValidation'),
                   });
                 }}
                 className="px-2.5 py-1 text-[11px] font-semibold text-white rounded inline-flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait active:scale-95 transition-transform"
@@ -969,11 +991,15 @@ export function OdooInventoryReceiptsView({
                   <Loader2 className="w-3 h-3 animate-spin" />
                 )}
                 <span>
-                  {busyId === `deliver-so-${row.rawId}` ? 'Memvalidasi...' : 'Validasi DO'}
+                  {busyId === `deliver-so-${row.rawId}`
+                    ? t('inventory.receipts.validating')
+                    : t('inventory.receipts.btnValidateDo')}
                 </span>
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400">Menunggu</span>
+              <span className="text-[11px] text-slate-400">
+                {t('inventory.receipts.statusWaiting')}
+              </span>
             )
           ) : row.kind === 'cmr' ? (
             <button
@@ -985,7 +1011,11 @@ export function OdooInventoryReceiptsView({
               {busyId === `receive-cmr-${row.rawId}` && (
                 <Loader2 className="w-3 h-3 animate-spin" />
               )}
-              <span>{busyId === `receive-cmr-${row.rawId}` ? 'Memvalidasi...' : 'Validasi'}</span>
+              <span>
+                {busyId === `receive-cmr-${row.rawId}`
+                  ? t('inventory.receipts.validating')
+                  : t('inventory.receipts.btnValidate')}
+              </span>
             </button>
           ) : (
             <button
@@ -998,12 +1028,16 @@ export function OdooInventoryReceiptsView({
               {busyId === `receive-po-${row.rawId}` && (
                 <Loader2 className="w-3 h-3 animate-spin" />
               )}
-              <span>{busyId === `receive-po-${row.rawId}` ? 'Memvalidasi...' : 'Validasi'}</span>
+              <span>
+                {busyId === `receive-po-${row.rawId}`
+                  ? t('inventory.receipts.validating')
+                  : t('inventory.receipts.btnValidate')}
+              </span>
             </button>
           )
         ) : (
           <span className="text-[11px] text-emerald-700 font-medium">
-            {isDelivery ? 'Terkirim' : 'Diterima'}
+            {isDelivery ? t('inventory.receipts.delivered') : t('inventory.receipts.received')}
           </span>
         )}
       </td>
@@ -1035,7 +1069,7 @@ export function OdooInventoryReceiptsView({
               onClick={() => setShowLegacyDeliveries(true)}
               className="text-xs text-slate-500 hover:text-slate-800 underline"
             >
-              Tampilkan Riwayat Pengiriman Legacy ({allReceipts.length} SO)
+              {t('inventory.receipts.showLegacyBtn', { n: allReceipts.length })}
             </button>
           </div>
         )}
@@ -1048,14 +1082,14 @@ export function OdooInventoryReceiptsView({
       {isDelivery && showLegacyDeliveries && (
         <div className="bg-slate-100 border-b border-slate-200 px-4 py-2 flex items-center justify-between text-xs">
           <span className="text-slate-700 font-medium">
-            Mode Riwayat Pengiriman Legacy (SO lama tanpa DI / Internal DO)
+            {t('inventory.receipts.legacyBanner')}
           </span>
           <button
             type="button"
             onClick={() => setShowLegacyDeliveries(false)}
             className="px-2.5 py-1 bg-white border border-slate-300 rounded font-medium text-slate-800 hover:bg-slate-50"
           >
-            ← Kembali ke Alur Step 6 (DI / Internal DO / Surat Jalan)
+            {t('inventory.receipts.backToStep6')}
           </button>
         </div>
       )}
@@ -1068,18 +1102,24 @@ export function OdooInventoryReceiptsView({
             className="px-3.5 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap"
             style={{ backgroundColor: accentColor }}
           >
-            Baru
+            {t('inventory.receipts.btnNew')}
           </button>
 
           <div className="flex items-center gap-1 relative">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
-              {isDelivery ? 'Pengiriman' : 'Penerimaan'}
+              {isDelivery
+                ? t('inventory.receipts.titleDeliveries')
+                : t('inventory.receipts.titleReceipts')}
             </h1>
             <button
               type="button"
               onClick={() => setShowActionsMenu((p) => !p)}
               className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
-              title={isDelivery ? 'Aksi Pengiriman' : 'Aksi Penerimaan'}
+              title={
+                isDelivery
+                  ? t('inventory.receipts.actionsDeliveries')
+                  : t('inventory.receipts.actionsReceipts')
+              }
             >
               <MoreVertical className="w-3.5 h-3.5" />
             </button>
@@ -1094,7 +1134,9 @@ export function OdooInventoryReceiptsView({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                 >
-                  {isDelivery ? 'Buka Pesanan Penjualan' : 'Buka Pesanan Pembelian'}
+                  {isDelivery
+                    ? t('inventory.receipts.openSales')
+                    : t('inventory.receipts.openPurchase')}
                 </button>
                 <button
                   type="button"
@@ -1107,7 +1149,7 @@ export function OdooInventoryReceiptsView({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                 >
-                  Reset Filter &amp; Pencarian
+                  {t('inventory.receipts.resetFilterSearch')}
                 </button>
               </div>
             )}
@@ -1122,20 +1164,20 @@ export function OdooInventoryReceiptsView({
           onSearchChange={setSearch}
           placeholder={
             isDelivery
-              ? 'Cari pengiriman, DO, kontak, SO, produk...'
-              : 'Cari penerimaan, GR/PO, kontak, produk...'
+              ? t('inventory.receipts.searchDeliveries')
+              : t('inventory.receipts.searchReceipts')
           }
-          filterSections={RECEIPT_FILTER_SECTIONS}
+          filterSections={receiptFilterSections}
           activeFilters={activeFilters}
           onToggleFilter={handleToggleFilter}
-          customFilterFields={RECEIPT_CUSTOM_FILTER_FIELDS}
+          customFilterFields={receiptCustomFilterFields}
           customFilters={customFilters}
           onAddCustomFilter={handleAddCustomFilter}
           onRemoveCustomFilter={handleRemoveCustomFilter}
           groupOptions={receiptGroupOptions}
           groupBy={groupBy}
           onChangeGroupBy={(k) => setGroupBy(k as GroupByKey)}
-          customGroupEmptyHint="Tambahkan bidang kustom di tabel terlebih dahulu"
+          customGroupEmptyHint={t('inventory.receipts.customGroupHint')}
           onApplyAll={(next) => {
             setActiveFilters(next.filters as FilterKey[]);
             setGroupBy(next.groupBy as GroupByKey);
@@ -1167,10 +1209,10 @@ export function OdooInventoryReceiptsView({
 
           <div className="flex items-center border border-slate-200 rounded overflow-hidden bg-white">
             {[
-              { key: 'list', icon: List, title: 'Tampilan Daftar' },
-              { key: 'kanban', icon: Kanban, title: 'Tampilan Kanban' },
-              { key: 'calendar', icon: Calendar, title: 'Tampilan Kalender' },
-              { key: 'activity', icon: Clock, title: 'Tampilan Aktivitas' },
+              { key: 'list', icon: List, title: t('inventory.receipts.viewList') },
+              { key: 'kanban', icon: Kanban, title: t('inventory.receipts.viewKanban') },
+              { key: 'calendar', icon: Calendar, title: t('inventory.receipts.viewCalendar') },
+              { key: 'activity', icon: Clock, title: t('inventory.receipts.viewActivity') },
             ].map((v, idx) => {
               const Icon = v.icon;
               const active = viewMode === v.key;
@@ -1208,28 +1250,40 @@ export function OdooInventoryReceiptsView({
                         className="rounded border-slate-300 accent-[#2E7D32]"
                       />
                     </th>
-                    {visibleCols.priority && <th className="py-2.5 px-2 w-8" title="Prioritas" />}
-                    <th className="py-2.5 px-3">Referensi</th>
-                    {visibleCols.contact && <th className="py-2.5 px-3">Kontak</th>}
+                    {visibleCols.priority && (
+                      <th className="py-2.5 px-2 w-8" title={t('inventory.receipts.colPriority')} />
+                    )}
+                    <th className="py-2.5 px-3">{t('inventory.receipts.colReference')}</th>
+                    {visibleCols.contact && (
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colContact')}</th>
+                    )}
                     {visibleCols.responsible && (
-                      <th className="py-2.5 px-3">Penanggung Jawab</th>
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colResponsible')}</th>
                     )}
                     {visibleCols.scheduledDate && (
-                      <th className="py-2.5 px-3">Tanggal Terjadwal</th>
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colScheduledDate')}</th>
                     )}
                     {visibleCols.availability && (
-                      <th className="py-2.5 px-3">Ketersediaan Produk</th>
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colAvailability')}</th>
                     )}
-                    {visibleCols.deadline && <th className="py-2.5 px-3">Batas waktu</th>}
+                    {visibleCols.deadline && (
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colDeadline')}</th>
+                    )}
                     {visibleCols.effectiveDate && (
-                      <th className="py-2.5 px-3">Tanggal Efektif</th>
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colEffectiveDate')}</th>
                     )}
-                    {visibleCols.sourceDoc && <th className="py-2.5 px-3">Dokumen Sumber</th>}
+                    {visibleCols.sourceDoc && (
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colSourceDoc')}</th>
+                    )}
                     {visibleCols.backorderOf && (
-                      <th className="py-2.5 px-3">Pesanan tertunda dari</th>
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colBackorderOf')}</th>
                     )}
-                    {visibleCols.operationType && <th className="py-2.5 px-3">Tipe Operasi</th>}
-                    {visibleCols.status && <th className="py-2.5 px-3">Status</th>}
+                    {visibleCols.operationType && (
+                      <th className="py-2.5 px-3">{t('inventory.receipts.colOperationType')}</th>
+                    )}
+                    {visibleCols.status && (
+                      <th className="py-2.5 px-3">{t('common.status')}</th>
+                    )}
                     {customFields.map((cf) =>
                       visibleCols[`custom:${cf}`] ? (
                         <th key={cf} className="py-2.5 px-3">
@@ -1243,7 +1297,7 @@ export function OdooInventoryReceiptsView({
                       <button
                         type="button"
                         onClick={() => setShowColMenu((s) => !s)}
-                        title="Atur kolom tabel yang ditampilkan"
+                        title={t('inventory.receipts.colConfigTitle')}
                         className={`p-1 rounded hover:bg-slate-100 ${
                           showColMenu ? 'bg-slate-100 text-[#017E84]' : 'text-slate-600'
                         }`}
@@ -1268,7 +1322,7 @@ export function OdooInventoryReceiptsView({
                                       onChange={() => toggleColumn(col.key)}
                                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                                     />
-                                    <span>{col.label}</span>
+                                    <span>{col.labelKey ? t(col.labelKey) : col.label}</span>
                                   </label>
                                   {col.isCustom && (
                                     <button
@@ -1279,7 +1333,7 @@ export function OdooInventoryReceiptsView({
                                         )
                                       }
                                       className="text-slate-400 hover:text-rose-600 p-0.5"
-                                      title="Hapus bidang kustom"
+                                      title={t('inventory.receipts.removeCustomField')}
                                     >
                                       <X className="w-3 h-3" />
                                     </button>
@@ -1297,7 +1351,7 @@ export function OdooInventoryReceiptsView({
                                 className="w-full py-1 text-left text-xs font-medium text-slate-700 hover:text-[#017E84] flex items-center gap-2"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                <span>Tambahkan Bidang Kustom</span>
+                                <span>{t('inventory.receipts.addCustomField')}</span>
                               </button>
                             ) : (
                               <div className="space-y-1.5 py-1">
@@ -1308,7 +1362,7 @@ export function OdooInventoryReceiptsView({
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') handleAddCustomField();
                                   }}
-                                  placeholder="Nama kolom baru (mis. No. Surat Jalan)"
+                                  placeholder={t('inventory.receipts.newColPlaceholder')}
                                   className="w-full px-2 py-1 text-xs border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
                                   autoFocus
                                 />
@@ -1321,7 +1375,7 @@ export function OdooInventoryReceiptsView({
                                     }}
                                     className="px-2 py-0.5 text-[11px] text-slate-600 hover:text-slate-900"
                                   >
-                                    Batal
+                                    {t('common.cancel')}
                                   </button>
                                   <button
                                     type="button"
@@ -1329,7 +1383,7 @@ export function OdooInventoryReceiptsView({
                                     className="px-2.5 py-0.5 text-[11px] font-semibold text-white rounded"
                                     style={{ backgroundColor: accentColor }}
                                   >
-                                    Tambah
+                                    {t('inventory.receipts.btnAdd')}
                                   </button>
                                 </div>
                               </div>
@@ -1452,13 +1506,13 @@ export function OdooInventoryReceiptsView({
 
                   <h2 className="text-base font-semibold text-slate-900">
                     {isDelivery
-                      ? 'Belum ada pengiriman! Otomatiskan mereka dengan pesanan penjualan.'
-                      : 'Belum ada tanda terima! Otomatiskan mereka dengan pesanan pembelian.'}
+                      ? t('inventory.receipts.emptyDeliveriesTitle')
+                      : t('inventory.receipts.emptyReceiptsTitle')}
                   </h2>
                   <p className="mt-1.5 text-xs text-slate-500 max-w-md leading-relaxed">
                     {isDelivery
-                      ? 'Kurangi back order dengan reservasi, manajemen lokasi, pengajuan pemulihan cerdas, konektor pengiriman, barcode scanner, dsb.'
-                      : 'Kurangi kehabisan stok dengan peringatan, barcode aplikasi, pemulihan proposisi, pelacakan manajemen lokasi, QC, dsb.'}
+                      ? t('inventory.receipts.emptyDeliveriesDesc')
+                      : t('inventory.receipts.emptyReceiptsDesc')}
                   </p>
                   <div className="mt-4 flex items-center gap-2">
                     <button
@@ -1466,7 +1520,9 @@ export function OdooInventoryReceiptsView({
                       onClick={() => onJumpToApp(isDelivery ? 'sales' : 'purchase')}
                       className="px-4 py-1.5 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded shadow-2xs"
                     >
-                      {isDelivery ? 'Pesanan Penjualan' : 'Pesanan Pembelian'}
+                      {isDelivery
+                        ? t('inventory.receipts.btnSalesOrders')
+                        : t('inventory.receipts.btnPurchaseOrders')}
                     </button>
                   </div>
                 </div>
@@ -1480,9 +1536,14 @@ export function OdooInventoryReceiptsView({
           <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-4 bg-transparent flex-1">
             {(
               [
-                { status: 'waiting', title: 'Menunggu' },
-                { status: 'ready', title: isDelivery ? 'Siap Kirim' : 'Siap Diterima' },
-                { status: 'done', title: 'Selesai' },
+                { status: 'waiting', title: t('inventory.receipts.statusWaiting') },
+                {
+                  status: 'ready',
+                  title: isDelivery
+                    ? t('inventory.receipts.kanbanReadyDelivery')
+                    : t('inventory.receipts.kanbanReadyReceipt'),
+                },
+                { status: 'done', title: t('inventory.receipts.statusDone') },
               ] as const
             ).map((col) => {
               const items = filteredRows.filter((r) =>
@@ -1537,7 +1598,7 @@ export function OdooInventoryReceiptsView({
                                     qtyToDeliver: qtyOrd,
                                     moInfo: linkedMo
                                       ? `${linkedMo.moNumber} (${linkedMo.stage})`
-                                      : 'Siap Validasi',
+                                      : t('inventory.receipts.readyValidation'),
                                   });
                                 } else if (r.kind === 'cmr') {
                                   onOpenReceiveCmr(r.rawId);
@@ -1548,7 +1609,9 @@ export function OdooInventoryReceiptsView({
                               className="px-2.5 py-0.5 text-[11px] font-semibold text-white rounded"
                               style={{ backgroundColor: accentColor }}
                             >
-                              {r.kind === 'so' ? 'Validasi DO' : 'Validasi'}
+                              {r.kind === 'so'
+                                ? t('inventory.receipts.btnValidateDo')
+                                : t('inventory.receipts.btnValidate')}
                             </button>
                           )}
                         </div>
@@ -1568,11 +1631,11 @@ export function OdooInventoryReceiptsView({
               <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-800">
                 {viewMode === 'calendar'
                   ? isDelivery
-                    ? 'Jadwal Order Pengiriman Barang Jadi'
-                    : 'Jadwal Kedatangan Penerimaan Barang'
+                    ? t('inventory.receipts.calDeliveryTitle')
+                    : t('inventory.receipts.calReceiptTitle')
                   : isDelivery
-                    ? 'Aktivitas & Tindak Lanjut Pengiriman'
-                    : 'Aktivitas & Tindak Lanjut Penerimaan'}
+                    ? t('inventory.receipts.actDeliveryTitle')
+                    : t('inventory.receipts.actReceiptTitle')}
               </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {filteredRows.map((r) => (
@@ -1610,7 +1673,9 @@ export function OdooInventoryReceiptsView({
           <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h3 className="text-sm font-semibold text-slate-900">
-                {isDelivery ? 'Buat Pengiriman Baru' : 'Buat Penerimaan Baru'}
+                {isDelivery
+                  ? t('inventory.receipts.newDeliveryTitle')
+                  : t('inventory.receipts.newReceiptTitle')}
               </h3>
               <button
                 type="button"
@@ -1624,9 +1689,7 @@ export function OdooInventoryReceiptsView({
             {isDelivery ? (
               <div className="space-y-3">
                 <p className="text-slate-600 leading-relaxed">
-                  Order pengiriman di PT. Sentra Herbal Internasional ERP terhubung otomatis dengan Pesanan
-                  Penjualan (Sales Order) agar kuantitas produk jadi dan status QC batch
-                  selalu sinkron.
+                  {t('inventory.receipts.newDeliveryDesc')}
                 </p>
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                   <button
@@ -1634,7 +1697,7 @@ export function OdooInventoryReceiptsView({
                     onClick={() => setShowNewModal(false)}
                     className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
                   >
-                    Tutup
+                    {t('common.close')}
                   </button>
                   <button
                     type="button"
@@ -1645,7 +1708,7 @@ export function OdooInventoryReceiptsView({
                     className="px-4 py-1.5 font-semibold text-white rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Buat di Pesanan Penjualan
+                    {t('inventory.receipts.btnCreateInSales')}
                   </button>
                 </div>
               </div>
@@ -1654,7 +1717,7 @@ export function OdooInventoryReceiptsView({
                 <div className="space-y-3">
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Vendor / Pemasok
+                      {t('inventory.receipts.vendorLabel')}
                     </label>
                     <select
                       value={newPoSupplierId}
@@ -1671,7 +1734,7 @@ export function OdooInventoryReceiptsView({
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Produk / Bahan Diterima
+                      {t('inventory.receipts.productReceivedLabel')}
                     </label>
                     <select
                       value={newPoProductId}
@@ -1688,7 +1751,9 @@ export function OdooInventoryReceiptsView({
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Kuantitas Diterima ({selectedProductObj?.uom || 'Unit'})
+                      {t('inventory.receipts.qtyReceivedLabel', {
+                        uom: selectedProductObj?.uom || 'Unit',
+                      })}
                     </label>
                     <input
                       type="number"
@@ -1709,7 +1774,7 @@ export function OdooInventoryReceiptsView({
                     }}
                     className="text-[#017E84] hover:underline font-medium"
                   >
-                    Buka Modul Pembelian
+                    {t('inventory.receipts.openPurchaseModule')}
                   </button>
                   <div className="flex items-center gap-2">
                     <button
@@ -1717,7 +1782,7 @@ export function OdooInventoryReceiptsView({
                       onClick={() => setShowNewModal(false)}
                       className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -1734,7 +1799,7 @@ export function OdooInventoryReceiptsView({
                       className="px-4 py-1.5 font-semibold text-white rounded"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Buat Jadwal Penerimaan
+                      {t('inventory.receipts.btnCreateReceiptSched')}
                     </button>
                   </div>
                 </div>
@@ -1751,7 +1816,7 @@ export function OdooInventoryReceiptsView({
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Validasi Delivery Order (DO)
+                  {t('inventory.receipts.doModalTitle')}
                 </h3>
                 <p className="text-[11px] font-mono text-[#017E84] mt-0.5">
                   {deliverModal.reference}
@@ -1768,28 +1833,28 @@ export function OdooInventoryReceiptsView({
 
             <div className="bg-slate-50 border border-slate-200 rounded p-3 space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-500">Pelanggan</span>
+                <span className="text-slate-500">{t('inventory.receipts.customerLabel')}</span>
                 <span className="font-medium text-slate-900">{deliverModal.contact}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Produk</span>
+                <span className="text-slate-500">{t('inventory.receipts.colProduct')}</span>
                 <span className="font-medium text-slate-900">{deliverModal.productName}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Kuantitas Order</span>
+                <span className="text-slate-500">{t('inventory.receipts.orderQtyLabel')}</span>
                 <span className="font-mono font-semibold text-slate-900">
                   {formatQty(deliverModal.qtyOrdered)} {deliverModal.uom}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Status Manufaktur</span>
+                <span className="text-slate-500">{t('inventory.receipts.mfgStatusLabel')}</span>
                 <span className="font-mono text-slate-700">{deliverModal.moInfo}</span>
               </div>
             </div>
 
             <div>
               <label className="block font-semibold text-slate-800 mb-1">
-                Kuantitas Terkirim ({deliverModal.uom})
+                {t('inventory.receipts.deliveredQtyLabel', { uom: deliverModal.uom })}
               </label>
               <input
                 type="number"
@@ -1806,7 +1871,7 @@ export function OdooInventoryReceiptsView({
                 className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono tabular-nums text-slate-900 focus:outline-none focus:border-[#2E7D32]"
               />
               <p className="mt-1 text-[11px] text-slate-500">
-                Setelah DO divalidasi Gudang, tim Marketing dapat membuat Faktur sesuai kuantitas yang terkirim.
+                {t('inventory.receipts.doModalHint')}
               </p>
             </div>
 
@@ -1816,7 +1881,7 @@ export function OdooInventoryReceiptsView({
                 onClick={() => setDeliverModal(null)}
                 className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1828,7 +1893,9 @@ export function OdooInventoryReceiptsView({
                 className="px-4 py-1.5 font-semibold text-white rounded disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
               >
-                {busyId === `deliver-so-${deliverModal.soId}` ? 'Memvalidasi...' : 'Validasi DO'}
+                {busyId === `deliver-so-${deliverModal.soId}`
+                  ? t('inventory.receipts.validating')
+                  : t('inventory.receipts.btnValidateDo')}
               </button>
             </div>
           </div>

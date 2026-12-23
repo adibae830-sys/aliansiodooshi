@@ -27,6 +27,7 @@ import {
   formatDate,
   formatIDR,
   formatQty,
+  getStateLabel,
   MATERIAL_RETURN_STATUS_LABEL,
   PICKING_STATUS_LABEL,
   PR_STATUS_LABEL,
@@ -206,31 +207,31 @@ interface OdooInventoryViewProps {
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
-const SUB_TITLES: Record<InventorySubMenu, string> = {
-  overview: 'Gambaran Umum Inventaris',
-  picking_fg: 'Antrean Picking & Terima FG',
-  qc_reject_warehouse: 'Karantina QC, Sortir & Gudang Reject',
-  receipts: 'Penerimaan',
-  deliveries: 'Order Pengiriman',
-  manufacturing_ops: 'Operasi Manufaktur',
-  physical_inventory: 'Penyesuaian Inventaris Fisik',
-  scrap: 'Pembuangan (Scrap)',
-  replenishment: 'Replenishment Stok',
-  lots: 'Nomor Lot / Seri',
-  run_scheduler: 'Penjadwal Pengadaan',
-  products: 'Produk',
-  report_stock: 'Laporan Stok',
-  report_locations: 'Stok per Lokasi',
-  report_moves: 'Riwayat Pergerakan Stok',
-  report_move_analysis: 'Analisis Pergerakan',
-  report_valuation: 'Penyesuaian Penilaian Persediaan',
-  report_performance: 'Performa Gudang',
-  report_returns: 'Pengembalian Material',
-  config_settings: 'Pengaturan Inventaris',
-  config_warehouses: 'Gudang (Warehouse)',
-  config_operation_types: 'Tipe Operasi',
-  config_categories: 'Kategori Produk',
-  config_barcodes: 'Tatanama Barcode',
+const SUB_TITLE_KEYS: Record<InventorySubMenu, string> = {
+  overview: 'inventory.view.subOverview',
+  picking_fg: 'inventory.view.subPickingFg',
+  qc_reject_warehouse: 'inventory.view.subQcReject',
+  receipts: 'inventory.view.subReceipts',
+  deliveries: 'inventory.view.subDeliveries',
+  manufacturing_ops: 'inventory.view.subMfgOps',
+  physical_inventory: 'inventory.view.subPhysical',
+  scrap: 'inventory.view.subScrap',
+  replenishment: 'inventory.view.subReplenishment',
+  lots: 'inventory.view.subLots',
+  run_scheduler: 'inventory.view.subScheduler',
+  products: 'inventory.view.subProducts',
+  report_stock: 'inventory.view.subReportStock',
+  report_locations: 'inventory.view.subReportLocations',
+  report_moves: 'inventory.view.subReportMoves',
+  report_move_analysis: 'inventory.view.subReportMoveAnalysis',
+  report_valuation: 'inventory.view.subReportValuation',
+  report_performance: 'inventory.view.subReportPerformance',
+  report_returns: 'inventory.view.subReportReturns',
+  config_settings: 'inventory.view.subConfigSettings',
+  config_warehouses: 'inventory.view.subConfigWarehouses',
+  config_operation_types: 'inventory.view.subConfigOpTypes',
+  config_categories: 'inventory.view.subConfigCategories',
+  config_barcodes: 'inventory.view.subConfigBarcodes',
 };
 
 export function OdooInventoryView({
@@ -282,7 +283,7 @@ export function OdooInventoryView({
   onRunScheduler,
   onJumpToApp,
 }: OdooInventoryViewProps) {
-  useI18n();
+  const { t, language } = useI18n();
   const [locFilter, setLocFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
@@ -400,45 +401,45 @@ export function OdooInventoryView({
 
   const prExportFields = useMemo<Array<ExportDialogField<PurchaseRequest>>>(
     () => [
-      { id: 'prNumber', label: 'No. PR', defaultSelected: true, getter: (pr) => pr.prNumber },
+      { id: 'prNumber', label: t('inventory.view.prExpNo'), defaultSelected: true, getter: (pr) => pr.prNumber },
       {
         id: 'sourceMo',
-        label: 'Ref. MO',
+        label: t('inventory.view.prExpRefMo'),
         defaultSelected: true,
         getter: (pr) => (pr.sourceMoId ? moMap.get(pr.sourceMoId)?.moNumber || '' : ''),
       },
       {
         id: 'component',
-        label: 'Komponen / Bahan',
+        label: t('inventory.view.prExpComponent'),
         defaultSelected: true,
         getter: (pr) => productMap.get(pr.componentId)?.name || pr.componentName || '',
       },
       {
         id: 'requiredQty',
-        label: 'Kebutuhan',
+        label: t('inventory.view.prExpRequired'),
         defaultSelected: true,
         getter: (pr) => Number(pr.requiredQty || 0),
       },
       {
         id: 'availableQty',
-        label: 'Stok',
+        label: t('inventory.view.prExpAvailable'),
         defaultSelected: true,
         getter: (pr) => Number(pr.availableQty || 0),
       },
       {
         id: 'shortageQty',
-        label: 'Shortage PR',
+        label: t('inventory.view.prExpShortage'),
         defaultSelected: true,
         getter: (pr) => Number(pr.shortageQty || 0),
       },
       {
         id: 'status',
-        label: 'Status',
+        label: t('common.status'),
         defaultSelected: true,
-        getter: (pr) => PR_STATUS_LABEL[pr.approvalStatus]?.label || pr.approvalStatus,
+        getter: (pr) => getStateLabel(PR_STATUS_LABEL, pr.approvalStatus, language).label,
       },
     ],
-    [data.manufacturingOrders, data.products]
+    [data.manufacturingOrders, data.products, t, language]
   );
   const userNameMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -500,62 +501,72 @@ export function OdooInventoryView({
   const overviewCards = [
     {
       key: 'qc_reject_warehouse',
-      category: 'Gudang SHI',
-      title: 'Karantina QC, Sortir & Gudang Reject',
-      buttonLabel: 'Buka Antrean',
+      category: t('inventory.view.cardCatShi'),
+      title: t('inventory.view.subQcReject'),
+      buttonLabel: t('inventory.view.cardBtnQueue'),
       pendingCount:
         pendingQuarantineCount + pendingQcStockValidateCount + pendingVendorPickupCount,
-      countText: `${pendingQuarantineCount} GR • ${pendingQcStockValidateCount} Val. QC • ${pendingVendorPickupCount} Pickup`,
+      countText: t('inventory.view.cardCntQc', {
+        gr: pendingQuarantineCount,
+        qc: pendingQcStockValidateCount,
+        pickup: pendingVendorPickupCount,
+      }),
       bars: [58, 42, 74, 30, 62, 48],
       action: () => onChangeSubMenu('qc_reject_warehouse'),
     },
     {
       key: 'picking_fg',
-      category: 'Gudang SHI',
-      title: 'Antrean Picking, Terima FG & Retur',
-      buttonLabel: 'Buka Antrean',
+      category: t('inventory.view.cardCatShi'),
+      title: t('inventory.view.cardTitlePicking'),
+      buttonLabel: t('inventory.view.cardBtnQueue'),
       pendingCount: pendingPickingsCount + pendingFgCount + pendingReturnsCount,
-      countText: `${pendingPickingsCount} Pick • ${pendingFgCount} FG • ${pendingReturnsCount} Retur`,
+      countText: t('inventory.view.cardCntPick', {
+        pick: pendingPickingsCount,
+        fg: pendingFgCount,
+        ret: pendingReturnsCount,
+      }),
       bars: [48, 72, 36, 68, 52, 40],
       action: () => onChangeSubMenu('picking_fg'),
     },
     {
       key: 'receipts',
-      category: 'Masuk',
-      title: 'Penerimaan',
-      buttonLabel: 'Terbuka',
+      category: t('inventory.view.cardCatIn'),
+      title: t('inventory.view.subReceipts'),
+      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: pendingPoReceipts.length + pendingCmrReceipts.length,
-      countText: `${pendingPoReceipts.length + pendingCmrReceipts.length} Menunggu`,
+      countText: t('inventory.view.cardCntWaiting', {
+        n: pendingPoReceipts.length + pendingCmrReceipts.length,
+      }),
       bars: [24, 68, 16, 56, 56, 16],
       action: () => onChangeSubMenu('receipts'),
     },
     {
       key: 'deliveries',
-      category: 'Keluar',
-      title: 'Order Pengiriman',
-      buttonLabel: 'Terbuka',
+      category: t('inventory.view.cardCatOut'),
+      title: t('inventory.view.subDeliveries'),
+      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: openDeliveries.length,
-      countText: `${openDeliveries.length} Aktif`,
+      countText: t('inventory.view.cardCntActive', { n: openDeliveries.length }),
       bars: [64, 24, 64, 24, 10, 10],
       action: () => onChangeSubMenu('deliveries'),
     },
     {
       key: 'manufacturing',
-      category: 'Internal / Produksi',
-      title: 'Manufaktur',
-      buttonLabel: 'Buka',
+      category: t('inventory.view.cardCatMfg'),
+      title: t('inventory.view.cardTitleMfg'),
+      buttonLabel: t('common.open'),
       pendingCount: activeMos.length,
-      countText: `${activeMos.length} Batch`,
+      countText: t('inventory.view.cardCntBatch', { n: activeMos.length }),
       bars: [64, 54, 22, 64, 12, 22],
       action: () => onJumpToApp('manufacturing'),
     },
     {
       key: 'subcontract',
-      category: 'Masuk',
-      title: 'Resupply Subkontraktor',
-      buttonLabel: 'Terbuka',
+      category: t('inventory.view.cardCatIn'),
+      title: t('inventory.view.cardTitleSubcontract'),
+      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: pendingCmrReceipts.length,
-      countText: `${pendingCmrReceipts.length} Bahan Klien`,
+      countText: t('inventory.view.cardCntClientMat', { n: pendingCmrReceipts.length }),
       bars: [34, 26, 26, 66, 26, 46],
       action: () => onChangeSubMenu('receipts'),
     },
@@ -631,20 +642,20 @@ export function OdooInventoryView({
         groupBy === 'warehouseLocation'
           ? lot.warehouseLocation
           : groupBy === 'product'
-            ? productMap.get(lot.productId)?.name || 'Produk'
+            ? productMap.get(lot.productId)?.name || t('inventory.moves.colProduct')
             : groupBy === 'owner'
               ? lot.ownerPartnerId
-                ? partnerMap.get(lot.ownerPartnerId)?.name || 'Klien'
-                : 'Milik Pabrik'
+                ? partnerMap.get(lot.ownerPartnerId)?.name || t('inventory.moves.clientFallback')
+                : t('inventory.view.groupOwnerFactory')
               : lot.qcStatus === 'passed'
-                ? 'Lolos QC'
+                ? t('inventory.view.qcPassed')
                 : lot.qcStatus;
       const list = map.get(label) || [];
       list.push(lot);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredLots, groupBy, data.products, data.partners]);
+  }, [filteredLots, groupBy, data.products, data.partners, t]);
 
   const filteredProducts = data.products.filter((p) => {
     const qty = data.stockLots
@@ -678,15 +689,15 @@ export function OdooInventoryView({
           ? p.category
           : groupBy === 'ownership'
             ? p.ownership === 'client_consigned'
-              ? 'Titipan Klien'
-              : 'Stok Pabrik'
+              ? t('inventory.view.groupOwnerClient')
+              : t('inventory.view.groupFactoryStock')
             : p.uom;
       const list = map.get(label) || [];
       list.push(p);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filteredProducts, groupBy]);
+  }, [filteredProducts, groupBy, t]);
 
   const defaultSupplier =
     data.partners.find((p) => p.partnerType === 'supplier' || p.partnerType === 'both') ||
@@ -832,7 +843,7 @@ export function OdooInventoryView({
         data={data}
         picking={activeComponentPicking}
         busyId={busyId}
-        breadcrumbRootLabel="Antrean Picking & Terima FG"
+        breadcrumbRootLabel={t('inventory.view.subPickingFg')}
         onBack={() => setSelectedPickingId(null)}
         onCheckAvailability={onCheckComponentPicking}
         onPickComponent={onPickComponent}
@@ -862,12 +873,12 @@ export function OdooInventoryView({
                 className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1 whitespace-nowrap shrink-0"
                 style={{ backgroundColor: accentColor }}
               >
-                <Plus className="w-3.5 h-3.5" /> Baru
+                <Plus className="w-3.5 h-3.5" /> {t('inventory.view.btnNew')}
               </button>
             )}
           <div className="flex items-center gap-1">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
-              {SUB_TITLES[subMenu]}
+              {t(SUB_TITLE_KEYS[subMenu])}
             </h1>
             <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
           </div>
@@ -883,46 +894,46 @@ export function OdooInventoryView({
             filterSections={
               subMenu === 'overview'
                 ? [
-                    [{ key: 'has_waiting', label: 'Ada Tugas Menunggu' }],
+                    [{ key: 'has_waiting', label: t('inventory.view.fltHasWaiting') }],
                     [
-                      { key: 'op_receipt', label: 'Penerimaan & Subkontrak' },
-                      { key: 'op_delivery', label: 'Order Pengiriman' },
-                      { key: 'op_mfg', label: 'Manufaktur' },
+                      { key: 'op_receipt', label: t('inventory.view.fltOpReceipt') },
+                      { key: 'op_delivery', label: t('inventory.view.subDeliveries') },
+                      { key: 'op_mfg', label: t('inventory.view.cardTitleMfg') },
                     ],
                   ]
                 : subMenu === 'products'
                   ? [
                       [
-                        { key: 'finished_good', label: 'Produk Jadi' },
-                        { key: 'raw_material', label: 'Bahan Baku Herbal' },
-                        { key: 'packaging', label: 'Kemasan & Botol' },
+                        { key: 'finished_good', label: t('inventory.view.fltFg') },
+                        { key: 'raw_material', label: t('inventory.view.fltRm') },
+                        { key: 'packaging', label: t('inventory.view.fltPkg') },
                       ],
                       [
-                        { key: 'factory', label: 'Milik Pabrik' },
-                        { key: 'client_consigned', label: 'Titipan Klien' },
-                        { key: 'in_stock', label: 'Tersedia di Gudang (> 0)' },
+                        { key: 'factory', label: t('inventory.view.groupOwnerFactory') },
+                        { key: 'client_consigned', label: t('inventory.view.groupOwnerClient') },
+                        { key: 'in_stock', label: t('inventory.view.fltInStock') },
                       ],
                     ]
                   : subMenu === 'replenishment' || subMenu === 'run_scheduler'
                     ? [
                         [
-                          { key: 'need_order', label: 'Perlu Pengadaan (<= Min Stok)' },
-                          { key: 'safe_stock', label: 'Stok Aman' },
+                          { key: 'need_order', label: t('inventory.view.fltNeedOrder') },
+                          { key: 'safe_stock', label: t('inventory.view.fltSafeStock') },
                         ],
                       ]
                     : [
                         [
-                          { key: 'on_hand', label: 'Stok Tersedia (> 0)' },
-                          { key: 'reserved', label: 'Ada Stok Terbooking' },
+                          { key: 'on_hand', label: t('inventory.view.fltOnHandPos') },
+                          { key: 'reserved', label: t('inventory.view.fltReserved') },
                         ],
                         [
-                          { key: 'factory', label: 'Gudang Pabrik (Factory)' },
-                          { key: 'client', label: 'Titipan Klien (Consigned)' },
-                          { key: 'fg', label: 'Barang Jadi (Finished Goods)' },
+                          { key: 'factory', label: t('inventory.view.fltWhFactory') },
+                          { key: 'client', label: t('inventory.view.fltWhClient') },
+                          { key: 'fg', label: t('inventory.view.fltWhFg') },
                         ],
                         [
-                          { key: 'qc_passed', label: 'Lolos QC' },
-                          { key: 'qc_pending', label: 'Perlu QC / Ditolak' },
+                          { key: 'qc_passed', label: t('inventory.view.qcPassed') },
+                          { key: 'qc_pending', label: t('inventory.view.fltQcPending') },
                         ],
                       ]
             }
@@ -935,19 +946,19 @@ export function OdooInventoryView({
             customFilterFields={
               subMenu === 'overview'
                 ? [
-                    { key: 'title', label: 'Tipe Operasi' },
-                    { key: 'countText', label: 'Ringkasan Tugas' },
+                    { key: 'title', label: t('inventory.view.subConfigOpTypes') },
+                    { key: 'countText', label: t('inventory.view.cfCountText') },
                   ]
                 : subMenu === 'products' || subMenu === 'replenishment' || subMenu === 'run_scheduler'
                   ? [
-                      { key: 'name', label: 'Nama Produk / Bahan' },
+                      { key: 'name', label: t('inventory.view.cfProdName') },
                       { key: 'sku', label: 'SKU' },
-                      ...(subMenu === 'products' ? [{ key: 'uom', label: 'Satuan' }] : []),
+                      ...(subMenu === 'products' ? [{ key: 'uom', label: t('inventory.view.cfUom') }] : []),
                     ]
                   : [
-                      { key: 'lotNumber', label: 'Nomor Lot / Seri' },
-                      { key: 'product', label: 'Produk / Bahan' },
-                      { key: 'warehouseLocation', label: 'Lokasi Gudang' },
+                      { key: 'lotNumber', label: t('inventory.view.cfLotNo') },
+                      { key: 'product', label: t('inventory.view.cfProdMat') },
+                      { key: 'warehouseLocation', label: t('inventory.view.cfWhLoc') },
                     ]
             }
             customFilters={customFilters}
@@ -959,20 +970,20 @@ export function OdooInventoryView({
             }
             groupOptions={
               subMenu === 'overview'
-                ? [{ key: 'category', label: 'Kategori Operasi' }]
+                ? [{ key: 'category', label: t('inventory.view.grpOpCat') }]
                 : subMenu === 'products'
                   ? [
-                      { key: 'category', label: 'Kategori Produk' },
-                      { key: 'ownership', label: 'Kepemilikan Stok' },
-                      { key: 'uom', label: 'Satuan' },
+                      { key: 'category', label: t('inventory.view.grpProdCat') },
+                      { key: 'ownership', label: t('inventory.view.grpOwnership') },
+                      { key: 'uom', label: t('inventory.view.cfUom') },
                     ]
                   : subMenu === 'replenishment' || subMenu === 'run_scheduler'
-                    ? [{ key: 'need_order', label: 'Status Pengadaan' }]
+                    ? [{ key: 'need_order', label: t('inventory.view.grpNeedOrder') }]
                     : [
-                        { key: 'warehouseLocation', label: 'Lokasi Gudang' },
-                        { key: 'product', label: 'Produk / Bahan' },
-                        { key: 'owner', label: 'Pemilik Stok' },
-                        { key: 'qcStatus', label: 'Status QC' },
+                        { key: 'warehouseLocation', label: t('inventory.view.cfWhLoc') },
+                        { key: 'product', label: t('inventory.view.cfProdMat') },
+                        { key: 'owner', label: t('inventory.view.grpOwner') },
+                        { key: 'qcStatus', label: t('inventory.view.grpQcStatus') },
                       ]
             }
             groupBy={groupBy}
@@ -995,14 +1006,14 @@ export function OdooInventoryView({
               <button
                 onClick={() => onChangeSubMenu('receipts')}
                 className="p-1.5 hover:bg-slate-100"
-                title="Penerimaan"
+                title={t('inventory.view.subReceipts')}
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onChangeSubMenu('deliveries')}
                 className="p-1.5 border-l border-slate-300 hover:bg-slate-100"
-                title="Order Pengiriman"
+                title={t('inventory.view.subDeliveries')}
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -1017,9 +1028,8 @@ export function OdooInventoryView({
           <div className="bg-amber-50 border border-amber-200 rounded px-4 py-2.5 text-xs text-amber-900 flex items-center gap-2">
             <Lock className="w-4 h-4 shrink-0 text-amber-700" />
             <span>
-              <strong>Mode Read-Only Trading:</strong> Gudang fisik dikelola PT Sentra Herbal
-              Internasional (SHI). User Trading hanya memantau stok &amp; pergerakan miliknya
-              tanpa hak picking, penyesuaian lot, atau terima FG.
+              <strong>{t('inventory.view.tradingReadOnlyTitle')}</strong>{' '}
+              {t('inventory.view.tradingReadOnlyDesc')}
             </span>
           </div>
         )}
@@ -1146,13 +1156,13 @@ export function OdooInventoryView({
               <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2 text-teal-900">
                   <span className="font-semibold">
-                    Filter Aktif MO:{' '}
+                    {t('inventory.view.moFilterTitle')}{' '}
                     <span className="font-mono">
                       {activeFilterMo?.moNumber || `MO #${filterMoId}`}
                     </span>
                   </span>
                   <span className="text-[11px] text-teal-800">
-                    Menampilkan hanya Pick Komponen, Transfer FG, dan Retur milik MO ini.
+                    {t('inventory.view.moFilterPickDesc')}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1162,7 +1172,7 @@ export function OdooInventoryView({
                       onClick={() => onJumpToMo(activeFilterMo.id)}
                       className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
                     >
-                      Kembali ke Detail MO
+                      {t('inventory.view.backToMoDetail')}
                     </button>
                   )}
                   {onClearFilterMoId && (
@@ -1172,7 +1182,7 @@ export function OdooInventoryView({
                       className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Tampilkan Semua MO
+                      {t('inventory.view.showAllMo')}
                     </button>
                   )}
                 </div>
@@ -1181,27 +1191,27 @@ export function OdooInventoryView({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-200 rounded p-4">
-                <div className="text-xs text-slate-500">Antrean Picking Komponen (FEFO)</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiPickQueue')}</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {scopedPendingPickings} Menunggu
+                  {t('inventory.view.cardCntWaiting', { n: scopedPendingPickings })}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/RM → WH-SHI/Production
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded p-4">
-                <div className="text-xs text-slate-500">Antrean Terima Barang Jadi (FG)</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiFgQueue')}</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                  {scopedPendingFg} Batch
+                  {t('inventory.view.cardCntBatch', { n: scopedPendingFg })}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/Production → WH-SHI/FG (Owner: Trading)
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded p-4">
-                <div className="text-xs text-slate-500">Antrean Retur Sisa Material</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiRetQueue')}</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-sky-700">
-                  {scopedPendingReturns} Dokumen
+                  {t('inventory.view.cntDocs', { n: scopedPendingReturns })}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1">
                   WH-SHI/Production → WH-SHI/RM / Scrap
@@ -1214,22 +1224,22 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <ArrowRightLeft className="w-4 h-4 text-amber-700" />
-                  1. Permintaan Picking Komponen Gudang (WH-SHI/RM → WH-SHI/Production)
+                  {t('inventory.view.pickSec1Title')}
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {visiblePickings.length} Total Dokumen Picking
+                  {t('inventory.view.pickTotalDocs', { n: visiblePickings.length })}
                 </span>
               </div>
               <div className="erp-table-scroll max-h-[calc(100vh-220px)]">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="erp-sticky-thead">
                     <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                      <th className="py-2.5 px-4">No. Picking</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Owner Stok</th>
-                      <th className="py-2.5 px-4">Rincian Bahan &amp; Lot FEFO</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colPickingNo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.prExpRefMo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colOwnerStock')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colMatFefo')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colWhAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1283,7 +1293,7 @@ export function OdooInventoryView({
                           </td>
                           <td className="py-2.5 px-4 text-slate-700">
                             <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-medium">
-                              {ownerCompany?.shortName || 'Milik Trading'}
+                              {ownerCompany?.shortName || t('inventory.view.ownerTrading')}
                             </span>
                           </td>
                           <td className="py-2.5 px-4">
@@ -1297,7 +1307,8 @@ export function OdooInventoryView({
                                     className="flex items-center justify-between gap-3 text-[11px]"
                                   >
                                     <span className="text-slate-800">
-                                      {comp?.name || `Komponen #${line.componentId}`}
+                                      {comp?.name ||
+                                        t('inventory.view.compFallback', { id: line.componentId })}
                                       {(line.lotNumber || lot?.lotNumber) && (
                                         <span className="ml-1.5 font-mono text-slate-500">
                                           ({line.lotNumber || lot?.lotNumber})
@@ -1315,7 +1326,7 @@ export function OdooInventoryView({
                           </td>
                           <td className="py-2.5 px-4">
                             <span className={`font-semibold text-[11px] ${st.tone}`}>
-                              {st.label}
+                              {getStateLabel(PICKING_STATUS_LABEL, pk.status, language).label}
                             </span>
                           </td>
                           <td
@@ -1328,7 +1339,7 @@ export function OdooInventoryView({
                                 onClick={() => setSelectedPickingId(pk.id)}
                                 className="px-2.5 py-1 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded"
                               >
-                                Buka Transfer
+                                {t('inventory.view.btnOpenTransfer')}
                               </button>
                               {canPick && (
                                 <button
@@ -1353,8 +1364,10 @@ export function OdooInventoryView({
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-slate-400">
                           {filterMoId
-                            ? `Tidak ada permintaan picking komponen untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
-                            : 'Belum ada permintaan picking komponen dari Produksi.'}
+                            ? t('inventory.view.emptyPickMo', {
+                                mo: activeFilterMo?.moNumber || `#${filterMoId}`,
+                              })
+                            : t('inventory.view.emptyPick')}
                         </td>
                       </tr>
                     )}
@@ -1370,24 +1383,24 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <PackageCheck className="w-4 h-4 text-emerald-700" />
-                  2. Serah Terima Barang Jadi Produksi (WH-SHI/FG-Production → WH-SHI/FG)
+                  {t('inventory.view.pickSec2Title')}
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {visibleFgTransfers.length} Total Transfer FG
+                  {t('inventory.view.fgTotalDocs', { n: visibleFgTransfers.length })}
                 </span>
               </div>
               <div className="erp-table-scroll max-h-[calc(100vh-220px)]">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="erp-sticky-thead">
                     <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                      <th className="py-2.5 px-4">No. Transfer</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Produk Jadi &amp; Batch Lot</th>
-                      <th className="py-2.5 px-4">Owner</th>
-                      <th className="py-2.5 px-4 text-right">Qty Ekspektasi</th>
-                      <th className="py-2.5 px-4 text-right">Qty Diterima Gudang</th>
-                      <th className="py-2.5 px-4">Status &amp; Petugas</th>
-                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colTransferNo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.prExpRefMo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colFgBatch')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colExpectedQty')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colReceivedQtyWh')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colStatusStaff')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colWhAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1435,7 +1448,8 @@ export function OdooInventoryView({
                           </td>
                           <td className="py-2.5 px-4">
                             <div className="font-medium text-slate-900">
-                              {prod?.name || `Produk #${fgt.productId}`}
+                              {prod?.name ||
+                                t('inventory.quarantine.productFallback', { id: fgt.productId })}
                             </div>
                             <div className="text-[11px] font-mono text-slate-500">
                               Lot: {fgt.lotNumber}
@@ -1479,16 +1493,16 @@ export function OdooInventoryView({
                           </td>
                           <td className="py-2.5 px-4">
                             <span className={`font-semibold text-[11px] ${st.tone}`}>
-                              {st.label}
+                              {getStateLabel(FG_TRANSFER_STATUS_LABEL, fgt.status, language).label}
                             </span>
                             {handedOverBy && (
                               <div className="text-[10px] text-slate-500 mt-0.5">
-                                Serah: {handedOverBy}
+                                {t('inventory.view.handedOverBy')} {handedOverBy}
                               </div>
                             )}
                             {receivedBy && (
                               <div className="text-[10px] text-emerald-700">
-                                Terima: {receivedBy}
+                                {t('inventory.view.receivedBy')} {receivedBy}
                               </div>
                             )}
                           </td>
@@ -1509,10 +1523,12 @@ export function OdooInventoryView({
                                 {busyId === `fg-recv-${fgt.id}` && (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 )}
-                                Terima ke WH-SHI/FG
+                                {t('inventory.view.btnReceiveFg')}
                               </button>
                             ) : (
-                              <span className="text-[11px] text-slate-400">Diterima</span>
+                              <span className="text-[11px] text-slate-400">
+                                {t('inventory.view.received')}
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -1522,8 +1538,10 @@ export function OdooInventoryView({
                       <tr>
                         <td colSpan={8} className="py-8 text-center text-slate-400">
                           {filterMoId
-                            ? `Tidak ada transfer Barang Jadi untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
-                            : 'Belum ada transfer Barang Jadi yang menunggu penerimaan gudang.'}
+                            ? t('inventory.view.emptyFgMo', {
+                                mo: activeFilterMo?.moNumber || `#${filterMoId}`,
+                              })
+                            : t('inventory.view.emptyFg')}
                         </td>
                       </tr>
                     )}
@@ -1539,23 +1557,23 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <RotateCcw className="w-4 h-4 text-sky-700" />
-                  3. Retur Sisa Material Produksi → WH-SHI/RM / Scrap
+                  {t('inventory.view.pickSec3Title')}
                 </span>
                 <span className="text-[11px] font-normal text-slate-500">
-                  {visibleMaterialReturns.length} Dokumen Retur
+                  {t('inventory.view.retTotalDocs', { n: visibleMaterialReturns.length })}
                 </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">No. Retur</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Owner</th>
-                      <th className="py-2.5 px-4">Rute Lokasi</th>
-                      <th className="py-2.5 px-4">Daftar Sisa Material</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colReturnNo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.prExpRefMo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colLocRoute')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colLeftoverList')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colWhAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1606,7 +1624,8 @@ export function OdooInventoryView({
                                 const comp = productMap.get(line.componentId);
                                 return (
                                   <div key={line.id} className="text-[11px] text-slate-700">
-                                    {comp?.name || `Komponen #${line.componentId}`}:{' '}
+                                    {comp?.name ||
+                                      t('inventory.view.compFallback', { id: line.componentId })}:{' '}
                                     <span className="font-mono font-semibold">
                                       {formatQty(line.qtyReturned)} {comp?.uom}
                                     </span>{' '}
@@ -1617,7 +1636,11 @@ export function OdooInventoryView({
                                           : 'text-emerald-700'
                                       }
                                     >
-                                      ({line.conditionStatus === 'damaged' ? 'Rusak/Scrap' : 'Baik'})
+                                      (
+                                      {line.conditionStatus === 'damaged'
+                                        ? t('inventory.view.condDamaged')
+                                        : t('inventory.view.condGood')}
+                                      )
                                     </span>
                                   </div>
                                 );
@@ -1626,7 +1649,7 @@ export function OdooInventoryView({
                           </td>
                           <td className="py-2.5 px-4">
                             <span className={`font-semibold text-[11px] ${st.tone}`}>
-                              {st.label}
+                              {getStateLabel(MATERIAL_RETURN_STATUS_LABEL, mr.status, language).label}
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -1641,7 +1664,7 @@ export function OdooInventoryView({
                                 {busyId === `mat-ret-${mr.id}` && (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 )}
-                                Terima Retur Material
+                                {t('inventory.view.btnReceiveReturn')}
                               </button>
                             ) : (
                               <span className="text-[11px] text-slate-400">—</span>
@@ -1654,8 +1677,10 @@ export function OdooInventoryView({
                       <tr>
                         <td colSpan={7} className="py-8 text-center text-slate-400">
                           {filterMoId
-                            ? `Tidak ada retur material untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
-                            : 'Belum ada pengajuan retur sisa material.'}
+                            ? t('inventory.view.emptyRetMo', {
+                                mo: activeFilterMo?.moNumber || `#${filterMoId}`,
+                              })
+                            : t('inventory.view.emptyRet')}
                         </td>
                       </tr>
                     )}
@@ -1675,12 +1700,12 @@ export function OdooInventoryView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">Lokasi</th>
-                  <th className="py-2.5 px-4">Produk / Bahan</th>
-                  <th className="py-2.5 px-4">Lot / Seri</th>
-                  <th className="py-2.5 px-4 text-right">Di Tangan</th>
-                  <th className="py-2.5 px-4 text-right">Kuantitas Dihitung</th>
-                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                  <th className="py-2.5 px-4">{t('inventory.view.colLocation')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.view.colLotSerial')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.view.colOnHand')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.view.colCountedQty')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1736,7 +1761,9 @@ export function OdooInventoryView({
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 )}
                                 <span>
-                                  {busyId === `adj-lot-${lot.id}` ? 'Menyimpan...' : 'Terapkan'}
+                                  {busyId === `adj-lot-${lot.id}`
+                                    ? t('common.saving')
+                                    : t('inventory.view.btnApply')}
                                 </span>
                               </button>
                             )}
@@ -1757,19 +1784,19 @@ export function OdooInventoryView({
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 flex items-center gap-2">
                 <Trash2 className="w-4 h-4 text-rose-600" />
-                Catat Pembuangan / Bahan Kedaluwarsa atau Rusak (stock_scraps &amp; jurnal stok)
+                {t('inventory.view.scrapSecTitle')}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                       <th className="py-2.5 px-4">Lot</th>
-                      <th className="py-2.5 px-4">Produk / Bahan</th>
-                      <th className="py-2.5 px-4">Lokasi</th>
-                      <th className="py-2.5 px-4 text-right">Stok Tersedia</th>
-                      <th className="py-2.5 px-4 text-right">Qty Dibuang</th>
-                      <th className="py-2.5 px-4">Alasan</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colLocation')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colAvailStock')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colScrapQty')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colReason')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1802,7 +1829,7 @@ export function OdooInventoryView({
                           <td className="py-2.5 px-4">
                             <input
                               type="text"
-                              placeholder="Rusak / ED..."
+                              placeholder={t('inventory.view.scrapReasonPlaceholder')}
                               value={reasonVal}
                               onChange={(e) =>
                                 setScrapReasonMap((prev) => ({ ...prev, [lot.id]: e.target.value }))
@@ -1836,7 +1863,11 @@ export function OdooInventoryView({
                                 className="px-3 py-1 text-xs font-semibold bg-rose-700 text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-transform"
                               >
                                 {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                                <span>{isBusy ? 'Memproses...' : 'Buang Stok'}</span>
+                                <span>
+                                  {isBusy
+                                    ? t('inventory.view.processing')
+                                    : t('inventory.view.btnScrapStock')}
+                                </span>
                               </button>
                             )}
                           </td>
@@ -1851,20 +1882,20 @@ export function OdooInventoryView({
             {/* Riwayat Dokumen Pembuangan (stock_scraps) */}
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800">
-                Riwayat Pembuangan / Scrap Orders ({(data.stockScraps || []).length})
+                {t('inventory.view.scrapHistoryTitle', { n: (data.stockScraps || []).length })}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 px-4">No. Scrap</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colScrapNo')}</th>
                       <th className="py-2.5 px-4">Lot</th>
-                      <th className="py-2.5 px-4">Produk</th>
-                      <th className="py-2.5 px-4">Rute Lokasi</th>
+                      <th className="py-2.5 px-4">{t('inventory.moves.colProduct')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colLocRoute')}</th>
                       <th className="py-2.5 px-4 text-right">Qty</th>
-                      <th className="py-2.5 px-4">Alasan</th>
-                      <th className="py-2.5 px-4">Oleh</th>
-                      <th className="py-2.5 px-4">Tanggal</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colReason')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colBy')}</th>
+                      <th className="py-2.5 px-4">{t('common.date')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1873,7 +1904,7 @@ export function OdooInventoryView({
                     ) : (data.stockScraps || []).length === 0 ? (
                       <tr>
                         <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
-                          Belum ada riwayat pembuangan stok tercatat.
+                          {t('inventory.view.scrapEmpty')}
                         </td>
                       </tr>
                     ) : (
@@ -1980,13 +2011,13 @@ export function OdooInventoryView({
               <div className="bg-teal-50 border border-teal-200 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2 text-teal-900">
                   <span className="font-semibold">
-                    Filter Aktif MO:{' '}
+                    {t('inventory.view.moFilterTitle')}{' '}
                     <span className="font-mono">
                       {activeFilterMo?.moNumber || `MO #${filterMoId}`}
                     </span>
                   </span>
                   <span className="text-[11px] text-teal-800">
-                    Menampilkan hanya antrean PR Shortage milik MO ini.
+                    {t('inventory.view.moFilterPrDesc')}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1996,7 +2027,7 @@ export function OdooInventoryView({
                       onClick={() => onJumpToMo(activeFilterMo.id)}
                       className="px-2.5 py-1 rounded bg-white border border-teal-300 text-teal-900 font-semibold text-[11px] hover:bg-teal-100/60"
                     >
-                      Kembali ke Detail MO
+                      {t('inventory.view.backToMoDetail')}
                     </button>
                   )}
                   {onClearFilterMoId && (
@@ -2006,7 +2037,7 @@ export function OdooInventoryView({
                       className="px-2.5 py-1 rounded text-white font-semibold text-[11px] hover:opacity-95"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Tampilkan Semua MO
+                      {t('inventory.view.showAllMo')}
                     </button>
                   )}
                 </div>
@@ -2018,10 +2049,10 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-amber-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
                   <div className="font-semibold text-slate-900">
-                    Antrean Purchase Request Shortage Produksi (PR MO)
+                    {t('inventory.view.prSecTitle')}
                   </div>
                   <div className="text-[11px] text-slate-600 mt-0.5">
-                    Kekurangan bahan MO dikelola terpusat di Replenishment: setujui PR lalu konversi menjadi PO Trading dengan tujuan kirim fisik ke Gudang PT SHI (WH-SHI/RM).
+                    {t('inventory.view.prSecDesc')}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2034,7 +2065,7 @@ export function OdooInventoryView({
                           ? [
                               {
                                 id: 'convert-pr',
-                                label: `Konversi ${prSelection.count} PR → PO Trading`,
+                                label: t('inventory.view.convertPrBtn', { n: prSelection.count }),
                                 onClick: () => openConvertPrModal(selectedPrObjects),
                               },
                             ]
@@ -2043,7 +2074,7 @@ export function OdooInventoryView({
                       menuActions={[
                         {
                           id: 'export-pr',
-                          label: 'Ekspor PR (XLSX / CSV)',
+                          label: t('inventory.view.exportPrMenu'),
                           icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                           onClick: () => setShowPrExportModal(true),
                         },
@@ -2057,7 +2088,7 @@ export function OdooInventoryView({
                       className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Ekspor PR</span>
+                      <span>{t('inventory.view.exportPrBtn')}</span>
                     </button>
                   )}
                 </div>
@@ -2067,11 +2098,23 @@ export function OdooInventoryView({
               <div className="px-4 py-2 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center gap-2 text-[11px]">
                 {(
                   [
-                    { key: 'all', label: `Semua (${prCounts.all})` },
-                    { key: 'pending_approval', label: `Menunggu Persetujuan (${prCounts.pending_approval})` },
-                    { key: 'approved', label: `Disetujui / Siap PO (${prCounts.approved})` },
-                    { key: 'converted_to_po', label: `Sudah Jadi PO (${prCounts.converted_to_po})` },
-                    { key: 'rejected', label: `Ditolak (${prCounts.rejected})` },
+                    { key: 'all', label: t('inventory.view.prTabAll', { n: prCounts.all }) },
+                    {
+                      key: 'pending_approval',
+                      label: t('inventory.view.prTabPending', { n: prCounts.pending_approval }),
+                    },
+                    {
+                      key: 'approved',
+                      label: t('inventory.view.prTabApproved', { n: prCounts.approved }),
+                    },
+                    {
+                      key: 'converted_to_po',
+                      label: t('inventory.view.prTabConverted', { n: prCounts.converted_to_po }),
+                    },
+                    {
+                      key: 'rejected',
+                      label: t('inventory.view.prTabRejected', { n: prCounts.rejected }),
+                    },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -2100,19 +2143,19 @@ export function OdooInventoryView({
                           disabled={approvedSelectablePrs.length === 0}
                           onChange={() => prSelection.togglePage()}
                           className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
-                          title="Pilih semua PR yang sudah disetujui"
+                          title={t('inventory.view.selectAllApprovedPr')}
                         />
                       </th>
-                      <th className="py-2.5 px-3">No. PR</th>
-                      <th className="py-2.5 px-3">Ref. MO</th>
-                      <th className="py-2.5 px-3">Komponen / Bahan</th>
-                      <th className="py-2.5 px-3">Pembeli Resmi</th>
-                      <th className="py-2.5 px-3">Ship-To Fisik</th>
-                      <th className="py-2.5 px-3 text-right">Kebutuhan</th>
-                      <th className="py-2.5 px-3 text-right">Stok</th>
-                      <th className="py-2.5 px-3 text-right">Shortage PR</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-3">{t('inventory.view.prExpNo')}</th>
+                      <th className="py-2.5 px-3">{t('inventory.view.prExpRefMo')}</th>
+                      <th className="py-2.5 px-3">{t('inventory.view.prExpComponent')}</th>
+                      <th className="py-2.5 px-3">{t('inventory.view.colLegalBuyer')}</th>
+                      <th className="py-2.5 px-3">{t('inventory.view.colPhysicalShipTo')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('inventory.view.prExpRequired')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('inventory.view.prExpAvailable')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('inventory.view.prExpShortage')}</th>
+                      <th className="py-2.5 px-3">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2122,8 +2165,10 @@ export function OdooInventoryView({
                       <tr>
                         <td colSpan={11} className="py-8 text-center text-slate-500">
                           {filterMoId
-                            ? `Tidak ada PR shortage untuk MO ${activeFilterMo?.moNumber || `#${filterMoId}`}.`
-                            : 'Tidak ada Purchase Request shortage pada filter status ini.'}
+                            ? t('inventory.view.emptyPrMo', {
+                                mo: activeFilterMo?.moNumber || `#${filterMoId}`,
+                              })
+                            : t('inventory.view.emptyPr')}
                         </td>
                       </tr>
                     ) : (
@@ -2175,7 +2220,9 @@ export function OdooInventoryView({
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-medium text-slate-900">
-                                {comp?.name || pr.componentName || `Komponen #${pr.componentId}`}
+                                {comp?.name ||
+                                  pr.componentName ||
+                                  t('inventory.view.compFallback', { id: pr.componentId })}
                               </div>
                               <div className="text-[11px] text-slate-500 font-mono">
                                 {comp?.sku || '-'}
@@ -2187,7 +2234,9 @@ export function OdooInventoryView({
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-[11px] text-slate-700 font-medium">
-                              Gudang {physicalCo?.shortName || physicalCo?.code || 'PT SHI'}
+                              {t('inventory.view.whPrefix', {
+                                name: physicalCo?.shortName || physicalCo?.code || 'PT SHI',
+                              })}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               {formatQty(pr.requiredQty)} {comp?.uom || pr.uom || ''}
@@ -2199,7 +2248,7 @@ export function OdooInventoryView({
                               {formatQty(pr.shortageQty)} {comp?.uom || pr.uom || ''}
                             </td>
                             <td className={`py-2.5 px-3 font-semibold ${st.tone}`}>
-                              <div>{st.label}</div>
+                              <div>{getStateLabel(PR_STATUS_LABEL, pr.approvalStatus, language).label}</div>
                               {convertedPo && (
                                 <button
                                   type="button"
@@ -2221,7 +2270,9 @@ export function OdooInventoryView({
                                       onClick={() => onApprovePr(pr.id)}
                                       className="px-2.5 py-1 rounded bg-[#2E7D32] hover:bg-[#256428] text-white text-[11px] font-semibold disabled:opacity-60"
                                     >
-                                      {busyId === `approve-pr-${pr.id}` ? 'Memproses...' : 'Setujui PR'}
+                                      {busyId === `approve-pr-${pr.id}`
+                                        ? t('inventory.view.processing')
+                                        : t('inventory.view.btnApprovePr')}
                                     </button>
                                   )}
                                 {!isTradingCompany &&
@@ -2233,7 +2284,7 @@ export function OdooInventoryView({
                                       onClick={() => onRejectPr(pr.id)}
                                       className="px-2.5 py-1 rounded border border-rose-300 text-rose-700 hover:bg-rose-50 text-[11px] font-medium disabled:opacity-60"
                                     >
-                                      Tolak
+                                      {t('inventory.view.btnReject')}
                                     </button>
                                   )}
                                 {pr.approvalStatus === 'approved' &&
@@ -2244,7 +2295,7 @@ export function OdooInventoryView({
                                       onClick={() => openConvertPrModal([pr])}
                                       className="px-2.5 py-1 rounded bg-[#017E84] hover:bg-[#01666b] text-white text-[11px] font-semibold"
                                     >
-                                      Konversi → PO Trading
+                                      {t('inventory.view.btnConvertOnePr')}
                                     </button>
                                   )}
                               </div>
@@ -2263,10 +2314,10 @@ export function OdooInventoryView({
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <span className="font-semibold text-slate-800">
-                    Pengisian Ulang &amp; Reordering Rules (Min / Max / Lead Time)
+                    {t('inventory.view.reorderSecTitle')}
                   </span>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Produk di bawah Min otomatis dibuatkan Draft MO (jika punya BoM/FG) atau Permintaan Pembelian (PR) saat Scheduler dijalankan.
+                    {t('inventory.view.reorderSecDesc')}
                   </p>
                 </div>
                 {!isTradingCompany && onRunScheduler && (
@@ -2282,7 +2333,11 @@ export function OdooInventoryView({
                     ) : (
                       <Play className="w-3.5 h-3.5" />
                     )}
-                    <span>{busyId === 'run-scheduler' ? 'Menjalankan...' : 'Jalankan Scheduler'}</span>
+                    <span>
+                      {busyId === 'run-scheduler'
+                        ? t('inventory.view.runningScheduler')
+                        : t('inventory.view.runScheduler')}
+                    </span>
                   </button>
                 )}
               </div>
@@ -2291,14 +2346,14 @@ export function OdooInventoryView({
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                       <th className="py-2.5 px-4">SKU</th>
-                      <th className="py-2.5 px-4">Produk / Bahan</th>
-                      <th className="py-2.5 px-4 text-right">Di Tangan</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colOnHand')}</th>
                       <th className="py-2.5 px-4 text-right">Min Qty</th>
                       <th className="py-2.5 px-4 text-right">Max Qty</th>
-                      <th className="py-2.5 px-4 text-right">Lead (Hari)</th>
-                      <th className="py-2.5 px-4">Aksi Scheduler</th>
-                      <th className="py-2.5 px-4 text-right">Saran</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colLeadDays')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colSchedulerAction')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colSuggested')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2401,9 +2456,9 @@ export function OdooInventoryView({
                               }
                               className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
                             >
-                              <option value="auto">Auto (FG→MO / RM→PR)</option>
-                              <option value="buy">Beli (PR)</option>
-                              <option value="manufacture">Produksi (Draft MO)</option>
+                              <option value="auto">{t('inventory.view.optAuto')}</option>
+                              <option value="buy">{t('inventory.view.optBuy')}</option>
+                              <option value="manufacture">{t('inventory.view.optMfg')}</option>
                             </select>
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
@@ -2426,7 +2481,7 @@ export function OdooInventoryView({
                                 }
                                 className="px-2.5 py-1 text-xs font-semibold border border-[#017E84] text-[#017E84] hover:bg-teal-50 rounded disabled:opacity-50"
                               >
-                                {busyId === `reorder-rule-${p.id}` ? '...' : 'Simpan'}
+                                {busyId === `reorder-rule-${p.id}` ? '...' : t('common.save')}
                               </button>
                             )}
                             {!isTradingCompany && defaultSupplier && needOrder && p.category !== 'finished_good' && (
@@ -2446,7 +2501,7 @@ export function OdooInventoryView({
                                 style={{ backgroundColor: accentColor }}
                               >
                                 <Play className="w-3 h-3" />
-                                <span>Pesan</span>
+                                <span>{t('inventory.view.btnOrder')}</span>
                               </button>
                             )}
                           </td>
@@ -2463,7 +2518,7 @@ export function OdooInventoryView({
                 <div className="w-full max-w-lg bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
                   <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-slate-900">
-                      Konversi {selectedPrObjects.length} PR → PO atas nama Trading
+                      {t('inventory.view.convertModalTitle', { n: selectedPrObjects.length })}
                     </h3>
                     <button
                       type="button"
@@ -2475,8 +2530,9 @@ export function OdooInventoryView({
                   </div>
                   <div className="p-5 space-y-3">
                     <div className="bg-teal-50 border border-teal-200 rounded p-3 text-[11px] text-teal-900">
-                      PO diterbitkan secara legal atas nama <strong>Trading Company</strong> dan
-                      dikirim langsung ke <strong>Gudang Fisik PT SHI (WH-SHI/RM)</strong>.
+                      {t('inventory.view.convertModalBanner1')} <strong>Trading Company</strong>{' '}
+                      {t('inventory.view.convertModalBanner2')}{' '}
+                      <strong>{t('inventory.view.convertModalBanner3')}</strong>.
                     </div>
                     <div className="space-y-1 max-h-32 overflow-y-auto border border-slate-200 rounded p-2.5 bg-slate-50">
                       {selectedPrObjects.map((pr) => (
@@ -2493,7 +2549,7 @@ export function OdooInventoryView({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Vendor / Supplier Tujuan
+                          {t('inventory.view.convertVendorLabel')}
                         </label>
                         <select
                           value={convertSupplierId}
@@ -2509,7 +2565,7 @@ export function OdooInventoryView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Pembeli Resmi (Trading)
+                          {t('inventory.view.convertBuyerLabel')}
                         </label>
                         <select
                           value={convertBuyerCompanyId}
@@ -2526,7 +2582,7 @@ export function OdooInventoryView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Deadline Kedatangan
+                          {t('inventory.view.convertDeadlineLabel')}
                         </label>
                         <input
                           type="date"
@@ -2537,21 +2593,21 @@ export function OdooInventoryView({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Status Awal PO
+                          {t('inventory.view.convertStateLabel')}
                         </label>
                         <select
                           value={convertState}
                           onChange={(e) => setConvertState(e.target.value as 'rfq' | 'ordered')}
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                         >
-                          <option value="rfq">Draft PPw / RFQ</option>
-                          <option value="ordered">Langsung Konfirmasi PO (Ordered)</option>
+                          <option value="rfq">{t('inventory.view.optRfq')}</option>
+                          <option value="ordered">{t('inventory.view.optOrdered')}</option>
                         </select>
                       </div>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Catatan PO
+                        {t('inventory.view.convertNotesLabel')}
                       </label>
                       <input
                         type="text"
@@ -2567,7 +2623,7 @@ export function OdooInventoryView({
                       onClick={() => setConvertPrModalOpen(false)}
                       className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -2599,8 +2655,8 @@ export function OdooInventoryView({
                       style={{ backgroundColor: '#017E84' }}
                     >
                       {busyId === 'convert-pr-to-po'
-                        ? 'Membuat PO Trading...'
-                        : 'Terbitkan PO Trading'}
+                        ? t('inventory.view.creatingPo')
+                        : t('inventory.view.btnIssueTradingPo')}
                     </button>
                   </div>
                 </div>
@@ -2615,7 +2671,7 @@ export function OdooInventoryView({
           <div className="space-y-3">
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {[
-                { key: 'all', label: 'Semua Lokasi' },
+                { key: 'all', label: t('inventory.view.allLocations') },
                 { key: 'WH-SHI/RM', label: 'WH-SHI/RM' },
                 { key: 'WH-SHI/Production', label: 'WH-SHI/Production' },
                 { key: 'WH-SHI/FG-Production', label: 'WH-SHI/FG-Production' },
@@ -2645,14 +2701,14 @@ export function OdooInventoryView({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">Nomor Lot / Seri</th>
-                      <th className="py-2.5 px-4">Produk / Bahan</th>
-                      <th className="py-2.5 px-4">Lokasi Gudang</th>
-                      <th className="py-2.5 px-4">Owner Company / Klien</th>
-                      <th className="py-2.5 px-4">Status Stok</th>
-                      <th className="py-2.5 px-4 text-right">Stok Fisik</th>
-                      <th className="py-2.5 px-4 text-right">Terbooking</th>
-                      <th className="py-2.5 px-4">Kedaluwarsa</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfLotNo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfWhLoc')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colOwnerCompClient')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colStockStatus')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colPhysicalStock')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colReserved')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colExpiry')}</th>
                       <th className="py-2.5 px-4">QC</th>
                     </tr>
                   </thead>
@@ -2692,7 +2748,7 @@ export function OdooInventoryView({
                                   ? ownerCompany.shortName
                                   : ownerPartner
                                     ? ownerPartner.name
-                                    : 'Pabrik'}
+                                    : t('inventory.view.ownerFactoryShort')}
                               </td>
                               <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600">
                                 {lot.stockStatus || 'available'}
@@ -2707,7 +2763,9 @@ export function OdooInventoryView({
                                 {lot.expiryDate ? formatDate(lot.expiryDate) : '-'}
                               </td>
                               <td className="py-2.5 px-4 font-medium text-emerald-700">
-                                {lot.qcStatus === 'passed' ? 'Lolos QC' : lot.qcStatus}
+                                {lot.qcStatus === 'passed'
+                                  ? t('inventory.view.qcPassed')
+                                  : lot.qcStatus}
                               </td>
                             </tr>
                           );
@@ -2729,12 +2787,12 @@ export function OdooInventoryView({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                     <th className="py-2.5 px-4">SKU</th>
-                    <th className="py-2.5 px-4">Nama Produk / Bahan</th>
-                    <th className="py-2.5 px-4">Kategori</th>
-                    <th className="py-2.5 px-4">Kepemilikan</th>
-                    <th className="py-2.5 px-4 text-right">Stok Fisik</th>
-                    <th className="py-2.5 px-4 text-right">Harga Beli</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                    <th className="py-2.5 px-4">{t('inventory.view.cfProdName')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.view.colCategory')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.view.colOwnership')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colPhysicalStock')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colBuyPrice')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('inventory.view.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -2771,7 +2829,9 @@ export function OdooInventoryView({
                                     : 'text-slate-700'
                                 }
                               >
-                                {p.ownership === 'client_consigned' ? 'Titipan Klien' : 'Stok Pabrik'}
+                                {p.ownership === 'client_consigned'
+                                  ? t('inventory.view.groupOwnerClient')
+                                  : t('inventory.view.groupFactoryStock')}
                               </span>
                             </td>
                             <td className="py-2.5 px-4 text-right font-mono tabular-nums">
@@ -2789,7 +2849,7 @@ export function OdooInventoryView({
                                   onClick={() => onOpenAddLot(p.id)}
                                   className="text-[#017E84] font-medium hover:underline"
                                 >
-                                  + Tambah Lot
+                                  {t('inventory.view.btnAddLot')}
                                 </button>
                               )}
                             </td>
@@ -2815,21 +2875,21 @@ export function OdooInventoryView({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">Total Nilai Persediaan Pabrik</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiValuation')}</div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(totalInventoryValuation)}
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">Lot Gudang Pabrik / Klien / Jadi</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiLotBreakdown')}</div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-[#017E84]">
                   {factoryLots.length} / {clientLots.length} / {fgLots.length}
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded p-5">
-                <div className="text-xs text-slate-500">Total Pergerakan Produksi</div>
+                <div className="text-xs text-slate-500">{t('inventory.view.kpiTotalProdMoves')}</div>
                 <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                  {data.moMaterialMoves.length} Baris
+                  {t('inventory.view.rowsCount', { n: data.moMaterialMoves.length })}
                 </div>
               </div>
             </div>
@@ -2839,19 +2899,19 @@ export function OdooInventoryView({
                 <div className="divide-y divide-slate-200">
                   <div>
                     <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-800">
-                      Buku Besar Pergerakan Stok Multi-Company ({stockMoves.length} Baris)
+                      {t('inventory.view.movesLedgerTitle', { n: stockMoves.length })}
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                            <th className="py-2.5 px-4">Dokumen Sumber</th>
-                            <th className="py-2.5 px-4">Produk / Bahan</th>
-                            <th className="py-2.5 px-4">Dari Lokasi</th>
-                            <th className="py-2.5 px-4">Ke Lokasi</th>
-                            <th className="py-2.5 px-4">Owner</th>
+                            <th className="py-2.5 px-4">{t('inventory.view.colSourceDoc')}</th>
+                            <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                            <th className="py-2.5 px-4">{t('inventory.view.colFromLoc')}</th>
+                            <th className="py-2.5 px-4">{t('inventory.view.colToLoc')}</th>
+                            <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
                             <th className="py-2.5 px-4 text-right">Qty</th>
-                            <th className="py-2.5 px-4">Status Stok</th>
+                            <th className="py-2.5 px-4">{t('inventory.view.colStockStatus')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -2883,7 +2943,8 @@ export function OdooInventoryView({
                                     {sm.sourceDocNumber || `${sm.sourceDocType} #${sm.sourceDocId}`}
                                   </td>
                                   <td className="py-2.5 px-4 font-medium">
-                                    {prod?.name || `Produk #${sm.productId}`}
+                                    {prod?.name ||
+                                      t('inventory.quarantine.productFallback', { id: sm.productId })}
                                   </td>
                                   <td className="py-2.5 px-4 font-mono text-slate-600">
                                     {sm.fromLocation}
@@ -2892,7 +2953,8 @@ export function OdooInventoryView({
                                     {sm.toLocation}
                                   </td>
                                   <td className="py-2.5 px-4 text-slate-700">
-                                    {ownerCompany?.shortName || 'Pabrik'}
+                                    {ownerCompany?.shortName ||
+                                      t('inventory.view.ownerFactoryShort')}
                                   </td>
                                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
                                     {formatQty(sm.qty)} {prod?.uom}
@@ -2906,7 +2968,7 @@ export function OdooInventoryView({
                           {stockMoves.length === 0 && (
                             <tr>
                               <td colSpan={7} className="py-6 text-center text-slate-400">
-                                Belum ada catatan di stock_moves untuk perusahaan aktif.
+                                {t('inventory.view.movesEmpty')}
                               </td>
                             </tr>
                           )}
@@ -2919,17 +2981,17 @@ export function OdooInventoryView({
 
                   <div>
                     <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-800">
-                      Detail Pemakaian Bahan MO ({filteredMoves.length} Baris)
+                      {t('inventory.view.moMatMovesTitle', { n: filteredMoves.length })}
                     </div>
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                          <th className="py-2.5 px-4">Ref. MO</th>
-                          <th className="py-2.5 px-4">Komponen</th>
-                          <th className="py-2.5 px-4">Sumber Pasokan</th>
-                          <th className="py-2.5 px-4 text-right">Dibutuhkan</th>
-                          <th className="py-2.5 px-4 text-right">Dikonsumsi</th>
-                          <th className="py-2.5 px-4">Status</th>
+                          <th className="py-2.5 px-4">{t('inventory.view.prExpRefMo')}</th>
+                          <th className="py-2.5 px-4">{t('inventory.view.prExpComponent')}</th>
+                          <th className="py-2.5 px-4">{t('inventory.view.colSupplySource')}</th>
+                          <th className="py-2.5 px-4 text-right">{t('inventory.view.colRequired')}</th>
+                          <th className="py-2.5 px-4 text-right">{t('inventory.view.colConsumed')}</th>
+                          <th className="py-2.5 px-4">{t('common.status')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2944,10 +3006,10 @@ export function OdooInventoryView({
                               <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
                               <td className="py-2.5 px-4 text-slate-600">
                                 {mv.supplySource === 'client_provided'
-                                  ? 'Titipan Klien'
+                                  ? t('inventory.view.groupOwnerClient')
                                   : mv.supplySource === 'trading_owned'
-                                    ? 'Milik Trading'
-                                    : 'Stok Pabrik'}
+                                    ? t('inventory.view.ownerTrading')
+                                    : t('inventory.view.groupFactoryStock')}
                               </td>
                               <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                                 {formatQty(mv.qtyRequired)} {prod?.uom}
@@ -2967,12 +3029,12 @@ export function OdooInventoryView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">No. Retur</th>
-                      <th className="py-2.5 px-4">Ref. MO</th>
-                      <th className="py-2.5 px-4">Owner</th>
-                      <th className="py-2.5 px-4">Dari → Ke</th>
-                      <th className="py-2.5 px-4">Rincian Sisa Bahan</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colReturnNo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.prExpRefMo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colFromTo')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.colRetDetail')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -3013,14 +3075,16 @@ export function OdooInventoryView({
                               );
                             })}
                           </td>
-                          <td className={`py-2.5 px-4 font-semibold ${st.tone}`}>{st.label}</td>
+                          <td className={`py-2.5 px-4 font-semibold ${st.tone}`}>
+                            {getStateLabel(MATERIAL_RETURN_STATUS_LABEL, mr.status, language).label}
+                          </td>
                         </tr>
                       );
                     })}
                     {materialReturns.length === 0 && (
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-slate-400">
-                          Belum ada data retur material.
+                          {t('inventory.view.returnsReportEmpty')}
                         </td>
                       </tr>
                     )}
@@ -3032,12 +3096,12 @@ export function OdooInventoryView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">Lokasi Gudang</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfWhLoc')}</th>
                       <th className="py-2.5 px-4">Lot</th>
-                      <th className="py-2.5 px-4">Produk / Bahan</th>
-                      <th className="py-2.5 px-4">Owner</th>
+                      <th className="py-2.5 px-4">{t('inventory.view.cfProdMat')}</th>
+                      <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
                       <th className="py-2.5 px-4 text-right">Qty</th>
-                      <th className="py-2.5 px-4 text-right">Nilai Valuasi</th>
+                      <th className="py-2.5 px-4 text-right">{t('inventory.view.colValuation')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -3067,7 +3131,10 @@ export function OdooInventoryView({
                               </td>
                               <td className="py-2.5 px-4 font-medium">{prod?.name}</td>
                               <td className="py-2.5 px-4 text-slate-700">
-                                {ownerCompany?.shortName || (isClient ? 'Titipan Klien' : 'Pabrik')}
+                                {ownerCompany?.shortName ||
+                                  (isClient
+                                    ? t('inventory.view.groupOwnerClient')
+                                    : t('inventory.view.ownerFactoryShort'))}
                               </td>
                               <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                                 {formatQty(lot.qtyOnHand)} {prod?.uom}
@@ -3098,7 +3165,7 @@ export function OdooInventoryView({
               ) : (
                 <Settings className="w-4 h-4 text-[#714B67]" />
               )}
-              {SUB_TITLES[subMenu]}
+              {t(SUB_TITLE_KEYS[subMenu])}
             </div>
 
             {subMenu === 'config_settings' && (
@@ -3106,11 +3173,10 @@ export function OdooInventoryView({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
                     <div className="font-semibold text-slate-800">
-                      Nomor Lot &amp; Tanggal Kedaluwarsa (CPOBAB / BPOM)
+                      {t('inventory.view.cfgLotTitle')}
                     </div>
                     <div className="text-slate-500 mt-0.5">
-                      Wajibkan pencatatan nomor lot dan tanggal kedaluwarsa untuk setiap batch bahan
-                      herbal dan produk jadi.
+                      {t('inventory.view.cfgLotDesc')}
                     </div>
                   </div>
                   <input
@@ -3123,10 +3189,10 @@ export function OdooInventoryView({
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-slate-800">
-                      Pemisahan Lokasi Stok Pabrik &amp; Titipan Klien
+                      {t('inventory.view.cfgMultiLocTitle')}
                     </div>
                     <div className="text-slate-500 mt-0.5">
-                      Simpan stok di lokasi WH-SHI/* dan pisahkan kepemilikan owner_company_id.
+                      {t('inventory.view.cfgMultiLocDesc')}
                     </div>
                   </div>
                   <input
@@ -3142,39 +3208,39 @@ export function OdooInventoryView({
             {subMenu === 'config_warehouses' && (
               <div className="divide-y divide-slate-100">
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Gudang Bahan Baku (Raw Material)</span>
+                  <span className="font-semibold">{t('inventory.view.whShiRm')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/RM</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Area WIP Produksi</span>
+                  <span className="font-semibold">{t('inventory.view.whShiProd')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/Production</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Gudang Barang Jadi Lolos QC</span>
+                  <span className="font-semibold">{t('inventory.view.whShiFg')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/FG</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Lokasi Karantina QC</span>
+                  <span className="font-semibold">{t('inventory.view.whShiQuarantine')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/Quarantine</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Gudang Reject &amp; Retur Vendor</span>
+                  <span className="font-semibold">{t('inventory.view.whShiReject')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/Reject</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">SHI — Lokasi Scrap / Rusak</span>
+                  <span className="font-semibold">{t('inventory.view.whShiScrap')}</span>
                   <span className="font-mono text-[#017E84]">WH-SHI/Scrap</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH Legacy — Gudang Bahan Baku Pabrik</span>
+                  <span className="font-semibold">{t('inventory.view.whLegFactory')}</span>
                   <span className="font-mono text-slate-500">WH/Stock/Factory</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH Legacy — Konsinyasi Titipan Klien</span>
+                  <span className="font-semibold">{t('inventory.view.whLegClient')}</span>
                   <span className="font-mono text-slate-500">WH/Stock/Client-Consigned</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span className="font-semibold">WH Legacy — Barang Jadi</span>
+                  <span className="font-semibold">{t('inventory.view.whLegFg')}</span>
                   <span className="font-mono text-slate-500">WH/Finished-Goods</span>
                 </div>
               </div>
@@ -3182,35 +3248,38 @@ export function OdooInventoryView({
 
             {subMenu === 'config_operation_types' && (
               <div className="divide-y divide-slate-100">
-                {['Penerimaan', 'Order Pengiriman', 'Manufaktur', 'Resupply Subkontraktor'].map(
-                  (op) => (
-                    <div key={op} className="py-2.5 flex justify-between">
-                      <span className="font-semibold">{op}</span>
-                      <span className="text-emerald-700 inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Aktif
-                      </span>
-                    </div>
-                  )
-                )}
+                {[
+                  t('inventory.view.subReceipts'),
+                  t('inventory.view.subDeliveries'),
+                  t('inventory.view.cardTitleMfg'),
+                  t('inventory.view.cardTitleSubcontract'),
+                ].map((op) => (
+                  <div key={op} className="py-2.5 flex justify-between">
+                    <span className="font-semibold">{op}</span>
+                    <span className="text-emerald-700 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> {t('common.active')}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
 
             {(subMenu === 'config_categories' || subMenu === 'config_barcodes') && (
               <div className="divide-y divide-slate-100">
                 <div className="py-2.5 flex justify-between">
-                  <span>Produk Jadi Herbal (finished_good)</span>
+                  <span>{t('inventory.view.catFgLabel')}</span>
                   <span className="font-mono font-semibold">
                     {data.products.filter((p) => p.category === 'finished_good').length}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span>Bahan Baku Herbal (raw_material)</span>
+                  <span>{t('inventory.view.catRmLabel')}</span>
                   <span className="font-mono font-semibold">
                     {data.products.filter((p) => p.category === 'raw_material').length}
                   </span>
                 </div>
                 <div className="py-2.5 flex justify-between">
-                  <span>Kemasan &amp; Botol (packaging)</span>
+                  <span>{t('inventory.view.catPkgLabel')}</span>
                   <span className="font-mono font-semibold">
                     {data.products.filter((p) => p.category === 'packaging').length}
                   </span>
@@ -3229,7 +3298,7 @@ export function OdooInventoryView({
             onClick={() => setPrExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -3237,7 +3306,7 @@ export function OdooInventoryView({
       <OdooExportDialog<PurchaseRequest>
         isOpen={showPrExportModal}
         moduleKey="inventory"
-        moduleLabel="Purchase Request Shortage"
+        moduleLabel={t('inventory.view.prExportLabel')}
         filePrefix="inventory_pr_shortage"
         sheetName="PR Shortage"
         fields={prExportFields}

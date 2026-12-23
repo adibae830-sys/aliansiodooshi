@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ErpWorkspace, Product } from '../../types/erp';
 import { formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 
 interface OdooProductMovesSubViewProps {
@@ -23,10 +24,12 @@ interface OdooProductMovesSubViewProps {
 interface StockMoveRow {
   id: string;
   date: string;
+  isToday?: boolean;
   reference: string;
   productName: string;
   fromLoc: string;
   toLoc: string;
+  isOutgoingCustomer?: boolean;
   qty: number;
   state: 'done' | 'waiting';
 }
@@ -37,6 +40,7 @@ export function OdooProductMovesSubView({
   onBackToProduct,
   onBackToList,
 }: OdooProductMovesSubViewProps) {
+  const { t } = useI18n();
   const [activeFilters, setActiveFilters] = useState<string[]>(['done']);
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState('');
@@ -75,10 +79,11 @@ export function OdooProductMovesSubView({
       .forEach((lot) => {
         list.push({
           id: `lot-${lot.id}`,
-          date: 'Hari Ini',
-          reference: `Kuantitas Produk Diupdate (${userName}) — ${lot.lotNumber}`,
+          date: t('inventory.moves.today'),
+          isToday: true,
+          reference: t('inventory.moves.qtyUpdatedRef', { user: userName, lot: lot.lotNumber }),
           productName: product.name,
-          fromLoc: 'Penyesuaian inventaris',
+          fromLoc: t('inventory.moves.invAdjustmentLoc'),
           toLoc: lot.warehouseLocation,
           qty: Number(lot.qtyOnHand || 0),
           state: 'done',
@@ -92,9 +97,9 @@ export function OdooProductMovesSubView({
         list.push({
           id: `po-${po.id}`,
           date: po.expectedDate,
-          reference: `${po.poNumber} (${partnerMap.get(po.supplierId)?.name || 'Vendor'})`,
+          reference: `${po.poNumber} (${partnerMap.get(po.supplierId)?.name || t('inventory.moves.vendorFallback')})`,
           productName: product.name,
-          fromLoc: 'Partner Locations/Vendor',
+          fromLoc: t('inventory.moves.vendorLoc'),
           toLoc: 'WH/Stock/Factory',
           qty: Number(po.qty || 0),
           state: po.state === 'received' ? 'done' : 'waiting',
@@ -107,10 +112,10 @@ export function OdooProductMovesSubView({
       .forEach((cmr) => {
         list.push({
           id: `cmr-${cmr.id}`,
-          date: cmr.expiryDate || 'Jadwal Klien',
-          reference: `${cmr.receiptNumber} (${partnerMap.get(cmr.clientId)?.name || 'Klien'})`,
+          date: cmr.expiryDate || t('inventory.moves.clientSchedule'),
+          reference: `${cmr.receiptNumber} (${partnerMap.get(cmr.clientId)?.name || t('inventory.moves.clientFallback')})`,
           productName: product.name,
-          fromLoc: 'Titipan Bahan Klien',
+          fromLoc: t('inventory.moves.consignedLoc'),
           toLoc: 'WH/Stock/Client-Consigned',
           qty: Number(cmr.state === 'received' ? cmr.qtyReceived : cmr.qtyExpected),
           state: cmr.state === 'received' ? 'done' : 'waiting',
@@ -144,10 +149,11 @@ export function OdooProductMovesSubView({
         list.push({
           id: `so-${so.id}`,
           date: so.commitmentDate,
-          reference: `${so.orderNumber} (${partnerMap.get(so.clientId)?.name || 'Pelanggan'})`,
+          reference: `${so.orderNumber} (${partnerMap.get(so.clientId)?.name || t('inventory.moves.customerFallback')})`,
           productName: product.name,
           fromLoc: 'WH/Finished-Goods',
-          toLoc: 'Partner Locations/Pelanggan',
+          toLoc: t('inventory.moves.customerLoc'),
+          isOutgoingCustomer: true,
           qty: Number(so.qtyDelivered || so.qtyOrdered || 0),
           state: ['delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
             so.state
@@ -175,12 +181,12 @@ export function OdooProductMovesSubView({
           row.toLoc !== 'Production' &&
           !row.toLoc.includes('Production') &&
           !row.toLoc.includes('Scrap') &&
-          !row.toLoc.includes('Pelanggan')
+          !row.isOutgoingCustomer
         ) {
           return false;
         }
-        if (fk === 'today' && row.date !== 'Hari Ini' && row.date !== todayIso) return false;
-        if (fk === 'this_month' && row.date !== 'Hari Ini' && !row.date.startsWith(monthPrefix)) {
+        if (fk === 'today' && !row.isToday && row.date !== todayIso) return false;
+        if (fk === 'this_month' && !row.isToday && !row.date.startsWith(monthPrefix)) {
           return false;
         }
       }
@@ -203,7 +209,7 @@ export function OdooProductMovesSubView({
         row.toLoc.toLowerCase().includes(q)
       );
     });
-  }, [data, product, activeFilters, customFilters, search, userName, todayIso, monthPrefix]);
+  }, [data, product, activeFilters, customFilters, search, userName, todayIso, monthPrefix, t]);
 
   const groupedMoves = useMemo(() => {
     if (!groupBy) return [{ label: '', rows: moves }];
@@ -216,15 +222,15 @@ export function OdooProductMovesSubView({
             ? mv.toLoc
             : groupBy === 'state'
               ? mv.state === 'done'
-                ? 'Selesai'
-                : 'Menunggu'
+                ? t('inventory.moves.stateDone')
+                : t('inventory.moves.stateWaiting')
               : mv.date;
       const list = map.get(label) || [];
       list.push(mv);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [moves, groupBy]);
+  }, [moves, groupBy, t]);
 
   return (
     <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
@@ -249,7 +255,7 @@ export function OdooProductMovesSubView({
             </button>
           </div>
           <div className="flex items-center gap-1 text-xs font-medium text-slate-800">
-            <span>Riwayat Pergerakan</span>
+            <span>{t('inventory.moves.title')}</span>
             <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
           </div>
         </div>
@@ -262,20 +268,20 @@ export function OdooProductMovesSubView({
           onSearchChange={setSearch}
           filterSections={[
             [
-              { key: 'done', label: 'Selesai' },
-              { key: 'waiting', label: 'Menunggu / Proses' },
+              { key: 'done', label: t('inventory.moves.stateDone') },
+              { key: 'waiting', label: t('inventory.moves.filterWaiting') },
             ],
             [
-              { key: 'incoming', label: 'Stok Masuk (Penerimaan)' },
-              { key: 'outgoing', label: 'Stok Keluar (Produksi / Kirim)' },
+              { key: 'incoming', label: t('inventory.moves.filterIncoming') },
+              { key: 'outgoing', label: t('inventory.moves.filterOutgoing') },
             ],
             [
               {
                 key: 'move_date',
-                label: 'Tanggal Pergerakan',
+                label: t('inventory.moves.filterMoveDate'),
                 children: [
-                  { key: 'today', label: 'Hari Ini' },
-                  { key: 'this_month', label: 'Bulan Ini' },
+                  { key: 'today', label: t('inventory.moves.today') },
+                  { key: 'this_month', label: t('inventory.moves.thisMonth') },
                 ],
               },
             ],
@@ -287,9 +293,9 @@ export function OdooProductMovesSubView({
             )
           }
           customFilterFields={[
-            { key: 'reference', label: 'Referensi' },
-            { key: 'fromLoc', label: 'Lokasi Dari' },
-            { key: 'toLoc', label: 'Lokasi Ke' },
+            { key: 'reference', label: t('inventory.moves.fieldRef') },
+            { key: 'fromLoc', label: t('inventory.moves.fieldFromLoc') },
+            { key: 'toLoc', label: t('inventory.moves.fieldToLoc') },
           ]}
           customFilters={customFilters}
           onAddCustomFilter={(rule) =>
@@ -299,10 +305,10 @@ export function OdooProductMovesSubView({
             setCustomFilters((prev) => prev.filter((item) => item.id !== id))
           }
           groupOptions={[
-            { key: 'fromLoc', label: 'Lokasi Sumber' },
-            { key: 'toLoc', label: 'Lokasi Tujuan' },
-            { key: 'state', label: 'Status' },
-            { key: 'date', label: 'Tanggal' },
+            { key: 'fromLoc', label: t('inventory.moves.groupFromLoc') },
+            { key: 'toLoc', label: t('inventory.moves.groupToLoc') },
+            { key: 'state', label: t('common.status') },
+            { key: 'date', label: t('common.date') },
           ]}
           groupBy={groupBy}
           onChangeGroupBy={setGroupBy}
@@ -368,15 +374,15 @@ export function OdooProductMovesSubView({
                   </th>
                   <th className="py-2.5 px-4">
                     <span className="inline-flex items-center gap-1">
-                      Tanggal <ArrowDown className="w-3 h-3 text-slate-500" />
+                      {t('common.date')} <ArrowDown className="w-3 h-3 text-slate-500" />
                     </span>
                   </th>
-                  <th className="py-2.5 px-4">Referensi</th>
-                  <th className="py-2.5 px-4">Produk</th>
-                  <th className="py-2.5 px-4">Dari</th>
-                  <th className="py-2.5 px-4">Ke</th>
-                  <th className="py-2.5 px-4 text-right">Kuantitas</th>
-                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4">{t('inventory.moves.fieldRef')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.moves.colProduct')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.moves.colFrom')}</th>
+                  <th className="py-2.5 px-4">{t('common.to')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.moves.colQty')}</th>
+                  <th className="py-2.5 px-4">{t('common.status')}</th>
                   <th className="py-2.5 px-4 text-right w-10">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 inline" />
                   </th>
@@ -386,7 +392,7 @@ export function OdooProductMovesSubView({
                 {moves.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-slate-400">
-                      Belum ada pergerakan stok untuk filter ini.
+                      {t('inventory.moves.empty')}
                     </td>
                   </tr>
                 ) : (
@@ -424,7 +430,7 @@ export function OdooProductMovesSubView({
                                   : 'bg-amber-100 text-amber-800'
                               }`}
                             >
-                              {mv.state === 'done' ? 'Selesai' : 'Menunggu'}
+                              {mv.state === 'done' ? t('inventory.moves.stateDone') : t('inventory.moves.stateWaiting')}
                             </span>
                           </td>
                           <td />
@@ -451,7 +457,7 @@ export function OdooProductMovesSubView({
                         : 'bg-amber-100 text-amber-800'
                     }`}
                   >
-                    {mv.state === 'done' ? 'Selesai' : 'Menunggu'}
+                    {mv.state === 'done' ? t('inventory.moves.stateDone') : t('inventory.moves.stateWaiting')}
                   </span>
                 </div>
                 <div className="font-semibold text-[#8B6300]">{mv.reference}</div>

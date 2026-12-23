@@ -94,28 +94,28 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-const DI_STATUS_TEXT: Record<string, string> = {
-  draft: 'Draft DI',
-  sent_to_warehouse: 'Dikirim ke Gudang',
-  in_progress: 'Proses Picking',
-  completed: 'Selesai Dikirim',
-  cancelled: 'Dibatalkan',
+const DI_STATUS_KEYS: Record<string, string> = {
+  draft: 'inventory.delivery.diStatusDraft',
+  sent_to_warehouse: 'inventory.delivery.diStatusSent',
+  in_progress: 'inventory.delivery.diStatusInProgress',
+  completed: 'inventory.delivery.diStatusCompleted',
+  cancelled: 'inventory.delivery.diStatusCancelled',
 };
 
-const INT_DO_STATUS_TEXT: Record<string, string> = {
-  draft: 'Draft DO Internal',
-  picking: 'Sedang Picking',
-  ready: 'Siap Validasi Gudang',
-  done: 'Tervalidasi (Stok Dipotong 1x)',
-  cancelled: 'Dibatalkan',
+const INT_DO_STATUS_KEYS: Record<string, string> = {
+  draft: 'inventory.delivery.intDoStatusDraft',
+  picking: 'inventory.delivery.intDoStatusPicking',
+  ready: 'inventory.delivery.intDoStatusReady',
+  done: 'inventory.delivery.intDoStatusDone',
+  cancelled: 'inventory.delivery.intDoStatusCancelled',
 };
 
-const TRACKING_STATUS_TEXT: Record<string, string> = {
-  preparing: 'Disiapkan',
-  dispatched: 'Berangkat',
-  in_transit: 'Dalam Perjalanan',
-  delivered_to_customer: 'Diterima Customer',
-  cancelled: 'Dibatalkan',
+const TRACKING_STATUS_KEYS: Record<string, string> = {
+  preparing: 'inventory.delivery.trackPreparing',
+  dispatched: 'inventory.delivery.trackDispatched',
+  in_transit: 'inventory.delivery.trackInTransit',
+  delivered_to_customer: 'inventory.delivery.trackDelivered',
+  cancelled: 'inventory.delivery.trackCancelled',
 };
 
 export function OdooStep6DeliveryPanel({
@@ -131,7 +131,7 @@ export function OdooStep6DeliveryPanel({
   onUpdateCustomerDoTracking,
   onJumpToApp,
 }: OdooStep6DeliveryPanelProps) {
-  useI18n();
+  const { t } = useI18n();
   const isTrading = data.activeCompany?.companyRole === 'trading';
   const accentColor = data.appSettings?.accentColor || (isTrading ? '#017E84' : '#2E7D32');
 
@@ -319,7 +319,7 @@ export function OdooStep6DeliveryPanel({
             return {
               soLineId: l.id,
               productId: l.productId!,
-              label: l.description || prod?.name || 'Produk Herbal',
+              label: l.description || prod?.name || t('inventory.delivery.fallbackHerbalProd'),
               uom: l.uom || prod?.uom || 'Unit',
               remainingQty: rem,
               qtyInstructed: rem,
@@ -331,7 +331,7 @@ export function OdooStep6DeliveryPanel({
               {
                 soLineId: 0,
                 productId: so.productId,
-                label: productMap.get(so.productId)?.name || 'Produk Maklon',
+                label: productMap.get(so.productId)?.name || t('inventory.delivery.fallbackMaklonProd'),
                 uom: productMap.get(so.productId)?.uom || 'Unit',
                 remainingQty: Math.max(0, Number(so.qtyOrdered || 0) - Number(so.qtyDelivered || 0)),
                 qtyInstructed: Math.max(0, Number(so.qtyOrdered || 0) - Number(so.qtyDelivered || 0)),
@@ -434,14 +434,14 @@ export function OdooStep6DeliveryPanel({
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
               {isTrading
-                ? 'Surat Jalan & Pengiriman Customer (Trading Company)'
-                : 'Pengiriman Barang Jadi, Delivery Instruction & Internal Warehouse DO (PT SHI)'}
+                ? t('inventory.delivery.headerTitleTrading')
+                : t('inventory.delivery.headerTitleShi')}
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isTrading
-              ? 'Trading menerbitkan Surat Jalan resmi ke Customer dari Internal DO SHI yang sudah divalidasi (Dampak Stok: None — tidak memotong stok gudang lagi).'
-              : 'PT SHI menerbitkan Delivery Instruction (DI) · Picking FG metode FEFO di WH-SHI/FG · Validasi Internal Warehouse DO memotong stok fisik 1x.'}
+              ? t('inventory.delivery.headerSubTrading')
+              : t('inventory.delivery.headerSubShi')}
           </p>
         </div>
 
@@ -449,7 +449,7 @@ export function OdooStep6DeliveryPanel({
           <OdooSearchBar
             search={search}
             onSearchChange={setSearch}
-            placeholder="Cari pengiriman, dokumen, batch, customer, SO..."
+            placeholder={t('inventory.delivery.searchPlaceholder')}
             showFilters={false}
             showGroupBy={false}
             showFavorites={false}
@@ -464,7 +464,7 @@ export function OdooStep6DeliveryPanel({
               style={{ backgroundColor: accentColor }}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Buat Delivery Instruction</span>
+              <span>{t('inventory.delivery.btnCreateDi')}</span>
             </button>
           )}
           {onJumpToApp && (
@@ -473,7 +473,7 @@ export function OdooStep6DeliveryPanel({
               onClick={() => onJumpToApp('invoicing')}
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
             >
-              {isTrading ? 'Faktur Customer →' : 'Invoice Jasa Maklon →'}
+              {isTrading ? t('inventory.delivery.btnCustomerInv') : t('inventory.delivery.btnMaklonInv')}
             </button>
           )}
         </div>
@@ -486,33 +486,36 @@ export function OdooStep6DeliveryPanel({
             {[
               {
                 key: 'fg_ready' as const,
-                label: `FG Siap Kirim (${fgReadyLots.length} Batch)`,
+                label: t('inventory.delivery.tabFgReady', { n: fgReadyLots.length }),
               },
               {
                 key: 'di' as const,
-                label: `Delivery Instructions (${deliveryInstructions.length})`,
+                label: t('inventory.delivery.tabDi', { n: deliveryInstructions.length }),
               },
               {
                 key: 'internal_do' as const,
-                label: `Internal Warehouse DO (${internalDos.length})`,
+                label: t('inventory.delivery.tabInternalDo', { n: internalDos.length }),
               },
-            ].map((t) => (
+            ].map((tab) => (
               <button
-                key={t.key}
+                key={tab.key}
                 type="button"
-                onClick={() => setShiTab(t.key)}
+                onClick={() => setShiTab(tab.key)}
                 className={`px-3.5 py-2 text-xs font-medium border-b-2 transition-colors ${
-                  shiTab === t.key
+                  shiTab === tab.key
                     ? 'border-[#2E7D32] text-slate-900 font-semibold'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                {t.label}
+                {tab.label}
               </button>
             ))}
           </div>
           <div className="text-[11px] text-slate-500 pb-2 font-mono tabular-nums">
-            {shiConfirmedSos.length} SO SHI Aktif · {internalDos.filter((d) => !d.stockDeducted && d.status !== 'cancelled').length} DO Menunggu Validasi
+            {t('inventory.delivery.shiSummary', {
+              soCount: shiConfirmedSos.length,
+              doCount: internalDos.filter((d) => !d.stockDeducted && d.status !== 'cancelled').length,
+            })}
           </div>
         </div>
       ) : (
@@ -521,29 +524,32 @@ export function OdooStep6DeliveryPanel({
             {[
               {
                 key: 'ready_int_do' as const,
-                label: `Siap Terbit Surat Jalan (${tradingReadyInternalDos.length})`,
+                label: t('inventory.delivery.tabReadyIntDo', { n: tradingReadyInternalDos.length }),
               },
               {
                 key: 'customer_do' as const,
-                label: `Surat Jalan Customer (${customerDos.length})`,
+                label: t('inventory.delivery.tabCustomerDo', { n: customerDos.length }),
               },
-            ].map((t) => (
+            ].map((tab) => (
               <button
-                key={t.key}
+                key={tab.key}
                 type="button"
-                onClick={() => setTradingTab(t.key)}
+                onClick={() => setTradingTab(tab.key)}
                 className={`px-3.5 py-2 text-xs font-medium border-b-2 transition-colors ${
-                  tradingTab === t.key
+                  tradingTab === tab.key
                     ? 'border-[#017E84] text-slate-900 font-semibold'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                {t.label}
+                {tab.label}
               </button>
             ))}
           </div>
           <div className="text-[11px] text-slate-500 pb-2 font-mono tabular-nums">
-            {tradingReadyInternalDos.length} Internal DO Siap · {customerDos.length} Surat Jalan Terbit
+            {t('inventory.delivery.tradingSummary', {
+              intCount: tradingReadyInternalDos.length,
+              cdoCount: customerDos.length,
+            })}
           </div>
         </div>
       )}
@@ -556,24 +562,24 @@ export function OdooStep6DeliveryPanel({
           <div className="bg-white border border-slate-200 rounded overflow-hidden">
             <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-800">
-                Stok FG Siap Kirim di WH-SHI/FG (Urutan FEFO)
+                {t('inventory.delivery.fgTableTitle')}
               </span>
               <span className="text-[11px] text-slate-500">
-                Fisik: Gudang PT SHI · Owner: Trading Company
+                {t('inventory.delivery.fgTableSub')}
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2 px-4">Lot / Batch</th>
-                    <th className="py-2 px-4">Produk FG</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colLotBatch')}</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colProductFg')}</th>
                     <th className="py-2 px-4">Owner</th>
-                    <th className="py-2 px-4">Lokasi</th>
-                    <th className="py-2 px-4">Kedaluwarsa (FEFO)</th>
-                    <th className="py-2 px-4 text-right">On-Hand</th>
-                    <th className="py-2 px-4 text-right">Reserved DO</th>
-                    <th className="py-2 px-4 text-right">Siap Kirim</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colLocation')}</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colExpiryFefo')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colOnHand')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colReservedDo')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colReadyShip')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -598,7 +604,7 @@ export function OdooStep6DeliveryPanel({
                           )}
                         </td>
                         <td className="py-2 px-4">
-                          <div className="font-medium text-slate-800">{prod?.name || `Produk #${lot.productId}`}</div>
+                          <div className="font-medium text-slate-800">{prod?.name || t('inventory.quarantine.productFallback', { id: lot.productId })}</div>
                           <div className="text-[10px] font-mono text-slate-400">{prod?.sku}</div>
                         </td>
                         <td className="py-2 px-4 text-slate-700">
@@ -629,11 +635,11 @@ export function OdooStep6DeliveryPanel({
                           hasActiveFilter={Boolean(q)}
                           title={
                             q
-                              ? 'Tidak ada stok FG yang cocok'
-                              : 'Belum ada stok FG berstatus Available & QC Passed di WH-SHI/FG'
+                              ? t('inventory.delivery.emptyFgFiltered')
+                              : t('inventory.delivery.emptyFg')
                           }
                           onReset={() => setSearch('')}
-                          resetLabel="Reset Pencarian"
+                          resetLabel={t('inventory.quarantine.resetSearch')}
                         />
                       </td>
                     </tr>
@@ -648,24 +654,24 @@ export function OdooStep6DeliveryPanel({
           <div className="bg-white border border-slate-200 rounded overflow-hidden">
             <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-800">
-                Sales Order Maklon PT SHI — Progress Pengiriman &amp; Penagihan Jasa
+                {t('inventory.delivery.soProgressTitle')}
               </span>
               <span className="text-[11px] text-slate-500">
-                Mendukung pengiriman bertahap (partial delivery)
+                {t('inventory.delivery.soProgressSub')}
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2 px-4">No. SO SHI</th>
-                    <th className="py-2 px-4">PO Maklon / Customer</th>
-                    <th className="py-2 px-4">Produk</th>
-                    <th className="py-2 px-4 text-right">Order</th>
-                    <th className="py-2 px-4 text-right">Diinstruksikan</th>
-                    <th className="py-2 px-4 text-right">Terkirim</th>
-                    <th className="py-2 px-4">Status Kirim / Tagih</th>
-                    <th className="py-2 px-4 text-right">Aksi</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colSoShi')}</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colPoCust')}</th>
+                    <th className="py-2 px-4">{t('inventory.quarantine.colProduct')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colOrder')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colInstructed')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.delivery.colDelivered')}</th>
+                    <th className="py-2 px-4">{t('inventory.delivery.colDelInvStatus')}</th>
+                    <th className="py-2 px-4 text-right">{t('inventory.quarantine.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -702,7 +708,7 @@ export function OdooStep6DeliveryPanel({
                           {cust?.name || 'Trading'}
                         </td>
                         <td className="py-2.5 px-4 text-slate-800">
-                          {prod?.name || `${lines.length} Item`}
+                          {prod?.name || t('inventory.delivery.itemCount', { n: lines.length })}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                           {formatQty(totalOrd)}
@@ -726,10 +732,10 @@ export function OdooStep6DeliveryPanel({
                               style={{ backgroundColor: accentColor }}
                             >
                               <ClipboardList className="w-3 h-3" />
-                              <span>Buat DI ({formatQty(remToInstruct)})</span>
+                              <span>{t('inventory.delivery.btnCreateDiQty', { qty: formatQty(remToInstruct) })}</span>
                             </button>
                           ) : (
-                            <span className="text-[11px] text-slate-400">Terinstruksi penuh</span>
+                            <span className="text-[11px] text-slate-400">{t('inventory.delivery.fullyInstructed')}</span>
                           )}
                         </td>
                       </tr>
@@ -738,7 +744,7 @@ export function OdooStep6DeliveryPanel({
                   {shiConfirmedSos.length === 0 && (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-slate-400">
-                        Belum ada Sales Order SHI yang dikonfirmasi.
+                        {t('inventory.delivery.emptyShiSo')}
                       </td>
                     </tr>
                   )}
@@ -758,12 +764,12 @@ export function OdooStep6DeliveryPanel({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">No. DI</th>
-                  <th className="py-2.5 px-4">SO SHI &amp; Tujuan</th>
-                  <th className="py-2.5 px-4">Tgl Kirim</th>
-                  <th className="py-2.5 px-4">Rincian Item &amp; Batch Preferensi</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colDiNo')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colSoDest')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colShipDate')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colItemsPrefBatch')}</th>
+                  <th className="py-2.5 px-4">{t('common.status')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -803,7 +809,7 @@ export function OdooStep6DeliveryPanel({
                                 <span className="font-mono tabular-nums font-semibold">
                                   {formatQty(l.qtyInstructed)} {prod?.uom || 'Unit'}
                                 </span>{' '}
-                                (Terpenuhi: {formatQty(l.qtyFulfilled)})
+                                ({t('inventory.delivery.fulfilled')} {formatQty(l.qtyFulfilled)})
                                 {l.preferredBatchNumber && (
                                   <span className="text-slate-500"> · Pref. {l.preferredBatchNumber}</span>
                                 )}
@@ -813,7 +819,7 @@ export function OdooStep6DeliveryPanel({
                         </div>
                       </td>
                       <td className="py-2.5 px-4 font-medium text-slate-700">
-                        {DI_STATUS_TEXT[di.status] || di.status}
+                        {DI_STATUS_KEYS[di.status] ? t(DI_STATUS_KEYS[di.status]) : di.status}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
@@ -837,7 +843,7 @@ export function OdooStep6DeliveryPanel({
                               ) : (
                                 <Send className="w-3 h-3" />
                               )}
-                              <span>Kirim ke Gudang</span>
+                              <span>{t('inventory.delivery.btnSendToWh')}</span>
                             </button>
                           )}
                           {di.status === 'sent_to_warehouse' && !hasActiveDo && onCreateInternalDo && (
@@ -855,7 +861,7 @@ export function OdooStep6DeliveryPanel({
                               {busyId === `create-int-do-di-${di.id}` && (
                                 <Loader2 className="w-3 h-3 animate-spin" />
                               )}
-                              <span>Buat Internal DO</span>
+                              <span>{t('inventory.delivery.btnCreateInternalDo')}</span>
                             </button>
                           )}
                           {hasActiveDo && (
@@ -864,7 +870,7 @@ export function OdooStep6DeliveryPanel({
                               onClick={() => setShiTab('internal_do')}
                               className="text-[11px] font-medium text-[#017E84] hover:underline"
                             >
-                              Lihat Internal DO →
+                              {t('inventory.delivery.linkViewIntDo')}
                             </button>
                           )}
                         </div>
@@ -879,16 +885,16 @@ export function OdooStep6DeliveryPanel({
                         hasActiveFilter={Boolean(q)}
                         title={
                           q
-                            ? 'Tidak ada Delivery Instruction yang cocok'
-                            : 'Belum ada Delivery Instruction'
+                            ? t('inventory.delivery.emptyDiFiltered')
+                            : t('inventory.delivery.emptyDi')
                         }
                         description={
                           q
                             ? undefined
-                            : 'Klik "Buat Delivery Instruction" untuk memulai pengiriman FG.'
+                            : t('inventory.delivery.emptyDiHint')
                         }
                         onReset={() => setSearch('')}
-                        resetLabel="Reset Pencarian"
+                        resetLabel={t('inventory.quarantine.resetSearch')}
                       />
                     </td>
                   </tr>
@@ -910,13 +916,13 @@ export function OdooStep6DeliveryPanel({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">No. Internal DO</th>
-                  <th className="py-2.5 px-4">Ref SO / DI</th>
-                  <th className="py-2.5 px-4">Owner Barang</th>
-                  <th className="py-2.5 px-4">Item, Batch FEFO &amp; Qty</th>
-                  <th className="py-2.5 px-4">Potong Stok 1x</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colIntDoNo')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colRefSoDi')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colStockOwner')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colItemFefoQty')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colDeduct1x')}</th>
+                  <th className="py-2.5 px-4">{t('common.status')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colWhAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -941,7 +947,7 @@ export function OdooStep6DeliveryPanel({
                       <td className="py-2.5 px-4">
                         <div className="font-mono text-slate-800">{so?.orderNumber || `SO #${intDo.salesOrderId}`}</div>
                         <div className="text-[11px] text-slate-500">
-                          {di ? di.diNumber : 'Langsung dari SO'} · {intDo.scheduledDate}
+                          {di ? di.diNumber : t('inventory.delivery.directFromSo')} · {intDo.scheduledDate}
                         </div>
                       </td>
                       <td className="py-2.5 px-4 text-slate-700">
@@ -954,12 +960,12 @@ export function OdooStep6DeliveryPanel({
                             return (
                               <div key={l.id} className="text-[11px] text-slate-700">
                                 <span className="font-medium">{prod?.name || `Prod #${l.productId}`}</span>{' '}
-                                · Rencana{' '}
+                                · {t('inventory.delivery.planned')}{' '}
                                 <span className="font-mono tabular-nums">{formatQty(l.qtyPlanned)}</span>
                                 {Number(l.qtyIssuedActual || 0) > 0 && (
                                   <>
                                     {' '}
-                                    / Picked{' '}
+                                    / {t('inventory.delivery.picked')}{' '}
                                     <span className="font-mono tabular-nums font-semibold text-emerald-700">
                                       {formatQty(l.qtyIssuedActual)}
                                     </span>
@@ -979,13 +985,13 @@ export function OdooStep6DeliveryPanel({
                       </td>
                       <td className="py-2.5 px-4 text-[11px] font-medium">
                         {intDo.stockDeducted ? (
-                          <span className="text-emerald-700">Ya (WH-SHI/FG)</span>
+                          <span className="text-emerald-700">{t('inventory.delivery.yesWhFg')}</span>
                         ) : (
-                          <span className="text-slate-500">Belum</span>
+                          <span className="text-slate-500">{t('inventory.delivery.notYet')}</span>
                         )}
                       </td>
                       <td className="py-2.5 px-4 text-[11px] font-medium text-slate-700">
-                        {INT_DO_STATUS_TEXT[intDo.status] || intDo.status}
+                        {INT_DO_STATUS_KEYS[intDo.status] ? t(INT_DO_STATUS_KEYS[intDo.status]) : intDo.status}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
@@ -1006,7 +1012,7 @@ export function OdooStep6DeliveryPanel({
                                   className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded inline-flex items-center gap-1"
                                 >
                                   <PackageCheck className="w-3 h-3" />
-                                  <span>{allPicked ? 'Ubah Picking' : 'Picking FG (FEFO)'}</span>
+                                  <span>{allPicked ? t('inventory.delivery.btnEditPick') : t('inventory.delivery.btnPickFg')}</span>
                                 </button>
                               )}
                               {onValidateInternalDo && (intDo.status === 'ready' || allPicked) && (
@@ -1022,14 +1028,14 @@ export function OdooStep6DeliveryPanel({
                                   ) : (
                                     <CheckCircle2 className="w-3 h-3" />
                                   )}
-                                  <span>Validasi Keluar (Potong Stok)</span>
+                                  <span>{t('inventory.delivery.btnValidateOut')}</span>
                                 </button>
                               )}
                             </>
                           )}
                           {intDo.stockDeducted && (
                             <span className="text-[11px] text-emerald-700 font-medium">
-                              Siap Terbit Surat Jalan Trading &amp; Tagihan Maklon
+                              {t('inventory.delivery.readyForTradingDo')}
                             </span>
                           )}
                         </div>
@@ -1044,14 +1050,14 @@ export function OdooStep6DeliveryPanel({
                         hasActiveFilter={Boolean(q)}
                         title={
                           q
-                            ? 'Tidak ada Internal Warehouse DO yang cocok'
-                            : 'Belum ada Internal Warehouse DO'
+                            ? t('inventory.delivery.emptyIntDoFiltered')
+                            : t('inventory.delivery.emptyIntDo')
                         }
                         description={
-                          q ? undefined : 'Buat dari tab Delivery Instructions.'
+                          q ? undefined : t('inventory.delivery.emptyIntDoHint')
                         }
                         onReset={() => setSearch('')}
-                        resetLabel="Reset Pencarian"
+                        resetLabel={t('inventory.quarantine.resetSearch')}
                       />
                     </td>
                   </tr>
@@ -1071,22 +1077,22 @@ export function OdooStep6DeliveryPanel({
         <div className="bg-white border border-slate-200 rounded overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800">
-              Antrean Internal DO PT SHI Tervalidasi — Siap Diterbitkan Surat Jalan Trading
+              {t('inventory.delivery.readyIntDoTitle')}
             </span>
             <span className="text-[11px] text-slate-500">
-              Stok fisik sudah dipotong 1x oleh Gudang SHI · Surat Jalan Trading: stock_impact = none
+              {t('inventory.delivery.readyIntDoSub')}
             </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">No. Internal DO SHI</th>
-                  <th className="py-2.5 px-4">SO Trading / Customer</th>
-                  <th className="py-2.5 px-4">Alamat Tujuan</th>
-                  <th className="py-2.5 px-4">Barang &amp; Batch Terkirim</th>
-                  <th className="py-2.5 px-4">Validasi Gudang SHI</th>
-                  <th className="py-2.5 px-4 text-right">Aksi Trading</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colIntDoShiNo')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colTradingSoCust')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colDestAddress')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colShippedItems')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colShiValidation')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.delivery.colTradingAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1161,7 +1167,7 @@ export function OdooStep6DeliveryPanel({
                                 style={{ backgroundColor: accentColor }}
                               >
                                 <Truck className="w-3.5 h-3.5" />
-                                <span>Terbitkan Surat Jalan</span>
+                                <span>{t('inventory.delivery.btnIssueSj')}</span>
                               </button>
                             )}
                           </div>
@@ -1172,7 +1178,7 @@ export function OdooStep6DeliveryPanel({
                 {tradingReadyInternalDos.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-400">
-                      Belum ada Internal DO PT SHI yang selesai divalidasi dan menunggu Surat Jalan Customer.
+                      {t('inventory.delivery.emptyReadyIntDo')}
                     </td>
                   </tr>
                 )}
@@ -1193,14 +1199,14 @@ export function OdooStep6DeliveryPanel({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">No. Surat Jalan</th>
-                  <th className="py-2.5 px-4">Customer &amp; SO Trading</th>
-                  <th className="py-2.5 px-4">Ref. Internal DO SHI</th>
-                  <th className="py-2.5 px-4">Ekspedisi &amp; Resi</th>
-                  <th className="py-2.5 px-4">Item Terkirim</th>
-                  <th className="py-2.5 px-4">Dampak Stok</th>
-                  <th className="py-2.5 px-4">Status Pengiriman</th>
-                  <th className="py-2.5 px-4 text-right">Update Tracking</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colSjNo')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colCustTradingSo')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colRefIntDoShi')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colCarrierTracking')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colDeliveredItems')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colStockImpact')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.delivery.colShipStatus')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.delivery.colUpdateTracking')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1217,11 +1223,11 @@ export function OdooStep6DeliveryPanel({
                   const lines = customerDoLines.filter((l) => l.customerDoId === cdo.id);
                   const nextStep =
                     cdo.trackingStatus === 'preparing'
-                      ? { key: 'dispatched' as const, label: 'Kirim / Dispatched' }
+                      ? { key: 'dispatched' as const, label: t('inventory.delivery.stepDispatch') }
                       : cdo.trackingStatus === 'dispatched'
-                        ? { key: 'in_transit' as const, label: 'Dalam Perjalanan' }
+                        ? { key: 'in_transit' as const, label: t('inventory.delivery.stepInTransit') }
                         : cdo.trackingStatus === 'in_transit'
-                          ? { key: 'delivered_to_customer' as const, label: 'Tandai Diterima' }
+                          ? { key: 'delivered_to_customer' as const, label: t('inventory.delivery.stepDelivered') }
                           : null;
 
                   return (
@@ -1239,7 +1245,7 @@ export function OdooStep6DeliveryPanel({
                         {intDo?.doNumber || `Internal DO #${cdo.internalWarehouseDoId}`}
                       </td>
                       <td className="py-2.5 px-4 text-[11px] text-slate-700">
-                        <div>{cdo.carrierName || 'Armada Internal'}</div>
+                        <div>{cdo.carrierName || t('inventory.delivery.internalFleet')}</div>
                         <div className="font-mono text-slate-500">
                           {[cdo.driverName, cdo.vehiclePlate, cdo.trackingNumber]
                             .filter(Boolean)
@@ -1266,7 +1272,7 @@ export function OdooStep6DeliveryPanel({
                         none (0x)
                       </td>
                       <td className="py-2.5 px-4 font-medium text-slate-800">
-                        {TRACKING_STATUS_TEXT[cdo.trackingStatus] || cdo.trackingStatus}
+                        {TRACKING_STATUS_KEYS[cdo.trackingStatus] ? t(TRACKING_STATUS_KEYS[cdo.trackingStatus]) : cdo.trackingStatus}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
@@ -1302,7 +1308,7 @@ export function OdooStep6DeliveryPanel({
                             </button>
                           ) : (
                             <span className="text-[11px] text-emerald-700 font-medium">
-                              Diterima Customer
+                              {t('inventory.delivery.trackDelivered')}
                             </span>
                           )}
                         </div>
@@ -1317,11 +1323,11 @@ export function OdooStep6DeliveryPanel({
                         hasActiveFilter={Boolean(q)}
                         title={
                           q
-                            ? 'Tidak ada Surat Jalan Customer yang cocok'
-                            : 'Belum ada Surat Jalan Customer Trading'
+                            ? t('inventory.delivery.emptyCdoFiltered')
+                            : t('inventory.delivery.emptyCdo')
                         }
                         onReset={() => setSearch('')}
-                        resetLabel="Reset Pencarian"
+                        resetLabel={t('inventory.quarantine.resetSearch')}
                       />
                     </td>
                   </tr>
@@ -1342,7 +1348,7 @@ export function OdooStep6DeliveryPanel({
           <div className="bg-white border border-slate-200 rounded w-full max-w-2xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Buat Delivery Instruction (PT SHI)
+                {t('inventory.delivery.diModalTitle')}
               </h3>
               <button
                 type="button"
@@ -1356,7 +1362,7 @@ export function OdooStep6DeliveryPanel({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Sales Order Maklon (PT SHI)
+                    {t('inventory.delivery.diSoLabel')}
                   </label>
                   <select
                     value={diSoId}
@@ -1372,7 +1378,7 @@ export function OdooStep6DeliveryPanel({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Tanggal Permintaan Kirim
+                    {t('inventory.delivery.diDateLabel')}
                   </label>
                   <input
                     type="date"
@@ -1382,7 +1388,7 @@ export function OdooStep6DeliveryPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Penerima</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.diRecipientLabel')}</label>
                   <input
                     type="text"
                     value={diRecipient}
@@ -1391,7 +1397,7 @@ export function OdooStep6DeliveryPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Telepon Penerima</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.diPhoneLabel')}</label>
                   <input
                     type="text"
                     value={diPhone}
@@ -1400,7 +1406,7 @@ export function OdooStep6DeliveryPanel({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">Alamat Pengiriman</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.diAddressLabel')}</label>
                   <input
                     type="text"
                     value={diAddress}
@@ -1414,10 +1420,10 @@ export function OdooStep6DeliveryPanel({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2 px-3">Produk</th>
-                      <th className="py-2 px-3 text-right">Sisa Order</th>
-                      <th className="py-2 px-3 text-right">Qty DI (Parsial OK)</th>
-                      <th className="py-2 px-3">Preferensi Batch (FEFO)</th>
+                      <th className="py-2 px-3">{t('inventory.quarantine.colProduct')}</th>
+                      <th className="py-2 px-3 text-right">{t('inventory.delivery.colOrderRemaining')}</th>
+                      <th className="py-2 px-3 text-right">{t('inventory.delivery.colQtyDi')}</th>
+                      <th className="py-2 px-3">{t('inventory.delivery.colPrefBatch')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1460,7 +1466,7 @@ export function OdooStep6DeliveryPanel({
                               }}
                               className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
                             >
-                              <option value={0}>-- Otomatis FEFO di Gudang --</option>
+                              <option value={0}>{t('inventory.delivery.autoFefoOpt')}</option>
                               {productLots.map((l) => (
                                 <option key={l.id} value={l.id}>
                                   {l.lotNumber} · ED {l.expiryDate || '-'} ({formatQty(l.qtyOnHand)})
@@ -1486,7 +1492,7 @@ export function OdooStep6DeliveryPanel({
                     }}
                     className="rounded border-slate-300 accent-[#2E7D32]"
                   />
-                  <span>Langsung kirim ke Gudang SHI</span>
+                  <span>{t('inventory.delivery.autoSendWh')}</span>
                 </label>
                 {diAutoSend && (
                   <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
@@ -1496,18 +1502,18 @@ export function OdooStep6DeliveryPanel({
                       onChange={(e) => setDiAutoCreateIntDo(e.target.checked)}
                       className="rounded border-slate-300 accent-[#2E7D32]"
                     />
-                    <span>Langsung terbitkan Draft Internal DO</span>
+                    <span>{t('inventory.delivery.autoCreateIntDo')}</span>
                   </label>
                 )}
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Catatan Instruksi</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.diNotesLabel')}</label>
                 <input
                   type="text"
                   value={diNotes}
                   onChange={(e) => setDiNotes(e.target.value)}
-                  placeholder="Contoh: Pengiriman batch 1 prioritas ED terdekat"
+                  placeholder={t('inventory.delivery.diNotesPlaceholder')}
                   className="w-full px-3 py-2 border border-slate-300 rounded"
                 />
               </div>
@@ -1518,7 +1524,7 @@ export function OdooStep6DeliveryPanel({
                 onClick={() => setDiModalOpen(false)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded text-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1554,7 +1560,7 @@ export function OdooStep6DeliveryPanel({
                 style={{ backgroundColor: accentColor }}
               >
                 {busyId === 'create-di' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Simpan Delivery Instruction</span>
+                <span>{t('inventory.delivery.btnSaveDi')}</span>
               </button>
             </div>
           </div>
@@ -1569,7 +1575,7 @@ export function OdooStep6DeliveryPanel({
           <div className="bg-white border border-slate-200 rounded w-full max-w-2xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Picking FG di WH-SHI/FG · {pickDo.doNumber}
+                {t('inventory.delivery.pickModalTitle', { no: pickDo.doNumber })}
               </h3>
               <button
                 type="button"
@@ -1588,7 +1594,7 @@ export function OdooStep6DeliveryPanel({
                     onChange={() => setPickAutoFefo(true)}
                     className="accent-[#2E7D32]"
                   />
-                  <span>Otomatis FEFO (pilih batch ED terdekat &amp; split jika perlu)</span>
+                  <span>{t('inventory.delivery.pickAutoFefoLabel')}</span>
                 </label>
                 <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-800">
                   <input
@@ -1597,7 +1603,7 @@ export function OdooStep6DeliveryPanel({
                     onChange={() => setPickAutoFefo(false)}
                     className="accent-[#2E7D32]"
                   />
-                  <span>Pilih Batch / Lot Manual</span>
+                  <span>{t('inventory.delivery.pickManualLabel')}</span>
                 </label>
               </div>
 
@@ -1606,9 +1612,9 @@ export function OdooStep6DeliveryPanel({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2 px-3">Produk FG</th>
-                        <th className="py-2 px-3">Batch / Lot WH-SHI/FG (FEFO)</th>
-                        <th className="py-2 px-3 text-right">Qty Pick</th>
+                        <th className="py-2 px-3">{t('inventory.delivery.colProductFg')}</th>
+                        <th className="py-2 px-3">{t('inventory.delivery.colBatchFefoLoc')}</th>
+                        <th className="py-2 px-3 text-right">{t('inventory.delivery.colQtyPick')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1633,11 +1639,10 @@ export function OdooStep6DeliveryPanel({
                                 }}
                                 className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
                               >
-                                <option value={0}>-- Pilih Batch --</option>
+                                <option value={0}>{t('inventory.delivery.selectBatchOpt')}</option>
                                 {availLots.map((l) => (
                                   <option key={l.id} value={l.id}>
-                                    {l.lotNumber} · ED {l.expiryDate || '-'} (Tersedia{' '}
-                                    {formatQty(l.qtyOnHand)})
+                                    {l.lotNumber} · ED {l.expiryDate || '-'} ({t('inventory.delivery.availCount', { qty: formatQty(l.qtyOnHand) })})
                                   </option>
                                 ))}
                               </select>
@@ -1673,7 +1678,7 @@ export function OdooStep6DeliveryPanel({
                 onClick={() => setPickDo(null)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded text-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1702,7 +1707,7 @@ export function OdooStep6DeliveryPanel({
                 {busyId === `pick-int-do-${pickDo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Konfirmasi Picking FG</span>
+                <span>{t('inventory.delivery.btnConfirmPick')}</span>
               </button>
             </div>
           </div>
@@ -1717,7 +1722,7 @@ export function OdooStep6DeliveryPanel({
           <div className="bg-white border border-slate-200 rounded w-full max-w-lg shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Terbitkan Surat Jalan Trading · Ref {custDoModalIntDo.doNumber}
+                {t('inventory.delivery.cdoModalTitle', { no: custDoModalIntDo.doNumber })}
               </h3>
               <button
                 type="button"
@@ -1729,11 +1734,11 @@ export function OdooStep6DeliveryPanel({
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded text-slate-700">
-                Dampak Stok: <strong className="font-mono">none</strong> — pengurangan fisik di{' '}
-                <strong className="font-mono">WH-SHI/FG</strong> sudah divalidasi oleh PT SHI.
+                {t('inventory.delivery.cdoImpact1')} <strong className="font-mono">none</strong> {t('inventory.delivery.cdoImpact2')}{' '}
+                <strong className="font-mono">WH-SHI/FG</strong> {t('inventory.delivery.cdoImpact3')}
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Alamat Kirim Customer</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.custAddressLabel')}</label>
                 <input
                   type="text"
                   value={custAddress}
@@ -1743,17 +1748,17 @@ export function OdooStep6DeliveryPanel({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Ekspedisi / Kurir</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.carrierLabel')}</label>
                   <input
                     type="text"
                     value={custCarrier}
                     onChange={(e) => setCustCarrier(e.target.value)}
-                    placeholder="Contoh: JNE Cargo / Armada Sendiri"
+                    placeholder={t('inventory.delivery.carrierPlaceholder')}
                     className="w-full px-3 py-2 border border-slate-300 rounded"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Nama Driver</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.driverLabel')}</label>
                   <input
                     type="text"
                     value={custDriver}
@@ -1762,7 +1767,7 @@ export function OdooStep6DeliveryPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Plat Nomor</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.plateLabel')}</label>
                   <input
                     type="text"
                     value={custPlate}
@@ -1772,7 +1777,7 @@ export function OdooStep6DeliveryPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">No. Resi / AWB</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.trackingLabel')}</label>
                   <input
                     type="text"
                     value={custTrackingNo}
@@ -1782,7 +1787,7 @@ export function OdooStep6DeliveryPanel({
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Catatan Surat Jalan</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.delivery.sjNotesLabel')}</label>
                 <input
                   type="text"
                   value={custNotes}
@@ -1797,7 +1802,7 @@ export function OdooStep6DeliveryPanel({
                 onClick={() => setCustDoModalIntDo(null)}
                 className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded text-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1823,7 +1828,7 @@ export function OdooStep6DeliveryPanel({
                 {busyId === `create-cust-do-${custDoModalIntDo.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Terbitkan Surat Jalan</span>
+                <span>{t('inventory.delivery.btnIssueSj')}</span>
               </button>
             </div>
           </div>

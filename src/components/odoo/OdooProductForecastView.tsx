@@ -28,7 +28,7 @@ export function OdooProductForecastView({
   onBackToProduct,
   onBackToList,
 }: OdooProductForecastViewProps) {
-  const { dateFormat, language } = useI18n();
+  const { dateFormat, language, t } = useI18n();
   const actions = useErpActions();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
 
@@ -156,7 +156,15 @@ export function OdooProductForecastView({
 
   const handleDownloadSpreadsheet = () => {
     const rows = [
-      ['Produk', 'SKU', 'Di Tangan', 'Barang Masuk', 'Keluar', 'Diprediksi', 'Nilai Di Tangan'],
+      [
+        t('inventory.forecast.csvProduct'),
+        'SKU',
+        t('inventory.forecast.csvOnHand'),
+        t('inventory.forecast.csvIncoming'),
+        t('inventory.forecast.csvOutgoing'),
+        t('inventory.forecast.csvForecasted'),
+        t('inventory.forecast.csvValue'),
+      ],
       [
         product.name,
         product.sku,
@@ -172,7 +180,7 @@ export function OdooProductForecastView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Laporan-Prakiraan-${product.sku}.csv`;
+    a.download = `${t('inventory.forecast.filePrefix')}-${product.sku}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -217,7 +225,7 @@ export function OdooProductForecastView({
           className="px-3.5 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap"
           style={{ backgroundColor: accentColor }}
         >
-          Isi Ulang
+          {t('inventory.forecast.btnReplenish')}
         </button>
         <button
           type="button"
@@ -228,7 +236,7 @@ export function OdooProductForecastView({
           }}
           className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded whitespace-nowrap"
         >
-          Perbarui Kuantitas
+          {t('inventory.forecast.btnUpdateQty')}
         </button>
 
         <div className="leading-tight ml-1">
@@ -249,7 +257,7 @@ export function OdooProductForecastView({
               {product.name}
             </button>
           </div>
-          <div className="text-xs font-medium text-slate-800">Laporan Prakiraan</div>
+          <div className="text-xs font-medium text-slate-800">{t('inventory.forecast.title')}</div>
         </div>
       </div>
 
@@ -267,7 +275,7 @@ export function OdooProductForecastView({
                 {product.name}
               </button>
               <div className="mt-1 text-xs text-slate-700">
-                Nilai di Tangan:{' '}
+                {t('inventory.forecast.valueOnHandLabel')}{' '}
                 <span className="text-[#017E84] font-mono tabular-nums font-medium">
                   {formatIDR(inventoryValue)}
                 </span>
@@ -280,34 +288,34 @@ export function OdooProductForecastView({
                   <div className="text-base font-semibold text-[#017E84] font-mono tabular-nums">
                     {formatQty(qtyOnHand)}
                   </div>
-                  <div className="text-[11px] text-slate-500">Di Tangan</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.forecast.csvOnHand')}</div>
                 </div>
                 <span className="text-slate-500 font-semibold">+</span>
                 <div className="text-center">
                   <div className="text-base font-semibold text-slate-800 font-mono tabular-nums">
                     {formatQty(incomingQty)}
                   </div>
-                  <div className="text-[11px] text-slate-500">Barang Masuk</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.forecast.csvIncoming')}</div>
                 </div>
                 <span className="text-slate-500 font-semibold">-</span>
                 <div className="text-center">
                   <div className="text-base font-semibold text-slate-800 font-mono tabular-nums">
                     {formatQty(outgoingQty)}
                   </div>
-                  <div className="text-[11px] text-slate-500">Keluar</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.forecast.csvOutgoing')}</div>
                 </div>
                 <span className="text-slate-500 font-semibold">=</span>
                 <div className="text-center">
                   <div className="text-base font-semibold text-slate-900 font-mono tabular-nums">
                     {formatQty(forecastedQty)} {product.uom}
                   </div>
-                  <div className="text-[11px] text-slate-500">Diprediksi</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.forecast.csvForecasted')}</div>
                 </div>
               </div>
               <div className="text-[11px] text-slate-700">
-                Waktu pemulihan:{' '}
+                {t('inventory.forecast.leadTimeLabel')}{' '}
                 <span className="text-[#017E84] font-mono font-medium">
-                  {product.deliveryLeadDays ?? 0} hari
+                  {t('inventory.forecast.daysUnit', { n: product.deliveryLeadDays ?? 0 })}
                 </span>
               </div>
             </div>
@@ -321,14 +329,14 @@ export function OdooProductForecastView({
                 className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
                 style={{ backgroundColor: accentColor }}
               >
-                Kuantitas <ChevronDown className="w-3.5 h-3.5" />
+                {t('inventory.forecast.quantity')} <ChevronDown className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={handleDownloadSpreadsheet}
                 className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded"
               >
-                Spreadsheet
+                {t('inventory.forecast.spreadsheet')}
               </button>
             </div>
 
@@ -347,7 +355,7 @@ export function OdooProductForecastView({
                     }`}
                   />
                 </button>
-                <span className="text-slate-700">Kumulatif</span>
+                <span className="text-slate-700">{t('inventory.forecast.cumulative')}</span>
               </label>
 
               <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -364,7 +372,7 @@ export function OdooProductForecastView({
                     }`}
                   />
                 </button>
-                <span className="text-slate-700">Tertumpuk</span>
+                <span className="text-slate-700">{t('inventory.forecast.stacked')}</span>
               </label>
 
               <div className="flex items-center border border-slate-200 rounded overflow-hidden">
@@ -426,25 +434,25 @@ export function OdooProductForecastView({
                   <span className="font-mono font-bold text-lg text-slate-900 tabular-nums">
                     {formatQty(qtyOnHand)}
                   </span>
-                  <span className="text-[11px] text-slate-500">Di Tangan</span>
+                  <span className="text-[11px] text-slate-500">{t('inventory.forecast.csvOnHand')}</span>
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="w-3 h-3 rounded-full bg-[#3898EC]" />
                     <span>
-                      Di Tangan: <strong className="font-mono">{formatQty(qtyOnHand)}</strong>
+                      {t('inventory.forecast.csvOnHand')}: <strong className="font-mono">{formatQty(qtyOnHand)}</strong>
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-3 h-3 rounded-full bg-emerald-500" />
                     <span>
-                      Barang Masuk: <strong className="font-mono">{formatQty(incomingQty)}</strong>
+                      {t('inventory.forecast.csvIncoming')}: <strong className="font-mono">{formatQty(incomingQty)}</strong>
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-3 h-3 rounded-full bg-amber-500" />
                     <span>
-                      Keluar: <strong className="font-mono">{formatQty(outgoingQty)}</strong>
+                      {t('inventory.forecast.csvOutgoing')}: <strong className="font-mono">{formatQty(outgoingQty)}</strong>
                     </span>
                   </div>
                 </div>
@@ -554,15 +562,15 @@ export function OdooProductForecastView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-800 font-semibold">
-                  <th className="py-2.5 px-4">Tersedia</th>
-                  <th className="py-2.5 px-4 text-right">Keluar</th>
-                  <th className="py-2.5 px-4">Digunakan oleh</th>
-                  <th className="py-2.5 px-4">Tanggal Pengiriman</th>
+                  <th className="py-2.5 px-4">{t('inventory.forecast.colAvailable')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('inventory.forecast.csvOutgoing')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.forecast.colUsedBy')}</th>
+                  <th className="py-2.5 px-4">{t('inventory.forecast.colDeliveryDate')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 <tr>
-                  <td className="py-2.5 px-4 text-slate-700">Stok Gratis</td>
+                  <td className="py-2.5 px-4 text-slate-700">{t('inventory.forecast.freeStock')}</td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800">
                     {formatQty(qtyOnHand)} {product.uom}
                   </td>
@@ -578,14 +586,14 @@ export function OdooProductForecastView({
                     <td className="py-2 px-4 text-right font-mono tabular-nums text-emerald-700">
                       +{formatQty(po.qty)} {product.uom}
                     </td>
-                    <td className="py-2 px-4 text-slate-600">Barang Masuk PO</td>
+                    <td className="py-2 px-4 text-slate-600">{t('inventory.forecast.incomingPo')}</td>
                     <td className="py-2 px-4 font-mono text-slate-600">{po.expectedDate}</td>
                   </tr>
                 ))}
 
                 {outgoingSos.map((so) => (
                   <tr key={`so-${so.id}`} className="bg-amber-50/30">
-                    <td className="py-2 px-4 font-mono text-slate-700">Permintaan Order</td>
+                    <td className="py-2 px-4 font-mono text-slate-700">{t('inventory.forecast.orderDemand')}</td>
                     <td className="py-2 px-4 text-right font-mono tabular-nums text-rose-700">
                       -{formatQty(so.qtyOrdered)} {product.uom}
                     </td>
@@ -600,7 +608,7 @@ export function OdooProductForecastView({
                   const mo = moMap.get(mv.moId);
                   return (
                     <tr key={`mv-${mv.id}`} className="bg-amber-50/30">
-                      <td className="py-2 px-4 font-mono text-slate-700">Alokasi Produksi</td>
+                      <td className="py-2 px-4 font-mono text-slate-700">{t('inventory.forecast.mfgAllocation')}</td>
                       <td className="py-2 px-4 text-right font-mono tabular-nums text-rose-700">
                         -{formatQty(mv.qtyRequired)} {product.uom}
                       </td>
@@ -615,14 +623,14 @@ export function OdooProductForecastView({
                 })}
 
                 <tr className="bg-[#E5E7EB]/85 font-semibold">
-                  <td className="py-2.5 px-4 text-slate-900">Perkiraan Persediaan</td>
+                  <td className="py-2.5 px-4 text-slate-900">{t('inventory.forecast.forecastedInv')}</td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700">
                     {formatQty(forecastedQty)} {product.uom}
                   </td>
                   <td colSpan={2} />
                 </tr>
                 <tr className="bg-[#D1D5DB]/80 font-semibold">
-                  <td className="py-2.5 px-4 text-slate-900">Diprediksi dengan Tertunda</td>
+                  <td className="py-2.5 px-4 text-slate-900">{t('inventory.forecast.forecastedPending')}</td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700">
                     {formatQty(forecastedQty)} {product.uom}
                   </td>
@@ -640,7 +648,7 @@ export function OdooProductForecastView({
           <div className="bg-white border border-slate-200 rounded-lg w-full max-w-md shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Perbarui Kuantitas — {product.name}
+                {t('inventory.forecast.updateModalTitle', { name: product.name })}
               </h3>
               <button
                 type="button"
@@ -653,7 +661,7 @@ export function OdooProductForecastView({
             <form onSubmit={handleSaveQty} className="p-5 space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Lot / Lokasi Stok
+                  {t('inventory.forecast.lotLocationLabel')}
                 </label>
                 <select
                   value={selectedLotId}
@@ -669,18 +677,18 @@ export function OdooProductForecastView({
                 >
                   {productLots.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.lotNumber} ({l.warehouseLocation}) — Saat ini: {formatQty(l.qtyOnHand)}{' '}
+                      {l.lotNumber} ({l.warehouseLocation}) — {t('inventory.forecast.currentQty')} {formatQty(l.qtyOnHand)}{' '}
                       {product.uom}
                     </option>
                   ))}
-                  <option value="new">+ Buat Nomor Lot Baru</option>
+                  <option value="new">{t('inventory.forecast.newLotOpt')}</option>
                 </select>
               </div>
 
               {selectedLotId === 'new' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Nomor Lot</label>
+                    <label className="block font-semibold text-slate-700 mb-1">{t('inventory.forecast.lotNumberLabel')}</label>
                     <input
                       type="text"
                       required
@@ -690,7 +698,7 @@ export function OdooProductForecastView({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Kedaluwarsa</label>
+                    <label className="block font-semibold text-slate-700 mb-1">{t('inventory.forecast.expiryLabel')}</label>
                     <input
                       type="date"
                       value={newExpiry}
@@ -703,7 +711,7 @@ export function OdooProductForecastView({
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Kuantitas Di Tangan ({product.uom})
+                  {t('inventory.forecast.qtyOnHandLabel', { uom: product.uom })}
                 </label>
                 <input
                   type="number"
@@ -722,7 +730,7 @@ export function OdooProductForecastView({
                   onClick={() => setShowUpdateQtyModal(false)}
                   className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -730,7 +738,7 @@ export function OdooProductForecastView({
                   className="px-4 py-1.5 text-white font-semibold rounded"
                   style={{ backgroundColor: accentColor }}
                 >
-                  Terapkan Kuantitas
+                  {t('inventory.forecast.btnApplyQty')}
                 </button>
               </div>
             </form>
@@ -744,7 +752,7 @@ export function OdooProductForecastView({
           <div className="bg-white border border-slate-200 rounded-lg w-full max-w-md shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Isi Ulang Stok — {product.name}
+                {t('inventory.forecast.replenishModalTitle', { name: product.name })}
               </h3>
               <button
                 type="button"
@@ -756,7 +764,7 @@ export function OdooProductForecastView({
             </div>
             <form onSubmit={handleSaveReplenish} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Vendor Pemasok</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.forecast.vendorLabel')}</label>
                 <select
                   value={repSupplierId}
                   onChange={(e) => setRepSupplierId(Number(e.target.value))}
@@ -772,7 +780,7 @@ export function OdooProductForecastView({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Kuantitas ({product.uom})
+                    {t('inventory.forecast.qtyLabel', { uom: product.uom })}
                   </label>
                   <input
                     type="number"
@@ -785,7 +793,7 @@ export function OdooProductForecastView({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Tanggal Diharapkan
+                    {t('inventory.forecast.expectedDateLabel')}
                   </label>
                   <input
                     type="date"
@@ -802,7 +810,7 @@ export function OdooProductForecastView({
                   onClick={() => setShowReplenishModal(false)}
                   className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -810,7 +818,7 @@ export function OdooProductForecastView({
                   className="px-4 py-1.5 text-white font-semibold rounded"
                   style={{ backgroundColor: accentColor }}
                 >
-                  Buat PPw Isi Ulang
+                  {t('inventory.forecast.btnCreateReplenish')}
                 </button>
               </div>
             </form>

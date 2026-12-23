@@ -15,12 +15,14 @@ import {
 import { ErpWorkspace } from '../../types/erp';
 import {
   formatQty,
+  getStateLabel,
   GR_STATUS_LABEL,
   QC_INCOMING_DECISION_LABEL,
   QC_WORKFLOW_STATUS_LABEL,
   REJECT_SOURCE_LABEL,
   VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
@@ -94,6 +96,7 @@ export function OdooWarehouseQuarantineRejectView({
   onCreateManualReject,
   onJumpToApp,
 }: OdooWarehouseQuarantineRejectViewProps) {
+  const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
 
@@ -205,7 +208,7 @@ export function OdooWarehouseQuarantineRejectView({
             return {
               poLineId: l.id,
               productId: l.productId!,
-              productName: prod?.name || l.description || `Produk #${l.productId}`,
+              productName: prod?.name || l.description || t('inventory.quarantine.productFallback', { id: l.productId! }),
               uom: l.uom || prod?.uom || 'Unit',
               remainingQty: rem,
               qtyReceived: rem > 0 ? String(rem) : '0',
@@ -222,7 +225,7 @@ export function OdooWarehouseQuarantineRejectView({
                 {
                   poLineId: null,
                   productId: po.productId,
-                  productName: prod?.name || `Produk #${po.productId}`,
+                  productName: prod?.name || t('inventory.quarantine.productFallback', { id: po.productId }),
                   uom: prod?.uom || 'Unit',
                   remainingQty: rem,
                   qtyReceived: rem > 0 ? String(rem) : '0',
@@ -353,39 +356,39 @@ export function OdooWarehouseQuarantineRejectView({
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded p-4">
-          <div className="text-xs text-slate-500">Karantina &amp; Goods Receipt</div>
+          <div className="text-xs text-slate-500">{t('inventory.quarantine.kpi1Title')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-            {quarantineCount} GR Aktif
+            {t('inventory.quarantine.kpi1Val', { n: quarantineCount })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Lokasi WH-SHI/Quarantine (Belum Available)
+            {t('inventory.quarantine.kpi1Sub')}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded p-4">
-          <div className="text-xs text-slate-500">Antrean Sortir Gudang</div>
+          <div className="text-xs text-slate-500">{t('inventory.quarantine.kpi2Title')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
-            {sortingTodoCount} Tugas
+            {t('inventory.quarantine.kpi2Val', { n: sortingTodoCount })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Keputusan QC Lulus Bersyarat (Input OK / NG)
+            {t('inventory.quarantine.kpi2Sub')}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded p-4">
-          <div className="text-xs text-slate-500">Siap Validasi Pindah Stok</div>
+          <div className="text-xs text-slate-500">{t('inventory.quarantine.kpi3Title')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-            {readyValidateStockCount} Dokumen QC
+            {t('inventory.quarantine.kpi3Val', { n: readyValidateStockCount })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Keputusan QC terkunci → WH-SHI/RM / Reject
+            {t('inventory.quarantine.kpi3Sub')}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded p-4">
-          <div className="text-xs text-slate-500">Gudang Reject &amp; Pickup Vendor</div>
+          <div className="text-xs text-slate-500">{t('inventory.quarantine.kpi4Title')}</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-rose-700">
-            {pickupQueueCount} Siap Pickup
+            {t('inventory.quarantine.kpi4Val', { n: pickupQueueCount })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            WH-SHI/Reject → Retur Fisik Parsial / Penuh
+            {t('inventory.quarantine.kpi4Sub')}
           </div>
         </div>
       </div>
@@ -394,12 +397,12 @@ export function OdooWarehouseQuarantineRejectView({
       <div className="bg-white border border-slate-200 rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div>
           <div className="font-semibold text-slate-900">
-            Alur Karantina Incoming, Validasi Stok QC &amp; Gudang Reject (PT SHI)
+            {t('inventory.quarantine.headerTitle')}
           </div>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Kepemilikan barang tetap milik <strong>Trading</strong>. Gudang PT SHI mengelola fisik di{' '}
+            {t('inventory.quarantine.headerSubPrefix')} <strong>Trading</strong>. {t('inventory.quarantine.headerSubMid')}{' '}
             <span className="font-mono">WH-SHI/Quarantine</span>,{' '}
-            <span className="font-mono">WH-SHI/RM</span>, dan{' '}
+            <span className="font-mono">WH-SHI/RM</span>, {t('inventory.quarantine.and')}{' '}
             <span className="font-mono">WH-SHI/Reject</span>.
           </p>
         </div>
@@ -408,7 +411,7 @@ export function OdooWarehouseQuarantineRejectView({
             search={search}
             onSearchChange={setSearch}
             accentColor={accentColor}
-            placeholder="Cari karantina, GR, QC, lot, reject, retur vendor..."
+            placeholder={t('inventory.quarantine.searchPlaceholder')}
             showFilters={false}
             showGroupBy={false}
             showFavorites={false}
@@ -424,7 +427,7 @@ export function OdooWarehouseQuarantineRejectView({
                 style={{ backgroundColor: accentColor }}
               >
                 <PackagePlus className="w-3.5 h-3.5" />
-                <span>Catat Goods Receipt (Karantina)</span>
+                <span>{t('inventory.quarantine.btnRecordGr')}</span>
               </button>
               <button
                 type="button"
@@ -432,7 +435,7 @@ export function OdooWarehouseQuarantineRejectView({
                 className="px-3 py-1.5 rounded border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold inline-flex items-center gap-1.5"
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
-                <span>Catat Reject Produksi / Internal</span>
+                <span>{t('inventory.quarantine.btnRecordReject')}</span>
               </button>
             </div>
           )}
@@ -444,27 +447,27 @@ export function OdooWarehouseQuarantineRejectView({
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800">
           <span className="inline-flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-amber-700" />
-            1. Goods Receipt Vendor → WH-SHI/Quarantine ({goodsReceipts.length} Dokumen)
+            {t('inventory.quarantine.sec1Title', { n: goodsReceipts.length })}
           </span>
           <button
             type="button"
             onClick={() => onJumpToApp('quality')}
             className="text-[11px] font-semibold text-[#017E84] hover:underline"
           >
-            Buka Antrean QC Incoming &rarr;
+            {t('inventory.quarantine.linkOpenQcIncoming')}
           </button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 px-4">No. GR</th>
-                <th className="py-2.5 px-4">Ref. PO &amp; Supplier</th>
-                <th className="py-2.5 px-4">Surat Jalan &amp; Tgl</th>
-                <th className="py-2.5 px-4">Owner</th>
-                <th className="py-2.5 px-4">Rincian Item &amp; Lot Karantina</th>
-                <th className="py-2.5 px-4">Status</th>
-                <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colGrNo')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colPoSupplier')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colDeliveryNoteDate')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colItemLot')}</th>
+                <th className="py-2.5 px-4">{t('common.status')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colWarehouseAction')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -481,10 +484,7 @@ export function OdooWarehouseQuarantineRejectView({
                 const missingQcLines = lines.some(
                   (l) => !linkedQcs.some((q) => q.grLineId === l.id)
                 );
-                const st = GR_STATUS_LABEL[gr.status] || {
-                  label: gr.status,
-                  tone: 'text-slate-600',
-                };
+                const st = getStateLabel(GR_STATUS_LABEL, gr.status, language);
                 return (
                   <tr key={gr.id} className="hover:bg-slate-50 align-top">
                     <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84] whitespace-nowrap">
@@ -513,7 +513,7 @@ export function OdooWarehouseQuarantineRejectView({
                           return (
                             <div key={line.id} className="text-[11px] flex items-center gap-2">
                               <span className="font-medium text-slate-800">
-                                {prod?.name || `Produk #${line.productId}`}
+                                {prod?.name || t('inventory.quarantine.productFallback', { id: line.productId })}
                               </span>
                               <span className="font-mono text-slate-500">
                                 ({line.lotNumber} · {lot?.warehouseLocation || gr.locationCode})
@@ -546,11 +546,11 @@ export function OdooWarehouseQuarantineRejectView({
                           {busyId === `create-qc-gr-${gr.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Buat Form QC Incoming</span>
+                          <span>{t('inventory.quarantine.btnCreateQcIncoming')}</span>
                         </button>
                       ) : linkedQcs.length > 0 ? (
                         <span className="text-[11px] text-emerald-700 font-medium">
-                          Form QC Terbit ({linkedQcs.length})
+                          {t('inventory.quarantine.qcIssuedCount', { n: linkedQcs.length })}
                         </span>
                       ) : (
                         <span className="text-[11px] text-slate-400">—</span>
@@ -566,16 +566,16 @@ export function OdooWarehouseQuarantineRejectView({
                       hasActiveFilter={Boolean(q)}
                       title={
                         q
-                          ? 'Tidak ada Goods Receipt yang cocok'
-                          : 'Belum ada Goods Receipt ke karantina'
+                          ? t('inventory.quarantine.emptyGrFiltered')
+                          : t('inventory.quarantine.emptyGr')
                       }
                       description={
                         q
                           ? undefined
-                          : 'Klik "Catat Goods Receipt (Karantina)" untuk menerima barang dari PO Vendor.'
+                          : t('inventory.quarantine.emptyGrHint')
                       }
                       onReset={() => setSearch('')}
-                      resetLabel="Reset Pencarian"
+                      resetLabel={t('common.resetSearch')}
                     />
                   </td>
                 </tr>
@@ -592,23 +592,23 @@ export function OdooWarehouseQuarantineRejectView({
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
           <span className="inline-flex items-center gap-2">
             <ArrowRightLeft className="w-4 h-4 text-indigo-700" />
-            2. Antrean Sortir QC (Lulus Bersyarat) — Input Hasil Sortir OK &amp; NG Gudang
+            {t('inventory.quarantine.sec2Title')}
           </span>
           <span className="text-[11px] font-normal text-slate-500">
-            {qcSortingRecords.length} Dokumen Sortir
+            {t('inventory.quarantine.sec2Count', { n: qcSortingRecords.length })}
           </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 px-4">No. Sortir</th>
-                <th className="py-2.5 px-4">Produk &amp; Instruksi QC</th>
-                <th className="py-2.5 px-4 text-right">Qty Sortir</th>
-                <th className="py-2.5 px-4 text-right">Qty OK (Lolos)</th>
-                <th className="py-2.5 px-4 text-right">Qty NG (Reject)</th>
-                <th className="py-2.5 px-4">Status</th>
-                <th className="py-2.5 px-4 text-right">Aksi Gudang</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colSortNo')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colProdInstr')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colQtySort')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colQtyOk')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colQtyNg')}</th>
+                <th className="py-2.5 px-4">{t('common.status')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colWarehouseAction')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -634,7 +634,7 @@ export function OdooWarehouseQuarantineRejectView({
                     </td>
                     <td className="py-2.5 px-4">
                       <div className="font-medium text-slate-900">
-                        {prod?.name || `Produk #${sr.productId}`}
+                        {prod?.name || t('inventory.quarantine.productFallback', { id: sr.productId })}
                       </div>
                       <div className="text-[11px] text-slate-500">{sr.notes || '-'}</div>
                     </td>
@@ -691,11 +691,11 @@ export function OdooWarehouseQuarantineRejectView({
                     </td>
                     <td className="py-2.5 px-4 text-[11px] font-semibold">
                       {sr.status === 'requested' ? (
-                        <span className="text-indigo-700">Menunggu Sortir Gudang</span>
+                        <span className="text-indigo-700">{t('inventory.quarantine.sortStatusRequested')}</span>
                       ) : sr.status === 'sorted_by_warehouse' ? (
-                        <span className="text-sky-700">Menunggu Konfirmasi QC</span>
+                        <span className="text-sky-700">{t('inventory.quarantine.sortStatusSorted')}</span>
                       ) : (
-                        <span className="text-emerald-700">Terkonfirmasi QC</span>
+                        <span className="text-emerald-700">{t('inventory.quarantine.sortStatusConfirmed')}</span>
                       )}
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -716,11 +716,13 @@ export function OdooWarehouseQuarantineRejectView({
                           {busyId === `sort-wh-${sr.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Kirim Hasil Sortir ke QC</span>
+                          <span>{t('inventory.quarantine.btnSendSortToQc')}</span>
                         </button>
                       ) : (
                         <span className="text-[11px] text-slate-400">
-                          {sr.status === 'sorted_by_warehouse' ? 'Menunggu QC' : 'Selesai'}
+                          {sr.status === 'sorted_by_warehouse'
+                            ? t('inventory.quarantine.waitingQcShort')
+                            : t('inventory.quarantine.doneShort')}
                         </span>
                       )}
                     </td>
@@ -734,11 +736,11 @@ export function OdooWarehouseQuarantineRejectView({
                       hasActiveFilter={Boolean(q)}
                       title={
                         q
-                          ? 'Tidak ada antrean sortir yang cocok'
-                          : 'Belum ada instruksi sortir dari tim QC'
+                          ? t('inventory.quarantine.emptySortFiltered')
+                          : t('inventory.quarantine.emptySort')
                       }
                       onReset={() => setSearch('')}
-                      resetLabel="Reset Pencarian"
+                      resetLabel={t('common.resetSearch')}
                     />
                   </td>
                 </tr>
@@ -755,24 +757,24 @@ export function OdooWarehouseQuarantineRejectView({
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800">
           <span className="inline-flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-emerald-700" />
-            3. Validasi Perpindahan Stok Hasil QC (WH-SHI/Quarantine → WH-SHI/RM &amp; WH-SHI/Reject)
+            {t('inventory.quarantine.sec3Title')}
           </span>
           <span className="text-[11px] font-normal text-slate-500 inline-flex items-center gap-1">
-            <Lock className="w-3 h-3" /> Keputusan QC terkunci &amp; tidak dapat diubah oleh Gudang
+            <Lock className="w-3 h-3" /> {t('inventory.quarantine.sec3LockHint')}
           </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 px-4">No. QC</th>
-                <th className="py-2.5 px-4">Ref. GR &amp; Produk</th>
-                <th className="py-2.5 px-4">Owner</th>
-                <th className="py-2.5 px-4">Keputusan QC (Terkunci)</th>
-                <th className="py-2.5 px-4 text-right">Lulus → RM</th>
-                <th className="py-2.5 px-4 text-right">Reject → Gudang Reject</th>
-                <th className="py-2.5 px-4">Status Alur</th>
-                <th className="py-2.5 px-4 text-right">Validasi Gudang</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colQcNo')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colGrProd')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colOwner')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colDecisionLocked')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colPassRm')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colRejectWh')}</th>
+                <th className="py-2.5 px-4">{t('inventory.quarantine.colFlowStatus')}</th>
+                <th className="py-2.5 px-4 text-right">{t('inventory.quarantine.colWhValidation')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -784,14 +786,8 @@ export function OdooWarehouseQuarantineRejectView({
                 const prod = productMap.get(qc.productId);
                 const gr = qc.grId ? grMap.get(qc.grId) : null;
                 const ownerCo = qc.ownerCompanyId ? companyMap.get(qc.ownerCompanyId) : null;
-                const decMeta = QC_INCOMING_DECISION_LABEL[qc.decision] || {
-                  label: qc.decision,
-                  tone: 'text-slate-600',
-                };
-                const wfMeta = QC_WORKFLOW_STATUS_LABEL[qc.workflowStatus] || {
-                  label: qc.workflowStatus,
-                  tone: 'text-slate-600',
-                };
+                const decMeta = getStateLabel(QC_INCOMING_DECISION_LABEL, qc.decision, language);
+                const wfMeta = getStateLabel(QC_WORKFLOW_STATUS_LABEL, qc.workflowStatus, language);
                 const canValidate = !isTradingCompany && qc.workflowStatus === 'finalized';
                 return (
                   <tr key={qc.id} className="hover:bg-slate-50">
@@ -800,7 +796,7 @@ export function OdooWarehouseQuarantineRejectView({
                     </td>
                     <td className="py-2.5 px-4">
                       <div className="font-medium text-slate-900">
-                        {prod?.name || `Produk #${qc.productId}`}
+                        {prod?.name || t('inventory.quarantine.productFallback', { id: qc.productId })}
                       </div>
                       <div className="text-[11px] font-mono text-slate-500">
                         {gr?.grNumber || '-'} · Lot {qc.lotId ? lotMap.get(qc.lotId)?.lotNumber : '-'}
@@ -817,7 +813,7 @@ export function OdooWarehouseQuarantineRejectView({
                       </span>
                       {qc.decisionLocked && (
                         <span className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-slate-500">
-                          <Lock className="w-2.5 h-2.5" /> Locked
+                          <Lock className="w-2.5 h-2.5" /> {t('inventory.quarantine.lockedBadge')}
                         </span>
                       )}
                     </td>
@@ -844,14 +840,14 @@ export function OdooWarehouseQuarantineRejectView({
                           {busyId === `val-qc-stock-${qc.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Validasi Pindah Stok</span>
+                          <span>{t('inventory.quarantine.btnValidateMove')}</span>
                         </button>
                       ) : qc.workflowStatus === 'stock_validated' ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Tervalidasi
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {t('inventory.quarantine.validatedBadge')}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-slate-400">Menunggu Keputusan QC</span>
+                        <span className="text-[11px] text-slate-400">{t('inventory.quarantine.waitingQcDecision')}</span>
                       )}
                     </td>
                   </tr>
@@ -864,11 +860,11 @@ export function OdooWarehouseQuarantineRejectView({
                       hasActiveFilter={Boolean(q)}
                       title={
                         q
-                          ? 'Tidak ada dokumen QC Incoming yang cocok'
-                          : 'Belum ada dokumen QC Incoming yang menunggu validasi stok Gudang'
+                          ? t('inventory.quarantine.emptyQcFiltered')
+                          : t('inventory.quarantine.emptyQc')
                       }
                       onReset={() => setSearch('')}
-                      resetLabel="Reset Pencarian"
+                      resetLabel={t('common.resetSearch')}
                     />
                   </td>
                 </tr>
@@ -887,15 +883,15 @@ export function OdooWarehouseQuarantineRejectView({
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-800 inline-flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-700" />
-              4A. Stok Gudang Reject (WH-SHI/Reject)
+              {t('inventory.quarantine.sec4aTitle')}
             </span>
             <div className="flex items-center gap-1 text-[11px]">
               {(
                 [
-                  { k: 'all', label: 'Semua' },
-                  { k: 'incoming', label: 'Incoming' },
-                  { k: 'production', label: 'Produksi' },
-                  { k: 'internal', label: 'Internal' },
+                  { k: 'all', label: t('inventory.quarantine.tabAll') },
+                  { k: 'incoming', label: t('inventory.quarantine.tabIncoming') },
+                  { k: 'production', label: t('inventory.quarantine.tabProduction') },
+                  { k: 'internal', label: t('inventory.quarantine.tabInternal') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -917,12 +913,12 @@ export function OdooWarehouseQuarantineRejectView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2 px-3">No. Reject</th>
-                  <th className="py-2 px-3">Sumber</th>
-                  <th className="py-2 px-3">Produk &amp; Owner</th>
-                  <th className="py-2 px-3 text-right">Total</th>
-                  <th className="py-2 px-3 text-right">Diretur</th>
-                  <th className="py-2 px-3 text-right">Sisa</th>
+                  <th className="py-2 px-3">{t('inventory.quarantine.colRejectNo')}</th>
+                  <th className="py-2 px-3">{t('inventory.quarantine.colSource')}</th>
+                  <th className="py-2 px-3">{t('inventory.quarantine.colProdOwner')}</th>
+                  <th className="py-2 px-3 text-right">{t('inventory.quarantine.colTotal')}</th>
+                  <th className="py-2 px-3 text-right">{t('inventory.quarantine.colReturned')}</th>
+                  <th className="py-2 px-3 text-right">{t('inventory.quarantine.colRemaining')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -933,10 +929,7 @@ export function OdooWarehouseQuarantineRejectView({
                 {filteredRejects.map((rej) => {
                   const prod = productMap.get(rej.productId);
                   const ownerCo = rej.ownerCompanyId ? companyMap.get(rej.ownerCompanyId) : null;
-                  const srcMeta = REJECT_SOURCE_LABEL[rej.rejectSource] || {
-                    label: rej.rejectSource,
-                    tone: 'text-slate-600',
-                  };
+                  const srcMeta = getStateLabel(REJECT_SOURCE_LABEL, rej.rejectSource, language);
                   return (
                     <tr key={rej.id} className="hover:bg-slate-50">
                       <td className="py-2 px-3 font-mono font-semibold text-rose-700">
@@ -949,10 +942,10 @@ export function OdooWarehouseQuarantineRejectView({
                       </td>
                       <td className="py-2 px-3">
                         <div className="font-medium text-slate-900">
-                          {prod?.name || `Produk #${rej.productId}`}
+                          {prod?.name || t('inventory.quarantine.productFallback', { id: rej.productId })}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Owner: {ownerCo?.shortName || 'SHI'} · {rej.reason || '-'}
+                          {t('inventory.quarantine.colOwner')}: {ownerCo?.shortName || 'SHI'} · {rej.reason || '-'}
                         </div>
                       </td>
                       <td className="py-2 px-3 text-right font-mono">{formatQty(rej.qtyRejected)}</td>
@@ -972,14 +965,14 @@ export function OdooWarehouseQuarantineRejectView({
                         hasActiveFilter={Boolean(q) || rejectSourceFilter !== 'all'}
                         title={
                           q || rejectSourceFilter !== 'all'
-                            ? 'Tidak ada stok reject yang cocok'
-                            : 'Tidak ada stok pada Gudang Reject'
+                            ? t('inventory.quarantine.emptyRejectFiltered')
+                            : t('inventory.quarantine.emptyReject')
                         }
                         onReset={() => {
                           setSearch('');
                           setRejectSourceFilter('all');
                         }}
-                        resetLabel="Reset Pencarian & Filter"
+                        resetLabel={t('inventory.quarantine.resetSearchFilter')}
                       />
                     </td>
                   </tr>
@@ -996,14 +989,14 @@ export function OdooWarehouseQuarantineRejectView({
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-800 inline-flex items-center gap-2">
               <Truck className="w-4 h-4 text-[#017E84]" />
-              4B. Validasi Pickup Fisik Retur Vendor (Parsial / Penuh)
+              {t('inventory.quarantine.sec4bTitle')}
             </span>
             <button
               type="button"
               onClick={() => onJumpToApp('purchase')}
               className="text-[11px] font-semibold text-[#017E84] hover:underline"
             >
-              Koordinasi Purchasing &rarr;
+              {t('inventory.quarantine.linkPurchasing')}
             </button>
           </div>
           <div className="divide-y divide-slate-200 text-xs">
@@ -1017,10 +1010,7 @@ export function OdooWarehouseQuarantineRejectView({
               const po = poMap.get(vr.poId);
               const sup = partnerMap.get(vr.supplierId);
               const lines = vendorReturnLines.filter((l) => l.vendorReturnId === vr.id);
-              const st = VENDOR_RETURN_STATUS_LABEL[vr.status] || {
-                label: vr.status,
-                tone: 'text-slate-600',
-              };
+              const st = getStateLabel(VENDOR_RETURN_STATUS_LABEL, vr.status, language);
               const canPickup =
                 !isTradingCompany &&
                 (vr.status === 'waiting_pickup' || vr.status === 'partially_returned');
@@ -1031,7 +1021,7 @@ export function OdooWarehouseQuarantineRejectView({
                     <div>
                       <span className="font-mono font-bold text-[#017E84]">{vr.returnNumber}</span>
                       <span className="mx-2 text-slate-300">|</span>
-                      <span className="font-medium text-slate-900">{sup?.name || 'Vendor'}</span>
+                      <span className="font-medium text-slate-900">{sup?.name || t('inventory.quarantine.vendorFallback')}</span>
                       <span className="ml-2 text-[11px] font-mono text-slate-500">
                         ({po?.poNumber || `PO #${vr.poId}`})
                       </span>
@@ -1041,7 +1031,7 @@ export function OdooWarehouseQuarantineRejectView({
 
                   {vr.pickupScheduledDate && (
                     <div className="text-[11px] text-slate-600">
-                      Jadwal Pickup: <strong className="font-mono">{vr.pickupScheduledDate}</strong>
+                      {t('inventory.quarantine.pickupSchedule')} <strong className="font-mono">{vr.pickupScheduledDate}</strong>
                       {vr.vendorContactNotes ? ` · ${vr.vendorContactNotes}` : ''}
                     </div>
                   )}
@@ -1063,11 +1053,11 @@ export function OdooWarehouseQuarantineRejectView({
                         >
                           <div>
                             <div className="font-medium text-slate-800">
-                              {prod?.name || `Produk #${line.productId}`}
+                              {prod?.name || t('inventory.quarantine.productFallback', { id: line.productId })}
                             </div>
                             <div className="font-mono text-slate-500">
-                              Diambil: {formatQty(line.qtyPickedUp)} /{' '}
-                              {formatQty(line.qtyPlannedReturn)} {prod?.uom} · Sisa:{' '}
+                              {t('inventory.quarantine.pickedUp')} {formatQty(line.qtyPickedUp)} /{' '}
+                              {formatQty(line.qtyPlannedReturn)} {prod?.uom} · {t('inventory.quarantine.remaining')}{' '}
                               <strong className="text-rose-700">{formatQty(remaining)}</strong>
                             </div>
                           </div>
@@ -1099,7 +1089,7 @@ export function OdooWarehouseQuarantineRejectView({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <input
                         type="text"
-                        placeholder="Catatan serah terima pickup..."
+                        placeholder={t('inventory.quarantine.pickupNotePlaceholder')}
                         value={pickupNoteMap[vr.id] || ''}
                         onChange={(e) =>
                           setPickupNoteMap((prev) => ({ ...prev, [vr.id]: e.target.value }))
@@ -1138,7 +1128,7 @@ export function OdooWarehouseQuarantineRejectView({
                         {busyId === `pickup-vr-${vr.id}` && (
                           <Loader2 className="w-3 h-3 animate-spin" />
                         )}
-                        <span>Validasi Pickup Vendor</span>
+                        <span>{t('inventory.quarantine.btnValidatePickup')}</span>
                       </button>
                     </div>
                   )}
@@ -1150,11 +1140,11 @@ export function OdooWarehouseQuarantineRejectView({
                 hasActiveFilter={Boolean(q)}
                 title={
                   q
-                    ? 'Tidak ada dokumen retur vendor yang cocok'
-                    : 'Belum ada dokumen Retur Vendor dari reject incoming'
+                    ? t('inventory.quarantine.emptyVrFiltered')
+                    : t('inventory.quarantine.emptyVr')
                 }
                 onReset={() => setSearch('')}
-                resetLabel="Reset Pencarian"
+                resetLabel={t('common.resetSearch')}
               />
             )}
               </>
@@ -1169,7 +1159,7 @@ export function OdooWarehouseQuarantineRejectView({
           <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-2xl overflow-hidden text-xs">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Catat Goods Receipt Vendor → WH-SHI/Quarantine
+                {t('inventory.quarantine.grModalTitle')}
               </h3>
               <button
                 type="button"
@@ -1181,15 +1171,15 @@ export function OdooWarehouseQuarantineRejectView({
             </div>
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
               <div className="bg-amber-50 border border-amber-200 rounded p-3 text-[11px] text-amber-900">
-                Barang yang diterima akan masuk lokasi <strong>WH-SHI/Quarantine</strong> (status
-                karantina, <strong>belum available</strong> untuk produksi) dengan kepemilikan tetap
-                milik <strong>Trading</strong>.
+                {t('inventory.quarantine.grModalInfo1')} <strong>WH-SHI/Quarantine</strong> {t('inventory.quarantine.grModalInfo2')}{' '}
+                <strong>{t('inventory.quarantine.grModalInfo3')}</strong> {t('inventory.quarantine.grModalInfo4')}{' '}
+                <strong>Trading</strong>.
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Purchase Order Vendor
+                    {t('inventory.quarantine.grPoLabel')}
                   </label>
                   <select
                     value={grPoId}
@@ -1197,18 +1187,18 @@ export function OdooWarehouseQuarantineRejectView({
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                   >
                     {receivablePos.length === 0 && (
-                      <option value={0}>-- Tidak ada PO Ordered yang siap diterima --</option>
+                      <option value={0}>{t('inventory.quarantine.grNoPo')}</option>
                     )}
                     {receivablePos.map((po) => (
                       <option key={po.id} value={po.id}>
-                        {po.poNumber} — {partnerMap.get(po.supplierId)?.name || 'Vendor'}
+                        {po.poNumber} — {partnerMap.get(po.supplierId)?.name || t('inventory.quarantine.vendorFallback')}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Tanggal Terima
+                    {t('inventory.quarantine.grDateLabel')}
                   </label>
                   <input
                     type="date"
@@ -1222,23 +1212,23 @@ export function OdooWarehouseQuarantineRejectView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    No. Surat Jalan Vendor
+                    {t('inventory.quarantine.grSjLabel')}
                   </label>
                   <input
                     type="text"
                     value={grVendorSj}
                     onChange={(e) => setGrVendorSj(e.target.value)}
-                    placeholder="Misal: SJ-VND-2026-001"
+                    placeholder={t('inventory.quarantine.grSjPlaceholder')}
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Catatan</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.grNotesLabel')}</label>
                   <input
                     type="text"
                     value={grNotes}
                     onChange={(e) => setGrNotes(e.target.value)}
-                    placeholder="Kondisi segel & kemasan saat tiba"
+                    placeholder={t('inventory.quarantine.grNotesPlaceholder')}
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                   />
                 </div>
@@ -1249,11 +1239,11 @@ export function OdooWarehouseQuarantineRejectView({
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                        <th className="py-2 px-3">Item Bahan</th>
-                        <th className="py-2 px-3 text-right">Sisa PO</th>
-                        <th className="py-2 px-3 text-right">Qty Terima (Parsial/Penuh)</th>
-                        <th className="py-2 px-3">No. Lot</th>
-                        <th className="py-2 px-3">Expired</th>
+                        <th className="py-2 px-3">{t('inventory.quarantine.colMaterialItem')}</th>
+                        <th className="py-2 px-3 text-right">{t('inventory.quarantine.colPoRemaining')}</th>
+                        <th className="py-2 px-3 text-right">{t('inventory.quarantine.colQtyReceive')}</th>
+                        <th className="py-2 px-3">{t('inventory.quarantine.colLotNo')}</th>
+                        <th className="py-2 px-3">{t('inventory.quarantine.colExpired')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1328,7 +1318,7 @@ export function OdooWarehouseQuarantineRejectView({
                   className="accent-[#2E7D32]"
                 />
                 <span className="font-medium text-slate-700">
-                  Langsung terbitkan Form QC Incoming saat GR disimpan
+                  {t('inventory.quarantine.grAutoQcLabel')}
                 </span>
               </label>
             </div>
@@ -1338,7 +1328,7 @@ export function OdooWarehouseQuarantineRejectView({
                 onClick={() => setShowGrModal(false)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1370,7 +1360,7 @@ export function OdooWarehouseQuarantineRejectView({
                 style={{ backgroundColor: accentColor }}
               >
                 {busyId === 'create-gr' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Simpan GR ke Karantina</span>
+                <span>{t('inventory.quarantine.btnSaveGr')}</span>
               </button>
             </div>
           </div>
@@ -1383,7 +1373,7 @@ export function OdooWarehouseQuarantineRejectView({
           <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-md overflow-hidden text-xs">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
-                Catat Stok ke Gudang Reject (WH-SHI/Reject)
+                {t('inventory.quarantine.rejModalTitle')}
               </h3>
               <button
                 type="button"
@@ -1396,7 +1386,7 @@ export function OdooWarehouseQuarantineRejectView({
             <div className="p-5 space-y-3">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Klasifikasi Sumber Reject
+                  {t('inventory.quarantine.rejSourceLabel')}
                 </label>
                 <select
                   value={manualRejectSource}
@@ -1405,12 +1395,12 @@ export function OdooWarehouseQuarantineRejectView({
                   }
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                 >
-                  <option value="production">Reject Produksi</option>
-                  <option value="internal">Reject Internal Gudang</option>
+                  <option value="production">{t('inventory.quarantine.rejSourceProd')}</option>
+                  <option value="internal">{t('inventory.quarantine.rejSourceInternal')}</option>
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Produk / Bahan</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.rejProductLabel')}</label>
                 <select
                   value={manualRejectProductId}
                   onChange={(e) => setManualRejectProductId(Number(e.target.value))}
@@ -1425,14 +1415,14 @@ export function OdooWarehouseQuarantineRejectView({
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Lot Sumber (Opsional)
+                  {t('inventory.quarantine.rejLotLabel')}
                 </label>
                 <select
                   value={manualRejectLotId}
                   onChange={(e) => setManualRejectLotId(e.target.value)}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                 >
-                  <option value="">-- Tanpa Potong Lot Spesifik --</option>
+                  <option value="">{t('inventory.quarantine.rejNoLotOpt')}</option>
                   {data.stockLots
                     .filter(
                       (l) =>
@@ -1448,7 +1438,7 @@ export function OdooWarehouseQuarantineRejectView({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Kuantitas Reject</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.rejQtyLabel')}</label>
                 <input
                   type="number"
                   min={0.01}
@@ -1459,12 +1449,12 @@ export function OdooWarehouseQuarantineRejectView({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Alasan Reject</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('inventory.quarantine.rejReasonLabel')}</label>
                 <input
                   type="text"
                   value={manualRejectReason}
                   onChange={(e) => setManualRejectReason(e.target.value)}
-                  placeholder="Kemasan bocor / rusak saat penyimpanan"
+                  placeholder={t('inventory.quarantine.rejReasonPlaceholder')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                 />
               </div>
@@ -1475,7 +1465,7 @@ export function OdooWarehouseQuarantineRejectView({
                 onClick={() => setShowManualRejectModal(false)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1499,7 +1489,7 @@ export function OdooWarehouseQuarantineRejectView({
                 {busyId === 'create-manual-reject' && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Simpan ke Gudang Reject</span>
+                <span>{t('inventory.quarantine.btnSaveRej')}</span>
               </button>
             </div>
           </div>

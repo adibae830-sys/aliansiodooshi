@@ -33,6 +33,7 @@ import {
 import {
   formatDate,
   formatQty,
+  getStateLabel,
   QC_INCOMING_DECISION_LABEL,
   QC_WORKFLOW_STATUS_LABEL,
 } from '../../lib/format';
@@ -118,36 +119,36 @@ interface OdooQualityViewProps {
   onJumpToApp: (app: OdooAppKey) => void;
 }
 
-const OP_LABELS: Record<string, string> = {
-  receipts: 'Penerimaan',
-  manufacturing: 'Manufaktur',
-  deliveries: 'Pengiriman',
+const OP_LABEL_KEYS: Record<string, string> = {
+  receipts: 'quality.op.receipts',
+  manufacturing: 'quality.op.manufacturing',
+  deliveries: 'quality.op.deliveries',
 };
 
-const TEST_LABELS: Record<string, string> = {
-  pass_fail: 'Lulus - Gagal',
-  measure: 'Ukur',
-  instructions: 'Instruksi',
+const TEST_LABEL_KEYS: Record<string, string> = {
+  pass_fail: 'quality.test.pass_fail',
+  measure: 'quality.test.measure',
+  instructions: 'quality.test.instructions',
 };
 
-const CHECK_STATE_META: Record<string, { label: string; cls: string }> = {
-  todo: { label: 'Perlu Dicek', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
-  passed: { label: 'Lulus', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-  failed: { label: 'Gagal', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
+const CHECK_STATE_META: Record<string, { labelKey: string; cls: string }> = {
+  todo: { labelKey: 'quality.state.todo', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
+  passed: { labelKey: 'quality.state.passed', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  failed: { labelKey: 'quality.state.failed', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
 };
 
-const ALERT_STAGES: Array<{ key: 'new' | 'confirmed' | 'progress' | 'solved'; label: string }> = [
-  { key: 'new', label: 'Baru' },
-  { key: 'confirmed', label: 'Dikonfirmasi' },
-  { key: 'progress', label: 'Tindakan Berjalan' },
-  { key: 'solved', label: 'Diselesaikan' },
+const ALERT_STAGES: Array<{ key: 'new' | 'confirmed' | 'progress' | 'solved'; labelKey: string }> = [
+  { key: 'new', labelKey: 'quality.alertStage.new' },
+  { key: 'confirmed', labelKey: 'quality.alertStage.confirmed' },
+  { key: 'progress', labelKey: 'quality.alertStage.progress' },
+  { key: 'solved', labelKey: 'quality.alertStage.solved' },
 ];
 
-const LOT_QC_META: Record<string, { label: string; cls: string }> = {
-  passed: { label: 'Lolos QC', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-  quarantine: { label: 'Karantina', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
-  rejected: { label: 'Ditolak / Reject', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
-  pending: { label: 'Menunggu QC', cls: 'text-slate-700 bg-slate-100 border-slate-200' },
+const LOT_QC_META: Record<string, { labelKey: string; cls: string }> = {
+  passed: { labelKey: 'quality.lotQc.passed', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  quarantine: { labelKey: 'quality.lotQc.quarantine', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
+  rejected: { labelKey: 'quality.lotQc.rejected', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
+  pending: { labelKey: 'quality.lotQc.pending', cls: 'text-slate-700 bg-slate-100 border-slate-200' },
 };
 
 export function OdooQualityView({
@@ -170,7 +171,7 @@ export function OdooQualityView({
   onConfirmQcSorting,
   onJumpToApp,
 }: OdooQualityViewProps) {
-  useI18n();
+  const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const quality = data.quality || {
     controlPoints: [],
@@ -482,19 +483,19 @@ export function OdooQualityView({
 
   const checkExportFields = useMemo<Array<ExportDialogField<QualityCheck>>>(
     () => [
-      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (c) => c.reference },
-      { id: 'title', label: 'Judul', defaultSelected: true, getter: (c) => c.title },
-      { id: 'product', label: 'Produk', defaultSelected: true, getter: (c) => productMap.get(c.productId)?.name || '' },
+      { id: 'reference', label: t('quality.common.reference'), defaultSelected: true, getter: (c) => c.reference },
+      { id: 'title', label: t('quality.alerts.colTitle'), defaultSelected: true, getter: (c) => c.title },
+      { id: 'product', label: t('quality.common.product'), defaultSelected: true, getter: (c) => productMap.get(c.productId)?.name || '' },
       { id: 'lot', label: 'Lot', defaultSelected: true, getter: (c) => (c.lotId ? lotMap.get(c.lotId)?.lotNumber || '' : '') },
-      { id: 'sourceDoc', label: 'Dokumen', defaultSelected: true, getter: (c) => c.sourceDoc },
-      { id: 'operationType', label: 'Operasi', defaultSelected: true, getter: (c) => OP_LABELS[c.operationType] || c.operationType },
-      { id: 'testType', label: 'Tipe Uji', defaultSelected: true, getter: (c) => TEST_LABELS[c.testType] || c.testType },
-      { id: 'measureValue', label: 'Nilai', defaultSelected: true, getter: (c) => c.measureValue ?? '' },
-      { id: 'uom', label: 'Satuan', defaultSelected: true, getter: (c) => c.uom },
-      { id: 'state', label: 'Status', defaultSelected: true, getter: (c) => CHECK_STATE_META[c.state]?.label || c.state },
-      { id: 'date', label: 'Tanggal', defaultSelected: true, getter: (c) => c.checkedAt || c.createdAt },
+      { id: 'sourceDoc', label: t('quality.common.document'), defaultSelected: true, getter: (c) => c.sourceDoc },
+      { id: 'operationType', label: t('quality.common.operation'), defaultSelected: true, getter: (c) => (OP_LABEL_KEYS[c.operationType] ? t(OP_LABEL_KEYS[c.operationType]) : c.operationType) },
+      { id: 'testType', label: t('quality.common.testType'), defaultSelected: true, getter: (c) => (TEST_LABEL_KEYS[c.testType] ? t(TEST_LABEL_KEYS[c.testType]) : c.testType) },
+      { id: 'measureValue', label: t('common.value'), defaultSelected: true, getter: (c) => c.measureValue ?? '' },
+      { id: 'uom', label: t('quality.common.uom'), defaultSelected: true, getter: (c) => c.uom },
+      { id: 'state', label: t('common.status'), defaultSelected: true, getter: (c) => (CHECK_STATE_META[c.state] ? t(CHECK_STATE_META[c.state].labelKey) : c.state) },
+      { id: 'date', label: t('common.date'), defaultSelected: true, getter: (c) => c.checkedAt || c.createdAt },
     ],
-    [productMap, lotMap]
+    [productMap, lotMap, t]
   );
 
   return (
@@ -506,7 +507,7 @@ export function OdooQualityView({
         <div className="flex-1 flex flex-col">
           <div className="erp-sticky-controlbar border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <h1 className="text-sm font-semibold text-slate-900">Gambaran Umum Kualitas CPOBAB</h1>
+              <h1 className="text-sm font-semibold text-slate-900">{t('quality.overview.title')}</h1>
               <button
                 type="button"
                 onClick={() => {
@@ -516,7 +517,7 @@ export function OdooQualityView({
                 className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
                 style={{ backgroundColor: accentColor }}
               >
-                <Plus className="w-3.5 h-3.5" /> Pemeriksaan Baru
+                <Plus className="w-3.5 h-3.5" /> {t('quality.overview.btnNewCheck')}
               </button>
               <button
                 type="button"
@@ -536,7 +537,7 @@ export function OdooQualityView({
                 }}
                 className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded"
               >
-                + Titik Kontrol
+                {t('quality.overview.btnNewQcp')}
               </button>
             </div>
 
@@ -547,7 +548,7 @@ export function OdooQualityView({
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busyId === 'sync-qc' ? 'animate-spin' : ''}`} />
-              {busyId === 'sync-qc' ? 'Menyinkronkan...' : 'Sinkronkan dari MO / PO / DO'}
+              {busyId === 'sync-qc' ? t('common.syncing') : t('quality.overview.btnSync')}
             </button>
           </div>
 
@@ -561,8 +562,8 @@ export function OdooQualityView({
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-bold text-slate-900">QC Incoming &amp; Sortir</div>
-                    <div className="text-xs text-slate-500 mt-0.5">GR Karantina &amp; 4 Keputusan</div>
+                    <div className="text-sm font-bold text-slate-900">{t('quality.overview.cardIncomingTitle')}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{t('quality.overview.cardIncomingSub')}</div>
                   </div>
                   <ClipboardCheck className="w-4 h-4 text-indigo-700" />
                 </div>
@@ -570,7 +571,7 @@ export function OdooQualityView({
                   <span className="text-2xl font-bold tabular-nums text-indigo-700">
                     {incomingQcTodoCount}
                   </span>
-                  <span className="text-xs text-slate-500">Antrean QC Incoming</span>
+                  <span className="text-xs text-slate-500">{t('quality.overview.cardIncomingBadge')}</span>
                 </div>
               </button>
 
@@ -581,14 +582,14 @@ export function OdooQualityView({
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-bold text-slate-900">Inspeksi Bahan Masuk</div>
-                    <div className="text-xs text-slate-500 mt-0.5">PO Supplier &amp; Bahan Klien</div>
+                    <div className="text-sm font-bold text-slate-900">{t('quality.overview.cardReceiptsTitle')}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{t('quality.overview.cardReceiptsSub')}</div>
                   </div>
                   <ClipboardCheck className="w-4 h-4 text-[#017E84]" />
                 </div>
                 <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
                   <span className="text-2xl font-bold tabular-nums text-slate-900">{receiptTodo}</span>
-                  <span className="text-xs text-slate-500">Perlu Diperiksa</span>
+                  <span className="text-xs text-slate-500">{t('quality.overview.cardReceiptsBadge')}</span>
                 </div>
               </button>
 
@@ -599,14 +600,14 @@ export function OdooQualityView({
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-bold text-slate-900">QC Proses &amp; Batch</div>
-                    <div className="text-xs text-slate-500 mt-0.5">IPC &amp; Uji Lab CPOBAB</div>
+                    <div className="text-sm font-bold text-slate-900">{t('quality.overview.cardMfgTitle')}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{t('quality.overview.cardMfgSub')}</div>
                   </div>
                   <FlaskConical className="w-4 h-4 text-[#2E7D32]" />
                 </div>
                 <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
                   <span className="text-2xl font-bold tabular-nums text-slate-900">{mfgTodo}</span>
-                  <span className="text-xs text-slate-500">Batch Menunggu</span>
+                  <span className="text-xs text-slate-500">{t('quality.overview.cardMfgBadge')}</span>
                 </div>
               </button>
 
@@ -617,14 +618,14 @@ export function OdooQualityView({
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-bold text-slate-900">QC Pengiriman (DO)</div>
-                    <div className="text-xs text-slate-500 mt-0.5">Release Barang Jadi</div>
+                    <div className="text-sm font-bold text-slate-900">{t('quality.overview.cardDeliveryTitle')}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{t('quality.overview.cardDeliverySub')}</div>
                   </div>
                   <ShieldCheck className="w-4 h-4 text-[#017E84]" />
                 </div>
                 <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
                   <span className="text-2xl font-bold tabular-nums text-slate-900">{deliveryTodo}</span>
-                  <span className="text-xs text-slate-500">Siap Inspeksi DO</span>
+                  <span className="text-xs text-slate-500">{t('quality.overview.cardDeliveryBadge')}</span>
                 </div>
               </button>
 
@@ -635,14 +636,14 @@ export function OdooQualityView({
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-sm font-bold text-slate-900">Peringatan Kualitas</div>
-                    <div className="text-xs text-slate-500 mt-0.5">Deviasi &amp; CAPA Aktif</div>
+                    <div className="text-sm font-bold text-slate-900">{t('quality.overview.cardAlertsTitle')}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{t('quality.overview.cardAlertsSub')}</div>
                   </div>
                   <AlertTriangle className="w-4 h-4 text-amber-600" />
                 </div>
                 <div className="flex items-baseline justify-between border-t border-slate-100 pt-3">
                   <span className="text-2xl font-bold tabular-nums text-amber-700">{openAlertsCount}</span>
-                  <span className="text-xs text-slate-500">Peringatan Terbuka</span>
+                  <span className="text-xs text-slate-500">{t('quality.overview.cardAlertsBadge')}</span>
                 </div>
               </button>
             </div>
@@ -653,7 +654,7 @@ export function OdooQualityView({
                 <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
                   <div>
                     <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                      Antrean Pemeriksaan Kualitas Terbaru
+                      {t('quality.overview.recentTitle')}
                     </h2>
                   </div>
                   <button
@@ -662,16 +663,16 @@ export function OdooQualityView({
                     className="text-xs font-semibold hover:underline"
                     style={{ color: accentColor }}
                   >
-                    Lihat Semua ({quality.checks.length}) &rarr;
+                    {t('quality.overview.viewAll', { n: quality.checks.length })} &rarr;
                   </button>
                 </div>
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">Referensi</th>
-                      <th className="py-2.5 px-4">Produk &amp; Dokumen</th>
-                      <th className="py-2.5 px-4">Operasi</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">{t('quality.common.reference')}</th>
+                      <th className="py-2.5 px-4">{t('quality.overview.colProductDoc')}</th>
+                      <th className="py-2.5 px-4">{t('quality.common.operation')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -699,11 +700,11 @@ export function OdooQualityView({
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-slate-600">
-                            {OP_LABELS[chk.operationType] || chk.operationType}
+                            {OP_LABEL_KEYS[chk.operationType] ? t(OP_LABEL_KEYS[chk.operationType]) : chk.operationType}
                           </td>
                           <td className="py-2.5 px-4">
                             <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${st.cls}`}>
-                              {st.label}
+                              {t(st.labelKey)}
                             </span>
                           </td>
                         </tr>
@@ -712,7 +713,7 @@ export function OdooQualityView({
                     {quality.checks.length === 0 && (
                       <tr>
                         <td colSpan={4} className="py-8 text-center text-slate-500">
-                          Belum ada pemeriksaan kualitas. Klik &quot;Sinkronkan dari MO / PO / DO&quot;.
+                          {t('quality.overview.emptyChecks')}
                         </td>
                       </tr>
                     )}
@@ -723,29 +724,29 @@ export function OdooQualityView({
               <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between space-y-4">
                 <div>
                   <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700 mb-3">
-                    Ringkasan Kelulusan &amp; Karantina
+                    {t('quality.overview.summaryTitle')}
                   </h2>
                   <div className="space-y-2.5 text-xs">
                     <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                      <span className="text-slate-600">Titik Kontrol Aktif (QCP)</span>
+                      <span className="text-slate-600">{t('quality.overview.sumActiveQcp')}</span>
                       <span className="font-bold tabular-nums text-slate-900">
                         {quality.controlPoints.filter((q) => q.isActive).length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                      <span className="text-slate-600">Pemeriksaan Lulus</span>
+                      <span className="text-slate-600">{t('quality.overview.sumPassed')}</span>
                       <span className="font-bold tabular-nums text-emerald-700">
                         {quality.checks.filter((c) => c.state === 'passed').length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                      <span className="text-slate-600">Pemeriksaan Gagal</span>
+                      <span className="text-slate-600">{t('quality.overview.sumFailed')}</span>
                       <span className="font-bold tabular-nums text-rose-700">
                         {quality.checks.filter((c) => c.state === 'failed').length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-1.5">
-                      <span className="text-slate-600">Lot Dalam Karantina / Ditolak</span>
+                      <span className="text-slate-600">{t('quality.overview.sumQuarantineLots')}</span>
                       <span className="font-bold tabular-nums text-amber-700">
                         {
                           data.stockLots.filter(
@@ -763,14 +764,14 @@ export function OdooQualityView({
                     onClick={() => navigateSub('lot_qc')}
                     className="w-full py-2 px-3 border border-slate-300 bg-white hover:bg-slate-50 rounded text-xs font-semibold text-slate-700"
                   >
-                    Kelola Status QC Lot &amp; Karantina
+                    {t('quality.overview.btnManageLots')}
                   </button>
                   <button
                     type="button"
                     onClick={() => onJumpToApp('manufacturing')}
                     className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 rounded text-xs font-medium text-slate-700"
                   >
-                    Buka Modul Manufaktur &rarr;
+                    {t('quality.overview.btnOpenMfg')} &rarr;
                   </button>
                 </div>
               </div>
@@ -797,11 +798,11 @@ export function OdooQualityView({
                     className="font-semibold hover:underline inline-flex items-center gap-1"
                     style={{ color: accentColor }}
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" /> Titik Kontrol Kualitas
+                    <ArrowLeft className="w-3.5 h-3.5" /> {t('quality.qcp.title')}
                   </button>
                   <span className="text-slate-400">/</span>
                   <span className="font-semibold text-slate-800">
-                    {editingQcp.code || 'Baru'}
+                    {editingQcp.code || t('quality.common.new')}
                   </span>
                 </div>
 
@@ -809,7 +810,7 @@ export function OdooQualityView({
                   <div className="flex items-center gap-2">
                     {confirmDeleteQcpId === editingQcp.id ? (
                       <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded text-xs">
-                        <span className="text-rose-800 font-medium">Hapus QCP?</span>
+                        <span className="text-rose-800 font-medium">{t('quality.qcp.confirmDelete')}</span>
                         <button
                           type="button"
                           onClick={async () => {
@@ -819,14 +820,14 @@ export function OdooQualityView({
                           }}
                           className="px-2 py-0.5 bg-rose-700 text-white rounded font-semibold"
                         >
-                          Ya
+                          {t('common.yes')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteQcpId(null)}
                           className="px-2 py-0.5 bg-white border border-slate-300 rounded text-slate-700"
                         >
-                          Batal
+                          {t('common.cancel')}
                         </button>
                       </div>
                     ) : (
@@ -835,7 +836,7 @@ export function OdooQualityView({
                         onClick={() => setConfirmDeleteQcpId(editingQcp.id!)}
                         className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 rounded text-xs font-medium inline-flex items-center gap-1"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Hapus
+                        <Trash2 className="w-3.5 h-3.5" /> {t('common.delete')}
                       </button>
                     )}
                   </div>
@@ -858,14 +859,14 @@ export function OdooQualityView({
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
                     <div className="flex-1 min-w-[260px]">
                       <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                        Judul Titik Kontrol Kualitas (QCP)
+                        {t('quality.qcp.fieldTitle')}
                       </label>
                       <input
                         required
                         type="text"
                         value={editingQcp.title || ''}
                         onChange={(e) => setEditingQcp({ ...editingQcp, title: e.target.value })}
-                        placeholder="Misal: Uji Kadar Air & Organoleptik Simplisia"
+                        placeholder={t('quality.qcp.titlePlaceholder')}
                         className="w-full text-base font-bold text-slate-900 border-b border-slate-300 focus:border-[#2E7D32] focus:outline-none pb-1"
                       />
                     </div>
@@ -878,13 +879,13 @@ export function OdooQualityView({
                         }
                         className="accent-[#2E7D32]"
                       />
-                      <span className="font-semibold text-slate-700">Titik Kontrol Aktif</span>
+                      <span className="font-semibold text-slate-700">{t('quality.qcp.activeLabel')}</span>
                     </label>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Operasi</label>
+                      <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.operation')}</label>
                       <select
                         value={editingQcp.operationType || 'manufacturing'}
                         onChange={(e) =>
@@ -892,14 +893,14 @@ export function OdooQualityView({
                         }
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       >
-                        <option value="receipts">Penerimaan (Receipts PO &amp; Bahan Klien)</option>
-                        <option value="manufacturing">Manufaktur (Proses Batch CPOBAB)</option>
-                        <option value="deliveries">Pengiriman (Delivery Order)</option>
+                        <option value="receipts">{t('quality.qcp.opReceiptsOpt')}</option>
+                        <option value="manufacturing">{t('quality.qcp.opMfgOpt')}</option>
+                        <option value="deliveries">{t('quality.qcp.opDeliveryOpt')}</option>
                       </select>
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Produk</label>
+                      <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.product')}</label>
                       <select
                         value={editingQcp.productId ?? ''}
                         onChange={(e) =>
@@ -910,7 +911,7 @@ export function OdooQualityView({
                         }
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       >
-                        <option value="">Semua Produk pada Operasi Ini</option>
+                        <option value="">{t('quality.qcp.allProductsOpt')}</option>
                         {data.products.map((p) => (
                           <option key={p.id} value={p.id}>
                             [{p.sku}] {p.name}
@@ -921,7 +922,7 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Tipe Pemeriksaan (Test Type)
+                        {t('quality.qcp.fieldTestType')}
                       </label>
                       <select
                         value={editingQcp.testType || 'pass_fail'}
@@ -930,15 +931,15 @@ export function OdooQualityView({
                         }
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       >
-                        <option value="pass_fail">Lulus - Gagal (Pass / Fail)</option>
-                        <option value="measure">Ukur (Rentang Toleransi Numerik)</option>
-                        <option value="instructions">Instruksi Kerja CPOBAB</option>
+                        <option value="pass_fail">{t('quality.qcp.testPassFailOpt')}</option>
+                        <option value="measure">{t('quality.qcp.testMeasureOpt')}</option>
+                        <option value="instructions">{t('quality.qcp.testInstrOpt')}</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Tim Kualitas
+                        {t('quality.common.qualityTeam')}
                       </label>
                       <select
                         value={editingQcp.teamName || ''}
@@ -947,9 +948,9 @@ export function OdooQualityView({
                         }
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       >
-                        {quality.config.teams.map((t) => (
-                          <option key={t.id} value={t.name}>
-                            {t.name}
+                        {quality.config.teams.map((tm) => (
+                          <option key={tm.id} value={tm.name}>
+                            {tm.name}
                           </option>
                         ))}
                       </select>
@@ -960,7 +961,7 @@ export function OdooQualityView({
                     <div className="bg-slate-50 border border-slate-200 rounded p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Toleransi Min
+                          {t('quality.qcp.toleranceMin')}
                         </label>
                         <input
                           type="number"
@@ -978,7 +979,7 @@ export function OdooQualityView({
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Toleransi Maks
+                          {t('quality.qcp.toleranceMax')}
                         </label>
                         <input
                           type="number"
@@ -995,7 +996,7 @@ export function OdooQualityView({
                         />
                       </div>
                       <div>
-                        <label className="block font-semibold text-slate-700 mb-1">Satuan</label>
+                        <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.uom')}</label>
                         <input
                           type="text"
                           value={editingQcp.uom || '%'}
@@ -1009,7 +1010,7 @@ export function OdooQualityView({
 
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      Instruksi Pemeriksaan CPOBAB
+                      {t('quality.qcp.fieldInstructions')}
                     </label>
                     <textarea
                       rows={4}
@@ -1017,7 +1018,7 @@ export function OdooQualityView({
                       onChange={(e) =>
                         setEditingQcp({ ...editingQcp, instructions: e.target.value })
                       }
-                      placeholder="Tuliskan langkah standar uji organoleptik, pengambilan sampel, atau parameter lab..."
+                      placeholder={t('quality.qcp.instructionsPlaceholder')}
                       className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                     />
                   </div>
@@ -1028,7 +1029,7 @@ export function OdooQualityView({
                       onClick={() => setEditingQcp(null)}
                       className="px-4 py-2 border border-slate-300 rounded text-slate-700 bg-white"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="submit"
@@ -1036,7 +1037,7 @@ export function OdooQualityView({
                       className="px-4 py-2 rounded text-white font-semibold"
                       style={{ backgroundColor: accentColor }}
                     >
-                      {busyId === 'save-qcp' ? 'Menyimpan...' : 'Simpan Titik Kontrol'}
+                      {busyId === 'save-qcp' ? t('common.saving') : t('quality.qcp.btnSave')}
                     </button>
                   </div>
                 </form>
@@ -1064,10 +1065,10 @@ export function OdooQualityView({
                     className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
                     style={{ backgroundColor: accentColor }}
                   >
-                    <Plus className="w-3.5 h-3.5" /> Baru
+                    <Plus className="w-3.5 h-3.5" /> {t('quality.common.new')}
                   </button>
                   <span className="text-sm font-semibold text-slate-800">
-                    Titik Kontrol Kualitas (QCP)
+                    {t('quality.qcp.listTitle')}
                   </span>
                 </div>
 
@@ -1076,37 +1077,37 @@ export function OdooQualityView({
                   accentColor={accentColor}
                   search={search}
                   onSearchChange={setSearch}
-                  placeholder="Cari kode, judul QCP, produk..."
+                  placeholder={t('quality.qcp.searchPlaceholder')}
                   filterSections={[
                     [
-                      { key: 'receipts', label: 'Operasi: Penerimaan' },
-                      { key: 'manufacturing', label: 'Operasi: Manufaktur' },
-                      { key: 'deliveries', label: 'Operasi: Pengiriman' },
+                      { key: 'receipts', label: t('quality.qcp.filterOpReceipts') },
+                      { key: 'manufacturing', label: t('quality.qcp.filterOpMfg') },
+                      { key: 'deliveries', label: t('quality.qcp.filterOpDeliveries') },
                     ],
                     [
-                      { key: 'pass_fail', label: 'Tipe: Lulus - Gagal' },
-                      { key: 'measure', label: 'Tipe: Ukur' },
-                      { key: 'instructions', label: 'Tipe: Instruksi' },
+                      { key: 'pass_fail', label: t('quality.qcp.filterTypePassFail') },
+                      { key: 'measure', label: t('quality.qcp.filterTypeMeasure') },
+                      { key: 'instructions', label: t('quality.qcp.filterTypeInstr') },
                     ],
                     [
-                      { key: 'active', label: 'Aktif' },
-                      { key: 'inactive', label: 'Nonaktif' },
+                      { key: 'active', label: t('common.active') },
+                      { key: 'inactive', label: t('quality.qcp.inactive') },
                     ],
                   ]}
                   activeFilters={activeFilters}
                   onToggleFilter={toggleFilter}
                   customFilterFields={[
-                    { key: 'title', label: 'Judul QCP' },
-                    { key: 'product', label: 'Produk' },
-                    { key: 'team', label: 'Tim Kualitas' },
+                    { key: 'title', label: t('quality.qcp.customTitle') },
+                    { key: 'product', label: t('quality.common.product') },
+                    { key: 'team', label: t('quality.common.qualityTeam') },
                   ]}
                   customFilters={customFilters}
                   onAddCustomFilter={addCustomFilter}
                   onRemoveCustomFilter={removeCustomFilter}
                   groupOptions={[
-                    { key: 'operationType', label: 'Tipe Operasi' },
-                    { key: 'testType', label: 'Tipe Uji' },
-                    { key: 'teamName', label: 'Tim Kualitas' },
+                    { key: 'operationType', label: t('quality.common.opType') },
+                    { key: 'testType', label: t('quality.common.testType') },
+                    { key: 'teamName', label: t('quality.common.qualityTeam') },
                   ]}
                   groupBy={groupBy}
                   onChangeGroupBy={setGroupBy}
@@ -1122,13 +1123,13 @@ export function OdooQualityView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="erp-sticky-thead">
                     <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                      <th className="py-2.5 px-4">Referensi</th>
-                      <th className="py-2.5 px-4">Judul Titik Kontrol</th>
-                      <th className="py-2.5 px-4">Produk</th>
-                      <th className="py-2.5 px-4">Operasi</th>
-                      <th className="py-2.5 px-4">Tipe Uji</th>
-                      <th className="py-2.5 px-4">Tim</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">{t('quality.common.reference')}</th>
+                      <th className="py-2.5 px-4">{t('quality.qcp.colTitle')}</th>
+                      <th className="py-2.5 px-4">{t('quality.common.product')}</th>
+                      <th className="py-2.5 px-4">{t('quality.common.operation')}</th>
+                      <th className="py-2.5 px-4">{t('quality.common.testType')}</th>
+                      <th className="py-2.5 px-4">{t('quality.common.team')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1149,13 +1150,13 @@ export function OdooQualityView({
                           </td>
                           <td className="py-3 px-4 font-medium text-slate-800">{qcp.title}</td>
                           <td className="py-3 px-4 text-slate-600">
-                            {prod ? prod.name : 'Semua Produk'}
+                            {prod ? prod.name : t('quality.qcp.allProducts')}
                           </td>
                           <td className="py-3 px-4 text-slate-700">
-                            {OP_LABELS[qcp.operationType] || qcp.operationType}
+                            {OP_LABEL_KEYS[qcp.operationType] ? t(OP_LABEL_KEYS[qcp.operationType]) : qcp.operationType}
                           </td>
                           <td className="py-3 px-4 text-slate-700">
-                            {TEST_LABELS[qcp.testType] || qcp.testType}
+                            {TEST_LABEL_KEYS[qcp.testType] ? t(TEST_LABEL_KEYS[qcp.testType]) : qcp.testType}
                             {qcp.testType === 'measure' &&
                               qcp.toleranceMin !== null &&
                               qcp.toleranceMax !== null && (
@@ -1171,7 +1172,7 @@ export function OdooQualityView({
                                 qcp.isActive ? 'text-emerald-700' : 'text-slate-400'
                               }`}
                             >
-                              {qcp.isActive ? 'Aktif' : 'Nonaktif'}
+                              {qcp.isActive ? t('common.active') : t('quality.qcp.inactive')}
                             </span>
                           </td>
                         </tr>
@@ -1180,7 +1181,7 @@ export function OdooQualityView({
                     {!isLoading && filteredQcps.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-10 text-center text-slate-500">
-                          Tidak ada Titik Kontrol Kualitas yang sesuai filter.
+                          {t('quality.qcp.empty')}
                         </td>
                       </tr>
                     )}
@@ -1951,11 +1952,11 @@ export function OdooQualityView({
                     className="font-semibold hover:underline inline-flex items-center gap-1"
                     style={{ color: accentColor }}
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" /> Peringatan Kualitas
+                    <ArrowLeft className="w-3.5 h-3.5" /> {t('quality.alerts.title')}
                   </button>
                   <span className="text-slate-400">/</span>
                   <span className="font-semibold text-slate-800">
-                    {selectedAlert ? selectedAlert.reference : 'Baru'}
+                    {selectedAlert ? selectedAlert.reference : t('quality.common.new')}
                   </span>
                 </div>
 
@@ -1979,7 +1980,7 @@ export function OdooQualityView({
                             : undefined
                         }
                       >
-                        {st.label}
+                        {t(st.labelKey)}
                       </button>
                     );
                   })}
@@ -2016,20 +2017,20 @@ export function OdooQualityView({
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
                     <div className="flex-1 min-w-[260px]">
                       <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                        Judul Peringatan Kualitas / Deviasi
+                        {t('quality.alerts.fieldTitle')}
                       </label>
                       <input
                         required
                         type="text"
                         value={alertForm.title}
                         onChange={(e) => setAlertForm({ ...alertForm, title: e.target.value })}
-                        placeholder="Misal: Kadar Air Batch Melebihi 10% atau Segel Rusak"
+                        placeholder={t('quality.alerts.titlePlaceholder')}
                         className="w-full text-base font-bold text-slate-900 border-b border-slate-300 focus:border-[#2E7D32] focus:outline-none pb-1"
                       />
                     </div>
 
                     <div>
-                      <div className="text-[11px] font-semibold text-slate-500 mb-1">Prioritas</div>
+                      <div className="text-[11px] font-semibold text-slate-500 mb-1">{t('quality.alerts.priority')}</div>
                       <div className="flex items-center gap-1">
                         {[1, 2, 3].map((p) => (
                           <button
@@ -2039,7 +2040,7 @@ export function OdooQualityView({
                               setAlertForm({ ...alertForm, priority: p as 1 | 2 | 3 })
                             }
                             className="p-0.5"
-                            title={`Prioritas ${p}`}
+                            title={t('quality.alerts.priorityTitle', { n: p })}
                           >
                             <Star
                               className={`w-4 h-4 ${
@@ -2056,7 +2057,7 @@ export function OdooQualityView({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Produk</label>
+                      <label className="block font-semibold text-slate-700 mb-1">{t('quality.common.product')}</label>
                       <select
                         required
                         value={alertForm.productId}
@@ -2075,7 +2076,7 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Nomor Lot Terkait
+                        {t('quality.alerts.fieldLot')}
                       </label>
                       <div className="flex gap-2">
                         <select
@@ -2088,7 +2089,7 @@ export function OdooQualityView({
                           }
                           className="flex-1 px-3 py-2 border border-slate-300 rounded bg-white"
                         >
-                          <option value="">-- Tanpa Lot --</option>
+                          <option value="">{t('quality.alerts.noLot')}</option>
                           {data.stockLots.map((l) => (
                             <option key={l.id} value={l.id}>
                               {l.lotNumber} ({productMap.get(l.productId)?.name || ''})
@@ -2103,7 +2104,7 @@ export function OdooQualityView({
                             }
                             className="px-2.5 py-1.5 border border-amber-300 bg-amber-50 text-amber-800 rounded font-semibold whitespace-nowrap"
                           >
-                            Karantina Lot
+                            {t('quality.alerts.btnQuarantineLot')}
                           </button>
                         )}
                       </div>
@@ -2111,7 +2112,7 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Alasan Kegagalan
+                        {t('quality.common.failureReason')}
                       </label>
                       <select
                         value={alertForm.reason}
@@ -2128,7 +2129,7 @@ export function OdooQualityView({
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Tim Penanggung Jawab
+                        {t('quality.alerts.fieldTeam')}
                       </label>
                       <select
                         value={alertForm.teamName}
@@ -2145,7 +2146,7 @@ export function OdooQualityView({
                   </div>
 
                   <div>
-                    <div className="font-semibold text-slate-700 mb-1.5">Tag Kualitas</div>
+                    <div className="font-semibold text-slate-700 mb-1.5">{t('quality.alerts.fieldTags')}</div>
                     <div className="flex flex-wrap gap-2">
                       {quality.config.tags.map((tg) => {
                         const active = alertForm.tags.includes(tg.name);
@@ -2177,7 +2178,7 @@ export function OdooQualityView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Akar Masalah (Root Cause Analysis)
+                        {t('quality.alerts.fieldRootCause')}
                       </label>
                       <textarea
                         rows={4}
@@ -2185,13 +2186,13 @@ export function OdooQualityView({
                         onChange={(e) =>
                           setAlertForm({ ...alertForm, rootCause: e.target.value })
                         }
-                        placeholder="Identifikasi penyebab utama deviasi (5-Why / Fishbone)..."
+                        placeholder={t('quality.alerts.rootCausePlaceholder')}
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       />
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Tindakan Korektif &amp; Preventif (CAPA)
+                        {t('quality.alerts.fieldCapa')}
                       </label>
                       <textarea
                         rows={4}
@@ -2199,7 +2200,7 @@ export function OdooQualityView({
                         onChange={(e) =>
                           setAlertForm({ ...alertForm, correctiveAction: e.target.value })
                         }
-                        placeholder="Langkah perbaikan batch, sortir ulang, atau pencegahan agar tidak terulang..."
+                        placeholder={t('quality.alerts.capaPlaceholder')}
                         className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                       />
                     </div>
@@ -2215,7 +2216,7 @@ export function OdooQualityView({
                       }}
                       className="px-4 py-2 border border-slate-300 rounded bg-white text-slate-700"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="submit"
@@ -2223,7 +2224,7 @@ export function OdooQualityView({
                       className="px-4 py-2 rounded text-white font-semibold"
                       style={{ backgroundColor: accentColor }}
                     >
-                      {busyId === 'save-alert' ? 'Menyimpan...' : 'Simpan Peringatan Kualitas'}
+                      {busyId === 'save-alert' ? t('common.saving') : t('quality.alerts.btnSave')}
                     </button>
                   </div>
                 </form>
@@ -2239,10 +2240,10 @@ export function OdooQualityView({
                     className="px-3 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5"
                     style={{ backgroundColor: accentColor }}
                   >
-                    <Plus className="w-3.5 h-3.5" /> Baru
+                    <Plus className="w-3.5 h-3.5" /> {t('quality.common.new')}
                   </button>
                   <span className="text-sm font-semibold text-slate-800">
-                    Peringatan Kualitas (CAPA)
+                    {t('quality.alerts.titleCapa')}
                   </span>
                 </div>
 
@@ -2251,29 +2252,29 @@ export function OdooQualityView({
                   accentColor={accentColor}
                   search={search}
                   onSearchChange={setSearch}
-                  placeholder="Cari peringatan, produk, alasan..."
+                  placeholder={t('quality.alerts.searchPlaceholder')}
                   filterSections={[
                     [
-                      { key: 'new', label: 'Baru' },
-                      { key: 'confirmed', label: 'Dikonfirmasi' },
-                      { key: 'progress', label: 'Tindakan Berjalan' },
-                      { key: 'solved', label: 'Diselesaikan' },
+                      { key: 'new', label: t('quality.alertStage.new') },
+                      { key: 'confirmed', label: t('quality.alertStage.confirmed') },
+                      { key: 'progress', label: t('quality.alertStage.progress') },
+                      { key: 'solved', label: t('quality.alertStage.solved') },
                     ],
-                    [{ key: 'high_priority', label: 'Prioritas Tinggi (3 Bintang)' }],
+                    [{ key: 'high_priority', label: t('quality.alerts.filterHighPriority') }],
                   ]}
                   activeFilters={activeFilters}
                   onToggleFilter={toggleFilter}
                   customFilterFields={[
-                    { key: 'reason', label: 'Alasan Kegagalan' },
-                    { key: 'product', label: 'Produk' },
+                    { key: 'reason', label: t('quality.common.failureReason') },
+                    { key: 'product', label: t('quality.common.product') },
                   ]}
                   customFilters={customFilters}
                   onAddCustomFilter={addCustomFilter}
                   onRemoveCustomFilter={removeCustomFilter}
                   groupOptions={[
-                    { key: 'stage', label: 'Tahap' },
-                    { key: 'priority', label: 'Prioritas' },
-                    { key: 'teamName', label: 'Tim' },
+                    { key: 'stage', label: t('quality.alerts.groupStage') },
+                    { key: 'priority', label: t('quality.alerts.priority') },
+                    { key: 'teamName', label: t('quality.common.team') },
                   ]}
                   groupBy={groupBy}
                   onChangeGroupBy={setGroupBy}
@@ -2297,7 +2298,7 @@ export function OdooQualityView({
                     type="button"
                     onClick={() => setAlertViewMode('list')}
                     className={`p-1.5 border-l border-slate-300 ${alertViewMode === 'list' ? 'bg-slate-100 text-slate-900' : 'bg-white text-slate-500'}`}
-                    title="Daftar"
+                    title={t('quality.common.list')}
                   >
                     <List className="w-3.5 h-3.5" />
                   </button>
@@ -2315,7 +2316,7 @@ export function OdooQualityView({
                         className="bg-slate-50/90 border border-slate-200 rounded-lg p-3 space-y-2.5"
                       >
                         <div className="flex items-center justify-between px-1 pb-1.5 border-b border-slate-200">
-                          <span className="text-xs font-bold text-slate-800">{st.label}</span>
+                          <span className="text-xs font-bold text-slate-800">{t(st.labelKey)}</span>
                           <span className="text-xs font-semibold text-slate-500 tabular-nums">
                             {colAlerts.length}
                           </span>
@@ -2363,7 +2364,7 @@ export function OdooQualityView({
                                   className="text-[11px] font-semibold hover:underline"
                                   style={{ color: accentColor }}
                                 >
-                                  &rarr; {nextStage.label}
+                                  &rarr; {t(nextStage.labelKey)}
                                 </button>
                               </div>
                             )}
@@ -2371,7 +2372,7 @@ export function OdooQualityView({
                         ))}
                         {colAlerts.length === 0 && (
                           <div className="py-6 text-center text-[11px] text-slate-400">
-                            Kosong
+                            {t('quality.alerts.emptyCol')}
                           </div>
                         )}
                       </div>
@@ -2383,12 +2384,12 @@ export function OdooQualityView({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead className="erp-sticky-thead">
                       <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                        <th className="py-2.5 px-4">Referensi</th>
-                        <th className="py-2.5 px-4">Judul Peringatan</th>
-                        <th className="py-2.5 px-4">Produk</th>
-                        <th className="py-2.5 px-4">Alasan</th>
-                        <th className="py-2.5 px-4">Tim</th>
-                        <th className="py-2.5 px-4">Tahap</th>
+                        <th className="py-2.5 px-4">{t('quality.common.reference')}</th>
+                        <th className="py-2.5 px-4">{t('quality.alerts.colTitle')}</th>
+                        <th className="py-2.5 px-4">{t('quality.common.product')}</th>
+                        <th className="py-2.5 px-4">{t('quality.common.reason')}</th>
+                        <th className="py-2.5 px-4">{t('quality.common.team')}</th>
+                        <th className="py-2.5 px-4">{t('quality.alerts.groupStage')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2410,7 +2411,10 @@ export function OdooQualityView({
                           <td className="py-3 px-4 text-slate-600">{al.reason}</td>
                           <td className="py-3 px-4 text-slate-600">{al.teamName}</td>
                           <td className="py-3 px-4 font-semibold text-slate-800">
-                            {ALERT_STAGES.find((s) => s.key === al.stage)?.label || al.stage}
+                            {(() => {
+                              const found = ALERT_STAGES.find((s) => s.key === al.stage);
+                              return found ? t(found.labelKey) : al.stage;
+                            })()}
                           </td>
                         </tr>
                       ))}
@@ -2432,7 +2436,7 @@ export function OdooQualityView({
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#2E7D32]" />
               <span className="text-sm font-semibold text-slate-800">
-                Status QC Lot &amp; Karantina Bahan / Barang Jadi
+                {t('quality.lotQc.title')}
               </span>
             </div>
 
@@ -2441,13 +2445,13 @@ export function OdooQualityView({
               accentColor={accentColor}
               search={search}
               onSearchChange={setSearch}
-              placeholder="Cari nomor lot, produk, lokasi gudang..."
+              placeholder={t('quality.lotQc.searchPlaceholder')}
               filterSections={[
                 [
-                  { key: 'passed', label: 'Lolos QC' },
-                  { key: 'quarantine', label: 'Karantina' },
-                  { key: 'rejected', label: 'Ditolak / Reject' },
-                  { key: 'pending', label: 'Menunggu QC' },
+                  { key: 'passed', label: t('quality.lotQc.passed') },
+                  { key: 'quarantine', label: t('quality.lotQc.quarantine') },
+                  { key: 'rejected', label: t('quality.lotQc.rejected') },
+                  { key: 'pending', label: t('quality.lotQc.pending') },
                 ],
               ]}
               activeFilters={activeFilters}
@@ -2466,14 +2470,14 @@ export function OdooQualityView({
             <table className="w-full text-left border-collapse text-xs">
               <thead className="erp-sticky-thead">
                 <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                  <th className="py-2.5 px-4">Nomor Lot</th>
-                  <th className="py-2.5 px-4">Produk</th>
-                  <th className="py-2.5 px-4">Kepemilikan</th>
-                  <th className="py-2.5 px-4">Lokasi</th>
-                  <th className="py-2.5 px-4 text-right">Stok</th>
-                  <th className="py-2.5 px-4">Kedaluwarsa</th>
-                  <th className="py-2.5 px-4">Status QC</th>
-                  <th className="py-2.5 px-4 text-right">Keputusan QC</th>
+                  <th className="py-2.5 px-4">{t('quality.lotQc.colLotNumber')}</th>
+                  <th className="py-2.5 px-4">{t('quality.common.product')}</th>
+                  <th className="py-2.5 px-4">{t('quality.lotQc.colOwnership')}</th>
+                  <th className="py-2.5 px-4">{t('quality.lotQc.colLocation')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('quality.lotQc.colStock')}</th>
+                  <th className="py-2.5 px-4">{t('quality.lotQc.colExpiry')}</th>
+                  <th className="py-2.5 px-4">{t('quality.lotQc.colQcStatus')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('quality.lotQc.colDecision')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -2484,8 +2488,8 @@ export function OdooQualityView({
                 {filteredLots.map((lot: StockLot) => {
                   const prod = productMap.get(lot.productId);
                   const owner = lot.ownerPartnerId
-                    ? partnerMap.get(lot.ownerPartnerId)?.name || 'Klien'
-                    : 'Pabrik SHI';
+                    ? partnerMap.get(lot.ownerPartnerId)?.name || t('quality.common.client')
+                    : t('quality.common.factoryShi');
                   const qcMeta = LOT_QC_META[lot.qcStatus] || LOT_QC_META.pending;
                   return (
                     <tr key={lot.id} className="hover:bg-slate-50">
@@ -2505,7 +2509,7 @@ export function OdooQualityView({
                       </td>
                       <td className="py-3 px-4">
                         <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${qcMeta.cls}`}>
-                          {qcMeta.label}
+                          {t(qcMeta.labelKey)}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
@@ -2518,7 +2522,7 @@ export function OdooQualityView({
                           {busyId === `adj-lot-${lot.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Lolos</span>
+                          <span>{t('quality.lotQc.btnPass')}</span>
                         </button>
                         <button
                           type="button"
@@ -2529,7 +2533,7 @@ export function OdooQualityView({
                           {busyId === `adj-lot-${lot.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Karantina</span>
+                          <span>{t('quality.lotQc.btnQuarantine')}</span>
                         </button>
                         <button
                           type="button"
@@ -2540,7 +2544,7 @@ export function OdooQualityView({
                           {busyId === `adj-lot-${lot.id}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Tolak</span>
+                          <span>{t('quality.lotQc.btnReject')}</span>
                         </button>
                       </td>
                     </tr>
@@ -2549,7 +2553,7 @@ export function OdooQualityView({
                 {!isLoading && filteredLots.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-10 text-center text-slate-500">
-                      Tidak ada data lot yang cocok.
+                      {t('quality.lotQc.empty')}
                     </td>
                   </tr>
                 )}
@@ -2570,11 +2574,11 @@ export function OdooQualityView({
             <div>
               <h1 className="text-base font-bold text-slate-900">
                 {subMenu === 'report_checks'
-                  ? 'Laporan Analisis Pemeriksaan Kualitas CPOBAB'
-                  : 'Laporan Analisis Peringatan Kualitas & CAPA'}
+                  ? t('quality.report.checksTitle')
+                  : t('quality.report.alertsTitle')}
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Rekapitulasi performa QC bahan baku, proses batch manufaktur, dan rilis DO.
+                {t('quality.report.subtitle')}
               </p>
             </div>
             <button
@@ -2582,7 +2586,7 @@ export function OdooQualityView({
               onClick={() => setShowExportModal(true)}
               className="px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 rounded text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" /> Ekspor (XLSX / CSV)
+              <Download className="w-3.5 h-3.5" /> {t('quality.common.exportXlsxCsv')}
             </button>
           </div>
 
@@ -2590,7 +2594,7 @@ export function OdooQualityView({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                Total Pemeriksaan
+                {t('quality.report.kpiTotalChecks')}
               </div>
               <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
                 {quality.checks.length}
@@ -2598,7 +2602,7 @@ export function OdooQualityView({
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                Tingkat Kelulusan
+                {t('quality.report.kpiPassRate')}
               </div>
               <div className="text-2xl font-bold tabular-nums text-emerald-700 mt-1">
                 {(() => {
@@ -2611,7 +2615,7 @@ export function OdooQualityView({
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                Pemeriksaan Gagal
+                {t('quality.report.kpiFailed')}
               </div>
               <div className="text-2xl font-bold tabular-nums text-rose-700 mt-1">
                 {quality.checks.filter((c) => c.state === 'failed').length}
@@ -2619,7 +2623,7 @@ export function OdooQualityView({
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                Peringatan Kualitas
+                {t('quality.report.kpiAlerts')}
               </div>
               <div className="text-2xl font-bold tabular-nums text-amber-700 mt-1">
                 {quality.alerts.length}
@@ -2630,18 +2634,18 @@ export function OdooQualityView({
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 text-xs font-bold text-slate-800">
               {subMenu === 'report_checks'
-                ? 'Ringkasan Pemeriksaan per Tipe Operasi'
-                : 'Rekapitulasi Peringatan Kualitas berdasarkan Alasan Kegagalan'}
+                ? t('quality.report.checksByOp')
+                : t('quality.report.alertsByReason')}
             </div>
             {subMenu === 'report_checks' ? (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">Operasi</th>
-                    <th className="py-2.5 px-4 text-right">Perlu Dicek</th>
-                    <th className="py-2.5 px-4 text-right">Lulus</th>
-                    <th className="py-2.5 px-4 text-right">Gagal</th>
-                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4">{t('quality.common.operation')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.state.todo')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.state.passed')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.state.failed')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2649,7 +2653,7 @@ export function OdooQualityView({
                     const list = quality.checks.filter((c) => c.operationType === op);
                     return (
                       <tr key={op}>
-                        <td className="py-3 px-4 font-semibold text-slate-800">{OP_LABELS[op]}</td>
+                        <td className="py-3 px-4 font-semibold text-slate-800">{t(OP_LABEL_KEYS[op])}</td>
                         <td className="py-3 px-4 text-right tabular-nums text-amber-700">
                           {list.filter((c) => c.state === 'todo').length}
                         </td>
@@ -2671,10 +2675,10 @@ export function OdooQualityView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">Alasan Kegagalan</th>
-                    <th className="py-2.5 px-4 text-right">Terbuka</th>
-                    <th className="py-2.5 px-4 text-right">Diselesaikan</th>
-                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4">{t('quality.common.failureReason')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.report.colOpen')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.alertStage.solved')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2698,7 +2702,7 @@ export function OdooQualityView({
                   {quality.alerts.length === 0 && (
                     <tr>
                       <td colSpan={4} className="py-8 text-center text-slate-500">
-                        Belum ada data peringatan kualitas.
+                        {t('quality.report.emptyAlerts')}
                       </td>
                     </tr>
                   )}
@@ -2718,9 +2722,9 @@ export function OdooQualityView({
         <div className="p-6 max-w-4xl w-full mx-auto space-y-5 text-xs">
           <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
             {[
-              { key: 'config_teams', label: 'Tim Kualitas' },
-              { key: 'config_tags', label: 'Tag Kualitas' },
-              { key: 'config_reasons', label: 'Alasan Kegagalan' },
+              { key: 'config_teams', label: t('quality.config.tabTeams') },
+              { key: 'config_tags', label: t('quality.config.tabTags') },
+              { key: 'config_reasons', label: t('quality.config.tabReasons') },
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -2765,14 +2769,14 @@ export function OdooQualityView({
                   type="text"
                   value={newTeam.name}
                   onChange={(e) => setNewTeam({ ...newTeam, name: e.target.value })}
-                  placeholder="Nama Tim QC baru..."
+                  placeholder={t('quality.config.newTeamPlaceholder')}
                   className="flex-1 min-w-[200px] px-3 py-1.5 border border-slate-300 rounded bg-white"
                 />
                 <input
                   type="email"
                   value={newTeam.email}
                   onChange={(e) => setNewTeam({ ...newTeam, email: e.target.value })}
-                  placeholder="Email notifikasi..."
+                  placeholder={t('quality.config.emailPlaceholder')}
                   className="w-56 px-3 py-1.5 border border-slate-300 rounded bg-white"
                 />
                 <button
@@ -2780,15 +2784,15 @@ export function OdooQualityView({
                   className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <Plus className="w-3.5 h-3.5" /> Tambah Tim
+                  <Plus className="w-3.5 h-3.5" /> {t('quality.config.btnAddTeam')}
                 </button>
               </form>
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">Nama Tim Kualitas</th>
+                    <th className="py-2.5 px-4">{t('quality.config.colTeamName')}</th>
                     <th className="py-2.5 px-4">Email</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.common.action')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2806,7 +2810,7 @@ export function OdooQualityView({
                             })
                           }
                           className="text-slate-400 hover:text-rose-600"
-                          title="Hapus"
+                          title={t('common.delete')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2840,7 +2844,7 @@ export function OdooQualityView({
                   type="text"
                   value={newTag.name}
                   onChange={(e) => setNewTag({ ...newTag, name: e.target.value })}
-                  placeholder="Nama Tag Kualitas baru..."
+                  placeholder={t('quality.config.newTagPlaceholder')}
                   className="flex-1 min-w-[200px] px-3 py-1.5 border border-slate-300 rounded bg-white"
                 />
                 <button
@@ -2848,7 +2852,7 @@ export function OdooQualityView({
                   className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <Plus className="w-3.5 h-3.5" /> Tambah Tag
+                  <Plus className="w-3.5 h-3.5" /> {t('quality.config.btnAddTag')}
                 </button>
               </form>
               <div className="divide-y divide-slate-100">
@@ -2899,14 +2903,14 @@ export function OdooQualityView({
                   type="text"
                   value={newReason.name}
                   onChange={(e) => setNewReason({ ...newReason, name: e.target.value })}
-                  placeholder="Alasan kegagalan QC baru..."
+                  placeholder={t('quality.config.newReasonPlaceholder')}
                   className="flex-1 min-w-[220px] px-3 py-1.5 border border-slate-300 rounded bg-white"
                 />
                 <input
                   type="text"
                   value={newReason.category}
                   onChange={(e) => setNewReason({ ...newReason, category: e.target.value })}
-                  placeholder="Kategori"
+                  placeholder={t('quality.common.category')}
                   className="w-44 px-3 py-1.5 border border-slate-300 rounded bg-white"
                 />
                 <button
@@ -2914,15 +2918,15 @@ export function OdooQualityView({
                   className="px-3.5 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <Check className="w-3.5 h-3.5" /> Tambah Alasan
+                  <Check className="w-3.5 h-3.5" /> {t('quality.config.btnAddReason')}
                 </button>
               </form>
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">Alasan Kegagalan</th>
-                    <th className="py-2.5 px-4">Kategori</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                    <th className="py-2.5 px-4">{t('quality.common.failureReason')}</th>
+                    <th className="py-2.5 px-4">{t('quality.common.category')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.common.action')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2961,12 +2965,10 @@ export function OdooQualityView({
           <div className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-sm font-bold text-slate-900">
-                Antrean QC Incoming (Karantina WH-SHI/Quarantine) &amp; Konfirmasi Sortir
+                {t('quality.incoming.title')}
               </h1>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                QC memutuskan mutu barang (Lulus 100%, Lulus Sebagian, Lulus Bersyarat/Sortir, atau
-                Reject 100%). Perpindahan stok fisik dilakukan oleh Tim Gudang setelah keputusan QC
-                dikunci.
+                {t('quality.incoming.desc')}
               </p>
             </div>
             <button
@@ -2974,31 +2976,32 @@ export function OdooQualityView({
               onClick={() => onJumpToApp('inventory')}
               className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
             >
-              Lihat Stok Karantina di Gudang &rarr;
+              {t('quality.incoming.btnViewQuarantine')}
             </button>
           </div>
 
           {/* Table 1: QC Incoming Inspections */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-slate-800 flex items-center justify-between">
-              <span>1. Form Inspeksi QC Incoming ({incomingQcList.length})</span>
+              <span>{t('quality.incoming.panel1Title', { n: incomingQcList.length })}</span>
               <span className="text-[11px] font-normal text-slate-500">
-                {incomingQcList.filter((q) => q.workflowStatus === 'pending').length} Menunggu
-                Keputusan
+                {t('quality.incoming.panel1Pending', {
+                  n: incomingQcList.filter((q) => q.workflowStatus === 'pending').length,
+                })}
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">No. QC</th>
-                    <th className="py-2.5 px-4">Ref. GR &amp; PO</th>
-                    <th className="py-2.5 px-4">Produk &amp; Lot Karantina</th>
-                    <th className="py-2.5 px-4">Owner</th>
-                    <th className="py-2.5 px-4 text-right">Qty Inspeksi</th>
-                    <th className="py-2.5 px-4">Keputusan QC</th>
-                    <th className="py-2.5 px-4">Status Alur</th>
-                    <th className="py-2.5 px-4 text-right">Aksi QC</th>
+                    <th className="py-2.5 px-4">{t('quality.incoming.colQcNo')}</th>
+                    <th className="py-2.5 px-4">{t('quality.incoming.colGrPo')}</th>
+                    <th className="py-2.5 px-4">{t('quality.incoming.colProductLot')}</th>
+                    <th className="py-2.5 px-4">{t('quality.common.owner')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colQtyInspected')}</th>
+                    <th className="py-2.5 px-4">{t('quality.lotQc.colDecision')}</th>
+                    <th className="py-2.5 px-4">{t('quality.incoming.colWorkflowStatus')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colQcAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -3010,14 +3013,8 @@ export function OdooQualityView({
                     const po = qc.poId ? poMap.get(qc.poId) : null;
                     const lot = qc.lotId ? lotMap.get(qc.lotId) : null;
                     const ownerCo = qc.ownerCompanyId ? companyMap.get(qc.ownerCompanyId) : null;
-                    const decMeta = QC_INCOMING_DECISION_LABEL[qc.decision] || {
-                      label: qc.decision,
-                      tone: 'text-slate-600',
-                    };
-                    const wfMeta = QC_WORKFLOW_STATUS_LABEL[qc.workflowStatus] || {
-                      label: qc.workflowStatus,
-                      tone: 'text-slate-600',
-                    };
+                    const decMeta = getStateLabel(QC_INCOMING_DECISION_LABEL, qc.decision, language);
+                    const wfMeta = getStateLabel(QC_WORKFLOW_STATUS_LABEL, qc.workflowStatus, language);
                     return (
                       <tr key={qc.id} className="hover:bg-slate-50">
                         <td className="py-2.5 px-4 font-mono font-semibold text-[#017E84]">
@@ -3029,7 +3026,7 @@ export function OdooQualityView({
                         </td>
                         <td className="py-2.5 px-4">
                           <div className="font-medium text-slate-900">
-                            {prod?.name || `Produk #${qc.productId}`}
+                            {prod?.name || `#${qc.productId}`}
                           </div>
                           <div className="text-[11px] font-mono text-slate-500">
                             {lot?.lotNumber || '-'} ({lot?.warehouseLocation || 'WH-SHI/Quarantine'})
@@ -3075,11 +3072,11 @@ export function OdooQualityView({
                               className="px-3 py-1 rounded text-white text-[11px] font-semibold"
                               style={{ backgroundColor: accentColor }}
                             >
-                              Putuskan QC
+                              {t('quality.incoming.btnDecide')}
                             </button>
                           ) : qc.workflowStatus === 'finalized' ? (
                             <span className="text-[11px] text-emerald-700 font-medium">
-                              Menunggu Validasi Gudang
+                              {t('quality.incoming.awaitingWhVal')}
                             </span>
                           ) : (
                             <span className="text-[11px] text-slate-500">
@@ -3093,7 +3090,7 @@ export function OdooQualityView({
                   {incomingQcList.length === 0 && (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-slate-400">
-                        Belum ada Form QC Incoming dari penerimaan Goods Receipt Gudang.
+                        {t('quality.incoming.empty')}
                       </td>
                     </tr>
                   )}
@@ -3105,26 +3102,25 @@ export function OdooQualityView({
           {/* Table 2: Sorting Confirmation Queue */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 font-semibold text-slate-800 flex items-center justify-between">
-              <span>2. Konfirmasi Hasil Sortir Gudang (Lulus Bersyarat)</span>
+              <span>{t('quality.incoming.panel2Title')}</span>
               <span className="text-[11px] font-normal text-slate-500">
-                {
-                  (data.qcSortingRecords || []).filter((s) => s.status === 'sorted_by_warehouse')
-                    .length
-                }{' '}
-                Siap Dikonfirmasi QC
+                {t('quality.incoming.panel2Ready', {
+                  n: (data.qcSortingRecords || []).filter((s) => s.status === 'sorted_by_warehouse')
+                    .length,
+                })}
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">No. Sortir</th>
-                    <th className="py-2.5 px-4">Produk</th>
-                    <th className="py-2.5 px-4 text-right">Qty Sortir</th>
-                    <th className="py-2.5 px-4 text-right">Hasil OK (Gudang/QC)</th>
-                    <th className="py-2.5 px-4 text-right">Hasil NG (Reject)</th>
-                    <th className="py-2.5 px-4">Status</th>
-                    <th className="py-2.5 px-4 text-right">Konfirmasi QC</th>
+                    <th className="py-2.5 px-4">{t('quality.incoming.colSortNo')}</th>
+                    <th className="py-2.5 px-4">{t('quality.common.product')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colSortQty')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colResultOk')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colResultNg')}</th>
+                    <th className="py-2.5 px-4">{t('common.status')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('quality.incoming.colConfirmQc')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -3146,7 +3142,7 @@ export function OdooQualityView({
                           {sr.sortNumber}
                         </td>
                         <td className="py-2.5 px-4 font-medium text-slate-900">
-                          {prod?.name || `Produk #${sr.productId}`}
+                          {prod?.name || `#${sr.productId}`}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono">
                           {formatQty(totalSort)} {prod?.uom}
@@ -3203,10 +3199,10 @@ export function OdooQualityView({
                         </td>
                         <td className="py-2.5 px-4 font-semibold text-[11px]">
                           {sr.status === 'requested'
-                            ? 'Menunggu Input Sortir Gudang'
+                            ? t('quality.incoming.sortRequested')
                             : sr.status === 'sorted_by_warehouse'
-                              ? 'Siap Konfirmasi QC'
-                              : 'Terkonfirmasi & Terkunci'}
+                              ? t('quality.incoming.sortReady')
+                              : t('quality.incoming.sortLocked')}
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           {sr.status === 'sorted_by_warehouse' && onConfirmQcSorting ? (
@@ -3226,7 +3222,7 @@ export function OdooQualityView({
                               {busyId === `confirm-sort-${sr.id}` && (
                                 <Loader2 className="w-3 h-3 animate-spin" />
                               )}
-                              <span>Konfirmasi &amp; Kunci Sortir</span>
+                              <span>{t('quality.incoming.btnConfirmSort')}</span>
                             </button>
                           ) : (
                             <span className="text-[11px] text-slate-400">—</span>
@@ -3238,7 +3234,7 @@ export function OdooQualityView({
                   {(data.qcSortingRecords || []).length === 0 && (
                     <tr>
                       <td colSpan={7} className="py-6 text-center text-slate-400">
-                        Belum ada riwayat sortir Lulus Bersyarat.
+                        {t('quality.incoming.emptySort')}
                       </td>
                     </tr>
                   )}
@@ -3254,10 +3250,10 @@ export function OdooQualityView({
                 <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">
-                      Keputusan QC Incoming — {decidingQc.inspectionNumber}
+                      {t('quality.incoming.modalTitle', { num: decidingQc.inspectionNumber })}
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      {productMap.get(decidingQc.productId)?.name} · Total Inspeksi:{' '}
+                      {productMap.get(decidingQc.productId)?.name} · {t('quality.incoming.modalTotal')}{' '}
                       <strong>
                         {formatQty(decidingQc.qtyInspected)}{' '}
                         {productMap.get(decidingQc.productId)?.uom}
@@ -3279,23 +3275,23 @@ export function OdooQualityView({
                       [
                         {
                           key: 'passed_full',
-                          label: '1. Lulus 100%',
-                          desc: 'Seluruh qty siap ke WH-SHI/RM',
+                          label: t('quality.incoming.decPassFull'),
+                          desc: t('quality.incoming.decPassFullDesc'),
                         },
                         {
                           key: 'passed_partial',
-                          label: '2. Lulus Sebagian',
-                          desc: 'Sebagian lulus RM, sebagian Reject',
+                          label: t('quality.incoming.decPassPart'),
+                          desc: t('quality.incoming.decPassPartDesc'),
                         },
                         {
                           key: 'conditional_sort',
-                          label: '3. Lulus Bersyarat (Sortir)',
-                          desc: 'Tetap di Karantina, Gudang sortir OK/NG',
+                          label: t('quality.incoming.decCondSort'),
+                          desc: t('quality.incoming.decCondSortDesc'),
                         },
                         {
                           key: 'rejected_full',
-                          label: '4. Reject 100%',
-                          desc: 'Seluruh qty masuk WH-SHI/Reject',
+                          label: t('quality.incoming.decRejFull'),
+                          desc: t('quality.incoming.decRejFullDesc'),
                         },
                       ] as const
                     ).map((opt) => (
@@ -3319,7 +3315,7 @@ export function OdooQualityView({
                     <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded p-3">
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Qty Lulus (Ke WH-SHI/RM)
+                          {t('quality.incoming.partialPassLabel')}
                         </label>
                         <input
                           type="number"
@@ -3340,7 +3336,7 @@ export function OdooQualityView({
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
-                          Qty Reject (Ke WH-SHI/Reject)
+                          {t('quality.incoming.partialRejLabel')}
                         </label>
                         <input
                           type="number"
@@ -3357,8 +3353,8 @@ export function OdooQualityView({
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       {incomingDecision === 'conditional_sort'
-                        ? 'Instruksi Sortir untuk Tim Gudang'
-                        : 'Catatan Pemeriksaan QC'}
+                        ? t('quality.incoming.sortInstrLabel')
+                        : t('quality.incoming.qcNotesLabel')}
                     </label>
                     <textarea
                       rows={3}
@@ -3366,8 +3362,8 @@ export function OdooQualityView({
                       onChange={(e) => setIncomingNotesInput(e.target.value)}
                       placeholder={
                         incomingDecision === 'conditional_sort'
-                          ? 'Contoh: Sortir kapsul/kemasan penyok dan pisahkan dari yang utuh...'
-                          : 'Hasil uji organoleptik, kadar air, atau alasan reject...'
+                          ? t('quality.incoming.sortInstrPlaceholder')
+                          : t('quality.incoming.qcNotesPlaceholder')
                       }
                       className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
                     />
@@ -3380,7 +3376,7 @@ export function OdooQualityView({
                     onClick={() => setDecidingQc(null)}
                     className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
                   >
-                    Batal
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
@@ -3419,8 +3415,8 @@ export function OdooQualityView({
                     )}
                     <span>
                       {incomingDecision === 'conditional_sort'
-                        ? 'Kirim Instruksi Sortir ke Gudang'
-                        : 'Simpan & Kunci Keputusan QC'}
+                        ? t('quality.incoming.btnSendSort')
+                        : t('quality.incoming.btnLockDecision')}
                     </span>
                   </button>
                 </div>
@@ -3438,7 +3434,7 @@ export function OdooQualityView({
             onClick={() => setExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -3446,7 +3442,7 @@ export function OdooQualityView({
       <OdooExportDialog<QualityCheck>
         isOpen={showExportModal}
         moduleKey="quality"
-        moduleLabel="Pemeriksaan Kualitas"
+        moduleLabel={t('quality.checks.exportModuleLabel')}
         filePrefix="laporan_kualitas"
         sheetName="Quality Checks"
         fields={checkExportFields}

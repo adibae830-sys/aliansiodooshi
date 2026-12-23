@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ErpWorkspace } from '../../types/erp';
 import { formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { useErpActions } from '../../context/ErpActionsContext';
 import {
@@ -65,26 +66,27 @@ type ColumnKey =
 
 interface ColumnDef {
   key: ColumnKey;
-  label: string;
+  labelKey?: string;
+  label?: string;
   defaultVisible: boolean;
   isCustom?: boolean;
 }
 
 const DEFAULT_COLUMNS: ColumnDef[] = [
-  { key: 'priority', label: 'Prioritas', defaultVisible: true },
-  { key: 'start', label: 'Mulai', defaultVisible: true },
-  { key: 'end', label: 'Akhir', defaultVisible: false },
-  { key: 'deadline', label: 'Batas waktu', defaultVisible: false },
-  { key: 'product', label: 'Produk', defaultVisible: true },
-  { key: 'lot', label: 'Nomor Seri/Lot', defaultVisible: false },
-  { key: 'bom', label: 'Daftar Kebutuhan Material (BOM)', defaultVisible: false },
-  { key: 'nextActivity', label: 'Aktivitas Berikutnya', defaultVisible: true },
-  { key: 'source', label: 'Sumber', defaultVisible: true },
-  { key: 'responsible', label: 'Penanggung Jawab', defaultVisible: false },
-  { key: 'componentStatus', label: 'Status Komponen', defaultVisible: true },
-  { key: 'moReadiness', label: 'Kesiapan MO', defaultVisible: false },
-  { key: 'qty', label: 'Kuantitas', defaultVisible: true },
-  { key: 'status', label: 'Status', defaultVisible: true },
+  { key: 'priority', labelKey: 'inventory.mfgOps.colPriority', defaultVisible: true },
+  { key: 'start', labelKey: 'inventory.mfgOps.colStart', defaultVisible: true },
+  { key: 'end', labelKey: 'inventory.mfgOps.colEnd', defaultVisible: false },
+  { key: 'deadline', labelKey: 'inventory.mfgOps.colDeadline', defaultVisible: false },
+  { key: 'product', labelKey: 'inventory.mfgOps.colProduct', defaultVisible: true },
+  { key: 'lot', labelKey: 'inventory.mfgOps.colLot', defaultVisible: false },
+  { key: 'bom', labelKey: 'inventory.mfgOps.colBom', defaultVisible: false },
+  { key: 'nextActivity', labelKey: 'inventory.mfgOps.colNextActivity', defaultVisible: true },
+  { key: 'source', labelKey: 'inventory.mfgOps.colSource', defaultVisible: true },
+  { key: 'responsible', labelKey: 'inventory.mfgOps.colResponsible', defaultVisible: false },
+  { key: 'componentStatus', labelKey: 'inventory.mfgOps.colComponentStatus', defaultVisible: true },
+  { key: 'moReadiness', labelKey: 'inventory.mfgOps.colMoReadiness', defaultVisible: false },
+  { key: 'qty', labelKey: 'inventory.mfgOps.colQty', defaultVisible: true },
+  { key: 'status', labelKey: 'inventory.mfgOps.colStatus', defaultVisible: true },
 ];
 
 type FilterKey =
@@ -108,26 +110,26 @@ type FilterKey =
   | 'date_tomorrow'
   | 'warnings';
 
-const FILTER_LABELS: Record<FilterKey, string> = {
-  todo: 'Todo',
-  unbuild: 'Dibongkar',
-  done: 'Selesai',
-  cancelled: 'Dibatalkan',
-  starred: 'Membintangi',
-  draft: 'Draf',
-  confirmed: 'Konfirmasi',
-  in_progress: 'Dalam Proses',
-  mo_pending: 'MO Tertunda',
-  mo_ready: 'MO Siap',
-  late: 'Terlambat',
-  delayed_prod: 'Produksi Ditunda',
-  components_available: 'Komponen Tersedia',
-  late_availability: 'Ketersediaan Terlambat',
-  my_mo: 'MO Saya',
-  date_yesterday: 'Tanggal: Kemarin',
-  date_today: 'Tanggal: Hari Ini',
-  date_tomorrow: 'Tanggal: Besok',
-  warnings: 'Peringatan',
+const FILTER_LABEL_KEYS: Record<FilterKey, string> = {
+  todo: 'inventory.mfgOps.filterTodo',
+  unbuild: 'inventory.mfgOps.filterUnbuild',
+  done: 'inventory.mfgOps.filterDone',
+  cancelled: 'inventory.mfgOps.filterCancelled',
+  starred: 'inventory.mfgOps.filterStarred',
+  draft: 'inventory.mfgOps.filterDraft',
+  confirmed: 'inventory.mfgOps.filterConfirmed',
+  in_progress: 'inventory.mfgOps.filterInProgress',
+  mo_pending: 'inventory.mfgOps.filterMoPending',
+  mo_ready: 'inventory.mfgOps.filterMoReady',
+  late: 'inventory.mfgOps.filterLate',
+  delayed_prod: 'inventory.mfgOps.filterDelayedProd',
+  components_available: 'inventory.mfgOps.filterComponentsAvail',
+  late_availability: 'inventory.mfgOps.filterLateAvail',
+  my_mo: 'inventory.mfgOps.filterMyMo',
+  date_yesterday: 'inventory.mfgOps.filterDateYesterday',
+  date_today: 'inventory.mfgOps.filterDateToday',
+  date_tomorrow: 'inventory.mfgOps.filterDateTomorrow',
+  warnings: 'inventory.mfgOps.filterWarnings',
 };
 
 type GroupByKey =
@@ -142,52 +144,6 @@ type GroupByKey =
   | 'deadline_month'
   | 'deadline_year'
   | `custom:${string}`;
-
-const MFG_FILTER_SECTIONS: SearchFilterOption[][] = [
-  [
-    { key: 'todo', label: FILTER_LABELS.todo },
-    { key: 'unbuild', label: FILTER_LABELS.unbuild },
-    { key: 'done', label: FILTER_LABELS.done },
-    { key: 'cancelled', label: FILTER_LABELS.cancelled },
-  ],
-  [{ key: 'starred', label: FILTER_LABELS.starred }],
-  [
-    { key: 'draft', label: FILTER_LABELS.draft },
-    { key: 'confirmed', label: FILTER_LABELS.confirmed },
-    { key: 'in_progress', label: FILTER_LABELS.in_progress },
-  ],
-  [
-    { key: 'mo_pending', label: FILTER_LABELS.mo_pending },
-    { key: 'mo_ready', label: FILTER_LABELS.mo_ready },
-  ],
-  [
-    { key: 'late', label: FILTER_LABELS.late },
-    { key: 'delayed_prod', label: FILTER_LABELS.delayed_prod },
-    { key: 'components_available', label: FILTER_LABELS.components_available },
-    { key: 'late_availability', label: FILTER_LABELS.late_availability },
-  ],
-  [{ key: 'my_mo', label: FILTER_LABELS.my_mo }],
-  [
-    {
-      key: 'date',
-      label: 'Tanggal',
-      children: [
-        { key: 'date_yesterday', label: 'Kemarin' },
-        { key: 'date_today', label: 'Hari Ini' },
-        { key: 'date_tomorrow', label: 'Besok' },
-      ],
-    },
-  ],
-  [{ key: 'warnings', label: FILTER_LABELS.warnings }],
-];
-
-const MFG_CUSTOM_FILTER_FIELDS: SearchCustomFieldOption[] = [
-  { key: 'product', label: 'Produk' },
-  { key: 'reference', label: 'Referensi' },
-  { key: 'source', label: 'Sumber' },
-  { key: 'lot', label: 'Nomor Seri/Lot' },
-  { key: 'bomCode', label: 'Kode BOM' },
-];
 
 type MfgFilterFieldKey = 'reference' | 'product' | 'source' | 'lot' | 'bomCode';
 
@@ -225,14 +181,14 @@ function isoOffsetDays(days: number): string {
 }
 
 const GHOST_PLACEHOLDER_ROWS = [
-  { ref: 'REF0001', start: '2 bulan yang lalu', prod: 'Ekstrak Kunyit', act: 'Timbang Bahan', qty: '77,69', status: 'Untuk menutup' },
-  { ref: 'REF0002', start: 'Lusa', prod: 'Kapsul Temulawak', act: 'Cek Material', qty: '9,04', status: 'Konfirmasi' },
-  { ref: 'REF0003', start: 'Besok', prod: 'Madu Herbal', act: 'QC Stabilitas', qty: '72,43', status: 'Untuk menutup' },
-  { ref: 'REF0004', start: 'Dalam 7 hari', prod: 'Teh Daun Jati', act: 'Mixing Ekstrak', qty: '39,38', status: 'Dibatalkan' },
-  { ref: 'REF0005', start: '5 minggu yang lalu', prod: 'Sirup Jahe Merah', act: 'Filling Botol', qty: '86,45', status: 'Dibatalkan' },
-  { ref: 'REF0006', start: 'Dalam 3 minggu', prod: 'Kapsul Sambiloto', act: 'Cek BPOM', qty: '36,36', status: 'Draf' },
-  { ref: 'REF0007', start: 'Dalam 12 hari', prod: 'Minyak Telon', act: 'Pengemasan', qty: '79,42', status: 'Dalam Proses' },
-  { ref: 'REF0008', start: 'Dalam 5 hari', prod: 'Salep Herbal', act: 'Selesai Batch', qty: '18,09', status: 'Selesai' },
+  { ref: 'REF0001', startKey: 'inventory.mfgOps.ghostStart1', prod: 'Ekstrak Kunyit', actKey: 'inventory.mfgOps.ghostAct1', qty: '77,69', statusKey: 'inventory.mfgOps.statusToClose' },
+  { ref: 'REF0002', startKey: 'inventory.mfgOps.ghostStart2', prod: 'Kapsul Temulawak', actKey: 'inventory.mfgOps.ghostAct2', qty: '9,04', statusKey: 'inventory.mfgOps.statusConfirmed' },
+  { ref: 'REF0003', startKey: 'inventory.mfgOps.ghostStart3', prod: 'Madu Herbal', actKey: 'inventory.mfgOps.ghostAct3', qty: '72,43', statusKey: 'inventory.mfgOps.statusToClose' },
+  { ref: 'REF0004', startKey: 'inventory.mfgOps.ghostStart4', prod: 'Teh Daun Jati', actKey: 'inventory.mfgOps.ghostAct4', qty: '39,38', statusKey: 'inventory.mfgOps.statusCancelled' },
+  { ref: 'REF0005', startKey: 'inventory.mfgOps.ghostStart5', prod: 'Sirup Jahe Merah', actKey: 'inventory.mfgOps.ghostAct5', qty: '86,45', statusKey: 'inventory.mfgOps.statusCancelled' },
+  { ref: 'REF0006', startKey: 'inventory.mfgOps.ghostStart6', prod: 'Kapsul Sambiloto', actKey: 'inventory.mfgOps.ghostAct6', qty: '36,36', statusKey: 'inventory.mfgOps.statusDraft' },
+  { ref: 'REF0007', startKey: 'inventory.mfgOps.ghostStart7', prod: 'Minyak Telon', actKey: 'inventory.mfgOps.ghostAct7', qty: '79,42', statusKey: 'inventory.mfgOps.statusInProgress' },
+  { ref: 'REF0008', startKey: 'inventory.mfgOps.ghostStart8', prod: 'Salep Herbal', actKey: 'inventory.mfgOps.ghostAct8', qty: '18,09', statusKey: 'inventory.mfgOps.statusDone' },
 ];
 
 export function OdooInventoryMfgOpsView({
@@ -242,6 +198,7 @@ export function OdooInventoryMfgOpsView({
   onJumpToApp,
   isLoading = false,
 }: OdooInventoryMfgOpsViewProps) {
+  const { t } = useI18n();
   const actions = useErpActions();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const userName = data.user.displayName || data.user.email.split('@')[0] || 'User';
@@ -382,32 +339,32 @@ export function OdooInventoryMfgOpsView({
 
       const statusLabel =
         statusKey === 'done'
-          ? 'Selesai'
+          ? t('inventory.mfgOps.statusDone')
           : statusKey === 'to_close'
-            ? 'Untuk menutup'
+            ? t('inventory.mfgOps.statusToClose')
             : statusKey === 'in_progress'
-              ? 'Dalam Proses'
-              : 'Konfirmasi';
+              ? t('inventory.mfgOps.statusInProgress')
+              : t('inventory.mfgOps.statusConfirmed');
 
       const nextActivity =
         mo.stage === 'material_check'
-          ? 'Timbang & Ekstraksi'
+          ? t('inventory.mfgOps.actWeighExtract')
           : mo.stage === 'weighing_mixing'
-            ? 'Filling & Pengemasan'
+            ? t('inventory.mfgOps.actFillPack')
             : mo.stage === 'filling_packaging'
-              ? 'Uji Mutu QC'
+              ? t('inventory.mfgOps.actQcTest')
               : mo.stage === 'qc_passed'
-                ? 'Validasi Tutup Batch'
-                : 'Batch Selesai';
+                ? t('inventory.mfgOps.actCloseBatch')
+                : t('inventory.mfgOps.actBatchDone');
 
       const componentStatus =
         mo.materialStatus === 'ready'
-          ? 'Tersedia'
+          ? t('inventory.mfgOps.compAvailable')
           : mo.materialStatus === 'waiting_po'
-            ? 'Menunggu PO'
+            ? t('inventory.mfgOps.compWaitingPo')
             : mo.materialStatus === 'waiting_client_material'
-              ? 'Menunggu Bahan Klien'
-              : 'Menunggu Bahan & PO';
+              ? t('inventory.mfgOps.compWaitingClient')
+              : t('inventory.mfgOps.compWaitingMatPo');
 
       return {
         id: `mo-${mo.id}`,
@@ -416,7 +373,7 @@ export function OdooInventoryMfgOpsView({
         start,
         end: mo.stage === 'done' ? todayIso : deadline,
         deadline,
-        product: prod?.name || 'Produk Herbal',
+        product: prod?.name || t('inventory.mfgOps.fallbackProduct'),
         lot: mo.batchLotNumber,
         bomCode: bom?.code || '-',
         nextActivity,
@@ -424,7 +381,7 @@ export function OdooInventoryMfgOpsView({
         responsible: userName,
         componentStatus,
         componentsAvailable: mo.materialStatus === 'ready',
-        moReadiness: mo.materialStatus === 'ready' ? 'MO Siap' : 'MO Tertunda',
+        moReadiness: mo.materialStatus === 'ready' ? t('inventory.mfgOps.filterMoReady') : t('inventory.mfgOps.filterMoPending'),
         qty: Number(mo.qtyToProduce || 0),
         uom: prod?.uom || 'Unit',
         statusKey,
@@ -432,7 +389,7 @@ export function OdooInventoryMfgOpsView({
         isWarning: statusKey !== 'done' && (mo.materialStatus !== 'ready' || start < todayIso),
       };
     });
-  }, [bomMap, data.manufacturingOrders, partnerMap, productMap, soMap, todayIso, userName]);
+  }, [bomMap, data.manufacturingOrders, partnerMap, productMap, soMap, t, todayIso, userName]);
 
   const filteredRows = useMemo(() => {
     return allMfgRows.filter((row) => {
@@ -521,27 +478,79 @@ export function OdooInventoryMfgOpsView({
     });
   };
 
+  const mfgFilterSections: SearchFilterOption[][] = useMemo(
+    () => [
+      [
+        { key: 'todo', label: t(FILTER_LABEL_KEYS.todo) },
+        { key: 'unbuild', label: t(FILTER_LABEL_KEYS.unbuild) },
+        { key: 'done', label: t(FILTER_LABEL_KEYS.done) },
+        { key: 'cancelled', label: t(FILTER_LABEL_KEYS.cancelled) },
+      ],
+      [{ key: 'starred', label: t(FILTER_LABEL_KEYS.starred) }],
+      [
+        { key: 'draft', label: t(FILTER_LABEL_KEYS.draft) },
+        { key: 'confirmed', label: t(FILTER_LABEL_KEYS.confirmed) },
+        { key: 'in_progress', label: t(FILTER_LABEL_KEYS.in_progress) },
+      ],
+      [
+        { key: 'mo_pending', label: t(FILTER_LABEL_KEYS.mo_pending) },
+        { key: 'mo_ready', label: t(FILTER_LABEL_KEYS.mo_ready) },
+      ],
+      [
+        { key: 'late', label: t(FILTER_LABEL_KEYS.late) },
+        { key: 'delayed_prod', label: t(FILTER_LABEL_KEYS.delayed_prod) },
+        { key: 'components_available', label: t(FILTER_LABEL_KEYS.components_available) },
+        { key: 'late_availability', label: t(FILTER_LABEL_KEYS.late_availability) },
+      ],
+      [{ key: 'my_mo', label: t(FILTER_LABEL_KEYS.my_mo) }],
+      [
+        {
+          key: 'date',
+          label: t('inventory.mfgOps.filterDate'),
+          children: [
+            { key: 'date_yesterday', label: t('inventory.mfgOps.filterYesterday') },
+            { key: 'date_today', label: t('inventory.mfgOps.filterToday') },
+            { key: 'date_tomorrow', label: t('inventory.mfgOps.filterTomorrow') },
+          ],
+        },
+      ],
+      [{ key: 'warnings', label: t(FILTER_LABEL_KEYS.warnings) }],
+    ],
+    [t]
+  );
+
+  const mfgCustomFilterFields: SearchCustomFieldOption[] = useMemo(
+    () => [
+      { key: 'product', label: t('inventory.mfgOps.colProduct') },
+      { key: 'reference', label: t('inventory.mfgOps.colReference') },
+      { key: 'source', label: t('inventory.mfgOps.colSource') },
+      { key: 'lot', label: t('inventory.mfgOps.colLot') },
+      { key: 'bomCode', label: t('inventory.mfgOps.fieldBomCode') },
+    ],
+    [t]
+  );
+
   const mfgGroupOptions: SearchGroupOption[] = useMemo(
     () => [
-      { key: 'product', label: 'Produk' },
-      { key: 'status', label: 'Status' },
-      { key: 'materialStatus', label: 'Ketersediaan Material' },
+      { key: 'product', label: t('inventory.mfgOps.colProduct') },
+      { key: 'status', label: t('inventory.mfgOps.colStatus') },
+      { key: 'materialStatus', label: t('inventory.mfgOps.groupMaterial') },
       {
         key: 'date',
-        label: 'Tanggal',
+        label: t('inventory.mfgOps.filterDate'),
         children: [
-          { key: 'date_day', label: 'Hari' },
-          { key: 'date_month', label: 'Bulan' },
-          { key: 'date_year', label: 'Tahun' },
+          { key: 'date_day', label: t('inventory.mfgOps.groupDay') },
+          { key: 'date_month', label: t('inventory.mfgOps.groupMonth') },
+          { key: 'date_year', label: t('inventory.mfgOps.groupYear') },
         ],
       },
       {
         key: 'deadline',
-        label: 'Batas waktu',
+        label: t('inventory.mfgOps.colDeadline'),
         children: [
-          { key: 'deadline_day', label: 'Hari' },
-          { key: 'deadline_month', label: 'Bulan' },
-          { key: 'deadline_year', label: 'Tahun' },
+          { key: 'deadline_day', label: t('inventory.mfgOps.groupDay') },
+          { key: 'deadline_month', label: t('inventory.mfgOps.groupMonth') },
+          { key: 'deadline_year', label: t('inventory.mfgOps.groupYear') },
         ],
       },
       ...customFields.map((cf) => ({
@@ -550,7 +559,7 @@ export function OdooInventoryMfgOpsView({
         section: 'custom' as const,
       })),
     ],
-    [customFields]
+    [customFields, t]
   );
 
   const handleToggleFilter = (key: string) => {
@@ -586,7 +595,7 @@ export function OdooInventoryMfgOpsView({
     }
     const map = new Map<string, UnifiedMfgRow[]>();
     filteredRows.forEach((row) => {
-      let label = 'Lainnya';
+      let label = t('inventory.mfgOps.groupOther');
       if (groupBy === 'product') label = row.product;
       else if (groupBy === 'status') label = row.statusLabel;
       else if (groupBy === 'materialStatus') label = row.componentStatus;
@@ -598,14 +607,14 @@ export function OdooInventoryMfgOpsView({
       else if (groupBy === 'deadline_year') label = row.deadline.slice(0, 4);
       else if (groupBy.startsWith('custom:')) {
         const fieldName = groupBy.replace('custom:', '');
-        label = customValues[row.id]?.[fieldName] || '(Kosong)';
+        label = customValues[row.id]?.[fieldName] || t('inventory.mfgOps.groupEmpty');
       }
       const list = map.get(label) || [];
       list.push(row);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([groupLabel, rows]) => ({ groupLabel, rows }));
-  }, [filteredRows, groupBy, customValues]);
+  }, [filteredRows, groupBy, customValues, t]);
 
   const totalQty = useMemo(
     () => filteredRows.reduce((sum, r) => sum + r.qty, 0),
@@ -628,16 +637,16 @@ export function OdooInventoryMfgOpsView({
 
   const mfgOpsExportFields = useMemo<Array<ExportDialogField<UnifiedMfgRow>>>(
     () => [
-      { id: 'reference', label: 'Referensi', defaultSelected: true, getter: (r) => r.reference },
-      { id: 'startDate', label: 'Mulai', defaultSelected: true, getter: (r) => r.start || '' },
-      { id: 'endDate', label: 'Akhir', defaultSelected: true, getter: (r) => r.end || '' },
-      { id: 'product', label: 'Produk', defaultSelected: true, getter: (r) => r.product },
-      { id: 'lot', label: 'Lot / Batch', defaultSelected: true, getter: (r) => r.lot || '' },
+      { id: 'reference', label: t('inventory.mfgOps.colReference'), defaultSelected: true, getter: (r) => r.reference },
+      { id: 'startDate', label: t('inventory.mfgOps.colStart'), defaultSelected: true, getter: (r) => r.start || '' },
+      { id: 'endDate', label: t('inventory.mfgOps.colEnd'), defaultSelected: true, getter: (r) => r.end || '' },
+      { id: 'product', label: t('inventory.mfgOps.colProduct'), defaultSelected: true, getter: (r) => r.product },
+      { id: 'lot', label: t('inventory.mfgOps.exportLot'), defaultSelected: true, getter: (r) => r.lot || '' },
       { id: 'bom', label: 'BoM', defaultSelected: true, getter: (r) => r.bomCode || '' },
-      { id: 'qty', label: 'Qty', defaultSelected: true, getter: (r) => Number(r.qty || 0) },
-      { id: 'status', label: 'Status', defaultSelected: true, getter: (r) => r.statusLabel },
+      { id: 'qty', label: t('inventory.mfgOps.exportQty'), defaultSelected: true, getter: (r) => Number(r.qty || 0) },
+      { id: 'status', label: t('inventory.mfgOps.colStatus'), defaultSelected: true, getter: (r) => r.statusLabel },
     ],
-    []
+    [t]
   );
 
   const statusBadgeClass = (s: UnifiedMfgRow['statusKey']) => {
@@ -684,7 +693,7 @@ export function OdooInventoryMfgOpsView({
               menuActions={[
                 {
                   id: 'export',
-                  label: 'Ekspor (XLSX / CSV)',
+                  label: t('common.exportXlsxCsv'),
                   icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                   onClick: () => setShowExportModal(true),
                 },
@@ -697,19 +706,19 @@ export function OdooInventoryMfgOpsView({
               className="px-3.5 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap"
               style={{ backgroundColor: accentColor }}
             >
-              Baru
+              {t('common.new')}
             </button>
           )}
 
           <div className="flex items-center gap-1 relative">
             <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">
-              Manufaktur
+              {t('inventory.mfgOps.title')}
             </h1>
             <button
               type="button"
               onClick={() => setShowActionsMenu((p) => !p)}
               className="p-0.5 text-slate-500 hover:text-slate-900 rounded"
-              title="Aksi Manufaktur"
+              title={t('inventory.mfgOps.actionsTitle')}
             >
               <MoreVertical className="w-3.5 h-3.5" />
             </button>
@@ -724,7 +733,7 @@ export function OdooInventoryMfgOpsView({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                 >
-                  Buka Modul Manufaktur
+                  {t('inventory.mfgOps.openMfgModule')}
                 </button>
                 <button
                   type="button"
@@ -737,7 +746,7 @@ export function OdooInventoryMfgOpsView({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
                 >
-                  Reset Filter &amp; Pencarian
+                  {t('inventory.mfgOps.resetFilterSearch')}
                 </button>
               </div>
             )}
@@ -750,18 +759,18 @@ export function OdooInventoryMfgOpsView({
           accentColor={accentColor}
           search={search}
           onSearchChange={setSearch}
-          placeholder="Cari operasi manufaktur, MO, produk, lot..."
-          filterSections={MFG_FILTER_SECTIONS}
+          placeholder={t('inventory.mfgOps.searchPlaceholder')}
+          filterSections={mfgFilterSections}
           activeFilters={activeFilters}
           onToggleFilter={handleToggleFilter}
-          customFilterFields={MFG_CUSTOM_FILTER_FIELDS}
+          customFilterFields={mfgCustomFilterFields}
           customFilters={customFilters}
           onAddCustomFilter={handleAddCustomFilter}
           onRemoveCustomFilter={handleRemoveCustomFilter}
           groupOptions={mfgGroupOptions}
           groupBy={groupBy}
           onChangeGroupBy={(k) => setGroupBy(k as GroupByKey)}
-          customGroupEmptyHint="Tambahkan bidang kustom di tabel terlebih dahulu"
+          customGroupEmptyHint={t('inventory.mfgOps.customGroupHint')}
           onApplyAll={(next) => {
             setActiveFilters(next.filters as FilterKey[]);
             setGroupBy(next.groupBy as GroupByKey);
@@ -793,10 +802,10 @@ export function OdooInventoryMfgOpsView({
 
           <div className="flex items-center border border-slate-200 rounded overflow-hidden bg-white">
             {[
-              { key: 'list', icon: List, title: 'Tampilan Daftar' },
-              { key: 'kanban', icon: Kanban, title: 'Tampilan Kanban' },
-              { key: 'calendar', icon: Calendar, title: 'Tampilan Kalender' },
-              { key: 'activity', icon: Clock, title: 'Tampilan Aktivitas' },
+              { key: 'list', icon: List, title: t('inventory.mfgOps.viewList') },
+              { key: 'kanban', icon: Kanban, title: t('inventory.mfgOps.viewKanban') },
+              { key: 'calendar', icon: Calendar, title: t('inventory.mfgOps.viewCalendar') },
+              { key: 'activity', icon: Clock, title: t('inventory.mfgOps.viewActivity') },
             ].map((v, idx) => {
               const Icon = v.icon;
               const active = viewMode === v.key;
@@ -825,7 +834,7 @@ export function OdooInventoryMfgOpsView({
             <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="font-semibold text-slate-800 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#017E84]" />
-                <span>Dibongkar / Unbuild Orders ({(data.moUnbuilds || []).length})</span>
+                <span>{t('inventory.mfgOps.unbuildTitle', { n: (data.moUnbuilds || []).length })}</span>
               </div>
               {!isTradingCompany && onCreateMoUnbuild && (
                 <button
@@ -835,7 +844,7 @@ export function OdooInventoryMfgOpsView({
                   style={{ backgroundColor: accentColor }}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  {showUnbuildForm ? 'Tutup Form' : 'Bongkar Produk (Unbuild)'}
+                  {showUnbuildForm ? t('inventory.mfgOps.btnCloseForm') : t('inventory.mfgOps.btnUnbuildProduct')}
                 </button>
               )}
             </div>
@@ -867,7 +876,7 @@ export function OdooInventoryMfgOpsView({
               >
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    MO Asal (Opsional)
+                    {t('inventory.mfgOps.unbuildMoLabel')}
                   </label>
                   <select
                     value={unbuildMoId}
@@ -879,7 +888,7 @@ export function OdooInventoryMfgOpsView({
                     }}
                     className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
                   >
-                    <option value="">-- Pilih Produk Langsung --</option>
+                    <option value="">{t('inventory.mfgOps.unbuildDirectProduct')}</option>
                     {data.manufacturingOrders
                       .filter((m) => m.stage === 'done')
                       .map((m) => (
@@ -891,7 +900,7 @@ export function OdooInventoryMfgOpsView({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Produk Jadi
+                    {t('inventory.mfgOps.unbuildFgLabel')}
                   </label>
                   <select
                     value={unbuildProductId}
@@ -899,7 +908,7 @@ export function OdooInventoryMfgOpsView({
                     required={!unbuildMoId}
                     className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
                   >
-                    <option value="">-- Pilih Produk --</option>
+                    <option value="">{t('inventory.mfgOps.unbuildSelectProduct')}</option>
                     {data.products
                       .filter((p) => p.category === 'finished_good' || data.boms.some((b) => b.productId === p.id))
                       .map((p) => (
@@ -911,14 +920,14 @@ export function OdooInventoryMfgOpsView({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Lot FG (Opsional)
+                    {t('inventory.mfgOps.unbuildLotLabel')}
                   </label>
                   <select
                     value={unbuildLotId}
                     onChange={(e) => setUnbuildLotId(e.target.value)}
                     className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
                   >
-                    <option value="">-- Lot Terbesar Otomatis --</option>
+                    <option value="">{t('inventory.mfgOps.unbuildAutoLot')}</option>
                     {data.stockLots
                       .filter(
                         (l) =>
@@ -934,7 +943,7 @@ export function OdooInventoryMfgOpsView({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Qty Bongkar
+                    {t('inventory.mfgOps.unbuildQtyLabel')}
                   </label>
                   <input
                     type="number"
@@ -949,7 +958,7 @@ export function OdooInventoryMfgOpsView({
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="Alasan unbuild..."
+                    placeholder={t('inventory.mfgOps.unbuildReasonPlaceholder')}
                     value={unbuildReason}
                     onChange={(e) => setUnbuildReason(e.target.value)}
                     className="flex-1 min-w-0 px-2 py-1.5 border border-slate-300 rounded bg-white"
@@ -959,7 +968,7 @@ export function OdooInventoryMfgOpsView({
                     disabled={busyId === 'create-mo-unbuild'}
                     className="px-3 py-1.5 rounded bg-[#017E84] text-white font-semibold disabled:opacity-50"
                   >
-                    {busyId === 'create-mo-unbuild' ? '...' : 'Simpan'}
+                    {busyId === 'create-mo-unbuild' ? '...' : t('common.save')}
                   </button>
                 </div>
               </form>
@@ -969,21 +978,21 @@ export function OdooInventoryMfgOpsView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                    <th className="py-2.5 px-4">No. Unbuild</th>
-                    <th className="py-2.5 px-4">MO Asal</th>
-                    <th className="py-2.5 px-4">Produk</th>
-                    <th className="py-2.5 px-4">Lot FG</th>
-                    <th className="py-2.5 px-4 text-right">Qty</th>
-                    <th className="py-2.5 px-4">Alasan</th>
-                    <th className="py-2.5 px-4">Oleh</th>
-                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colUnbuildNo')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colSourceMo')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colProduct')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colLotFg')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('inventory.mfgOps.exportQty')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colReason')}</th>
+                    <th className="py-2.5 px-4">{t('inventory.mfgOps.colBy')}</th>
+                    <th className="py-2.5 px-4">{t('common.status')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(data.moUnbuilds || []).length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
-                        Belum ada dokumen unbuild (dibongkar). Klik &quot;Bongkar Produk (Unbuild)&quot; untuk mengembalikan produk jadi ke komponen BoM.
+                        {t('inventory.mfgOps.unbuildEmpty')}
                       </td>
                     </tr>
                   ) : (
@@ -1005,7 +1014,7 @@ export function OdooInventoryMfgOpsView({
                           <td className="py-2.5 px-4 text-slate-600">{u.createdByName || '-'}</td>
                           <td className="py-2.5 px-4">
                             <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[11px]">
-                              {u.status === 'done' ? 'Selesai' : u.status}
+                              {u.status === 'done' ? t('inventory.mfgOps.statusDone') : u.status}
                             </span>
                           </td>
                         </tr>
@@ -1031,29 +1040,29 @@ export function OdooInventoryMfgOpsView({
                         className="rounded border-slate-300 accent-[#2E7D32]"
                       />
                     </th>
-                    {visibleCols.priority && <th className="py-2.5 px-2 w-8" title="Prioritas" />}
-                    <th className="py-2.5 px-3">Referensi</th>
-                    {visibleCols.start && <th className="py-2.5 px-3">Mulai</th>}
-                    {visibleCols.end && <th className="py-2.5 px-3">Akhir</th>}
-                    {visibleCols.deadline && <th className="py-2.5 px-3">Batas waktu</th>}
-                    {visibleCols.product && <th className="py-2.5 px-3">Produk</th>}
-                    {visibleCols.lot && <th className="py-2.5 px-3">Nomor Seri/Lot</th>}
+                    {visibleCols.priority && <th className="py-2.5 px-2 w-8" title={t('inventory.mfgOps.colPriority')} />}
+                    <th className="py-2.5 px-3">{t('inventory.mfgOps.colReference')}</th>
+                    {visibleCols.start && <th className="py-2.5 px-3">{t('inventory.mfgOps.colStart')}</th>}
+                    {visibleCols.end && <th className="py-2.5 px-3">{t('inventory.mfgOps.colEnd')}</th>}
+                    {visibleCols.deadline && <th className="py-2.5 px-3">{t('inventory.mfgOps.colDeadline')}</th>}
+                    {visibleCols.product && <th className="py-2.5 px-3">{t('inventory.mfgOps.colProduct')}</th>}
+                    {visibleCols.lot && <th className="py-2.5 px-3">{t('inventory.mfgOps.colLot')}</th>}
                     {visibleCols.bom && (
-                      <th className="py-2.5 px-3">Daftar Kebutuhan Material (BOM)</th>
+                      <th className="py-2.5 px-3">{t('inventory.mfgOps.colBom')}</th>
                     )}
                     {visibleCols.nextActivity && (
-                      <th className="py-2.5 px-3">Aktivitas Berikutnya</th>
+                      <th className="py-2.5 px-3">{t('inventory.mfgOps.colNextActivity')}</th>
                     )}
-                    {visibleCols.source && <th className="py-2.5 px-3">Sumber</th>}
+                    {visibleCols.source && <th className="py-2.5 px-3">{t('inventory.mfgOps.colSource')}</th>}
                     {visibleCols.responsible && (
-                      <th className="py-2.5 px-3">Penanggung Jawab</th>
+                      <th className="py-2.5 px-3">{t('inventory.mfgOps.colResponsible')}</th>
                     )}
                     {visibleCols.componentStatus && (
-                      <th className="py-2.5 px-3">Status Komponen</th>
+                      <th className="py-2.5 px-3">{t('inventory.mfgOps.colComponentStatus')}</th>
                     )}
-                    {visibleCols.moReadiness && <th className="py-2.5 px-3">Kesiapan MO</th>}
-                    {visibleCols.qty && <th className="py-2.5 px-3 text-right">Kuantitas</th>}
-                    {visibleCols.status && <th className="py-2.5 px-3">Status</th>}
+                    {visibleCols.moReadiness && <th className="py-2.5 px-3">{t('inventory.mfgOps.colMoReadiness')}</th>}
+                    {visibleCols.qty && <th className="py-2.5 px-3 text-right">{t('inventory.mfgOps.colQty')}</th>}
+                    {visibleCols.status && <th className="py-2.5 px-3">{t('inventory.mfgOps.colStatus')}</th>}
                     {customFields.map((cf) =>
                       visibleCols[`custom:${cf}`] ? (
                         <th key={cf} className="py-2.5 px-3">
@@ -1067,7 +1076,7 @@ export function OdooInventoryMfgOpsView({
                       <button
                         type="button"
                         onClick={() => setShowColMenu((s) => !s)}
-                        title="Atur kolom tabel yang ditampilkan"
+                        title={t('inventory.mfgOps.colConfigTitle')}
                         className={`p-1 rounded hover:bg-slate-100 ${
                           showColMenu ? 'bg-slate-100 text-[#017E84]' : 'text-slate-600'
                         }`}
@@ -1092,7 +1101,7 @@ export function OdooInventoryMfgOpsView({
                                       onChange={() => toggleColumn(col.key)}
                                       className="w-3.5 h-3.5 rounded accent-[#017E84]"
                                     />
-                                    <span>{col.label}</span>
+                                    <span>{col.labelKey ? t(col.labelKey) : col.label}</span>
                                   </label>
                                   {col.isCustom && (
                                     <button
@@ -1103,7 +1112,7 @@ export function OdooInventoryMfgOpsView({
                                         )
                                       }
                                       className="text-slate-400 hover:text-rose-600 p-0.5"
-                                      title="Hapus bidang kustom"
+                                      title={t('inventory.mfgOps.removeCustomField')}
                                     >
                                       <X className="w-3 h-3" />
                                     </button>
@@ -1121,7 +1130,7 @@ export function OdooInventoryMfgOpsView({
                                 className="w-full py-1 text-left text-xs font-medium text-slate-700 hover:text-[#017E84] flex items-center gap-2"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                <span>Tambahkan Bidang Kustom</span>
+                                <span>{t('inventory.mfgOps.addCustomField')}</span>
                               </button>
                             ) : (
                               <div className="space-y-1.5 py-1">
@@ -1132,7 +1141,7 @@ export function OdooInventoryMfgOpsView({
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') handleAddCustomField();
                                   }}
-                                  placeholder="Nama kolom baru (mis. Line Mesin)"
+                                  placeholder={t('inventory.mfgOps.newColPlaceholder')}
                                   className="w-full px-2 py-1 text-xs border border-slate-300 rounded focus:outline-none focus:border-[#017E84]"
                                   autoFocus
                                 />
@@ -1145,7 +1154,7 @@ export function OdooInventoryMfgOpsView({
                                     }}
                                     className="px-2 py-0.5 text-[11px] text-slate-600 hover:text-slate-900"
                                   >
-                                    Batal
+                                    {t('common.cancel')}
                                   </button>
                                   <button
                                     type="button"
@@ -1153,7 +1162,7 @@ export function OdooInventoryMfgOpsView({
                                     className="px-2.5 py-0.5 text-[11px] font-semibold text-white rounded"
                                     style={{ backgroundColor: accentColor }}
                                   >
-                                    Tambah
+                                    {t('common.add')}
                                   </button>
                                 </div>
                               </div>
@@ -1344,7 +1353,7 @@ export function OdooInventoryMfgOpsView({
                                             },
                                           }))
                                         }
-                                        placeholder="Isi..."
+                                        placeholder={t('inventory.mfgOps.customValPlaceholder')}
                                         className="w-24 text-xs border-b border-transparent hover:border-slate-200 focus:border-[#017E84] bg-transparent focus:outline-none py-0.5"
                                       />
                                     </td>
@@ -1359,7 +1368,7 @@ export function OdooInventoryMfgOpsView({
                                     }}
                                     className="text-[11px] text-[#017E84] hover:underline font-medium"
                                   >
-                                    Buka
+                                    {t('inventory.mfgOps.btnOpen')}
                                   </button>
                                 </td>
                               </tr>
@@ -1424,15 +1433,15 @@ export function OdooInventoryMfgOpsView({
                           <Star className="w-3.5 h-3.5 text-slate-200" />
                           <span className="font-mono text-sky-400">{g.ref}</span>
                         </div>
-                        <div className="text-rose-300">{g.start}</div>
+                        <div className="text-rose-300">{t(g.startKey)}</div>
                         <div>{g.prod}</div>
-                        <div>{g.act}</div>
+                        <div>{t(g.actKey)}</div>
                         <div>-</div>
-                        <div>Tersedia</div>
+                        <div>{t('inventory.mfgOps.compAvailable')}</div>
                         <div className="text-right font-mono">{g.qty}</div>
                         <div>
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px]">
-                            {g.status}
+                            {t(g.statusKey)}
                           </span>
                         </div>
                         <div />
@@ -1492,7 +1501,7 @@ export function OdooInventoryMfgOpsView({
                         />
                       </svg>
                       <span className="text-sm font-semibold text-slate-900 group-hover:text-[#714B67]">
-                        Buat pesanan manufaktur baru
+                        {t('inventory.mfgOps.emptyCreateMo')}
                       </span>
                     </button>
                   </div>
@@ -1507,10 +1516,10 @@ export function OdooInventoryMfgOpsView({
           <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-4 gap-4 bg-transparent flex-1">
             {(
               [
-                { key: 'confirmed', title: 'Konfirmasi' },
-                { key: 'in_progress', title: 'Dalam Proses' },
-                { key: 'to_close', title: 'Untuk menutup' },
-                { key: 'done', title: 'Selesai' },
+                { key: 'confirmed', title: t('inventory.mfgOps.statusConfirmed') },
+                { key: 'in_progress', title: t('inventory.mfgOps.statusInProgress') },
+                { key: 'to_close', title: t('inventory.mfgOps.statusToClose') },
+                { key: 'done', title: t('inventory.mfgOps.statusDone') },
               ] as const
             ).map((col) => {
               const items = filteredRows.filter((r) => r.statusKey === col.key);
@@ -1555,8 +1564,8 @@ export function OdooInventoryMfgOpsView({
             <div className="bg-white border border-slate-200 rounded overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 text-xs font-semibold text-slate-800">
                 {viewMode === 'calendar'
-                  ? 'Jadwal Produksi Manufaktur'
-                  : 'Aktivitas Berikutnya Pesanan Manufaktur'}
+                  ? t('inventory.mfgOps.calTitle')
+                  : t('inventory.mfgOps.actTitle')}
               </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {filteredRows.map((r) => (
@@ -1595,7 +1604,7 @@ export function OdooInventoryMfgOpsView({
           <div className="bg-white rounded-md shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h3 className="text-sm font-semibold text-slate-900">
-                Buat Pesanan Manufaktur Baru
+                {t('inventory.mfgOps.newMoModalTitle')}
               </h3>
               <button
                 type="button"
@@ -1609,8 +1618,7 @@ export function OdooInventoryMfgOpsView({
             {data.boms.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-slate-600 leading-relaxed">
-                  Belum ada Daftar Kebutuhan Material (BOM). Buat formula BOM produk herbal
-                  terlebih dahulu sebelum menjadwalkan Manufacturing Order.
+                  {t('inventory.mfgOps.noBomDesc')}
                 </p>
                 <div className="flex justify-end gap-2">
                   <button
@@ -1618,7 +1626,7 @@ export function OdooInventoryMfgOpsView({
                     onClick={() => setShowNewMoModal(false)}
                     className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
                   >
-                    Tutup
+                    {t('common.close')}
                   </button>
                   <button
                     type="button"
@@ -1629,7 +1637,7 @@ export function OdooInventoryMfgOpsView({
                     className="px-4 py-1.5 font-semibold text-white rounded"
                     style={{ backgroundColor: accentColor }}
                   >
-                    Buka Modul Manufaktur
+                    {t('inventory.mfgOps.openMfgModule')}
                   </button>
                 </div>
               </div>
@@ -1638,7 +1646,7 @@ export function OdooInventoryMfgOpsView({
                 <div className="space-y-3">
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Formula BoM &amp; Produk Jadi
+                      {t('inventory.mfgOps.bomSelectLabel')}
                     </label>
                     <select
                       value={newMoBomId}
@@ -1649,7 +1657,7 @@ export function OdooInventoryMfgOpsView({
                         const prod = productMap.get(b.productId);
                         return (
                           <option key={b.id} value={b.id}>
-                            [{b.code}] {prod?.name || `Produk #${b.productId}`}
+                            [{b.code}] {prod?.name || t('inventory.quarantine.productFallback', { id: b.productId })}
                           </option>
                         );
                       })}
@@ -1658,7 +1666,7 @@ export function OdooInventoryMfgOpsView({
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Klien / Pemilik Batch Maklon
+                      {t('inventory.mfgOps.clientLabel')}
                     </label>
                     <select
                       value={newMoClientId}
@@ -1676,7 +1684,7 @@ export function OdooInventoryMfgOpsView({
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
-                        Kuantitas Produksi ({selectedBomProduct?.uom || 'Unit'})
+                        {t('inventory.mfgOps.qtyProdLabel', { uom: selectedBomProduct?.uom || 'Unit' })}
                       </label>
                       <input
                         type="number"
@@ -1688,7 +1696,7 @@ export function OdooInventoryMfgOpsView({
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
-                        Jadwal Mulai / Target
+                        {t('inventory.mfgOps.scheduleLabel')}
                       </label>
                       <input
                         type="date"
@@ -1701,13 +1709,13 @@ export function OdooInventoryMfgOpsView({
 
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
-                      Catatan Produksi
+                      {t('inventory.mfgOps.notesLabel')}
                     </label>
                     <input
                       type="text"
                       value={newMoNotes}
                       onChange={(e) => setNewMoNotes(e.target.value)}
-                      placeholder="Opsional..."
+                      placeholder={t('inventory.mfgOps.notesPlaceholder')}
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                     />
                   </div>
@@ -1722,7 +1730,7 @@ export function OdooInventoryMfgOpsView({
                     }}
                     className="text-[#017E84] hover:underline font-medium"
                   >
-                    Buka Modul Manufaktur
+                    {t('inventory.mfgOps.openMfgModule')}
                   </button>
                   <div className="flex items-center gap-2">
                     <button
@@ -1730,7 +1738,7 @@ export function OdooInventoryMfgOpsView({
                       onClick={() => setShowNewMoModal(false)}
                       className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 rounded"
                     >
-                      Batal
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -1739,7 +1747,7 @@ export function OdooInventoryMfgOpsView({
                       className="px-4 py-1.5 font-semibold text-white rounded disabled:opacity-50"
                       style={{ backgroundColor: accentColor }}
                     >
-                      {submittingMo ? 'Membuat...' : 'Konfirmasi & Buat MO'}
+                      {submittingMo ? t('inventory.mfgOps.creating') : t('inventory.mfgOps.confirmCreateMo')}
                     </button>
                   </div>
                 </div>
@@ -1757,7 +1765,7 @@ export function OdooInventoryMfgOpsView({
             onClick={() => setExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -1765,9 +1773,9 @@ export function OdooInventoryMfgOpsView({
       <OdooExportDialog<UnifiedMfgRow>
         isOpen={showExportModal}
         moduleKey="inventory"
-        moduleLabel="Operasi Manufaktur Gudang"
+        moduleLabel={t('inventory.mfgOps.exportLabel')}
         filePrefix="inventory_mfg_ops"
-        sheetName="Inventory Ops"
+        sheetName={t('inventory.mfgOps.exportSheet')}
         fields={mfgOpsExportFields}
         rows={filteredRows}
         selectedRows={selectedMfgRows}

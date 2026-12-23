@@ -1,43 +1,32 @@
 # Audit i18n — Teks Bahasa Indonesia Hardcode (`src/**/*.tsx`)
 
-Terakhir diperbarui: `2026-12-22T09:06:18.172Z`
+Terakhir diperbarui: `2026-12-23T08:36:53.154Z`
 Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 
 ## Ringkasan
 
 - Total file `.tsx` dipindai: **55**
-- File dengan teks Indonesia di luar `t()` / `tm()`: **40**
-- Total temuan: **2134**
+- File dengan teks Indonesia di luar `t()` / `tm()`: **33**
+- Total temuan: **1099**
 
 ## Jumlah Temuan per File
 
 | File | Jumlah | Status Tahap |
 |---|---:|---|
 | `src/App.tsx` | 371 | Tahap 1 (Umum) |
-| `src/components/odoo/OdooQualityView.tsx` | 223 | Tahap 5 (Inventory/QC/SF) |
-| `src/components/odoo/OdooInventoryView.tsx` | 190 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooSettingsView.tsx` | 151 | Tahap 1 (Umum) |
-| `src/components/odoo/OdooProductFormSheet.tsx` | 124 | Tahap 5 (Inventory/QC/SF) |
-| `src/components/odoo/OdooInventoryReceiptsView.tsx` | 123 | Tahap 5 (Inventory/QC/SF) |
-| `src/components/odoo/OdooInventoryMfgOpsView.tsx` | 119 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooAccountingView.tsx` | 114 | Tahap 6 (Accounting/Contacts/Users) |
-| `src/components/odoo/OdooStep6DeliveryPanel.tsx` | 94 | Tahap 5 (Inventory/QC/SF) |
-| `src/components/odoo/OdooWarehouseQuarantineRejectView.tsx` | 78 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooChartOfAccountsView.tsx` | 61 | Tahap 6 (Accounting/Contacts/Users) |
 | `src/components/ErpModals.tsx` | 60 | Tahap 1 (Umum) |
 | `src/components/odoo/UserAccessManagementPanel.tsx` | 59 | Tahap 6 (Accounting/Contacts/Users) |
 | `src/components/odoo/DocumentPrintTemplatesPanel.tsx` | 39 | Tahap 1 (Umum) |
-| `src/components/odoo/OdooProductForecastView.tsx` | 29 | Tahap 5 (Inventory/QC/SF) |
-| `src/components/odoo/OdooProductMovesSubView.tsx` | 28 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/InventoryModule.tsx` | 26 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/OverviewModule.tsx` | 24 | Legacy (tidak diimpor App.tsx) |
 | `src/components/ManufacturingModule.tsx` | 21 | Tahap 4 (Manufacturing) |
 | `src/components/ShiLoginScreen.tsx` | 20 | Tahap 1 (Umum) |
 | `src/components/odoo/OdooContactsView.tsx` | 20 | Tahap 6 (Accounting/Contacts/Users) |
 | `src/components/ProcurementModule.tsx` | 19 | Legacy (tidak diimpor App.tsx) |
-| `src/components/odoo/OdooComponentPickingSheet.tsx` | 19 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/SalesModule.tsx` | 18 | Tahap 2 (Sales) |
-| `src/components/odoo/OdooShopFloorView.tsx` | 15 | Tahap 5 (Inventory/QC/SF) |
 | `src/context/AuthContext.tsx` | 15 | Legacy (tidak diimpor App.tsx) |
 | `src/components/ShiPendingApprovalScreen.tsx` | 14 | Tahap 1 (Umum) |
 | `src/components/AccountingModule.tsx` | 12 | Tahap 6 (Accounting/Contacts/Users) |
@@ -49,16 +38,73 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 | `src/components/odoo/OdooSalesFormSheet.tsx` | 4 | Tahap 2 (Sales) |
 | `src/components/odoo/ManufacturingOrderDetailView.tsx` | 3 | Tahap 4 (Manufacturing) |
 | `src/components/odoo/DocumentPdfActionGroup.tsx` | 2 | Tahap 1 (Umum) |
+| `src/components/odoo/OdooInventoryView.tsx` | 2 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooPurchaseView.tsx` | 2 | Tahap 3 (Purchase) |
+| `src/components/odoo/OdooQualityView.tsx` | 2 | Tahap 5 (Inventory/QC/SF) |
+| `src/components/odoo/OdooStep6DeliveryPanel.tsx` | 2 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooAppSwitcher.tsx` | 1 | Tahap 1 (Umum) |
 | `src/components/odoo/OdooManufacturingView.tsx` | 1 | Tahap 4 (Manufacturing) |
+| `src/components/odoo/OdooProductFormSheet.tsx` | 1 | Tahap 5 (Inventory/QC/SF) |
 | `src/components/odoo/OdooSalesView.tsx` | 1 | Tahap 2 (Sales) |
 
-## Daftar Pengecualian
+## Pengecualian & Catatan i18n
 
-- `src/lib/i18n.tsx`: kamus sumber `ERP_I18N` & `MENU_LABEL_EN`.
-- `src/components/ui/OrbitLoadingPillDemo.tsx`: demo internal (bukan bagian runtime ERP).
-- Data pengguna (nama produk, vendor, pelanggan, nomor dokumen, catatan, nama perusahaan, nama lot) dan nama merek (`PT Sumber Herbal Indonesia`, `TRD`, `SHI`, `CPOBAB`, `BPOM`, `Odoo`, dsb.).
+### Pengecualian Umum
+- `src/lib/i18n.tsx`: kamus terjemahan `{ id, en }`.
+- `src/components/ui/OrbitLoadingPillDemo.tsx`: komponen demo internal.
+- Data pengguna (nama produk, vendor, pelanggan, nomor dokumen, nomor lot, catatan, nama BoM, nama perusahaan) dan nama merek (`PT Sumber Herbal Indonesia`, `PT. Sentra Herbal Internasional`, `TRD`, `SHI`, `CPOBAB`, `BPOM`, `Odoo`, dll.) tidak diterjemahkan.
+
+### Catatan Tahap 2 (Sales)
+- `src/components/odoo/OdooSalesView.tsx` (L3309): false positive pemindai akibat teks template literal sebelum komentar/kode DOM (`document.body.appendChild...`).
+- `src/components/odoo/OdooSalesFormSheet.tsx` (L316, L323, L421, L452): nilai default DB (`'Penjualan'`, `'Secepatnya, dengan pesanan yang tertunda'`).
+
+### Pengecualian Tahap 3 (Purchase)
+- `OdooPurchaseExportModal.tsx`: sudah tidak ada (dikonsolidasikan ke `OdooExportDialog.tsx`, 0 temuan).
+- `src/components/ProcurementModule.tsx` (19 temuan): legacy dead code, tidak diimpor di `src/App.tsx`.
+- `src/components/odoo/OdooPurchaseChatter.tsx`: 0 temuan; `ACTIVITY_TYPES` (`'To Do'`, `'Call'`, `'Email'`, `'Follow Up'`, `'Vendor Review'`, `'Meeting'`, L48) dipertahankan untuk konsistensi DB.
+- `src/components/odoo/OdooPurchaseFormSheet.tsx` (4 temuan skrip — nilai default DB, 0 temuan UI): L170 `'Gudang PT Sentra Herbal Internasional (WH-SHI/RM)'`, L250 `'EXW - Pabrik / Gudang Supplier'`, L586/L642 `'Jasa Maklon Produk Jadi'` (L626 `'Jasa Maklon'`, L230/L294/L308/L376/L682 `'Item PO'`), L249/L1939–L1941 `paymentTerm` values (`'Langsung'`, `'14 Hari'`, `'30 Hari'`), L213/L284/L339/L736/L1151/L1867/L1874 `'WH-SHI/RM'`.
+- `src/components/odoo/OdooPurchaseView.tsx` (2 temuan skrip — nilai default DB, 0 temuan UI): L3646/L3649 `'WH-SHI/RM'` & `'Gudang PT Sentra Herbal Internasional'`, L3815 `'Vendor sudah dihubungi Purchasing'`.
+
+### Pengecualian Tahap 4 (Manufacturing)
+- **0 temuan UI** di seluruh 4 file aktif Manufacturing (`OdooProductBomSubView.tsx`: 0, `OdooManufacturingView.tsx`: 1 non-UI, `ManufacturingOrderDetailView.tsx`: 3 non-UI, `ManufacturingSubViews.tsx`: 9 pada konstanta tak terpakai).
+- `src/components/ManufacturingModule.tsx` (21 temuan): legacy dead code, tidak direferensikan di aplikasi aktif.
+- `src/components/BomModule.tsx` (5 temuan): legacy dead code, tidak direferensikan di aplikasi aktif.
+- `src/components/odoo/OdooProductBomSubView.tsx` (0 temuan skrip): nilai default/opsi yang disimpan ke DB (`dosageForm`: `'Kapsul'`, `'Sirup'`, `'Teh Celup'`, `'Serbuk Instan'`, `'Minyak Balur'`; `bpomStatus`: `'Draft R&D'`, `'Uji Stabilitas'`, `'Terdaftar'`) dipertahankan apa adanya.
+- `src/components/odoo/OdooManufacturingView.tsx` (1 temuan skrip — nilai default DB, 0 temuan UI): L2760 `'Penimbangan & Ekstraksi Herbal'` (serta teks preset operasi routing lain yang disimpan ke DB: `'Sesuai CPOBAB Ruang Kelas E'`, `'Filling & Kemas Primer'`, `'In-process check berat/segel'`, `'Release Uji Lab QC & COA'`, `'Uji mikrobiologi & kadar air'`, `'Mixing & Ekstraksi'`).
+- `src/components/odoo/ManufacturingOrderDetailView.tsx` (3 temuan skrip — nilai default DB, 0 temuan UI):
+  - L1868: `` `Limbah / scrap produksi batch ${selectedMo.moNumber}` `` (catatan default yang disimpan ke DB saat membuka form scrap).
+  - L3334: `'Dibatalkan pada tahap Draft'` (alasan batal yang disimpan ke DB).
+  - L3478: `'Dibatalkan sebelum picking komponen'` (alasan batal yang disimpan ke DB).
+  - Fallback nama perusahaan `'PT. Sentra Herbal Internasional'` (L5347) dipertahankan sebagai nama badan hukum.
+- `src/components/odoo/ManufacturingSubViews.tsx` (9 temuan skrip — konstanta ekspor tak terpakai, 0 temuan UI): L45–L50 `MR_STAGE_ORDER` tidak diimpor atau dirender di file mana pun di `src/`.
+
+### Pengecualian Tahap 5 (Inventory, Quality, Shop Floor)
+- **0 temuan UI** di seluruh 11 file aktif Inventory, Quality, dan Shop Floor:
+  - `OdooShopFloorView.tsx`: 0 temuan.
+  - `OdooProductMovesSubView.tsx`: 0 temuan.
+  - `OdooComponentPickingSheet.tsx`: 0 temuan.
+  - `OdooProductForecastView.tsx`: 0 temuan.
+  - `OdooWarehouseQuarantineRejectView.tsx`: 0 temuan.
+  - `OdooInventoryMfgOpsView.tsx`: 0 temuan.
+  - `OdooInventoryReceiptsView.tsx`: 0 temuan.
+  - `OdooInventoryView.tsx`: 2 temuan non-UI (nilai default DB).
+  - `OdooQualityView.tsx`: 2 temuan non-UI (nilai default DB & haystack pencarian).
+  - `OdooStep6DeliveryPanel.tsx`: 2 temuan non-UI (nilai default DB).
+  - `OdooProductFormSheet.tsx`: 1 temuan non-UI (filter tipe akun DB).
+- `src/components/InventoryModule.tsx` (26 temuan): legacy dead code, tidak diimpor di `src/App.tsx`.
+- `src/components/odoo/OdooInventoryView.tsx` (2 temuan skrip — nilai default DB, 0 temuan UI):
+  - L1853: `'Pembuangan stok rusak / kedaluwarsa'` (alasan default yang dikirim ke DB saat mencatat scrap).
+  - L2643: `'Gudang PT Sentra Herbal Internasional'` (fallback `shippingAddress` DB saat konversi PR ke PO Trading; kode lokasi `WH-SHI/RM` juga dipertahankan).
+- `src/components/odoo/OdooQualityView.tsx` (2 temuan skrip — non-UI, 0 temuan UI):
+  - L333: `'Deviasi Kualitas'` (alasan default yang disimpan ke form/DB `alertForm.reason` saat membuat Quality Alert; fallback `sourceDoc` `'Internal QA'` serta `teamName`/`responsible` `'Tim QA / QC CPOBAB'` juga dipertahankan untuk konsistensi DB).
+  - L370: `'Semua Produk'` (string internal haystack pencarian `filteredQcps`, tidak ditampilkan di UI, agar filter bahasa Indonesia tetap cocok).
+- `src/components/odoo/OdooStep6DeliveryPanel.tsx` (2 temuan skrip — nilai default DB, 0 temuan UI):
+  - L304: `'Gudang Tujuan Customer'` (nilai default DB untuk lokasi tujuan pengiriman).
+  - L372: `'Alamat Customer'` (nilai default DB untuk alamat pengiriman).
+- `src/components/odoo/OdooProductFormSheet.tsx` (1 temuan skrip — non-UI, 0 temuan UI):
+  - L572: `a.accountType.toLowerCase().includes('biaya')` (filter internal pencocokan `accountType` dari DB, bersama `'penghasilan'`, `'pendapatan'`, `'beban'`).
+  - Nilai `<option value="...">` dan default `efakturCode` yang disimpan ke DB (`'000000 - Barang'`, `'010000 - Jasa Maklon Herbal'`, `'020000 - Ekstrak & Bahan Baku'`, `'030000 - Kemasan Produk'`) dipertahankan; hanya label tampilan yang diterjemahkan lewat `inventory.productForm.efaktur0..3`.
+- Kode lokasi gudang (`WH-SHI/RM`, `WH-SHI/FG`, `WH-SHI/Quarantine`, `WH-SHI/Reject`, `WH-SHI/Production`, `WH-SHI/FG-Production`, `WH-SHI/Scrap`, `WH/Stock/Factory`, `WH/Stock/Client-Consigned`, `WH/Finished-Goods`), nama merek, nomor lot, dan data pengguna dipertahankan apa adanya.
 
 ## Sampel Temuan (maks. 5 per file)
 
@@ -69,20 +115,6 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L80 (`Kontak`): `Kontak`
 - L81 (`Pengaturan`): `Pengaturan`
 
-### `src/components/odoo/OdooQualityView.tsx`
-- L122 (`Penerimaan`): `Penerimaan`
-- L123 (`Manufaktur`): `Manufaktur`
-- L124 (`Pengiriman`): `Pengiriman`
-- L128 (`Gagal`): `Lulus - Gagal`
-- L134 (`Perlu`): `Perlu Dicek`
-
-### `src/components/odoo/OdooInventoryView.tsx`
-- L210 (`Umum`): `Gambaran Umum Inventaris`
-- L211 (`Terima`): `Antrean Picking & Terima FG`
-- L212 (`Gudang`): `Karantina QC, Sortir & Gudang Reject`
-- L213 (`Penerimaan`): `Penerimaan`
-- L214 (`Pengiriman`): `Order Pengiriman`
-
 ### `src/components/odoo/OdooSettingsView.tsx`
 - L161 (`Akuntansi`): `Akuntansi`
 - L164 (`Manufaktur`): `Manufaktur`
@@ -90,47 +122,12 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L167 (`Kontak`): `Kontak`
 - L172 (`Pengaturan`): `Pengaturan`
 
-### `src/components/odoo/OdooProductFormSheet.tsx`
-- L88 (`Terima`): `Terima BB/BK dari CV ke SHI Stock`
-- L89 (`Terima`): `Terima BB/BK dari CV ke GSF Stock`
-- L551 (`Simpan`): `Simpan produk terlebih dahulu sebelum membuka Prakiraan, BOM, atau Riwayat Pergerakan.`
-- L579 (`biaya`): `biaya`
-- L644 (`Produk`): `Produk ini belum memiliki Formula (BoM) terdaftar.`
-
-### `src/components/odoo/OdooInventoryReceiptsView.tsx`
-- L101 (`Kontak`): `Kontak`
-- L102 (`Penanggung Jawab`): `Penanggung Jawab`
-- L103 (`Tanggal`): `Tanggal Terjadwal`
-- L104 (`Produk`): `Ketersediaan Produk`
-- L105 (`waktu`): `Batas waktu`
-
-### `src/components/odoo/OdooInventoryMfgOpsView.tsx`
-- L75 (`Mulai`): `Mulai`
-- L77 (`waktu`): `Batas waktu`
-- L78 (`Produk`): `Produk`
-- L79 (`Nomor`): `Nomor Seri/Lot`
-- L80 (`Daftar`): `Daftar Kebutuhan Material (BOM)`
-
 ### `src/components/odoo/OdooAccountingView.tsx`
 - L283 (`Pelanggan`): `Faktur Pelanggan`
 - L284 (`Nota Kredit`): `Nota Kredit`
 - L285 (`Pelanggan`): `Pembayaran Pelanggan`
 - L286 (`Penjualan`): `Produk Penjualan`
 - L287 (`Pelanggan`): `Pelanggan`
-
-### `src/components/odoo/OdooStep6DeliveryPanel.tsx`
-- L99 (`ke Gudang`): `Dikirim ke Gudang`
-- L101 (`Selesai`): `Selesai Dikirim`
-- L102 (`Dibatalkan`): `Dibatalkan`
-- L108 (`Gudang`): `Siap Validasi Gudang`
-- L109 (`Stok`): `Tervalidasi (Stok Dipotong 1x)`
-
-### `src/components/odoo/OdooWarehouseQuarantineRejectView.tsx`
-- L208 (`Produk`): `Produk #{expr}`
-- L225 (`Produk`): `Produk #{expr}`
-- L360 (`Lokasi`): `Lokasi WH-SHI/Quarantine (Belum Available)`
-- L365 (`Gudang`): `Antrean Sortir Gudang`
-- L369 (`Keputusan`): `Keputusan QC Lulus Bersyarat (Input OK / NG)`
 
 ### `src/components/odoo/OdooChartOfAccountsView.tsx`
 - L26 (`Piutang`): `Piutang`
@@ -159,20 +156,6 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L134 (`Simpan`): `Batch FG129 · Simpan sejuk`
 - L154 (`PENJUALAN`): `FAKTUR PENJUALAN`
 - L156 (`PENJUALAN`): `FAKTUR PENJUALAN`
-
-### `src/components/odoo/OdooProductForecastView.tsx`
-- L159 (`Produk`): `Produk`
-- L159 (`Masuk`): `Barang Masuk`
-- L159 (`Keluar`): `Keluar`
-- L175 (`Laporan`): `Laporan-Prakiraan-{expr}.csv`
-- L230 (`Perbarui`): `Perbarui Kuantitas`
-
-### `src/components/odoo/OdooProductMovesSubView.tsx`
-- L78 (`Hari Ini`): `Hari Ini`
-- L79 (`Produk`): `Kuantitas Produk Diupdate ({expr}) — {expr}`
-- L81 (`Penyesuaian`): `Penyesuaian inventaris`
-- L113 (`Bahan`): `Titipan Bahan Klien`
-- L150 (`Pelanggan`): `Partner Locations/Pelanggan`
 
 ### `src/components/InventoryModule.tsx`
 - L38 (`Lokasi`): `Stok per Lot & Lokasi (`
@@ -216,26 +199,12 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L52 (`Aksi`): `Aksi`
 - L78 (`Stok`): `Stok Umum`
 
-### `src/components/odoo/OdooComponentPickingSheet.tsx`
-- L236 (`Kembali`): `Kembali`
-- L327 (`Konfirmasi`): `Konfirmasi Terima di Produksi`
-- L391 (`Bahan`): `Owner Bahan:`
-- L446 (`Gudang`): `Dipick Gudang`
-- L454 (`Diterima`): `Diterima Produksi`
-
 ### `src/components/SalesModule.tsx`
 - L56 (`Semua`): `Semua`
 - L58 (`Produksi`): `Produksi`
 - L59 (`Siap Kirim`): `Siap Kirim`
 - L60 (`Terkirim`): `Terkirim`
 - L82 (`Cari`): `Cari nomor SO, klien, produk...`
-
-### `src/components/odoo/OdooShopFloorView.tsx`
-- L27 (`Bahan`): `1. Cek Bahan`
-- L29 (`Mulai`): `Mulai Timbang & Ekstraksi`
-- L35 (`Lanjut`): `Lanjut Filling & Kemas`
-- L41 (`Kirim`): `Kirim ke Validasi & QC`
-- L45 (`Masuk`): `4. Lolos QC (Siap Masuk FG)`
 
 ### `src/context/AuthContext.tsx`
 - L112 (`selesai`): `Jendela masuk Google ditutup sebelum proses selesai.`
@@ -307,9 +276,21 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 - L91 (`Gagal`): `Gagal mengunduh PDF.`
 - L117 (`Gagal`): `Gagal menyiapkan dokumen PDF.`
 
+### `src/components/odoo/OdooInventoryView.tsx`
+- L1853 (`stok`): `Pembuangan stok rusak / kedaluwarsa`
+- L2643 (`Gudang`): `Gudang PT Sentra Herbal Internasional`
+
 ### `src/components/odoo/OdooPurchaseView.tsx`
 - L3649 (`Gudang`): `Gudang PT Sentra Herbal Internasional`
 - L3815 (`sudah`): `Vendor sudah dihubungi Purchasing`
+
+### `src/components/odoo/OdooQualityView.tsx`
+- L333 (`Kualitas`): `Deviasi Kualitas`
+- L370 (`Semua`): `Semua Produk`
+
+### `src/components/odoo/OdooStep6DeliveryPanel.tsx`
+- L304 (`Gudang`): `Gudang Tujuan Customer`
+- L372 (`Alamat`): `Alamat Customer`
 
 ### `src/components/odoo/OdooAppSwitcher.tsx`
 - L227 (`nama`): `lengkapi nama badan hukum`
@@ -317,38 +298,8 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 ### `src/components/odoo/OdooManufacturingView.tsx`
 - L2760 (`Penimbangan`): `Penimbangan & Ekstraksi Herbal`
 
+### `src/components/odoo/OdooProductFormSheet.tsx`
+- L572 (`biaya`): `biaya`
+
 ### `src/components/odoo/OdooSalesView.tsx`
 - L3309 (`Ekspor`): `; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObje...`
-
----
-
-## Pengecualian & Catatan i18n
-
-### Pengecualian Umum
-- `src/lib/i18n.tsx`: kamus terjemahan `{ id, en }`.
-- `src/components/ui/OrbitLoadingPillDemo.tsx`: komponen demo internal.
-- Data pengguna (nama produk, vendor, pelanggan, nomor dokumen, nomor lot, catatan, nama BoM, nama perusahaan) dan nama merek (`PT Sumber Herbal Indonesia`, `PT. Sentra Herbal Internasional`, `TRD`, `SHI`, `CPOBAB`, `BPOM`, `Odoo`, dll.) tidak diterjemahkan.
-
-### Catatan Tahap 2 (Sales)
-- `src/components/odoo/OdooSalesView.tsx` (L3309): false positive pemindai akibat teks template literal sebelum komentar/kode DOM (`document.body.appendChild...`).
-- `src/components/odoo/OdooSalesFormSheet.tsx` (L316, L323, L421, L452): nilai default DB (`'Penjualan'`, `'Secepatnya, dengan pesanan yang tertunda'`).
-
-### Pengecualian Tahap 3 (Purchase)
-- `OdooPurchaseExportModal.tsx`: sudah tidak ada (dikonsolidasikan ke `OdooExportDialog.tsx`, 0 temuan).
-- `src/components/ProcurementModule.tsx` (19 temuan): legacy dead code, tidak diimpor di `src/App.tsx`.
-- `src/components/odoo/OdooPurchaseChatter.tsx`: 0 temuan; `ACTIVITY_TYPES` (`'To Do'`, `'Call'`, `'Email'`, `'Follow Up'`, `'Vendor Review'`, `'Meeting'`, L48) dipertahankan untuk konsistensi DB.
-- `src/components/odoo/OdooPurchaseFormSheet.tsx` (4 temuan skrip — nilai default DB, 0 temuan UI): L170 `'Gudang PT Sentra Herbal Internasional (WH-SHI/RM)'`, L250 `'EXW - Pabrik / Gudang Supplier'`, L586/L642 `'Jasa Maklon Produk Jadi'` (L626 `'Jasa Maklon'`, L230/L294/L308/L376/L682 `'Item PO'`), L249/L1939–L1941 `paymentTerm` values (`'Langsung'`, `'14 Hari'`, `'30 Hari'`), L213/L284/L339/L736/L1151/L1867/L1874 `'WH-SHI/RM'`.
-- `src/components/odoo/OdooPurchaseView.tsx` (2 temuan skrip — nilai default DB, 0 temuan UI): L3646/L3649 `'WH-SHI/RM'` & `'Gudang PT Sentra Herbal Internasional'`, L3815 `'Vendor sudah dihubungi Purchasing'`.
-
-### Pengecualian Tahap 4 (Manufacturing)
-- **0 temuan UI** di seluruh 4 file aktif Manufacturing (`OdooProductBomSubView.tsx`: 0, `OdooManufacturingView.tsx`: 1 non-UI, `ManufacturingOrderDetailView.tsx`: 3 non-UI, `ManufacturingSubViews.tsx`: 9 pada konstanta tak terpakai).
-- `src/components/ManufacturingModule.tsx` (21 temuan): legacy dead code, tidak direferensikan di aplikasi aktif.
-- `src/components/BomModule.tsx` (5 temuan): legacy dead code, tidak direferensikan di aplikasi aktif.
-- `src/components/odoo/OdooProductBomSubView.tsx` (0 temuan skrip): nilai default/opsi yang disimpan ke DB (`dosageForm`: `'Kapsul'`, `'Sirup'`, `'Teh Celup'`, `'Serbuk Instan'`, `'Minyak Balur'`; `bpomStatus`: `'Draft R&D'`, `'Uji Stabilitas'`, `'Terdaftar'`) dipertahankan apa adanya.
-- `src/components/odoo/OdooManufacturingView.tsx` (1 temuan skrip — nilai default DB, 0 temuan UI): L2760 `'Penimbangan & Ekstraksi Herbal'` (serta teks preset operasi routing lain yang disimpan ke DB: `'Sesuai CPOBAB Ruang Kelas E'`, `'Filling & Kemas Primer'`, `'In-process check berat/segel'`, `'Release Uji Lab QC & COA'`, `'Uji mikrobiologi & kadar air'`, `'Mixing & Ekstraksi'`).
-- `src/components/odoo/ManufacturingOrderDetailView.tsx` (3 temuan skrip — nilai default DB, 0 temuan UI):
-  - L1868: `` `Limbah / scrap produksi batch ${selectedMo.moNumber}` `` (catatan default yang disimpan ke DB saat membuka form scrap).
-  - L3334: `'Dibatalkan pada tahap Draft'` (alasan batal yang disimpan ke DB).
-  - L3478: `'Dibatalkan sebelum picking komponen'` (alasan batal yang disimpan ke DB).
-  - Fallback nama perusahaan `'PT. Sentra Herbal Internasional'` (L5347) dipertahankan sebagai nama badan hukum.
-- `src/components/odoo/ManufacturingSubViews.tsx` (9 temuan skrip — konstanta ekspor tak terpakai, 0 temuan UI): L45–L50 `MR_STAGE_ORDER` tidak diimpor atau dirender di file mana pun di `src/`.

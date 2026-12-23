@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { ComponentPickingRequest, ErpWorkspace } from '../../types/erp';
-import { formatDate, formatQty, PICKING_STATUS_LABEL } from '../../lib/format';
+import { formatDate, formatQty, getStateLabel, PICKING_STATUS_LABEL } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
 
 export interface OdooComponentPickingSheetProps {
   data: ErpWorkspace;
@@ -37,10 +38,10 @@ export interface OdooComponentPickingSheetProps {
 }
 
 const PICKING_PIPELINE = [
-  { key: 'draft', label: 'Draft' },
-  { key: 'waiting', label: 'Waiting' },
-  { key: 'ready', label: 'Ready' },
-  { key: 'done', label: 'Done' },
+  { key: 'draft', labelKey: 'inventory.picking.stageDraft' },
+  { key: 'waiting', labelKey: 'inventory.picking.stageWaiting' },
+  { key: 'ready', labelKey: 'inventory.picking.stageReady' },
+  { key: 'done', labelKey: 'inventory.picking.stageDone' },
 ] as const;
 
 export function OdooComponentPickingSheet({
@@ -55,6 +56,7 @@ export function OdooComponentPickingSheet({
   onOpenMo,
   breadcrumbRootLabel = 'Internal Transfers',
 }: OdooComponentPickingSheetProps) {
+  const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
 
@@ -181,10 +183,7 @@ export function OdooComponentPickingSheet({
     return allHaveLotAndQty ? 'ready' : 'waiting';
   }, [picking.status, lines, lotIdByLine, lotMap]);
 
-  const statusMeta = PICKING_STATUS_LABEL[picking.status] || {
-    label: picking.status,
-    tone: 'text-slate-700',
-  };
+  const statusMeta = getStateLabel(PICKING_STATUS_LABEL, picking.status, language);
 
   const handleSetQuantities = () => {
     const next: Record<number, string> = {};
@@ -233,7 +232,7 @@ export function OdooComponentPickingSheet({
               onClick={onBack}
               style={{ color: accentColor }}
               className="p-1.5 rounded-md hover:bg-slate-100 transition-colors shrink-0"
-              title="Kembali"
+              title={t('common.back')}
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -249,7 +248,7 @@ export function OdooComponentPickingSheet({
             <span className="font-mono font-bold text-slate-900 truncate">
               {picking.pickNumber}
             </span>
-            <span className="inline-flex items-center text-slate-400 shrink-0" title="Tersinkron">
+            <span className="inline-flex items-center text-slate-400 shrink-0" title={t('inventory.picking.syncedTitle')}>
               <CloudCheck className="w-4 h-4" />
             </span>
           </div>
@@ -260,7 +259,7 @@ export function OdooComponentPickingSheet({
             </span>
             {isTradingCompany && (
               <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold inline-flex items-center gap-1">
-                <Lock className="w-3 h-3" /> Read-Only Trading
+                <Lock className="w-3 h-3" /> {t('inventory.picking.readOnlyTrading')}
               </span>
             )}
           </div>
@@ -282,7 +281,7 @@ export function OdooComponentPickingSheet({
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
-                <span>Validate</span>
+                <span>{t('inventory.picking.btnValidate')}</span>
               </button>
             )}
 
@@ -293,7 +292,7 @@ export function OdooComponentPickingSheet({
                 onClick={handleSetQuantities}
                 className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 rounded-md"
               >
-                Set Quantities
+                {t('inventory.picking.btnSetQty')}
               </button>
             )}
 
@@ -309,7 +308,7 @@ export function OdooComponentPickingSheet({
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
-                <span>Check Availability</span>
+                <span>{t('inventory.picking.btnCheckAvail')}</span>
               </button>
             )}
 
@@ -324,7 +323,7 @@ export function OdooComponentPickingSheet({
                 {busyId === `confirm-pick-${picking.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Konfirmasi Terima di Produksi</span>
+                <span>{t('inventory.picking.btnConfirmProd')}</span>
               </button>
             )}
 
@@ -334,7 +333,7 @@ export function OdooComponentPickingSheet({
               className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Print</span>
+              <span>{t('common.print')}</span>
             </button>
 
             {canCancel && (
@@ -344,7 +343,7 @@ export function OdooComponentPickingSheet({
                 onClick={() => setCancelModalOpen(true)}
                 className="px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-md"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             )}
           </div>
@@ -353,7 +352,7 @@ export function OdooComponentPickingSheet({
           <div className="flex items-center border border-slate-300 bg-white rounded-md overflow-hidden shrink-0">
             {pipelineKey === 'cancelled' ? (
               <div className="px-3.5 py-1.5 text-[11px] font-bold bg-rose-600 text-white tracking-wide">
-                Cancelled
+                {t('inventory.picking.stageCancelled')}
               </div>
             ) : (
               PICKING_PIPELINE.map((st, idx) => {
@@ -367,7 +366,7 @@ export function OdooComponentPickingSheet({
                     } ${isCurrent ? 'text-white font-bold' : 'text-slate-500 bg-white font-medium'}`}
                   >
                     {isCurrent && <span className="w-1.5 h-1.5 rounded-full bg-white inline-block" />}
-                    <span>{st.label}</span>
+                    <span>{t(st.labelKey)}</span>
                   </div>
                 );
               })
@@ -381,7 +380,7 @@ export function OdooComponentPickingSheet({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-500">
-              Internal Transfer (Pick Components)
+              {t('inventory.picking.heading')}
             </div>
             <h2 className="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-0.5">
               {picking.pickNumber}
@@ -389,7 +388,7 @@ export function OdooComponentPickingSheet({
           </div>
           {ownerCo && (
             <span className="px-2.5 py-1 rounded bg-teal-50 border border-teal-200 text-teal-900 text-xs font-semibold">
-              Owner Bahan: {ownerCo.legalName || ownerCo.shortName}
+              {t('inventory.picking.ownerBadge', { name: ownerCo.legalName || ownerCo.shortName })}
             </span>
           )}
         </div>
@@ -398,36 +397,36 @@ export function OdooComponentPickingSheet({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-2.5 text-xs">
           <div className="space-y-2.5">
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Assign Owner</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldAssignOwner')}</span>
               <span className="font-semibold text-teal-800 truncate">
-                {ownerCo ? `${ownerCo.legalName} (${ownerCo.shortName})` : 'Milik Trading'}
+                {ownerCo ? `${ownerCo.legalName} (${ownerCo.shortName})` : t('inventory.picking.ownedByTrading')}
               </span>
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Operation Type</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldOpType')}</span>
               <span className="text-slate-900 font-medium">
-                PT SHI: Internal Transfer (Pick Components)
+                {t('inventory.picking.opTypeValue')}
               </span>
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Source Location</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldSrcLoc')}</span>
               <span className="font-mono font-semibold text-[#017E84]">{sourceLocation}</span>
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Destination Location</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldDstLoc')}</span>
               <span className="font-mono font-semibold text-[#017E84]">{destLocation}</span>
             </div>
           </div>
 
           <div className="space-y-2.5">
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Scheduled Date</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldSchedDate')}</span>
               <span className="font-mono text-slate-900">
                 {mo?.scheduledDate ? formatDate(mo.scheduledDate) : formatDate(picking.createdAt || '')}
               </span>
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Source Document</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldSrcDoc')}</span>
               {mo && onOpenMo ? (
                 <button
                   type="button"
@@ -443,18 +442,18 @@ export function OdooComponentPickingSheet({
               )}
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Dipick Gudang</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldPickedWh')}</span>
               <span className="text-slate-800">
                 {picking.pickedByUserId
-                  ? `${userNameMap.get(picking.pickedByUserId) || 'Gudang'} (${formatDate(picking.pickedAt || '')})`
+                  ? `${userNameMap.get(picking.pickedByUserId) || t('inventory.picking.whFallback')} (${formatDate(picking.pickedAt || '')})`
                   : '—'}
               </span>
             </div>
             <div className="grid grid-cols-[150px_minmax(0,1fr)] items-baseline gap-2 border-b border-slate-100 pb-1.5">
-              <span className="font-semibold text-slate-500">Diterima Produksi</span>
+              <span className="font-semibold text-slate-500">{t('inventory.picking.fieldRecvProd')}</span>
               <span className="text-slate-800">
                 {picking.productionReceivedByUserId
-                  ? `${userNameMap.get(picking.productionReceivedByUserId) || 'Produksi'} (${formatDate(picking.productionReceivedAt || '')})`
+                  ? `${userNameMap.get(picking.productionReceivedByUserId) || t('inventory.picking.prodFallback')} (${formatDate(picking.productionReceivedAt || '')})`
                   : '—'}
               </span>
             </div>
@@ -464,27 +463,27 @@ export function OdooComponentPickingSheet({
         {/* Operations Lines Table */}
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-800 border-b border-slate-200 pb-2">
-            Operations (Komponen Bahan Baku)
+            {t('inventory.picking.opsHeading')}
           </div>
           <div className="overflow-x-auto border border-slate-200 rounded-md">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-3">Product</th>
-                  <th className="py-2.5 px-3">From</th>
-                  <th className="py-2.5 px-3">To</th>
-                  <th className="py-2.5 px-3">From Owner</th>
-                  <th className="py-2.5 px-3">Lot/Serial Number</th>
-                  <th className="py-2.5 px-3 text-right">Reserved</th>
-                  <th className="py-2.5 px-3 text-right">Done</th>
-                  <th className="py-2.5 px-3">UoM</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colProduct')}</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colFrom')}</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colTo')}</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colFromOwner')}</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colLot')}</th>
+                  <th className="py-2.5 px-3 text-right">{t('inventory.picking.colReserved')}</th>
+                  <th className="py-2.5 px-3 text-right">{t('inventory.picking.colDone')}</th>
+                  <th className="py-2.5 px-3">{t('inventory.picking.colUom')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {lines.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-slate-400">
-                      Tidak ada baris komponen pada transfer ini.
+                      {t('inventory.picking.emptyLines')}
                     </td>
                   </tr>
                 ) : (
@@ -512,11 +511,11 @@ export function OdooComponentPickingSheet({
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-900">
                             {comp?.sku ? `[${comp.sku}] ` : ''}
-                            {comp?.name || `Komponen #${line.componentId}`}
+                            {comp?.name || t('inventory.picking.compFallback', { id: line.componentId })}
                           </div>
                           {canWarehousePick && altChoices.length > 1 && (
                             <select
-                              aria-label="Pilih komponen alternatif"
+                              aria-label={t('inventory.picking.altAria')}
                               value={effectiveCompId}
                               onChange={(e) => {
                                 const nextId = Number(e.target.value);
@@ -533,7 +532,7 @@ export function OdooComponentPickingSheet({
                                 const cp = productMap.get(cid);
                                 return (
                                   <option key={cid} value={cid}>
-                                    {cid === line.componentId ? 'Asli: ' : 'Pengganti: '}
+                                    {cid === line.componentId ? t('inventory.picking.altOrig') : t('inventory.picking.altSub')}
                                     {cp?.name || `#${cid}`}
                                   </option>
                                 );
@@ -572,7 +571,7 @@ export function OdooComponentPickingSheet({
                                 )}
                               {candidateLots.map((cl) => (
                                 <option key={cl.id} value={cl.id}>
-                                  {cl.lotNumber} (OnHand: {formatQty(cl.qtyOnHand)}
+                                  {cl.lotNumber} ({t('inventory.picking.onHandLabel')}: {formatQty(cl.qtyOnHand)}
                                   {cl.expiryDate ? `, ED ${cl.expiryDate}` : ''})
                                 </option>
                               ))}
@@ -623,13 +622,13 @@ export function OdooComponentPickingSheet({
 
         {/* Notes */}
         <div className="space-y-1.5 text-xs">
-          <label className="block font-semibold text-slate-500">Catatan Internal Transfer</label>
+          <label className="block font-semibold text-slate-500">{t('inventory.picking.notesLabel')}</label>
           {canWarehousePick || canProductionConfirm ? (
             <input
               type="text"
               value={pickingNotes}
               onChange={(e) => setPickingNotes(e.target.value)}
-              placeholder="Catatan tambahan picking gudang / serah terima produksi..."
+              placeholder={t('inventory.picking.notesPlaceholder')}
               className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
             />
           ) : (
@@ -646,7 +645,7 @@ export function OdooComponentPickingSheet({
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden text-xs">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
               <h3 className="font-semibold text-slate-900">
-                Batalkan Internal Transfer {picking.pickNumber}
+                {t('inventory.picking.cancelTitle', { num: picking.pickNumber })}
               </h3>
               <button
                 type="button"
@@ -658,14 +657,14 @@ export function OdooComponentPickingSheet({
             </div>
             <div className="p-4 space-y-3">
               <p className="text-slate-600">
-                Membatalkan dokumen picking ini akan melepas seluruh reservasi lot bahan baku pada MO{' '}
+                {t('inventory.picking.cancelDescPrefix')}{' '}
                 <span className="font-mono font-semibold">{mo?.moNumber || `#${picking.moId}`}</span>.
               </p>
               <input
                 type="text"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="Alasan pembatalan (opsional)..."
+                placeholder={t('inventory.picking.cancelReasonPlaceholder')}
                 className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-900"
               />
             </div>
@@ -675,7 +674,7 @@ export function OdooComponentPickingSheet({
                 onClick={() => setCancelModalOpen(false)}
                 className="px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-700"
               >
-                Tutup
+                {t('common.close')}
               </button>
               <button
                 type="button"
@@ -686,7 +685,7 @@ export function OdooComponentPickingSheet({
                 }}
                 className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded disabled:opacity-60"
               >
-                {busyId === `cancel-pick-${picking.id}` ? 'Membatalkan...' : 'Ya, Batalkan Transfer'}
+                {busyId === `cancel-pick-${picking.id}` ? t('inventory.picking.cancelling') : t('inventory.picking.confirmCancel')}
               </button>
             </div>
           </div>
@@ -699,7 +698,7 @@ export function OdooComponentPickingSheet({
           <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-lg shadow-2xl overflow-hidden text-xs">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <span className="font-semibold text-slate-900">
-                Slip Internal Transfer: {picking.pickNumber}
+                {t('inventory.picking.printTitle', { num: picking.pickNumber })}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -709,7 +708,7 @@ export function OdooComponentPickingSheet({
                   className="px-3 py-1 rounded text-white font-semibold inline-flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak</span>
+                  <span>{t('common.print')}</span>
                 </button>
                 <button
                   type="button"
@@ -724,26 +723,26 @@ export function OdooComponentPickingSheet({
               <div className="flex justify-between items-start border-b border-slate-200 pb-3">
                 <div>
                   <div className="text-sm font-bold">{data.activeCompany?.legalName || 'PT Sentra Herbal Internasional'}</div>
-                  <div className="text-[11px] text-slate-500">Dokumen Internal Transfer Komponen Produksi</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.picking.printSubtitle')}</div>
                 </div>
                 <div className="text-right">
                   <div className="font-mono font-bold text-sm">{picking.pickNumber}</div>
-                  <div className="text-[11px] text-slate-500">Source MO: {mo?.moNumber || `#${picking.moId}`}</div>
+                  <div className="text-[11px] text-slate-500">{t('inventory.picking.printSrcMo')} {mo?.moNumber || `#${picking.moId}`}</div>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3 text-[11px]">
-                <div><strong>Owner Bahan:</strong> {ownerCo?.legalName || 'Trading'}</div>
-                <div><strong>Jadwal MO:</strong> {mo?.scheduledDate ? formatDate(mo.scheduledDate) : '-'}</div>
-                <div><strong>Source Location:</strong> {sourceLocation}</div>
-                <div><strong>Destination Location:</strong> {destLocation}</div>
+                <div><strong>{t('inventory.picking.printOwner')}</strong> {ownerCo?.legalName || 'Trading'}</div>
+                <div><strong>{t('inventory.picking.printMoSched')}</strong> {mo?.scheduledDate ? formatDate(mo.scheduledDate) : '-'}</div>
+                <div><strong>{t('inventory.picking.fieldSrcLoc')}:</strong> {sourceLocation}</div>
+                <div><strong>{t('inventory.picking.fieldDstLoc')}:</strong> {destLocation}</div>
               </div>
               <table className="w-full text-left border-collapse border border-slate-300 text-[11px]">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-300">
-                    <th className="py-1.5 px-2.5 border-r border-slate-300">Produk / Bahan</th>
-                    <th className="py-1.5 px-2.5 border-r border-slate-300">Lot / Serial</th>
-                    <th className="py-1.5 px-2.5 border-r border-slate-300 text-right">Reserved</th>
-                    <th className="py-1.5 px-2.5 text-right">Done</th>
+                    <th className="py-1.5 px-2.5 border-r border-slate-300">{t('inventory.picking.printColProduct')}</th>
+                    <th className="py-1.5 px-2.5 border-r border-slate-300">{t('inventory.picking.printColLot')}</th>
+                    <th className="py-1.5 px-2.5 border-r border-slate-300 text-right">{t('inventory.picking.colReserved')}</th>
+                    <th className="py-1.5 px-2.5 text-right">{t('inventory.picking.colDone')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -770,13 +769,13 @@ export function OdooComponentPickingSheet({
               </table>
               <div className="grid grid-cols-2 gap-8 pt-6 text-center text-[11px] text-slate-600">
                 <div>
-                  <div className="mb-10">Diserahkan Oleh (Gudang RM)</div>
+                  <div className="mb-10">{t('inventory.picking.sigHandover')}</div>
                   <div className="border-t border-slate-400 pt-1">
                     {picking.pickedByUserId ? userNameMap.get(picking.pickedByUserId) : '........................'}
                   </div>
                 </div>
                 <div>
-                  <div className="mb-10">Diterima Oleh (Produksi)</div>
+                  <div className="mb-10">{t('inventory.picking.sigReceived')}</div>
                   <div className="border-t border-slate-400 pt-1">
                     {picking.productionReceivedByUserId
                       ? userNameMap.get(picking.productionReceivedByUserId)
