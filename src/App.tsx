@@ -22,14 +22,21 @@ import {
 } from './lib/api';
 import { applyPreferencesToDocument } from './lib/preferencesTheme';
 import { I18nProvider, translate, translateMenuText } from './lib/i18n';
+import { translateApiError } from './lib/apiErrors';
 import {
   CompanyProfile,
   CompanySequence,
   ErpWorkspace,
   PoMessage,
   PreferenceLandingPage,
+  PreferenceLanguage,
   UserPreferences,
 } from './types/erp';
+
+const makeTranslator =
+  (lang: PreferenceLanguage) =>
+  (k: string, fb?: string | Record<string, string | number>, p?: Record<string, string | number>) =>
+    translate(lang, k, fb, p);
 import { OdooAppKey, OdooAppSwitcher } from './components/odoo/OdooAppSwitcher';
 import {
   DashboardSummaryData,
@@ -1327,9 +1334,11 @@ export default function App() {
       } catch (err: unknown) {
         if (seq !== fetchSeqRef.current) return;
         const msg =
-          err instanceof Error
-            ? err.message
-            : translate(activePreferences.language, 'toast.loadErpErr');
+          translateApiError(
+            err,
+            makeTranslator(activePreferences.language),
+            translate(activePreferences.language, 'toast.loadErpErr')
+          );
         if (options?.background) {
           setSyncError(msg);
         } else {
@@ -1626,9 +1635,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error
-          ? err.message
-          : translate(activePreferences.language, 'common.errorGeneric')
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          translate(activePreferences.language, 'common.errorGeneric')
+        )
       );
     } finally {
       setBusyId(null);
@@ -1660,9 +1671,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error
-          ? err.message
-          : translate(activePreferences.language, 'toast.saveProductErr')
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          translate(activePreferences.language, 'toast.saveProductErr')
+        )
       );
       return undefined;
     } finally {
@@ -1711,7 +1724,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal membuat Draft Faktur Penjualan Customer.'
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          'Gagal membuat Draft Faktur Penjualan Customer.'
+        )
       );
       return undefined;
     } finally {
@@ -1759,7 +1776,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal membuat Draft Invoice Jasa Maklon SHI.'
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          'Gagal membuat Draft Invoice Jasa Maklon SHI.'
+        )
       );
       return undefined;
     } finally {
@@ -1834,9 +1855,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error
-          ? err.message
-          : translate(activePreferences.language, 'toast.switchCompanyErr')
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          translate(activePreferences.language, 'toast.switchCompanyErr')
+        )
       );
     } finally {
       setSwitchingCompanyId(null);
@@ -1864,9 +1887,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error
-          ? err.message
-          : translate(activePreferences.language, 'toast.switchCompanyErr')
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          translate(activePreferences.language, 'toast.switchCompanyErr')
+        )
       );
     } finally {
       setBusyId(null);
@@ -1887,7 +1912,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal memilih semua perusahaan.'
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          'Gagal memilih semua perusahaan.'
+        )
       );
     } finally {
       setBusyId(null);
@@ -1903,7 +1932,11 @@ export default function App() {
     } catch (err: unknown) {
       showToast(
         'err',
-        err instanceof Error ? err.message : 'Gagal mereset filter perusahaan.'
+        translateApiError(
+          err,
+          makeTranslator(activePreferences.language),
+          'Gagal mereset filter perusahaan.'
+        )
       );
     } finally {
       setBusyId(null);
@@ -2720,7 +2753,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal menyimpan penawaran.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal menyimpan penawaran.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -2943,9 +2980,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -2985,9 +3024,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal membuat Sales Order Jasa Maklon SHI.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Sales Order Jasa Maklon SHI.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -3034,7 +3075,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal membuat Manufacturing Order dari Sales Order.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Manufacturing Order dari Sales Order.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -3299,9 +3344,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : translate(activePreferences.language, 'common.errorGeneric')
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      translate(activePreferences.language, 'common.errorGeneric')
+                    )
                   );
                 } finally {
                   setBusyId(null);
@@ -3454,9 +3501,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal menerbitkan PO Jasa Maklon ke PT SHI.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -3503,9 +3552,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal membuat Manufacturing Order dari Sales Order.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Manufacturing Order dari Sales Order.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -4111,9 +4162,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -4361,7 +4414,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal menjalankan scheduler pengadaan.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal menjalankan scheduler pengadaan.'
+                    )
                   );
                 } finally {
                   setBusyId(null);
@@ -4407,7 +4464,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal membuat Order Pembelian.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Order Pembelian.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -4654,9 +4715,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal membuat Sales Order Jasa Maklon SHI.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Sales Order Jasa Maklon SHI.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -4733,9 +4796,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal mengonversi PR menjadi PO atas nama Trading.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -4775,7 +4840,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error ? err.message : 'Gagal membuat Vendor Bill Trading.'
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      'Gagal membuat Vendor Bill Trading.'
+                    )
                   );
                   return undefined;
                 } finally {
@@ -5171,7 +5240,11 @@ export default function App() {
                   }
                   return res;
                 } catch (err: unknown) {
-                  const msg = err instanceof Error ? err.message : 'Gagal menguji API.';
+                  const msg = translateApiError(
+                    err,
+                    makeTranslator(activePreferences.language),
+                    'Gagal menguji API.'
+                  );
                   showToast('err', msg);
                   return { ok: false, statusCode: 0, statusText: msg };
                 } finally {
@@ -5205,8 +5278,11 @@ export default function App() {
                         );
                       } catch (uploadErr) {
                         await refreshSession();
-                        const detail =
-                          uploadErr instanceof Error ? uploadErr.message : 'Gagal mengunggah logo.';
+                        const detail = translateApiError(
+                          uploadErr,
+                          makeTranslator(activePreferences.language),
+                          'Gagal mengunggah logo.'
+                        );
                         throw new Error(
                           `Entitas perusahaan ${created.code} berhasil dibuat, tetapi upload logo gagal: ${detail}`
                         );
@@ -5358,9 +5434,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : translate(draft.language, 'toast.personalPrefsSaveErr')
+                    translateApiError(
+                      err,
+                      makeTranslator(draft.language),
+                      translate(draft.language, 'toast.personalPrefsSaveErr')
+                    )
                   );
                 } finally {
                   setBusyId(null);
@@ -5375,9 +5453,11 @@ export default function App() {
                 } catch (err: unknown) {
                   showToast(
                     'err',
-                    err instanceof Error
-                      ? err.message
-                      : translate(activePreferences.language, 'toast.personalPrefsResetErr')
+                    translateApiError(
+                      err,
+                      makeTranslator(activePreferences.language),
+                      translate(activePreferences.language, 'toast.personalPrefsResetErr')
+                    )
                   );
                 } finally {
                   setBusyId(null);

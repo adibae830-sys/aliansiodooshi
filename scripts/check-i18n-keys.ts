@@ -1,9 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ERROR_CODES } from '../src/server/errors';
 
 /**
- * Checks that every static t('key') / t("key") call in src/**\/*.tsx (and src/**\/*.ts)
- * exists in ERP_I18N inside src/lib/i18n.tsx.
+ * Checks that:
+ * 1. Every static t('key') / t("key") call in src/**\/*.tsx (and src/**\/*.ts)
+ *    exists in ERP_I18N inside src/lib/i18n.tsx.
+ * 2. Every server error code exported in ERROR_CODES (src/server/errors.ts)
+ *    exists as an `err.*` key in ERP_I18N inside src/lib/i18n.tsx.
  * Exits with code 1 if any key is missing.
  *
  * Usage:
@@ -80,6 +84,16 @@ function findMissingKeys(files: string[], definedKeys: Set<string>) {
   return missing;
 }
 
+function findMissingErrorCodes(definedKeys: Set<string>): string[] {
+  const missing: string[] = [];
+  for (const code of ERROR_CODES) {
+    if (!definedKeys.has(code)) {
+      missing.push(code);
+    }
+  }
+  return missing;
+}
+
 function main() {
   if (!fs.existsSync(I18N_FILE)) {
     console.error(`i18n file not found: ${I18N_FILE}`);
@@ -91,19 +105,36 @@ function main() {
   const files = walk(SRC_DIR);
   const tsxCount = files.filter((f) => f.endsWith('.tsx')).length;
   const missing = findMissingKeys(files, definedKeys);
+  const missingErrorCodes = findMissingErrorCodes(definedKeys);
 
-  console.log(`Checked ${files.length} source files (${tsxCount} .tsx) against ${definedKeys.size} ERP_I18N keys.`);
+  console.log(
+    `Checked ${files.length} source files (${tsxCount} .tsx) and ${ERROR_CODES.length} server ERROR_CODES against ${definedKeys.size} ERP_I18N keys.`
+  );
+
+  let hasError = false;
 
   if (missing.length > 0) {
+    hasError = true;
     const uniqueKeys = new Set(missing.map((x) => x.key));
     console.error(`\nFound ${missing.length} missing t() call(s) (${uniqueKeys.size} unique key(s)):`);
     for (const item of missing) {
       console.error(`  - ${item.file}:${item.line} -> ${item.key}`);
     }
+  }
+
+  if (missingErrorCodes.length > 0) {
+    hasError = true;
+    console.error(`\nFound ${missingErrorCodes.length} missing server ERROR_CODE(s) in ERP_I18N:`);
+    for (const code of missingErrorCodes) {
+      console.error(`  - src/server/errors.ts -> ${code}`);
+    }
+  }
+
+  if (hasError) {
     process.exit(1);
   }
 
-  console.log('OK: All t() keys exist in ERP_I18N.');
+  console.log('OK: All t() keys and server ERROR_CODES exist in ERP_I18N.');
 }
 
 main();

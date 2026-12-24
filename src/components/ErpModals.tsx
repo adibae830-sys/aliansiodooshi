@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { ErpWorkspace } from '../types/erp';
+import { useI18n } from '../lib/i18n';
+import { translateApiError } from '../lib/apiErrors';
 
 export type ModalKind =
   | null
@@ -97,6 +99,7 @@ export function ErpModals({
   onSubmitReceiveCmr,
   onSubmitPartner,
 }: ErpModalsProps) {
+  const { t } = useI18n();
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -196,7 +199,7 @@ export function ErpModals({
       await fn();
       onClose();
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'Terjadi kesalahan.');
+      setFormError(translateApiError(err, t, 'Terjadi kesalahan.'));
     } finally {
       setSubmitting(false);
     }

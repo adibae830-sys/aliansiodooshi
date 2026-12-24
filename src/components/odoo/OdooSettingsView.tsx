@@ -32,6 +32,7 @@ import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPane
 import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { UserAccessManagementPanel } from './UserAccessManagementPanel';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import { SkeletonTable } from '../ui/Skeleton';
 import { OrbitLoadingPillDemo } from '../ui/OrbitLoadingPillDemo';
 
@@ -729,11 +730,11 @@ export function OdooSettingsView({
       }
       setSequenceDrafts(drafts);
     } catch (err: unknown) {
-      setSequenceError(err instanceof Error ? err.message : 'Gagal memuat penomoran dokumen.');
+      setSequenceError(translateApiError(err, t, 'Gagal memuat penomoran dokumen.'));
     } finally {
       setLoadingSequences(false);
     }
-  }, [isAdmin, onFetchCompanySequences]);
+  }, [isAdmin, onFetchCompanySequences, t]);
 
   useEffect(() => {
     if (subMenu === 'general' && isAdmin && onFetchCompanySequences) {
@@ -2100,7 +2101,7 @@ export function OdooSettingsView({
                             const rep = await onFetchIntegrityCheck();
                             setIntegrityReport(rep);
                           } catch (e: unknown) {
-                            setIntegrityNote(e instanceof Error ? e.message : 'Gagal menjalankan audit');
+                            setIntegrityNote(translateApiError(e, t, 'Gagal menjalankan audit'));
                           } finally {
                             setLoadingIntegrity(false);
                           }
@@ -2123,7 +2124,7 @@ export function OdooSettingsView({
                                 `Berhasil memperbaiki: ${res.repaired.residualsRepaired} residual, ${res.repaired.generatedInvoiceJournals} jurnal faktur, ${res.repaired.generatedPaymentJournals} jurnal pembayaran, ${res.repaired.sosResynced} SO.`
                               );
                             } catch (e: unknown) {
-                              setIntegrityNote(e instanceof Error ? e.message : 'Gagal memperbaiki integritas');
+                              setIntegrityNote(translateApiError(e, t, 'Gagal memperbaiki integritas'));
                             } finally {
                               setRepairingIntegrity(false);
                             }

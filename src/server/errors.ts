@@ -1,0 +1,154 @@
+import type { NextFunction, Request, Response } from 'express';
+
+export type ErrorParams = Record<string, string | number>;
+
+/**
+ * Canonical list of migrated server error codes (must match `err.*` keys in `src/lib/i18n.tsx`).
+ * Checked automatically by `scripts/check-i18n-keys.ts`.
+ */
+export const ERROR_CODES = [
+  // Common (used by Group A)
+  'err.common.multiCompanyRequired',
+
+  // Group (a): Lot & expiry validations
+  'err.lot.required',
+  'err.lot.tooLong',
+  'err.lot.invalidFormat',
+  'err.lot.expiryRequired',
+  'err.lot.expiryInvalidFormat',
+  'err.lot.expiryBeforeProduction',
+  'err.lot.duplicateDifferentProduct',
+  'err.lot.expiryConflict',
+
+  // Group (a): MO consume/produce, completion, qty, split, byproduct cost share
+  'err.mo.invalidId',
+  'err.mo.notFound',
+  'err.mo.alreadyClosed',
+  'err.mo.outputBlockedByStage',
+  'err.mo.receiptRequiredBeforeOutput',
+  'err.mo.outputQtyRequired',
+  'err.mo.outputReportFailed',
+  'err.mo.shortageConfirmationRequired',
+  'err.mo.consumptionStrictBlocked',
+  'err.mo.consumptionVarianceConfirmRequired',
+  'err.mo.backorderQtyInvalid',
+  'err.mo.validateFailed',
+  'err.mo.consumptionBlockedByStage',
+  'err.mo.consumptionUpdateFailed',
+  'err.mo.byproductShareNegative',
+  'err.mo.byproductShareOver100',
+  'err.mo.qtyChangeOnlyShi',
+  'err.mo.qtyInvalid',
+  'err.mo.qtyInvalidNumber',
+  'err.mo.qtyChangeBlockedByState',
+  'err.mo.qtyChangeBlockedByPicking',
+  'err.mo.qtyChangeBlockedByConsumption',
+  'err.mo.qtyUpdateFailed',
+  'err.mo.splitOnlyShi',
+  'err.mo.splitBlockedByState',
+  'err.mo.splitBlockedByActivity',
+  'err.mo.splitMinLines',
+  'err.mo.splitOriginalQtyInvalid',
+  'err.mo.splitLineQtyInvalid',
+  'err.mo.splitLineDateInvalid',
+  'err.mo.splitExpiryMismatch',
+  'err.mo.splitTotalMismatch',
+  'err.mo.splitFailed',
+] as const;
+
+export type AppErrorCode = (typeof ERROR_CODES)[number];
+
+export interface AppErrorOptions {
+  status?: number;
+  meta?: Record<string, unknown>;
+  cause?: unknown;
+}
+
+export class AppError extends Error {
+  readonly code: AppErrorCode | string;
+  readonly params?: ErrorParams;
+  readonly status?: number;
+  readonly meta?: Record<string, unknown>;
+
+  constructor(
+    code: AppErrorCode | string,
+    params: ErrorParams | undefined,
+    fallbackMessageId: string,
+    options?: AppErrorOptions
+  ) {
+    super(fallbackMessageId, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'AppError';
+    this.code = code;
+    this.params = params;
+    this.status = options?.status;
+    this.meta = options?.meta;
+  }
+}
+
+export function appError(
+  code: AppErrorCode | string,
+  params: ErrorParams | undefined,
+  fallbackMessageId: string,
+  options?: AppErrorOptions
+): AppError {
+  return new AppError(code, params, fallbackMessageId, options);
+}
+
+export function formatErrorBody(
+  error: unknown,
+  fallbackMessage: string,
+  fallbackCode?: AppErrorCode
+): {
+  status?: number;
+  body: Record<string, unknown>;
+} {
+  if (error instanceof AppError) {
+    return {
+      status: error.status,
+      body: {
+        error: error.message || fallbackMessage,
+        code: error.code,
+        ...(error.params ? { params: error.params } : {}),
+        ...(error.meta ?? {}),
+      },
+    };
+  }
+  const msg = error instanceof Error && error.message ? error.message : fallbackMessage;
+  if (fallbackCode) {
+    return {
+      body: {
+        error: msg,
+        code: fallbackCode,
+      },
+    };
+  }
+  return {
+    body: {
+      error: msg,
+    },
+  };
+}
+
+export function sendErrorResponse(
+  res: Response,
+  error: unknown,
+  defaultStatus: number,
+  fallbackMessage: string,
+  fallbackCode?: AppErrorCode
+): Response {
+  const formatted = formatErrorBody(error, fallbackMessage, fallbackCode);
+  return res.status(formatted.status ?? defaultStatus).json(formatted.body);
+}
+
+export function apiErrorMiddleware(
+  error: unknown,
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  sendErrorResponse(res, error, 500, 'Terjadi kesalahan pada server.');
+}

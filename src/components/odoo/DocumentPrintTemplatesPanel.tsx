@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest } from '../../lib/api';
+import { translateApiError } from '../../lib/apiErrors';
 import { fetchTemplateTestPdfBlob, triggerPdfBlobDownload } from '../../lib/documentPrint';
 import {
   ACCENT_COLOR_PRESETS,
@@ -335,7 +336,7 @@ export function DocumentPrintTemplatesPanel({
   accentColor,
 }: DocumentPrintTemplatesPanelProps) {
   const { activeCompany, companies, switchCompany, getToken, user } = useAuth();
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const isEn = language === 'en';
 
   const companyId = activeCompany?.id ?? data.activeCompany?.id ?? 0;
@@ -406,17 +407,18 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to load print templates.'
-              : 'Gagal memuat template cetak dokumen.',
+        text: translateApiError(
+          err,
+          t,
+          isEn
+            ? 'Failed to load print templates.'
+            : 'Gagal memuat template cetak dokumen.'
+        ),
       });
     } finally {
       setLoading(false);
     }
-  }, [companyId, getToken, isEn, selectedDocType]);
+  }, [companyId, getToken, isEn, selectedDocType, t]);
 
   useEffect(() => {
     void loadTemplates();
@@ -431,10 +433,13 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Gagal berpindah perusahaan aktif.',
+        text: translateApiError(
+          err,
+          t,
+          isEn
+            ? 'Failed to switch active company.'
+            : 'Gagal berpindah perusahaan aktif.'
+        ),
       });
     } finally {
       setSwitchingCompany(false);
@@ -508,12 +513,13 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to save print template.'
-              : 'Gagal menyimpan template cetak.',
+        text: translateApiError(
+          err,
+          t,
+          isEn
+            ? 'Failed to save print template.'
+            : 'Gagal menyimpan template cetak.'
+        ),
       });
     } finally {
       setSaving(false);
@@ -548,12 +554,13 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to reset print template.'
-              : 'Gagal mereset template cetak.',
+        text: translateApiError(
+          err,
+          t,
+          isEn
+            ? 'Failed to reset print template.'
+            : 'Gagal mereset template cetak.'
+        ),
       });
     } finally {
       setResetting(false);
@@ -589,12 +596,13 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to generate test PDF.'
-              : 'Gagal membuat test PDF.',
+        text: translateApiError(
+          err,
+          t,
+          isEn
+            ? 'Failed to generate test PDF.'
+            : 'Gagal membuat test PDF.'
+        ),
       });
     } finally {
       setTestingPdf(false);

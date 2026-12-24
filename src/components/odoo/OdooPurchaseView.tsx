@@ -57,6 +57,7 @@ import {
 } from '../../lib/format';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import { UI_CONTRAST } from '../../lib/uiContrastTokens';
 import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { OdooAppKey } from './OdooAppSwitcher';
@@ -1147,7 +1148,7 @@ export function OdooPurchaseView({
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : t('purchase.view.pdfMergedError'),
+        text: translateApiError(err, t, t('purchase.view.pdfMergedError')),
       });
     } finally {
       setBulkBusy(null);
@@ -1176,7 +1177,7 @@ export function OdooPurchaseView({
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : t('purchase.view.bulkBillsError'),
+        text: translateApiError(err, t, t('purchase.view.bulkBillsError')),
       });
     } finally {
       setBulkBusy(null);
@@ -1206,7 +1207,7 @@ export function OdooPurchaseView({
       setShowDeleteConfirmModal(false);
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : t('purchase.view.bulkDeleteError'),
+        text: translateApiError(err, t, t('purchase.view.bulkDeleteError')),
       });
     } finally {
       setBulkBusy(null);
@@ -1297,7 +1298,7 @@ export function OdooPurchaseView({
           poId: po.id,
           poNumber: po.poNumber,
           ok: false,
-          message: err instanceof Error ? err.message : t('purchase.view.dupErrorMsg'),
+          message: translateApiError(err, t, t('purchase.view.dupErrorMsg')),
         });
       }
     }
@@ -1336,7 +1337,7 @@ export function OdooPurchaseView({
           poId: po.id,
           poNumber: po.poNumber,
           ok: false,
-          message: err instanceof Error ? err.message : t('purchase.view.updateStateErr'),
+          message: translateApiError(err, t, t('purchase.view.updateStateErr')),
         });
       }
     }
@@ -1383,7 +1384,7 @@ export function OdooPurchaseView({
     } catch (err) {
       setBulkNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : t('purchase.view.emailUpdateErr'),
+        text: translateApiError(err, t, t('purchase.view.emailUpdateErr')),
       });
     } finally {
       setBulkBusy(null);

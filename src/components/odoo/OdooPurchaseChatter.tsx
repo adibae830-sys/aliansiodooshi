@@ -18,6 +18,7 @@ import {
 import type { PoMessage } from '../../types/erp';
 import { formatDate } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 
 export interface CreatePoMessagePayload {
   type: 'message' | 'note' | 'activity' | 'attachment';
@@ -167,7 +168,7 @@ export function OdooPurchaseChatter({
       const rows = await onLoadMessages(poId);
       setMessages(Array.isArray(rows) ? rows : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('purchase.chatter.errLoad'));
+      setError(translateApiError(err, t, t('purchase.chatter.errLoad')));
     } finally {
       setLoading(false);
     }
@@ -278,7 +279,7 @@ export function OdooPurchaseChatter({
         await fetchMessages();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('purchase.chatter.errSave'));
+      setError(translateApiError(err, t, t('purchase.chatter.errSave')));
     } finally {
       setSubmitting(false);
     }
@@ -296,7 +297,7 @@ export function OdooPurchaseChatter({
         await fetchMessages();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('purchase.chatter.errToggleActivity'));
+      setError(translateApiError(err, t, t('purchase.chatter.errToggleActivity')));
     } finally {
       setTogglingId(null);
     }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Download, Loader2, Printer, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import {
   canViewPrintableDocument,
   fetchDocumentPdfBlob,
@@ -31,7 +32,7 @@ export function DocumentPdfActionGroup({
   hideDownloadButton = false,
 }: DocumentPdfActionGroupProps) {
   const { activeCompany, companies, user, getToken } = useAuth();
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const isEn = language === 'en';
 
   const [loadingMode, setLoadingMode] = useState<'print' | 'download' | null>(null);
@@ -84,11 +85,11 @@ export function DocumentPdfActionGroup({
       triggerPdfBlobDownload(blob, filename);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Failed to download PDF.'
-            : 'Gagal mengunduh PDF.'
+        translateApiError(
+          err,
+          t,
+          isEn ? 'Failed to download PDF.' : 'Gagal mengunduh PDF.'
+        )
       );
     } finally {
       setLoadingMode(null);
@@ -110,11 +111,11 @@ export function DocumentPdfActionGroup({
       });
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Failed to prepare print PDF.'
-            : 'Gagal menyiapkan dokumen PDF.'
+        translateApiError(
+          err,
+          t,
+          isEn ? 'Failed to prepare print PDF.' : 'Gagal menyiapkan dokumen PDF.'
+        )
       );
     } finally {
       setLoadingMode(null);

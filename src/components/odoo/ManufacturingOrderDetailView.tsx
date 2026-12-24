@@ -58,6 +58,7 @@ import {
   PR_STATUS_LABEL,
 } from '../../lib/format';
 import { translate, useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { ManufacturingSubMenu } from './OdooManufacturingView';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
@@ -6674,7 +6675,7 @@ export function ManufacturingOrderDetailView({
                     setSplitModalOpen(false);
                   } catch (err) {
                     setSplitError(
-                      err instanceof Error ? err.message : t('manufacturing.detail.spErrFailed')
+                      translateApiError(err, t, t('manufacturing.detail.spErrFailed'))
                     );
                   }
                 }}

@@ -9584,6 +9584,61 @@ var import_dotenv = __toESM(require("dotenv"), 1);
 var import_drizzle_orm16 = require("drizzle-orm");
 init_db();
 init_perfTiming();
+
+// src/server/errors.ts
+var AppError = class extends Error {
+  constructor(code, params, fallbackMessageId, options) {
+    super(fallbackMessageId, options?.cause !== void 0 ? { cause: options.cause } : void 0);
+    this.name = "AppError";
+    this.code = code;
+    this.params = params;
+    this.status = options?.status;
+    this.meta = options?.meta;
+  }
+};
+function appError(code, params, fallbackMessageId, options) {
+  return new AppError(code, params, fallbackMessageId, options);
+}
+function formatErrorBody(error, fallbackMessage, fallbackCode) {
+  if (error instanceof AppError) {
+    return {
+      status: error.status,
+      body: {
+        error: error.message || fallbackMessage,
+        code: error.code,
+        ...error.params ? { params: error.params } : {},
+        ...error.meta ?? {}
+      }
+    };
+  }
+  const msg = error instanceof Error && error.message ? error.message : fallbackMessage;
+  if (fallbackCode) {
+    return {
+      body: {
+        error: msg,
+        code: fallbackCode
+      }
+    };
+  }
+  return {
+    body: {
+      error: msg
+    }
+  };
+}
+function sendErrorResponse(res, error, defaultStatus, fallbackMessage, fallbackCode) {
+  const formatted = formatErrorBody(error, fallbackMessage, fallbackCode);
+  return res.status(formatted.status ?? defaultStatus).json(formatted.body);
+}
+function apiErrorMiddleware(error, _req, res, next) {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  sendErrorResponse(res, error, 500, "Terjadi kesalahan pada server.");
+}
+
+// src/server/createApp.ts
 init_schema();
 init_bootstrap();
 init_companies();
@@ -12238,13 +12293,19 @@ function validateByproductsCostShare(items) {
   for (const item of items) {
     const pct = Number(item.costSharePct ?? 0);
     if (!Number.isFinite(pct) || pct < 0) {
-      throw new Error("Porsi biaya (cost_share_pct) byproduct tidak boleh negatif.");
+      throw appError(
+        "err.mo.byproductShareNegative",
+        void 0,
+        "Porsi biaya (cost_share_pct) byproduct tidak boleh negatif."
+      );
     }
     total += pct;
   }
   const rounded = Number(total.toFixed(2));
   if (rounded > 100.001) {
-    throw new Error(
+    throw appError(
+      "err.mo.byproductShareOver100",
+      { total: rounded },
       `Total porsi biaya (cost_share_pct) byproduct (${rounded}%) melebihi 100%.`
     );
   }
@@ -12392,15 +12453,25 @@ function validateBatchLotFormat(raw, options) {
   const label = options?.label || "Nomor Lot";
   if (!normalized) {
     if (options?.required) {
-      throw new Error(`${label} wajib diisi secara manual sebelum melanjutkan.`);
+      throw appError(
+        "err.lot.required",
+        { label },
+        `${label} wajib diisi secara manual sebelum melanjutkan.`
+      );
     }
     return "";
   }
   if (normalized.length > 64) {
-    throw new Error(`${label} "${normalized}" terlalu panjang (maksimal 64 karakter).`);
+    throw appError(
+      "err.lot.tooLong",
+      { label, value: normalized },
+      `${label} "${normalized}" terlalu panjang (maksimal 64 karakter).`
+    );
   }
   if (!VALID_LOT_FORMAT_RE.test(normalized)) {
-    throw new Error(
+    throw appError(
+      "err.lot.invalidFormat",
+      { label, value: normalized },
       `Format ${label} "${normalized}" tidak valid. Gunakan huruf, angka, spasi tunggal, atau simbol - _ / .`
     );
   }
@@ -12410,16 +12481,24 @@ function validateExpiryDate(raw, lotNumber, productionDate) {
   const cleanLot = normalizeBatchLot(lotNumber) || "(tanpa nomor lot)";
   const cleanExpiry = String(raw ?? "").trim();
   if (!cleanExpiry) {
-    throw new Error(`Tanggal kedaluwarsa wajib diisi untuk lot ${cleanLot}`);
+    throw appError(
+      "err.lot.expiryRequired",
+      { lot: cleanLot },
+      `Tanggal kedaluwarsa wajib diisi untuk lot ${cleanLot}`
+    );
   }
   if (!isValidCalendarDate(cleanExpiry)) {
-    throw new Error(
+    throw appError(
+      "err.lot.expiryInvalidFormat",
+      { date: cleanExpiry, lot: cleanLot },
       `Format tanggal kedaluwarsa tidak valid (${cleanExpiry}) untuk lot ${cleanLot}. Gunakan format YYYY-MM-DD.`
     );
   }
   const cleanProdDate = String(productionDate ?? "").trim().slice(0, 10);
   if (cleanProdDate && isValidCalendarDate(cleanProdDate) && cleanExpiry <= cleanProdDate) {
-    throw new Error(
+    throw appError(
+      "err.lot.expiryBeforeProduction",
+      { expiry: cleanExpiry, lot: cleanLot, prodDate: cleanProdDate },
       `Tanggal kedaluwarsa (${cleanExpiry}) untuk lot ${cleanLot} harus lebih besar dari tanggal produksi (${cleanProdDate}).`
     );
   }
@@ -12477,7 +12556,9 @@ async function assertUniqueBatchLot(tx, companyId, batchLotNumber, productId, ex
   });
   if (!check.ok && check.conflict) {
     const prodLabel = check.conflict.productName || `ID #${check.conflict.productId}`;
-    throw new Error(
+    throw appError(
+      "err.lot.duplicateDifferentProduct",
+      { lot: normalized, product: prodLabel, moNumber: check.conflict.moNumber },
       `Nomor Lot "${normalized}" sudah digunakan oleh produk berbeda (${prodLabel}) pada ${check.conflict.moNumber}. Satu nomor lot hanya boleh dipakai ulang untuk produk yang sama.`
     );
   }
@@ -12553,7 +12634,14 @@ async function assertConsistentLotExpiry(tx, companyId, productId, lotNumber, ex
     expiryDate: cleanExpiry
   });
   if (!check.ok && check.conflict) {
-    throw new Error(
+    throw appError(
+      "err.lot.expiryConflict",
+      {
+        lot: normalizedLot,
+        expiry: cleanExpiry,
+        existingExpiry: check.conflict.expiryDate,
+        source: check.conflict.source
+      },
       `Tanggal kedaluwarsa untuk lot "${normalizedLot}" (${cleanExpiry}) berbeda dengan tanggal yang sudah tercatat (${check.conflict.expiryDate}) pada ${check.conflict.source}.`
     );
   }
@@ -18551,14 +18639,24 @@ async function confirmProductionComponentReceipt(userId, pickingId, notes, ctx) 
 }
 async function reportProductionOutput(userId, moId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError(
+      "err.common.multiCompanyRequired",
+      void 0,
+      "Skema Multi-Company & konteks perusahaan aktif diperlukan."
+    );
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId)));
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) {
+      throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
+    }
     if (mo.stage === "cancelled" || mo.stage === "done") {
-      throw new Error(`MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat menerima laporan output.`);
+      throw appError(
+        "err.mo.outputBlockedByStage",
+        { moNumber: mo.moNumber, stage: mo.stage },
+        `MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat menerima laporan output.`
+      );
     }
     const pickings = await tx.select().from(componentPickingRequests).where(
       (0, import_drizzle_orm11.and)(
@@ -18570,7 +18668,9 @@ async function reportProductionOutput(userId, moId, input, ctx) {
       (p) => p.status === "received_by_production" || p.status === "done"
     );
     if (pickings.length > 0 && !hasReceivedPicking) {
-      throw new Error(
+      throw appError(
+        "err.mo.receiptRequiredBeforeOutput",
+        void 0,
         "Produksi wajib mengonfirmasi penerimaan komponen dari Gudang sebelum mencatat hasil produksi."
       );
     }
@@ -18623,14 +18723,24 @@ async function reportProductionOutput(userId, moId, input, ctx) {
 }
 async function validateMoCompletion(userId, moId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError(
+      "err.common.multiCompanyRequired",
+      void 0,
+      "Skema Multi-Company & konteks perusahaan aktif diperlukan."
+    );
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId))).for("update");
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) {
+      throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
+    }
     if (mo.stage === "cancelled" || mo.stage === "done") {
-      throw new Error(`MO ${mo.moNumber} sudah berstatus "${mo.stage}".`);
+      throw appError(
+        "err.mo.alreadyClosed",
+        { moNumber: mo.moNumber, stage: mo.stage },
+        `MO ${mo.moNumber} sudah berstatus "${mo.stage}".`
+      );
     }
     const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     const pickings = await tx.select().from(componentPickingRequests).where(
@@ -18663,12 +18773,12 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       }
     }
     if (shortageItems.length > 0 && input?.confirmShortage !== true) {
-      const err = new Error(
-        `SHORTAGE_CONFIRMATION_REQUIRED: Masih ada ${shortageItems.length} komponen yang shortage atau belum dipicking. Konfirmasi eksplisit Leader/PPIC diperlukan untuk menyelesaikan MO.`
+      throw appError(
+        "err.mo.shortageConfirmationRequired",
+        { count: shortageItems.length },
+        `Masih ada ${shortageItems.length} komponen yang shortage atau belum dipicking. Konfirmasi eksplisit Leader/PPIC diperlukan untuk menyelesaikan MO.`,
+        { status: 409, meta: { shortageItems } }
       );
-      err.code = "SHORTAGE_CONFIRMATION_REQUIRED";
-      err.shortageItems = shortageItems;
-      throw err;
     }
     const [bomForCheck] = await tx.select().from(boms).where((0, import_drizzle_orm11.eq)(boms.id, mo.bomId)).limit(1);
     const consumptionMode = normalizeBomConsumption(bomForCheck?.consumption);
@@ -18724,22 +18834,32 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       }
       if (consumptionVarianceItems.length > 0) {
         if (consumptionMode === "strict" && !isManagerOverrideAllowed(ctx)) {
-          const err = new Error(
-            `CONSUMPTION_STRICT_BLOCKED: Kebijakan konsumsi BoM "Strict" memblokir penutupan MO karena ${consumptionVarianceItems.length} komponen melebihi/berbeda dari batas target + allowance. Hanya role Manager/Admin yang dapat menutup MO ini.`
+          throw appError(
+            "err.mo.consumptionStrictBlocked",
+            { count: consumptionVarianceItems.length },
+            `Kebijakan konsumsi BoM "Strict" memblokir penutupan MO karena ${consumptionVarianceItems.length} komponen melebihi/berbeda dari batas target + allowance. Hanya role Manager/Admin yang dapat menutup MO ini.`,
+            {
+              status: 403,
+              meta: {
+                consumptionMode: "strict",
+                varianceItems: consumptionVarianceItems
+              }
+            }
           );
-          err.code = "CONSUMPTION_STRICT_BLOCKED";
-          err.consumptionMode = "strict";
-          err.varianceItems = consumptionVarianceItems;
-          throw err;
         }
         if (consumptionMode === "warning" && input?.confirmConsumptionVariance !== true) {
-          const err = new Error(
-            `CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED: Terdapat ${consumptionVarianceItems.length} komponen dengan selisih konsumsi di luar target + allowance BoM. Konfirmasi pengguna diperlukan untuk melanjutkan.`
+          throw appError(
+            "err.mo.consumptionVarianceConfirmRequired",
+            { count: consumptionVarianceItems.length },
+            `Terdapat ${consumptionVarianceItems.length} komponen dengan selisih konsumsi di luar target + allowance BoM. Konfirmasi pengguna diperlukan untuk melanjutkan.`,
+            {
+              status: 409,
+              meta: {
+                consumptionMode: "warning",
+                varianceItems: consumptionVarianceItems
+              }
+            }
           );
-          err.code = "CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED";
-          err.consumptionMode = "warning";
-          err.varianceItems = consumptionVarianceItems;
-          throw err;
         }
       }
     }
@@ -18755,7 +18875,11 @@ async function validateMoCompletion(userId, moId, input, ctx) {
       Math.max(0, originalQtyToProduce - plannedActualNum).toFixed(2)
     );
     if (input?.createBackorder === true && plannedActualNum <= 0) {
-      throw new Error("Kuantitas hasil aktual harus lebih dari 0 untuk membuat Backorder.");
+      throw appError(
+        "err.mo.backorderQtyInvalid",
+        void 0,
+        "Kuantitas hasil aktual harus lebih dari 0 untuk membuat Backorder."
+      );
     }
     const shouldCreateBackorder = input?.createBackorder === true && remainingForBackorder > 1e-3;
     const yieldDenom = Math.max(
@@ -19800,14 +19924,24 @@ async function cancelManufacturingOrder(userId, moId, reason, ctx) {
 }
 async function updateMoConsumption(userId, moId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError(
+      "err.common.multiCompanyRequired",
+      void 0,
+      "Skema Multi-Company & konteks perusahaan aktif diperlukan."
+    );
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId))).for("update");
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) {
+      throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
+    }
     if (mo.stage === "cancelled" || mo.stage === "done") {
-      throw new Error(`MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat diubah konsumsinya.`);
+      throw appError(
+        "err.mo.consumptionBlockedByStage",
+        { moNumber: mo.moNumber, stage: mo.stage },
+        `MO ${mo.moNumber} berstatus "${mo.stage}" dan tidak dapat diubah konsumsinya.`
+      );
     }
     const existingMoves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     const moveIds = new Set(existingMoves.map((m) => m.id));
@@ -21473,23 +21607,39 @@ async function updateBomConsumption(userId, bomId, consumption, ctx) {
 }
 async function updateMoQtyToProduce(userId, moId, newQtyInput, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError(
+      "err.common.multiCompanyRequired",
+      void 0,
+      "Skema Multi-Company & konteks perusahaan aktif diperlukan."
+    );
   }
   if (ctx.companyRole === "trading") {
-    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat mengubah qty produksi MO.");
+    throw appError(
+      "err.mo.qtyChangeOnlyShi",
+      void 0,
+      "Hanya PT SHI (manufacturer_maklon) yang dapat mengubah qty produksi MO."
+    );
   }
   const newQty = Number(newQtyInput);
   if (!Number.isFinite(newQty) || newQty <= 0) {
-    throw new Error("Qty produksi baru harus berupa angka lebih dari 0.");
+    throw appError(
+      "err.mo.qtyInvalidNumber",
+      void 0,
+      "Qty produksi baru harus berupa angka lebih dari 0."
+    );
   }
   const shiCompanyId = ctx.companyId;
   return db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId))).for("update");
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) {
+      throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
+    }
     const existingWos = await tx.select({ state: moWorkorders.state }).from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id));
     const currentState = computeMoState(mo.stage, existingWos);
     if (currentState !== "draft" && currentState !== "confirmed") {
-      throw new Error(
+      throw appError(
+        "err.mo.qtyChangeBlockedByState",
+        { state: currentState },
         `Qty produksi hanya dapat diubah sebelum produksi dimulai (state saat ini: "${currentState}").`
       );
     }
@@ -21502,13 +21652,19 @@ async function updateMoQtyToProduce(userId, moId, newQtyInput, ctx) {
     if (pickings.some(
       (p) => p.status === "picked_by_warehouse" || p.status === "received_by_production" || p.status === "done"
     )) {
-      throw new Error(
+      throw appError(
+        "err.mo.qtyChangeBlockedByPicking",
+        void 0,
         "Komponen sudah dipick dari gudang. Batalkan atau retur picking terlebih dahulu sebelum mengubah qty produksi."
       );
     }
     const oldMoves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     if (oldMoves.some((m) => Number(m.qtyConsumed || 0) > 0 || m.status === "consumed")) {
-      throw new Error("MO sudah memiliki catatan konsumsi komponen sehingga qty produksi tidak dapat diubah.");
+      throw appError(
+        "err.mo.qtyChangeBlockedByConsumption",
+        void 0,
+        "MO sudah memiliki catatan konsumsi komponen sehingga qty produksi tidak dapat diubah."
+      );
     }
     for (const oldMv of oldMoves) {
       const oldRes = Number(oldMv.qtyReserved || 0);
@@ -22623,21 +22779,33 @@ async function runReplenishmentScheduler(userId, ctx) {
 }
 function validateMoSplitLines(originalQty, rawLines, options) {
   if (options.moState !== "draft" && options.moState !== "confirmed") {
-    throw new Error(
+    throw appError(
+      "err.mo.splitBlockedByState",
+      { state: options.moState },
       `MO hanya dapat dipecah pada status draft atau confirmed (status saat ini: "${options.moState}").`
     );
   }
   if (options.hasConsumptionOrOutput) {
-    throw new Error(
+    throw appError(
+      "err.mo.splitBlockedByActivity",
+      void 0,
       "MO sudah memiliki konsumsi komponen, picking yang berjalan, atau hasil produksi sehingga tidak dapat dipecah."
     );
   }
   if (!Array.isArray(rawLines) || rawLines.length < 2) {
-    throw new Error("Pecah produksi memerlukan minimal 2 baris split.");
+    throw appError(
+      "err.mo.splitMinLines",
+      void 0,
+      "Pecah produksi memerlukan minimal 2 baris split."
+    );
   }
   const safeOriginal = Number(originalQty);
   if (!Number.isFinite(safeOriginal) || safeOriginal <= 0) {
-    throw new Error("Qty produksi MO asal tidak valid.");
+    throw appError(
+      "err.mo.splitOriginalQtyInvalid",
+      void 0,
+      "Qty produksi MO asal tidak valid."
+    );
   }
   const normalized = [];
   const expiryByLot = /* @__PURE__ */ new Map();
@@ -22647,14 +22815,21 @@ function validateMoSplitLines(originalQty, rawLines, options) {
     const rowNo = i + 1;
     const qtyNum = Number(line.qty);
     if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
-      throw new Error(`Baris split #${rowNo}: Qty harus lebih besar dari 0.`);
+      throw appError(
+        "err.mo.splitLineQtyInvalid",
+        { row: rowNo },
+        `Baris split #${rowNo}: Qty harus lebih besar dari 0.`
+      );
     }
     const roundedQty = Number(qtyNum.toFixed(2));
     totalQty = Number((totalQty + roundedQty).toFixed(6));
     const sched = String(line.scheduledDate ?? "").trim();
     if (!isValidCalendarDate(sched)) {
-      throw new Error(
-        `Baris split #${rowNo}: Format tanggal jadwal (${sched || "kosong"}) harus YYYY-MM-DD.`
+      const dateVal = sched || "kosong";
+      throw appError(
+        "err.mo.splitLineDateInvalid",
+        { row: rowNo, date: dateVal },
+        `Baris split #${rowNo}: Format tanggal jadwal (${dateVal}) harus YYYY-MM-DD.`
       );
     }
     const cleanLot = validateBatchLotFormat(line.batchLotNumber, {
@@ -22666,7 +22841,9 @@ function validateMoSplitLines(originalQty, rawLines, options) {
     if (cleanLot && cleanExp) {
       const prevExp = expiryByLot.get(cleanLot);
       if (prevExp && prevExp !== cleanExp) {
-        throw new Error(
+        throw appError(
+          "err.mo.splitExpiryMismatch",
+          { lot: cleanLot, first: prevExp, second: cleanExp },
           `Tanggal kedaluwarsa untuk lot "${cleanLot}" tidak konsisten antar baris split (${prevExp} vs ${cleanExp}).`
         );
       }
@@ -22683,7 +22860,13 @@ function validateMoSplitLines(originalQty, rawLines, options) {
   }
   const diff = Number((safeOriginal - totalQty).toFixed(2));
   if (Math.abs(diff) > 1e-3) {
-    throw new Error(
+    throw appError(
+      "err.mo.splitTotalMismatch",
+      {
+        total: totalQty.toFixed(2),
+        expected: safeOriginal.toFixed(2),
+        diff: diff.toFixed(2)
+      },
       `Total qty baris split (${totalQty.toFixed(2)}) harus sama persis dengan qty MO (${safeOriginal.toFixed(2)}). Selisih: ${diff.toFixed(2)}.`
     );
   }
@@ -22711,15 +22894,25 @@ function allocateProportionalComponentMoves(sourceMoves, originalQty, splitQtys)
 }
 async function splitManufacturingOrder(userId, moId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError(
+      "err.common.multiCompanyRequired",
+      void 0,
+      "Skema Multi-Company & konteks perusahaan aktif diperlukan."
+    );
   }
   if (ctx.companyRole === "trading") {
-    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat memecah Manufacturing Order.");
+    throw appError(
+      "err.mo.splitOnlyShi",
+      void 0,
+      "Hanya PT SHI (manufacturer_maklon) yang dapat memecah Manufacturing Order."
+    );
   }
   const shiCompanyId = ctx.companyId;
   return db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId))).for("update");
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) {
+      throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
+    }
     const existingWos = await tx.select({ state: moWorkorders.state }).from(moWorkorders).where((0, import_drizzle_orm11.eq)(moWorkorders.moId, mo.id));
     const currentState = computeMoState(mo.stage, existingWos);
     const pickings = await tx.select().from(componentPickingRequests).where(
@@ -29827,11 +30020,23 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid.", { status: 400 }),
+            400,
+            "ID MO tidak valid."
+          );
         }
         const qtyToProduce = Number(req.body?.qtyToProduce);
         if (!Number.isFinite(qtyToProduce) || qtyToProduce <= 0) {
-          return res.status(400).json({ error: "Qty produksi baru harus lebih dari 0." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.qtyInvalid", void 0, "Qty produksi baru harus lebih dari 0.", {
+              status: 400
+            }),
+            400,
+            "Qty produksi baru harus lebih dari 0."
+          );
         }
         const updated = await updateMoQtyToProduce(
           req.workspaceUserId,
@@ -29841,8 +30046,13 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengubah qty produksi MO.";
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          "Gagal mengubah qty produksi MO.",
+          "err.mo.qtyUpdateFailed"
+        );
       }
     })
   );
@@ -29885,7 +30095,12 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid.", { status: 400 }),
+            400,
+            "ID MO tidak valid."
+          );
         }
         const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
         const result = await splitManufacturingOrder(
@@ -29905,8 +30120,13 @@ function createApiApp() {
         );
         res.status(201).json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memecah Manufacturing Order.";
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          "Gagal memecah Manufacturing Order.",
+          "err.mo.splitFailed"
+        );
       }
     })
   );
@@ -30054,10 +30274,25 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid.", { status: 400 }),
+            400,
+            "ID MO tidak valid."
+          );
         }
         if (req.body?.actualQtyProduced === void 0 || req.body?.actualQtyProduced === null) {
-          return res.status(400).json({ error: "Kuantitas hasil produksi aktual wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError(
+              "err.mo.outputQtyRequired",
+              void 0,
+              "Kuantitas hasil produksi aktual wajib diisi.",
+              { status: 400 }
+            ),
+            400,
+            "Kuantitas hasil produksi aktual wajib diisi."
+          );
         }
         const created = await reportProductionOutput(
           req.workspaceUserId,
@@ -30074,8 +30309,13 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mencatat output produksi.";
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          "Gagal mencatat output produksi.",
+          "err.mo.outputReportFailed"
+        );
       }
     })
   );
@@ -30088,7 +30328,12 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid.", { status: 400 }),
+            400,
+            "ID MO tidak valid."
+          );
         }
         const rawBody = req.body && typeof req.body === "object" ? req.body : {};
         const result = await validateMoCompletion(
@@ -30105,32 +30350,13 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const errWithMeta = error;
-        const msg = errWithMeta instanceof Error ? errWithMeta.message : "Gagal memvalidasi selesai MO.";
-        if (errWithMeta?.code === "SHORTAGE_CONFIRMATION_REQUIRED" || msg.startsWith("SHORTAGE_CONFIRMATION_REQUIRED:")) {
-          return res.status(409).json({
-            code: "SHORTAGE_CONFIRMATION_REQUIRED",
-            error: msg.replace(/^SHORTAGE_CONFIRMATION_REQUIRED:\s*/, ""),
-            shortageItems: errWithMeta.shortageItems || []
-          });
-        }
-        if (errWithMeta?.code === "CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED" || msg.startsWith("CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:")) {
-          return res.status(409).json({
-            code: "CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED",
-            consumptionMode: errWithMeta.consumptionMode || "warning",
-            error: msg.replace(/^CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:\s*/, ""),
-            varianceItems: errWithMeta.varianceItems || []
-          });
-        }
-        if (errWithMeta?.code === "CONSUMPTION_STRICT_BLOCKED" || msg.startsWith("CONSUMPTION_STRICT_BLOCKED:")) {
-          return res.status(403).json({
-            code: "CONSUMPTION_STRICT_BLOCKED",
-            consumptionMode: errWithMeta.consumptionMode || "strict",
-            error: msg.replace(/^CONSUMPTION_STRICT_BLOCKED:\s*/, ""),
-            varianceItems: errWithMeta.varianceItems || []
-          });
-        }
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          "Gagal memvalidasi selesai MO.",
+          "err.mo.validateFailed"
+        );
       }
     })
   );
@@ -30149,7 +30375,12 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid.", { status: 400 }),
+            400,
+            "ID MO tidak valid."
+          );
         }
         const qtyProduced = req.body?.qtyProduced !== void 0 && req.body?.qtyProduced !== null ? Number(req.body.qtyProduced) : void 0;
         const moves = Array.isArray(req.body?.moves) ? req.body.moves : [];
@@ -30161,8 +30392,13 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memperbarui konsumsi bahan MO.";
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          "Gagal memperbarui konsumsi bahan MO.",
+          "err.mo.consumptionUpdateFailed"
+        );
       }
     })
   );
@@ -33038,6 +33274,7 @@ function createApiApp() {
       }
     })
   );
+  app.use(apiErrorMiddleware);
   return app;
 }
 

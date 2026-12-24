@@ -136,6 +136,71 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
   - **Usulan tindak lanjut**: migrasikan kolom `accountType` di skema database (beserta normalisasi di `accountingLedger.ts`, `OdooChartOfAccountsView.tsx`, dan `OdooProductFormSheet.tsx`) ke kode tipe akun kanonik independen bahasa (mis. `asset_receivable`, `asset_current`, `asset_non_current`, `liability_payable`, `liability_current`, `liability_non_current`, `equity`, `equity_unaffected`, `income`, `income_other`, `expense_direct_cost`, `expense`, `expense_depreciation`, `expense_other` seperti standar Odoo), sehingga logika pelaporan dan filter tidak lagi bergantung pada string bahasa Indonesia dan label dapat sepenuhnya diambil dari kamus i18n.
 - Nama akun Chart of Accounts di DB, nama kontak, nomor dokumen, catatan, kode pajak, `efakturCode`, dan kode akun tidak diterjemahkan. Haystack pencarian mencakup teks asli dan teks terjemahan agar pencarian berfungsi di Bahasa Indonesia maupun English.
 
+## Tahap 7 — Migrasi Pesan Error Server
+
+- Infrastruktur dua bahasa selesai:
+  - `src/server/errors.ts`: `AppError`, `appError(code, params, fallbackMessageId, options)`, `ERROR_CODES` (42 kode), `formatErrorBody()`, `sendErrorResponse()`, `apiErrorMiddleware`.
+  - `src/server/createApp.ts`: middleware & endpoint Kelompok (a) mengembalikan `{ error: <pesan Indonesia lama>, code, params, ...meta }` untuk kompatibilitas mundur.
+  - `src/lib/api.ts`: class `ApiError` menyimpan `status`, `code`, `params`, dan `meta`.
+  - `src/lib/apiErrors.ts`: helper `translateApiError(error, t, fallback)` menerjemahkan via `code` + `params` bila tersedia di `ERP_I18N`, atau fallback ke `error.message` apa adanya.
+  - `scripts/check-i18n-keys.ts`: memvalidasi bahwa semua `ERROR_CODES` di `src/server/errors.ts` memiliki entri `err.*` di `ERP_I18N`.
+- Total baseline error backend (`throw new Error` / `json({ error:` di `src/db`, `src/server`, `src/middleware`): **912** kemunculan (`erp.ts`: 442, `createApp.ts`: 290, `step6.ts`: 87, `step7.ts`: 42, `settings.ts`: 26, `auth.ts`: 9, `coa.ts`: 7, `quality.ts`: 4, `step8.ts`: 2, `seed.ts`: 1, `drizzle.config.ts`: 1, `companies.ts`: 1).
+- Tidak ada pencocokan string pesan error di kode klien (`SHORTAGE_CONFIRMATION_REQUIRED`, `CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED`, `CONSUMPTION_STRICT_BLOCKED` hanya ada di server dan kini menggunakan `code` `err.mo.*` dengan status HTTP `409`/`403` dan `meta` tetap sama).
+
+### Sudah Dimigrasi — Kelompok (a) (42 kode `err.*`)
+Lokasi: `src/db/erp.ts` (`validateByproductsCostShare`, `validateBatchLotFormat`, `validateExpiryDate`, `assertUniqueBatchLot`, `assertConsistentLotExpiry`, `reportProductionOutput`, `validateMoCompletion`, `updateMoConsumption`, `updateMoQtyToProduce`, `validateMoSplitLines`, `splitManufacturingOrder`) dan `src/server/createApp.ts` (`PATCH /api/manufacturing-orders/:id/qty-to-produce`, `POST /api/manufacturing-orders/:id/split`, `POST /api/manufacturing-orders/:id/outputs`, `POST /api/manufacturing-orders/:id/validate-completion`, `PATCH /api/manufacturing-orders/:id/consumption`).
+
+- Umum (1 kode): `err.common.multiCompanyRequired`
+- Lot & kedaluwarsa (8 kode):
+  - `err.lot.required`
+  - `err.lot.tooLong`
+  - `err.lot.invalidFormat`
+  - `err.lot.expiryRequired`
+  - `err.lot.expiryInvalidFormat`
+  - `err.lot.expiryBeforeProduction`
+  - `err.lot.duplicateDifferentProduct`
+  - `err.lot.expiryConflict`
+- MO consume/produce, penyelesaian, qty, split, byproduct cost share (33 kode):
+  - `err.mo.invalidId`
+  - `err.mo.notFound`
+  - `err.mo.alreadyClosed`
+  - `err.mo.outputBlockedByStage`
+  - `err.mo.receiptRequiredBeforeOutput`
+  - `err.mo.outputQtyRequired`
+  - `err.mo.outputReportFailed`
+  - `err.mo.shortageConfirmationRequired` (HTTP 409, `meta: { shortageItems }`)
+  - `err.mo.consumptionStrictBlocked` (HTTP 403, `meta: { consumptionMode, varianceItems }`)
+  - `err.mo.consumptionVarianceConfirmRequired` (HTTP 409, `meta: { consumptionMode, varianceItems }`)
+  - `err.mo.backorderQtyInvalid`
+  - `err.mo.validateFailed`
+  - `err.mo.consumptionBlockedByStage`
+  - `err.mo.consumptionUpdateFailed`
+  - `err.mo.byproductShareNegative`
+  - `err.mo.byproductShareOver100`
+  - `err.mo.qtyChangeOnlyShi`
+  - `err.mo.qtyInvalid`
+  - `err.mo.qtyInvalidNumber`
+  - `err.mo.qtyChangeBlockedByState`
+  - `err.mo.qtyChangeBlockedByPicking`
+  - `err.mo.qtyChangeBlockedByConsumption`
+  - `err.mo.qtyUpdateFailed`
+  - `err.mo.splitOnlyShi`
+  - `err.mo.splitBlockedByState`
+  - `err.mo.splitBlockedByActivity`
+  - `err.mo.splitMinLines`
+  - `err.mo.splitOriginalQtyInvalid`
+  - `err.mo.splitLineQtyInvalid`
+  - `err.mo.splitLineDateInvalid`
+  - `err.mo.splitExpiryMismatch`
+  - `err.mo.splitTotalMismatch`
+  - `err.mo.splitFailed`
+
+### Belum Dimigrasi — Kelompok (b)–(e)
+- **Kelompok (b)** — Validasi stok, penerimaan, retur, QC (`src/db/erp.ts`, `src/db/step6.ts`, `src/db/quality.ts`, `src/server/createApp.ts`): belum dimigrasi.
+- **Kelompok (c)** — Sales, Purchase, intercompany PO/SO (`src/db/erp.ts`, `src/db/step7.ts`, `src/server/createApp.ts`): belum dimigrasi.
+- **Kelompok (d)** — Akuntansi (posting, pembayaran), auth, dan akses perusahaan (`src/db/erp.ts`, `src/db/coa.ts`, `src/db/companies.ts`, `src/middleware/auth.ts`, `src/server/createApp.ts`): belum dimigrasi.
+- **Kelompok (e)** — Error umum (400 token, origin, ID perusahaan, pengaturan, dsb. di `src/db/settings.ts`, `src/db/step8.ts`, `src/server/createApp.ts`): belum dimigrasi.
+
 
 ## Sampel Temuan (maks. 5 per file)
 

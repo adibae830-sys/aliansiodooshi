@@ -7181,6 +7181,173 @@ export const ERP_I18N: I18nDictionary = {
   'accounting.manualJe.balanced': { id: 'Seimbang', en: 'Balanced' },
   'accounting.manualJe.unbalanced': { id: 'Debit ≠ Kredit', en: 'Debit ≠ Credit' },
   'accounting.manualJe.saveAndPost': { id: 'Simpan & Posting', en: 'Save & Post' },
+
+  // Tahap 7 — Server API Errors (Group A: Lot/Expiry, Split MO, Consume/Produce)
+  'err.common.multiCompanyRequired': {
+    id: 'Skema Multi-Company & konteks perusahaan aktif diperlukan.',
+    en: 'Multi-Company schema & active company context are required.',
+  },
+  'err.lot.required': {
+    id: '{label} wajib diisi secara manual sebelum melanjutkan.',
+    en: '{label} must be entered manually before continuing.',
+  },
+  'err.lot.tooLong': {
+    id: '{label} "{value}" terlalu panjang (maksimal 64 karakter).',
+    en: '{label} "{value}" is too long (maximum 64 characters).',
+  },
+  'err.lot.invalidFormat': {
+    id: 'Format {label} "{value}" tidak valid. Gunakan huruf, angka, spasi tunggal, atau simbol - _ / .',
+    en: 'Invalid {label} format "{value}". Use letters, numbers, single spaces, or - _ / . symbols.',
+  },
+  'err.lot.expiryRequired': {
+    id: 'Tanggal kedaluwarsa wajib diisi untuk lot {lot}',
+    en: 'Expiry date is required for lot {lot}',
+  },
+  'err.lot.expiryInvalidFormat': {
+    id: 'Format tanggal kedaluwarsa tidak valid ({date}) untuk lot {lot}. Gunakan format YYYY-MM-DD.',
+    en: 'Invalid expiry date format ({date}) for lot {lot}. Use YYYY-MM-DD format.',
+  },
+  'err.lot.expiryBeforeProduction': {
+    id: 'Tanggal kedaluwarsa ({expiry}) untuk lot {lot} harus lebih besar dari tanggal produksi ({prodDate}).',
+    en: 'Expiry date ({expiry}) for lot {lot} must be after the production date ({prodDate}).',
+  },
+  'err.lot.duplicateDifferentProduct': {
+    id: 'Nomor Lot "{lot}" sudah digunakan oleh produk berbeda ({product}) pada {moNumber}. Satu nomor lot hanya boleh dipakai ulang untuk produk yang sama.',
+    en: 'Lot Number "{lot}" is already used by a different product ({product}) on {moNumber}. A lot number may only be reused for the same product.',
+  },
+  'err.lot.expiryConflict': {
+    id: 'Tanggal kedaluwarsa untuk lot "{lot}" ({expiry}) berbeda dengan tanggal yang sudah tercatat ({existingExpiry}) pada {source}.',
+    en: 'Expiry date for lot "{lot}" ({expiry}) differs from the recorded date ({existingExpiry}) in {source}.',
+  },
+  'err.mo.invalidId': { id: 'ID MO tidak valid.', en: 'Invalid MO ID.' },
+  'err.mo.notFound': {
+    id: 'Manufacturing Order tidak ditemukan.',
+    en: 'Manufacturing Order not found.',
+  },
+  'err.mo.alreadyClosed': {
+    id: 'MO {moNumber} sudah berstatus "{stage}".',
+    en: 'MO {moNumber} is already in status "{stage}".',
+  },
+  'err.mo.outputBlockedByStage': {
+    id: 'MO {moNumber} berstatus "{stage}" dan tidak dapat menerima laporan output.',
+    en: 'MO {moNumber} is in status "{stage}" and cannot accept output reports.',
+  },
+  'err.mo.receiptRequiredBeforeOutput': {
+    id: 'Produksi wajib mengonfirmasi penerimaan komponen dari Gudang sebelum mencatat hasil produksi.',
+    en: 'Production must confirm component receipt from Warehouse before reporting production output.',
+  },
+  'err.mo.outputQtyRequired': {
+    id: 'Kuantitas hasil produksi aktual wajib diisi.',
+    en: 'Actual produced quantity is required.',
+  },
+  'err.mo.outputReportFailed': {
+    id: 'Gagal mencatat output produksi.',
+    en: 'Failed to record production output.',
+  },
+  'err.mo.shortageConfirmationRequired': {
+    id: 'Masih ada {count} komponen yang shortage atau belum dipicking. Konfirmasi eksplisit Leader/PPIC diperlukan untuk menyelesaikan MO.',
+    en: '{count} component(s) are still short or unpicked. Explicit Leader/PPIC confirmation is required to complete this MO.',
+  },
+  'err.mo.consumptionStrictBlocked': {
+    id: 'Kebijakan konsumsi BoM "Strict" memblokir penutupan MO karena {count} komponen melebihi/berbeda dari batas target + allowance. Hanya role Manager/Admin yang dapat menutup MO ini.',
+    en: 'BoM "Strict" consumption policy blocks closing this MO because {count} component(s) exceed/differ from target + allowance. Only a Manager/Admin can close this MO.',
+  },
+  'err.mo.consumptionVarianceConfirmRequired': {
+    id: 'Terdapat {count} komponen dengan selisih konsumsi di luar target + allowance BoM. Konfirmasi pengguna diperlukan untuk melanjutkan.',
+    en: '{count} component(s) have consumption variance outside the BoM target + allowance. User confirmation is required to continue.',
+  },
+  'err.mo.backorderQtyInvalid': {
+    id: 'Kuantitas hasil aktual harus lebih dari 0 untuk membuat Backorder.',
+    en: 'Actual produced quantity must be greater than 0 to create a Backorder.',
+  },
+  'err.mo.validateFailed': {
+    id: 'Gagal memvalidasi selesai MO.',
+    en: 'Failed to validate MO completion.',
+  },
+  'err.mo.consumptionBlockedByStage': {
+    id: 'MO {moNumber} berstatus "{stage}" dan tidak dapat diubah konsumsinya.',
+    en: 'MO {moNumber} is in status "{stage}" and its consumption cannot be modified.',
+  },
+  'err.mo.consumptionUpdateFailed': {
+    id: 'Gagal memperbarui konsumsi bahan MO.',
+    en: 'Failed to update MO component consumption.',
+  },
+  'err.mo.byproductShareNegative': {
+    id: 'Porsi biaya (cost_share_pct) byproduct tidak boleh negatif.',
+    en: 'Byproduct cost share (cost_share_pct) cannot be negative.',
+  },
+  'err.mo.byproductShareOver100': {
+    id: 'Total porsi biaya (cost_share_pct) byproduct ({total}%) melebihi 100%.',
+    en: 'Total byproduct cost share (cost_share_pct) ({total}%) exceeds 100%.',
+  },
+  'err.mo.qtyChangeOnlyShi': {
+    id: 'Hanya PT SHI (manufacturer_maklon) yang dapat mengubah qty produksi MO.',
+    en: 'Only PT SHI (manufacturer_maklon) can change MO production quantity.',
+  },
+  'err.mo.qtyInvalid': {
+    id: 'Qty produksi baru harus lebih dari 0.',
+    en: 'New production quantity must be greater than 0.',
+  },
+  'err.mo.qtyInvalidNumber': {
+    id: 'Qty produksi baru harus berupa angka lebih dari 0.',
+    en: 'New production quantity must be a number greater than 0.',
+  },
+  'err.mo.qtyChangeBlockedByState': {
+    id: 'Qty produksi hanya dapat diubah sebelum produksi dimulai (state saat ini: "{state}").',
+    en: 'Production quantity can only be changed before production starts (current state: "{state}").',
+  },
+  'err.mo.qtyChangeBlockedByPicking': {
+    id: 'Komponen sudah dipick dari gudang. Batalkan atau retur picking terlebih dahulu sebelum mengubah qty produksi.',
+    en: 'Components have already been picked from the warehouse. Cancel or return the picking before changing production quantity.',
+  },
+  'err.mo.qtyChangeBlockedByConsumption': {
+    id: 'MO sudah memiliki catatan konsumsi komponen sehingga qty produksi tidak dapat diubah.',
+    en: 'This MO already has recorded component consumption, so its production quantity cannot be changed.',
+  },
+  'err.mo.qtyUpdateFailed': {
+    id: 'Gagal mengubah qty produksi MO.',
+    en: 'Failed to update MO production quantity.',
+  },
+  'err.mo.splitOnlyShi': {
+    id: 'Hanya PT SHI (manufacturer_maklon) yang dapat memecah Manufacturing Order.',
+    en: 'Only PT SHI (manufacturer_maklon) can split a Manufacturing Order.',
+  },
+  'err.mo.splitBlockedByState': {
+    id: 'MO hanya dapat dipecah pada status draft atau confirmed (status saat ini: "{state}").',
+    en: 'An MO can only be split in draft or confirmed status (current status: "{state}").',
+  },
+  'err.mo.splitBlockedByActivity': {
+    id: 'MO sudah memiliki konsumsi komponen, picking yang berjalan, atau hasil produksi sehingga tidak dapat dipecah.',
+    en: 'This MO already has component consumption, active pickings, or production outputs and cannot be split.',
+  },
+  'err.mo.splitMinLines': {
+    id: 'Pecah produksi memerlukan minimal 2 baris split.',
+    en: 'Splitting production requires at least 2 split lines.',
+  },
+  'err.mo.splitOriginalQtyInvalid': {
+    id: 'Qty produksi MO asal tidak valid.',
+    en: 'Original MO production quantity is invalid.',
+  },
+  'err.mo.splitLineQtyInvalid': {
+    id: 'Baris split #{row}: Qty harus lebih besar dari 0.',
+    en: 'Split row #{row}: Qty must be greater than 0.',
+  },
+  'err.mo.splitLineDateInvalid': {
+    id: 'Baris split #{row}: Format tanggal jadwal ({date}) harus YYYY-MM-DD.',
+    en: 'Split row #{row}: Scheduled date format ({date}) must be YYYY-MM-DD.',
+  },
+  'err.mo.splitExpiryMismatch': {
+    id: 'Tanggal kedaluwarsa untuk lot "{lot}" tidak konsisten antar baris split ({first} vs {second}).',
+    en: 'Expiry date for lot "{lot}" is inconsistent across split rows ({first} vs {second}).',
+  },
+  'err.mo.splitTotalMismatch': {
+    id: 'Total qty baris split ({total}) harus sama persis dengan qty MO ({expected}). Selisih: {diff}.',
+    en: 'Total split row quantity ({total}) must exactly equal the MO quantity ({expected}). Difference: {diff}.',
+  },
+  'err.mo.splitFailed': {
+    id: 'Gagal memecah Manufacturing Order.',
+    en: 'Failed to split Manufacturing Order.',
+  },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {

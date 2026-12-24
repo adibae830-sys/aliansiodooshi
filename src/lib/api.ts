@@ -1,6 +1,41 @@
 let activeCompanyHeaderId: number | null = null;
 let selectedCompanyHeaderIds: number[] = [];
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly params?: Record<string, string | number>;
+  readonly meta?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    details: {
+      status: number;
+      code?: string;
+      params?: Record<string, string | number>;
+      meta?: Record<string, unknown>;
+    }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = details.status;
+    this.code = details.code;
+    this.params = details.params;
+    this.meta = details.meta;
+  }
+}
+
+function buildApiError(status: number, data: Record<string, unknown>, fallback: string): ApiError {
+  const message =
+    typeof data?.error === 'string' && data.error.trim() ? data.error : fallback;
+  const code = typeof data?.code === 'string' ? data.code : undefined;
+  const params =
+    data?.params && typeof data.params === 'object' && !Array.isArray(data.params)
+      ? (data.params as Record<string, string | number>)
+      : undefined;
+  return new ApiError(message, { status, code, params, meta: data });
+}
+
 export function setActiveCompanyHeaderId(companyId: number | null) {
   activeCompanyHeaderId =
     typeof companyId === 'number' && Number.isInteger(companyId) && companyId > 0
@@ -76,7 +111,7 @@ export async function apiRequest<T>(
     });
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Permintaan gagal (${res.status})`);
+    throw buildApiError(res.status, data as Record<string, unknown>, `Permintaan gagal (${res.status})`);
   }
   return data as T;
 }
@@ -109,7 +144,7 @@ export async function apiUploadBinary<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `Upload gagal (${res.status})`);
+    throw buildApiError(res.status, data as Record<string, unknown>, `Upload gagal (${res.status})`);
   }
   return data as T;
 }
@@ -142,7 +177,7 @@ export async function apiDownloadBlob(
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data?.error || `Gagal mengunduh file (${res.status})`);
+    throw buildApiError(res.status, data as Record<string, unknown>, `Gagal mengunduh file (${res.status})`);
   }
 
   const cd = res.headers.get('Content-Disposition') || '';

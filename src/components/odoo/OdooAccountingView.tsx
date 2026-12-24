@@ -31,6 +31,7 @@ import {
 import { CompanyAccountingConfig, ErpWorkspace, Invoice } from '../../types/erp';
 import { formatDate, formatDateTime, formatIDR, formatQty, formatTime, getStateLabel, INVOICE_STATE_LABEL } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
@@ -1266,7 +1267,7 @@ export function OdooAccountingView({
         if (cancelled) return;
         setServerReportNote(
           e instanceof Error
-            ? t('accounting.sync.failedWithMsg', { msg: e.message })
+            ? t('accounting.sync.failedWithMsg', { msg: translateApiError(e, t) })
             : t('accounting.sync.failed')
         );
       })
@@ -1307,7 +1308,7 @@ export function OdooAccountingView({
     } catch (e: unknown) {
       setServerReportNote(
         e instanceof Error
-          ? t('accounting.sync.verifyFailedWithMsg', { msg: e.message })
+          ? t('accounting.sync.verifyFailedWithMsg', { msg: translateApiError(e, t) })
           : t('accounting.sync.verifyFailed')
       );
     } finally {

@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { desc, inArray, isNull, or } from 'drizzle-orm';
 import { db, pool, rawDb, runDbTasks } from '../db/index.ts';
 import { timeAsync } from './perfTiming.ts';
+import { apiErrorMiddleware, appError, sendErrorResponse } from './errors.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   ensureDatabaseTables,
@@ -1987,11 +1988,23 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.', { status: 400 }),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         const qtyToProduce = Number(req.body?.qtyToProduce);
         if (!Number.isFinite(qtyToProduce) || qtyToProduce <= 0) {
-          return res.status(400).json({ error: 'Qty produksi baru harus lebih dari 0.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.qtyInvalid', undefined, 'Qty produksi baru harus lebih dari 0.', {
+              status: 400,
+            }),
+            400,
+            'Qty produksi baru harus lebih dari 0.'
+          );
         }
         const updated = await updateMoQtyToProduce(
           req.workspaceUserId!,
@@ -2001,9 +2014,13 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mengubah qty produksi MO.';
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          'Gagal mengubah qty produksi MO.',
+          'err.mo.qtyUpdateFailed'
+        );
       }
     })
   );
@@ -2049,7 +2066,12 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.', { status: 400 }),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
         const result = await splitManufacturingOrder(
@@ -2072,9 +2094,13 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memecah Manufacturing Order.';
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          'Gagal memecah Manufacturing Order.',
+          'err.mo.splitFailed'
+        );
       }
     })
   );
@@ -2231,10 +2257,25 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.', { status: 400 }),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         if (req.body?.actualQtyProduced === undefined || req.body?.actualQtyProduced === null) {
-          return res.status(400).json({ error: 'Kuantitas hasil produksi aktual wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError(
+              'err.mo.outputQtyRequired',
+              undefined,
+              'Kuantitas hasil produksi aktual wajib diisi.',
+              { status: 400 }
+            ),
+            400,
+            'Kuantitas hasil produksi aktual wajib diisi.'
+          );
         }
         const created = await reportProductionOutput(
           req.workspaceUserId!,
@@ -2252,8 +2293,13 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal mencatat output produksi.';
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          'Gagal mencatat output produksi.',
+          'err.mo.outputReportFailed'
+        );
       }
     })
   );
@@ -2267,7 +2313,12 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.', { status: 400 }),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         const rawBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
         const result = await validateMoCompletion(
@@ -2287,46 +2338,13 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const errWithMeta = error as Error & {
-          code?: string;
-          shortageItems?: unknown;
-          varianceItems?: unknown;
-          consumptionMode?: string;
-        };
-        const msg = errWithMeta instanceof Error ? errWithMeta.message : 'Gagal memvalidasi selesai MO.';
-        if (
-          errWithMeta?.code === 'SHORTAGE_CONFIRMATION_REQUIRED' ||
-          msg.startsWith('SHORTAGE_CONFIRMATION_REQUIRED:')
-        ) {
-          return res.status(409).json({
-            code: 'SHORTAGE_CONFIRMATION_REQUIRED',
-            error: msg.replace(/^SHORTAGE_CONFIRMATION_REQUIRED:\s*/, ''),
-            shortageItems: errWithMeta.shortageItems || [],
-          });
-        }
-        if (
-          errWithMeta?.code === 'CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED' ||
-          msg.startsWith('CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:')
-        ) {
-          return res.status(409).json({
-            code: 'CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED',
-            consumptionMode: errWithMeta.consumptionMode || 'warning',
-            error: msg.replace(/^CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED:\s*/, ''),
-            varianceItems: errWithMeta.varianceItems || [],
-          });
-        }
-        if (
-          errWithMeta?.code === 'CONSUMPTION_STRICT_BLOCKED' ||
-          msg.startsWith('CONSUMPTION_STRICT_BLOCKED:')
-        ) {
-          return res.status(403).json({
-            code: 'CONSUMPTION_STRICT_BLOCKED',
-            consumptionMode: errWithMeta.consumptionMode || 'strict',
-            error: msg.replace(/^CONSUMPTION_STRICT_BLOCKED:\s*/, ''),
-            varianceItems: errWithMeta.varianceItems || [],
-          });
-        }
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          'Gagal memvalidasi selesai MO.',
+          'err.mo.validateFailed'
+        );
       }
     })
   );
@@ -2346,7 +2364,12 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.', { status: 400 }),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         const qtyProduced =
           req.body?.qtyProduced !== undefined && req.body?.qtyProduced !== null
@@ -2363,9 +2386,13 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memperbarui konsumsi bahan MO.';
-        res.status(400).json({ error: msg });
+        return sendErrorResponse(
+          res,
+          error,
+          400,
+          'Gagal memperbarui konsumsi bahan MO.',
+          'err.mo.consumptionUpdateFailed'
+        );
       }
     })
   );
@@ -5538,6 +5565,8 @@ export function createApiApp(): express.Express {
       }
     })
   );
+
+  app.use(apiErrorMiddleware);
 
   return app;
 }

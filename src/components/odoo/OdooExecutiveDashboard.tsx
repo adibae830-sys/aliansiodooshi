@@ -21,6 +21,7 @@ import {
 import { ErpWorkspace } from '../../types/erp';
 import { formatIDR, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { translateApiError } from '../../lib/apiErrors';
 import { OdooAppKey } from './OdooAppSwitcher';
 
 export interface DashboardSummaryData {
@@ -274,11 +275,11 @@ export function OdooExecutiveDashboard({
       const res = await onFetchDashboardSummary({ dateFrom, dateTo });
       setSummary(res);
     } catch (e: unknown) {
-      setSummaryErr(e instanceof Error ? e.message : 'Gagal memuat ringkasan dashboard.');
+      setSummaryErr(translateApiError(e, t, 'Gagal memuat ringkasan dashboard.'));
     } finally {
       setLoadingSummary(false);
     }
-  }, [onFetchDashboardSummary, dateFrom, dateTo]);
+  }, [onFetchDashboardSummary, dateFrom, dateTo, t]);
 
   useEffect(() => {
     loadSummary();
@@ -292,11 +293,11 @@ export function OdooExecutiveDashboard({
       const res = await onFetchOperationalReport(opReportType, { dateFrom, dateTo });
       setOpReportData(res);
     } catch (e: unknown) {
-      setOpErr(e instanceof Error ? e.message : 'Gagal memuat laporan operasional.');
+      setOpErr(translateApiError(e, t, 'Gagal memuat laporan operasional.'));
     } finally {
       setLoadingOp(false);
     }
-  }, [onFetchOperationalReport, activeTab, opReportType, dateFrom, dateTo]);
+  }, [onFetchOperationalReport, activeTab, opReportType, dateFrom, dateTo, t]);
 
   useEffect(() => {
     loadOperational();
@@ -310,11 +311,11 @@ export function OdooExecutiveDashboard({
       const res = await onFetchIntercompanyReport({ dateFrom, dateTo });
       setIcData(res);
     } catch (e: unknown) {
-      setIcErr(e instanceof Error ? e.message : 'Gagal memuat laporan intercompany.');
+      setIcErr(translateApiError(e, t, 'Gagal memuat laporan intercompany.'));
     } finally {
       setLoadingIc(false);
     }
-  }, [onFetchIntercompanyReport, activeTab, dateFrom, dateTo]);
+  }, [onFetchIntercompanyReport, activeTab, dateFrom, dateTo, t]);
 
   useEffect(() => {
     loadIntercompany();
@@ -327,11 +328,11 @@ export function OdooExecutiveDashboard({
       const res = await onFetchIntegrityCheck();
       setIntegrityReport(res);
     } catch (e: unknown) {
-      setIntegrityMsg(e instanceof Error ? e.message : 'Gagal memeriksa integritas data.');
+      setIntegrityMsg(translateApiError(e, t, 'Gagal memeriksa integritas data.'));
     } finally {
       setLoadingIntegrity(false);
     }
-  }, [onFetchIntegrityCheck, isAdmin]);
+  }, [onFetchIntegrityCheck, isAdmin, t]);
 
   useEffect(() => {
     if (activeTab === 'integrity') {
@@ -351,7 +352,7 @@ export function OdooExecutiveDashboard({
       );
       await loadSummary();
     } catch (e: unknown) {
-      setIntegrityMsg(e instanceof Error ? e.message : 'Gagal menjalankan perbaikan integritas.');
+      setIntegrityMsg(translateApiError(e, t, 'Gagal menjalankan perbaikan integritas.'));
     } finally {
       setRepairingIntegrity(false);
     }
