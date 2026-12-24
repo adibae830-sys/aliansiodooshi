@@ -232,13 +232,13 @@ function main() {
   // T7.5 — UI side-by-side mandatory fields, yellow <6 month warning, non-blocking same-product duplicate warning
   record('T7.5', 'MO Detail and Production Output UI show mandatory side-by-side lot/expiry and warnings', () => {
     const view = readText('src/components/odoo/ManufacturingOrderDetailView.tsx');
-    assert.match(view, /Nomor Lot <span className="text-rose-600">\*<\/span>/);
-    assert.match(view, /Tanggal Kedaluwarsa <span className="text-rose-600">\*<\/span>/);
-    assert.match(view, /kurang dari 6 bulan dari hari ini/i);
+    assert.match(view, /t\('manufacturing\.detail\.metaLotNo'\)\s*\}?\s*<span className="text-rose-600">\*<\/span>/);
+    assert.match(view, /t\('manufacturing\.detail\.metaExpDate'\)\s*\}?\s*<span className="text-rose-600">\*<\/span>/);
+    assert.match(view, /t\('manufacturing\.detail\.warnExpUnder6m'\)/);
     assert.match(view, /bg-amber-50 text-amber-800/);
-    assert.match(view, /untuk produk yang sama/i);
+    assert.match(view, /t\('manufacturing\.detail\.warnLotSameProdBody'/);
     assert.equal(view.includes('`BATCH-${selectedMo.id}`'), false);
-    assert.match(view, /Tanggal kedaluwarsa wajib diisi untuk lot /);
+    assert.match(view, /t\('manufacturing\.detail\.errExpRequiredForLot'/);
   });
 
   let passed = 0;

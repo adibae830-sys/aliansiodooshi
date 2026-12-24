@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, runDbTasks } from './index.ts';
 import { timeAsync } from '../server/perfTiming.ts';
-import { appError } from '../server/errors.ts';
+import { AppError, appError } from '../server/errors.ts';
 import {
   ensureMultiCompanyBaselineData,
   getMultiCompanySchemaNotice,
@@ -3034,7 +3034,7 @@ export async function addStockLot(
         ).map(normalizeLegacyProduct);
 
     if (!product) {
-      throw new Error('Produk tidak ditemukan.');
+      throw appError('err.stock.productNotFound', undefined, 'Produk tidak ditemukan.');
     }
 
     const defaultLocation =
@@ -3099,8 +3099,9 @@ export async function addStockLot(
 
     return lot;
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error('Database query failed in addStockLot:', error);
-    throw new Error('Gagal mencatat lot stok gudang.', { cause: error });
+    throw appError('err.stock.addLotFailed', undefined, 'Gagal mencatat lot stok gudang.', { cause: error });
   }
 }
 
@@ -6718,7 +6719,7 @@ export async function receiveClientMaterial(
             normalizeLegacyCmr
           );
 
-      if (!cmr) throw new Error('Penerimaan bahan titipan klien tidak ditemukan.');
+      if (!cmr) throw appError('err.receipt.cmrNotFound', undefined, 'Penerimaan bahan titipan klien tidak ditemukan.');
       if (cmr.state === 'received') return cmr;
 
       const lotNumber = validateBatchLotFormat(input?.lotNumber, {
@@ -6790,8 +6791,9 @@ export async function receiveClientMaterial(
       return updatedCmr;
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error('Database query failed in receiveClientMaterial:', error);
-    throw new Error('Gagal memproses penerimaan bahan titipan klien.', { cause: error });
+    throw appError('err.receipt.cmrReceiveFailed', undefined, 'Gagal memproses penerimaan bahan titipan klien.', { cause: error });
   }
 }
 
@@ -9125,7 +9127,7 @@ export async function updateStockLotAdjustment(
       : (await db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(lotScope)).map(
           normalizeLegacyStockLot
         );
-    if (!existing) throw new Error('Lot stok tidak ditemukan.');
+    if (!existing) throw appError('err.stock.lotNotFound', undefined, 'Lot stok tidak ditemukan.');
 
     const patch: Partial<typeof stockLots.$inferInsert> = {};
     if (input.qtyOnHand !== undefined) {
@@ -9135,7 +9137,7 @@ export async function updateStockLotAdjustment(
     if (input.qcStatus !== undefined) {
       const validQc = ['pending', 'passed', 'rejected'];
       if (!validQc.includes(input.qcStatus)) {
-        throw new Error('Status QC lot tidak valid.');
+        throw appError('err.stock.invalidQcStatus', undefined, 'Status QC lot tidak valid.');
       }
       patch.qcStatus = input.qcStatus;
     }
@@ -9165,8 +9167,11 @@ export async function updateStockLotAdjustment(
 
     return updated;
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error('Database query failed in updateStockLotAdjustment:', error);
-    throw new Error(
+    throw appError(
+      'err.stock.adjustFailed',
+      undefined,
       error instanceof Error ? error.message : 'Gagal menyesuaikan stok lot.',
       { cause: error }
     );
@@ -9672,7 +9677,7 @@ export async function createComponentPickingForMo(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -9680,9 +9685,13 @@ export async function createComponentPickingForMo(
       .select()
       .from(manufacturingOrders)
       .where(and(eq(manufacturingOrders.id, moId), eq(manufacturingOrders.companyId, shiCompanyId)));
-    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+    if (!mo) throw appError('err.mo.notFound', undefined, 'Manufacturing Order tidak ditemukan.');
     if (mo.stage === 'cancelled' || mo.stage === 'done') {
-      throw new Error(`MO ${mo.moNumber} berstatus ${mo.stage} dan tidak dapat membuat picking.`);
+      throw appError(
+        'err.picking.moBlockedState',
+        { moNumber: mo.moNumber, stage: mo.stage },
+        `MO ${mo.moNumber} berstatus ${mo.stage} dan tidak dapat membuat picking.`
+      );
     }
 
     const moves = await tx.select().from(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id));
@@ -9743,7 +9752,7 @@ export async function createComponentPickingForMo(
     }
 
     if (allocationsToCreate.length === 0) {
-      throw new Error('Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.');
+      throw appError('err.picking.allAlreadyCreated', undefined, 'Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.');
     }
 
     const created = await upsertConsolidatedWaitingPickingForMo(
@@ -9759,7 +9768,7 @@ export async function createComponentPickingForMo(
       `Picking komponen terpadu ${mo.moNumber}`
     );
     if (!created) {
-      throw new Error('Gagal membuat dokumen Picking Request komponen.');
+      throw appError('err.picking.createFailed', undefined, 'Gagal membuat dokumen Picking Request komponen.');
     }
 
     await writeAuditLog(tx, {
@@ -9790,7 +9799,7 @@ export async function pickComponentRequest(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -9804,23 +9813,27 @@ export async function pickComponentRequest(
         )
       )
       .for('update');
-    if (!picking) throw new Error('Dokumen Component Picking tidak ditemukan.');
+    if (!picking) throw appError('err.picking.notFound', undefined, 'Dokumen Component Picking tidak ditemukan.');
     if (picking.status !== 'waiting_warehouse' && picking.status !== 'partially_picked') {
-      throw new Error(`Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dipick lagi.`);
+      throw appError(
+        'err.picking.cannotPickState',
+        { pickNumber: picking.pickNumber, status: picking.status },
+        `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dipick lagi.`
+      );
     }
 
     const [mo] = await tx
       .select()
       .from(manufacturingOrders)
       .where(eq(manufacturingOrders.id, picking.moId));
-    if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+    if (!mo) throw appError('err.picking.relatedMoNotFound', undefined, 'Manufacturing Order terkait tidak ditemukan.');
 
     const lines = await tx
       .select()
       .from(componentPickingLines)
       .where(eq(componentPickingLines.pickingRequestId, picking.id))
       .orderBy(asc(componentPickingLines.id));
-    if (lines.length === 0) throw new Error('Picking Request tidak memiliki baris komponen.');
+    if (lines.length === 0) throw appError('err.picking.noLines', undefined, 'Picking Request tidak memiliki baris komponen.');
 
     // Load BoM lines to validate alternative_group substitutions
     const moBomLines = await tx
@@ -9872,7 +9885,9 @@ export async function pickComponentRequest(
         const origGrp = altGroupByComponent.get(line.componentId);
         const allowedSet = origGrp ? componentsByAltGroup.get(origGrp) : null;
         if (!origGrp || !allowedSet || !allowedSet.has(subCompId)) {
-          throw new Error(
+          throw appError(
+            'err.picking.invalidSubstituteGroup',
+            { subCompId, compId: line.componentId },
             `Komponen pengganti #${subCompId} tidak berada pada alternative_group yang sama dengan komponen #${line.componentId}.`
           );
         }
@@ -9881,7 +9896,11 @@ export async function pickComponentRequest(
 
       const targetLotId = override?.lotId || line.lotId;
       if (!targetLotId) {
-        throw new Error(`Lot sumber untuk komponen #${effectiveComponentId} wajib dipilih.`);
+        throw appError(
+          'err.picking.sourceLotRequired',
+          { compId: effectiveComponentId },
+          `Lot sumber untuk komponen #${effectiveComponentId} wajib dipilih.`
+        );
       }
 
       const [lot] = await tx
@@ -9889,24 +9908,42 @@ export async function pickComponentRequest(
         .from(stockLots)
         .where(eq(stockLots.id, targetLotId))
         .for('update');
-      if (!lot) throw new Error(`Lot #${targetLotId} tidak ditemukan.`);
+      if (!lot) {
+        throw appError(
+          'err.picking.sourceLotNotFound',
+          { lotId: targetLotId },
+          `Lot #${targetLotId} tidak ditemukan.`
+        );
+      }
       if (lot.productId !== effectiveComponentId) {
-        throw new Error(
+        throw appError(
+          'err.picking.sourceLotComponentMismatch',
+          { lot: lot.lotNumber, compId: effectiveComponentId },
           `Lot ${lot.lotNumber} tidak cocok dengan komponen yang dipick (#${effectiveComponentId}).`
         );
       }
       if (lot.qcStatus !== 'passed' || lot.stockStatus !== 'available') {
-        throw new Error(`Lot ${lot.lotNumber} tidak berstatus available / passed QC.`);
+        throw appError(
+          'err.picking.sourceLotNotAvailable',
+          { lot: lot.lotNumber },
+          `Lot ${lot.lotNumber} tidak berstatus available / passed QC.`
+        );
       }
       if (picking.ownerCompanyId && lot.ownerCompanyId && lot.ownerCompanyId !== picking.ownerCompanyId) {
-        throw new Error(
+        throw appError(
+          'err.picking.sourceLotOwnerMismatch',
+          { lot: lot.lotNumber },
           `Lot ${lot.lotNumber} bukan milik Trading pemilik order (owner mismatch).`
         );
       }
 
       const onHand = Number(lot.qtyOnHand);
       if (onHand + 0.001 < qtyToPick) {
-        throw new Error(`Saldo lot ${lot.lotNumber} (${onHand}) tidak cukup untuk picking ${qtyToPick}.`);
+        throw appError(
+          'err.picking.insufficientLotStock',
+          { lot: lot.lotNumber, onHand, qty: qtyToPick },
+          `Saldo lot ${lot.lotNumber} (${onHand}) tidak cukup untuk picking ${qtyToPick}.`
+        );
       }
 
       // If switching to a different lot than the initially reserved lot, release original lot reservation first
@@ -10037,7 +10074,7 @@ export async function recheckComponentPickingAvailability(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -10051,16 +10088,20 @@ export async function recheckComponentPickingAvailability(
         )
       )
       .for('update');
-    if (!picking) throw new Error('Dokumen Component Picking tidak ditemukan.');
+    if (!picking) throw appError('err.picking.notFound', undefined, 'Dokumen Component Picking tidak ditemukan.');
     if (picking.status !== 'waiting_warehouse' && picking.status !== 'partially_picked') {
-      throw new Error(`Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dicek ulang.`);
+      throw appError(
+        'err.picking.cannotRecheckState',
+        { pickNumber: picking.pickNumber, status: picking.status },
+        `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dicek ulang.`
+      );
     }
 
     const [mo] = await tx
       .select()
       .from(manufacturingOrders)
       .where(eq(manufacturingOrders.id, picking.moId));
-    if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+    if (!mo) throw appError('err.picking.relatedMoNotFound', undefined, 'Manufacturing Order terkait tidak ditemukan.');
 
     const moves = await tx
       .select()
@@ -10144,7 +10185,7 @@ export async function cancelComponentPicking(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -10158,9 +10199,11 @@ export async function cancelComponentPicking(
         )
       )
       .for('update');
-    if (!picking) throw new Error('Dokumen Component Picking tidak ditemukan.');
+    if (!picking) throw appError('err.picking.notFound', undefined, 'Dokumen Component Picking tidak ditemukan.');
     if (picking.status !== 'waiting_warehouse') {
-      throw new Error(
+      throw appError(
+        'err.picking.cannotCancelState',
+        { pickNumber: picking.pickNumber, status: picking.status },
         `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dibatalkan.`
       );
     }
@@ -10242,7 +10285,7 @@ export async function confirmProductionComponentReceipt(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -10256,9 +10299,11 @@ export async function confirmProductionComponentReceipt(
         )
       )
       .for('update');
-    if (!picking) throw new Error('Dokumen Component Picking tidak ditemukan.');
+    if (!picking) throw appError('err.picking.notFound', undefined, 'Dokumen Component Picking tidak ditemukan.');
     if (picking.status !== 'picked_by_warehouse' && picking.status !== 'partially_picked') {
-      throw new Error(
+      throw appError(
+        'err.picking.mustPickFirst',
+        { pickNumber: picking.pickNumber, status: picking.status },
         `Picking ${picking.pickNumber} harus dipick oleh Gudang terlebih dahulu (status saat ini: ${picking.status}).`
       );
     }
@@ -11525,7 +11570,7 @@ export async function receiveFgTransfer(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -11539,9 +11584,13 @@ export async function receiveFgTransfer(
         )
       )
       .for('update');
-    if (!transfer) throw new Error('Dokumen FG Receipt Transfer tidak ditemukan.');
+    if (!transfer) throw appError('err.receipt.fgTransferNotFound', undefined, 'Dokumen FG Receipt Transfer tidak ditemukan.');
     if (transfer.status === 'received') {
-      throw new Error(`Transfer FG ${transfer.transferNumber} sudah diterima di Gudang FG.`);
+      throw appError(
+        'err.receipt.fgTransferAlreadyReceived',
+        { transferNumber: transfer.transferNumber },
+        `Transfer FG ${transfer.transferNumber} sudah diterima di Gudang FG.`
+      );
     }
 
     const qtyReceived =
@@ -11553,7 +11602,7 @@ export async function receiveFgTransfer(
       .select()
       .from(manufacturingOrders)
       .where(eq(manufacturingOrders.id, transfer.moId));
-    if (!mo) throw new Error('Manufacturing Order terkait tidak ditemukan.');
+    if (!mo) throw appError('err.picking.relatedMoNotFound', undefined, 'Manufacturing Order terkait tidak ditemukan.');
 
     const normalizedLot = validateBatchLotFormat(transfer.lotNumber, {
       required: true,
@@ -11780,7 +11829,7 @@ export async function createMaterialReturn(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -11788,11 +11837,11 @@ export async function createMaterialReturn(
       .select()
       .from(manufacturingOrders)
       .where(and(eq(manufacturingOrders.id, input.moId), eq(manufacturingOrders.companyId, shiCompanyId)));
-    if (!mo) throw new Error('Manufacturing Order tidak ditemukan.');
+    if (!mo) throw appError('err.mo.notFound', undefined, 'Manufacturing Order tidak ditemukan.');
 
     const cleanLines = (input.lines || []).filter((l) => Number(l.qtyReturned) > 0);
     if (cleanLines.length === 0) {
-      throw new Error('Minimal 1 baris sisa komponen dengan kuantitas > 0 wajib diisi.');
+      throw appError('err.return.materialMinOneLine', undefined, 'Minimal 1 baris sisa komponen dengan kuantitas > 0 wajib diisi.');
     }
 
     const moves = await tx.select().from(moMaterialMoves).where(eq(moMaterialMoves.moId, mo.id));
@@ -11802,8 +11851,11 @@ export async function createMaterialReturn(
         const picked = Number(move.qtyPicked || 0);
         const alreadyReturned = Number(move.qtyReturned || 0);
         if (picked > 0 && alreadyReturned + Number(line.qtyReturned) > picked + 0.001) {
-          throw new Error(
-            `Qty retur komponen #${line.componentId} melebihi sisa yang dipick (sisa max ${Math.max(0, picked - alreadyReturned)}).`
+          const remaining = Math.max(0, picked - alreadyReturned);
+          throw appError(
+            'err.return.materialQtyExceedsPicked',
+            { compId: line.componentId, remaining },
+            `Qty retur komponen #${line.componentId} melebihi sisa yang dipick (sisa max ${remaining}).`
           );
         }
       }
@@ -11859,7 +11911,7 @@ export async function receiveMaterialReturn(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -11868,9 +11920,13 @@ export async function receiveMaterialReturn(
       .from(materialReturns)
       .where(and(eq(materialReturns.id, returnId), eq(materialReturns.companyId, shiCompanyId)))
       .for('update');
-    if (!mr) throw new Error('Dokumen Material Return tidak ditemukan.');
+    if (!mr) throw appError('err.return.materialNotFound', undefined, 'Dokumen Material Return tidak ditemukan.');
     if (mr.status !== 'requested') {
-      throw new Error(`Material Return ${mr.returnNumber} berstatus "${mr.status}".`);
+      throw appError(
+        'err.return.materialInvalidState',
+        { returnNumber: mr.returnNumber, status: mr.status },
+        `Material Return ${mr.returnNumber} berstatus "${mr.status}".`
+      );
     }
 
     const lines = await tx
@@ -12346,10 +12402,10 @@ export async function createGoodsReceipt(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.');
+    throw appError('err.common.shiMultiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.');
+    throw appError('err.receipt.grOnlyShi', undefined, 'Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -12370,15 +12426,19 @@ export async function createGoodsReceipt(
       .for('update');
 
     if (!po) {
-      throw new Error('Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.');
+      throw appError('err.receipt.grPoNotFound', undefined, 'Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.');
     }
     if (po.poScope === 'intercompany_maklon') {
-      throw new Error(
+      throw appError(
+        'err.receipt.grIntercompanyBlocked',
+        undefined,
         'PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya.'
       );
     }
     if (po.state === 'draft' || po.state === 'rfq' || po.state === 'cancelled') {
-      throw new Error(
+      throw appError(
+        'err.receipt.grPoStateBlocked',
+        { poNumber: po.poNumber, state: po.state },
         `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum mencatat Goods Receipt.`
       );
     }
@@ -12432,7 +12492,11 @@ export async function createGoodsReceipt(
           : [];
 
     if (orderedBase.length === 0) {
-      throw new Error(`PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`);
+      throw appError(
+        'err.receipt.grPoNoLines',
+        { poNumber: po.poNumber },
+        `PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`
+      );
     }
 
     const resolvedInputLines: Array<{
@@ -12455,14 +12519,20 @@ export async function createGoodsReceipt(
             ? orderedBase.find((b) => b.poLineId === line.poLineId)
             : orderedBase.find((b) => b.productId === line.productId)) || null;
         if (!matched) {
-          throw new Error(`Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`);
+          throw appError(
+            'err.receipt.grProductNotInPo',
+            { productId: line.productId, poNumber: po.poNumber },
+            `Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`
+          );
         }
         const prevQty = matched.poLineId
           ? receivedByPoLineId.get(matched.poLineId) || 0
           : receivedByProductId.get(matched.productId) || 0;
         const remaining = Math.max(0, Number((matched.qtyOrdered - prevQty).toFixed(3)));
         if (qtyRec > remaining + 0.001) {
-          throw new Error(
+          throw appError(
+            'err.receipt.grQtyExceedsRemaining',
+            { qtyRec, remaining, productId: matched.productId },
             `Qty diterima (${qtyRec}) melebihi sisa qty PO (${remaining}) untuk produk #${matched.productId}.`
           );
         }
@@ -12496,7 +12566,11 @@ export async function createGoodsReceipt(
     }
 
     if (resolvedInputLines.length === 0) {
-      throw new Error(`Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`);
+      throw appError(
+        'err.receipt.grAllAlreadyReceived',
+        { poNumber: po.poNumber },
+        `Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`
+      );
     }
 
     const [quarantineLoc] = await tx
@@ -12695,10 +12769,10 @@ export async function createQcIncomingFromGoodsReceipt(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.');
+    throw appError('err.qc.createFromGrOnlyShi', undefined, 'Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -12710,7 +12784,7 @@ export async function createQcIncomingFromGoodsReceipt(
       .for('update');
 
     if (!gr) {
-      throw new Error('Goods Receipt tidak ditemukan.');
+      throw appError('err.qc.grNotFound', undefined, 'Goods Receipt tidak ditemukan.');
     }
 
     const lines = await tx
@@ -12720,7 +12794,11 @@ export async function createQcIncomingFromGoodsReceipt(
       .orderBy(asc(goodsReceiptLines.id));
 
     if (lines.length === 0) {
-      throw new Error(`Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`);
+      throw appError(
+        'err.qc.grNoLines',
+        { grNumber: gr.grNumber },
+        `Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`
+      );
     }
 
     const existingQcs = await tx
@@ -12758,7 +12836,11 @@ export async function createQcIncomingFromGoodsReceipt(
     }
 
     if (created.length === 0) {
-      throw new Error(`Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`);
+      throw appError(
+        'err.qc.alreadyCreatedForGr',
+        { grNumber: gr.grNumber },
+        `Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`
+      );
     }
 
     if (gr.status === 'quarantined' || gr.status === 'draft') {
@@ -12794,10 +12876,10 @@ export async function decideQcIncoming(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.');
+    throw appError('err.qc.decideOnlyShi', undefined, 'Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -12809,23 +12891,25 @@ export async function decideQcIncoming(
       .for('update');
 
     if (!qc) {
-      throw new Error('Dokumen QC Incoming tidak ditemukan.');
+      throw appError('err.qc.notFound', undefined, 'Dokumen QC Incoming tidak ditemukan.');
     }
     if (qc.qcStage !== 'incoming') {
-      throw new Error('Endpoint ini khusus untuk inspeksi QC Incoming.');
+      throw appError('err.qc.stageMustBeIncoming', undefined, 'Endpoint ini khusus untuk inspeksi QC Incoming.');
     }
     if (qc.decisionLocked || qc.workflowStatus === 'finalized' || qc.workflowStatus === 'stock_validated') {
-      throw new Error('Keputusan QC sudah dikunci dan tidak dapat diubah.');
+      throw appError('err.qc.decisionLocked', undefined, 'Keputusan QC sudah dikunci dan tidak dapat diubah.');
     }
     if (qc.workflowStatus === 'sorting_requested' || qc.workflowStatus === 'sorted_by_warehouse') {
-      throw new Error(
+      throw appError(
+        'err.qc.inSortingFlow',
+        undefined,
         'Inspeksi QC sedang dalam alur Sortir (Lulus Bersyarat). Selesaikan input/konfirmasi sortir terlebih dahulu.'
       );
     }
 
     const qtyInspected = Number(qc.qtyInspected || 0);
     if (qtyInspected <= 0) {
-      throw new Error('Kuantitas inspeksi QC harus lebih besar dari 0.');
+      throw appError('err.qc.qtyInspectedInvalid', undefined, 'Kuantitas inspeksi QC harus lebih besar dari 0.');
     }
 
     const decision = input.decision;
@@ -12835,7 +12919,7 @@ export async function decideQcIncoming(
       decision !== 'conditional_sort' &&
       decision !== 'rejected_full'
     ) {
-      throw new Error('Pilihan keputusan QC Incoming tidak valid.');
+      throw appError('err.qc.invalidDecision', undefined, 'Pilihan keputusan QC Incoming tidak valid.');
     }
 
     if (decision === 'conditional_sort') {
@@ -12907,10 +12991,12 @@ export async function decideQcIncoming(
       qtyPassed = Number(input.qtyPassed ?? -1);
       qtyRejected = Number(input.qtyRejected ?? -1);
       if (qtyPassed <= 0 || qtyRejected <= 0) {
-        throw new Error('Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.');
+        throw appError('err.qc.partialQtyPositive', undefined, 'Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.');
       }
       if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
-        throw new Error(
+        throw appError(
+          'err.qc.partialQtyMismatch',
+          { qtyPassed, qtyRejected, qtyInspected },
           `Total Qty Lulus (${qtyPassed}) + Qty Reject (${qtyRejected}) harus sama dengan Qty Inspeksi (${qtyInspected}).`
         );
       }
@@ -12958,10 +13044,10 @@ export async function submitWarehouseSorting(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.');
+    throw appError('err.qc.sortOnlyShi', undefined, 'Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -12973,20 +13059,26 @@ export async function submitWarehouseSorting(
       .for('update');
 
     if (!sortRec) {
-      throw new Error('Data sortir QC tidak ditemukan.');
+      throw appError('err.qc.sortNotFound', undefined, 'Data sortir QC tidak ditemukan.');
     }
     if (sortRec.status !== 'requested') {
-      throw new Error(`Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`);
+      throw appError(
+        'err.qc.sortAlreadySubmitted',
+        { sortNumber: sortRec.sortNumber },
+        `Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`
+      );
     }
 
     const qtyToSort = Number(sortRec.qtyToSort || 0);
     const qtyOk = Number(input.qtyOk ?? -1);
     const qtyNg = Number(input.qtyNg ?? -1);
     if (qtyOk < 0 || qtyNg < 0) {
-      throw new Error('Qty OK dan Qty NG tidak boleh bernilai negatif.');
+      throw appError('err.qc.sortQtyNegative', undefined, 'Qty OK dan Qty NG tidak boleh bernilai negatif.');
     }
     if (Math.abs(qtyOk + qtyNg - qtyToSort) > 0.01) {
-      throw new Error(
+      throw appError(
+        'err.qc.sortQtyMismatch',
+        { qtyOk, qtyNg, qtyToSort },
         `Total OK (${qtyOk}) + NG (${qtyNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
       );
     }
@@ -13029,10 +13121,10 @@ export async function confirmQcSorting(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.');
+    throw appError('err.qc.sortConfirmOnlyShi', undefined, 'Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -13044,10 +13136,12 @@ export async function confirmQcSorting(
       .for('update');
 
     if (!sortRec) {
-      throw new Error('Data sortir QC tidak ditemukan.');
+      throw appError('err.qc.sortNotFound', undefined, 'Data sortir QC tidak ditemukan.');
     }
     if (sortRec.status !== 'sorted_by_warehouse') {
-      throw new Error(
+      throw appError(
+        'err.qc.sortNotSubmittedByWarehouse',
+        { sortNumber: sortRec.sortNumber, status: sortRec.status },
         `Sortir ${sortRec.sortNumber} berstatus "${sortRec.status}". Gudang harus menginput hasil sortir terlebih dahulu.`
       );
     }
@@ -13056,7 +13150,9 @@ export async function confirmQcSorting(
     const finalOk = input?.qtyOk !== undefined ? Number(input.qtyOk) : Number(sortRec.qtyOk);
     const finalNg = input?.qtyNg !== undefined ? Number(input.qtyNg) : Number(sortRec.qtyNg);
     if (finalOk < 0 || finalNg < 0 || Math.abs(finalOk + finalNg - qtyToSort) > 0.01) {
-      throw new Error(
+      throw appError(
+        'err.qc.sortQtyMismatch',
+        { qtyOk: finalOk, qtyNg: finalNg, qtyToSort },
         `Total OK (${finalOk}) + NG (${finalNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
       );
     }
@@ -13108,10 +13204,10 @@ export async function validateQcIncomingStockMove(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.');
+    throw appError('err.qc.validateStockOnlyShi', undefined, 'Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -13123,13 +13219,19 @@ export async function validateQcIncomingStockMove(
       .for('update');
 
     if (!qc) {
-      throw new Error('Dokumen QC Incoming tidak ditemukan.');
+      throw appError('err.qc.notFound', undefined, 'Dokumen QC Incoming tidak ditemukan.');
     }
     if (qc.workflowStatus === 'stock_validated') {
-      throw new Error(`Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`);
+      throw appError(
+        'err.qc.stockAlreadyValidated',
+        { inspectionNumber: qc.inspectionNumber },
+        `Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`
+      );
     }
     if (qc.workflowStatus !== 'finalized') {
-      throw new Error(
+      throw appError(
+        'err.qc.decisionNotFinal',
+        { inspectionNumber: qc.inspectionNumber, status: qc.workflowStatus },
         `Keputusan QC ${qc.inspectionNumber} belum final (status: ${qc.workflowStatus}).`
       );
     }
@@ -13138,11 +13240,15 @@ export async function validateQcIncomingStockMove(
     const qtyRejected = Number(qc.qtyRejected || 0);
     const qtyInspected = Number(qc.qtyInspected || 0);
     if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
-      throw new Error('Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).');
+      throw appError('err.qc.resultQtyMismatch', undefined, 'Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).');
     }
 
     if (!qc.lotId) {
-      throw new Error(`Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`);
+      throw appError(
+        'err.qc.quarantineLotUnlinked',
+        { inspectionNumber: qc.inspectionNumber },
+        `Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`
+      );
     }
 
     const [quarantineLot] = await tx
@@ -13151,13 +13257,13 @@ export async function validateQcIncomingStockMove(
       .where(eq(stockLots.id, qc.lotId))
       .for('update');
     if (!quarantineLot) {
-      throw new Error('Lot stok karantina tidak ditemukan.');
+      throw appError('err.qc.quarantineLotNotFound', undefined, 'Lot stok karantina tidak ditemukan.');
     }
     if (
       quarantineLot.stockStatus !== 'quarantine' &&
       quarantineLot.warehouseLocation !== 'WH-SHI/Quarantine'
     ) {
-      throw new Error('Lot tersebut sudah dipindahkan dari lokasi Karantina.');
+      throw appError('err.qc.lotAlreadyMovedFromQuarantine', undefined, 'Lot tersebut sudah dipindahkan dari lokasi Karantina.');
     }
 
     const [gr] = qc.grId
@@ -13465,7 +13571,7 @@ export async function updateVendorReturnPurchasingStage(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.activeCompanyRequired', undefined, 'Konteks perusahaan aktif diperlukan.');
   }
   const activeCompanyId = ctx.companyId;
 
@@ -13486,15 +13592,21 @@ export async function updateVendorReturnPurchasingStage(
       .for('update');
 
     if (!vr) {
-      throw new Error('Dokumen Retur Vendor tidak ditemukan.');
+      throw appError('err.return.vendorNotFound', undefined, 'Dokumen Retur Vendor tidak ditemukan.');
     }
     if (vr.status === 'completed' || vr.status === 'cancelled') {
-      throw new Error(`Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`);
+      throw appError(
+        'err.return.vendorClosedState',
+        { returnNumber: vr.returnNumber, status: vr.status },
+        `Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`
+      );
     }
 
     const nextStatus = input.status;
     if (nextStatus !== 'contacted' && nextStatus !== 'waiting_pickup' && nextStatus !== 'cancelled') {
-      throw new Error(
+      throw appError(
+        'err.return.vendorInvalidNextStatus',
+        undefined,
         'Purchasing hanya dapat mengubah status ke "contacted", "waiting_pickup", atau "cancelled". Penyelesaian akhir melalui validasi pickup Gudang.'
       );
     }
@@ -13505,7 +13617,7 @@ export async function updateVendorReturnPurchasingStage(
         .from(vendorReturnLines)
         .where(eq(vendorReturnLines.vendorReturnId, vr.id));
       if (lines.some((l) => Number(l.qtyPickedUp || 0) > 0)) {
-        throw new Error('Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.');
+        throw appError('err.return.vendorCancelPartialBlocked', undefined, 'Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.');
       }
     }
 
@@ -13548,10 +13660,10 @@ export async function validateVendorReturnPickup(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.');
+    throw appError('err.return.vendorPickupOnlyShi', undefined, 'Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -13563,13 +13675,19 @@ export async function validateVendorReturnPickup(
       .for('update');
 
     if (!vr) {
-      throw new Error('Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.');
+      throw appError('err.return.vendorNotFoundShi', undefined, 'Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.');
     }
     if (vr.status === 'completed' || vr.status === 'cancelled') {
-      throw new Error(`Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`);
+      throw appError(
+        'err.return.vendorAlreadyDone',
+        { returnNumber: vr.returnNumber },
+        `Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`
+      );
     }
     if (vr.status !== 'waiting_pickup' && vr.status !== 'partially_returned') {
-      throw new Error(
+      throw appError(
+        'err.return.vendorPickupWrongState',
+        { returnNumber: vr.returnNumber, status: vr.status },
         `Retur Vendor ${vr.returnNumber} masih berstatus "${vr.status}". Koordinasi Purchasing terlebih dahulu hingga status Menunggu Pickup Vendor.`
       );
     }
@@ -13588,14 +13706,20 @@ export async function validateVendorReturnPickup(
       if (qtyPickup <= 0) continue;
       const vrLine = lineById.get(item.lineId);
       if (!vrLine) {
-        throw new Error(`Baris retur #${item.lineId} tidak ditemukan.`);
+        throw appError(
+          'err.return.vendorPickupLineNotFound',
+          { lineId: item.lineId },
+          `Baris retur #${item.lineId} tidak ditemukan.`
+        );
       }
 
       const remainingLine = Number(
         (Number(vrLine.qtyPlannedReturn) - Number(vrLine.qtyPickedUp)).toFixed(3)
       );
       if (qtyPickup > remainingLine + 0.001) {
-        throw new Error(
+        throw appError(
+          'err.return.vendorPickupQtyExceedsLine',
+          { qty: qtyPickup, lineId: vrLine.id, remaining: remainingLine },
           `Qty pickup (${qtyPickup}) melebihi sisa retur pada baris #${vrLine.id} (${remainingLine}).`
         );
       }
@@ -13606,10 +13730,18 @@ export async function validateVendorReturnPickup(
         .where(eq(rejectRecords.id, vrLine.rejectRecordId))
         .for('update');
       if (!rej) {
-        throw new Error(`Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`);
+        throw appError(
+          'err.return.vendorPickupRejectNotFound',
+          { rejectId: vrLine.rejectRecordId },
+          `Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`
+        );
       }
       if (qtyPickup > Number(rej.qtyRemaining) + 0.001) {
-        throw new Error(`Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`);
+        throw appError(
+          'err.return.vendorPickupQtyExceedsReject',
+          { remaining: rej.qtyRemaining },
+          `Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`
+        );
       }
 
       if (vrLine.lotId) {
@@ -13672,7 +13804,7 @@ export async function validateVendorReturnPickup(
     }
 
     if (processedCount === 0) {
-      throw new Error('Masukkan minimal 1 kuantitas pickup > 0.');
+      throw appError('err.return.vendorPickupMinOneQty', undefined, 'Masukkan minimal 1 kuantitas pickup > 0.');
     }
 
     const totalRemainingAll = dbLines.reduce(
@@ -13718,18 +13850,18 @@ export async function createRejectRecordManual(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Konteks perusahaan PT SHI diperlukan.');
+    throw appError('err.common.shiContextRequired', undefined, 'Konteks perusahaan PT SHI diperlukan.');
   }
   if (ctx.companyRole !== 'manufacturer_maklon') {
-    throw new Error('Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.');
+    throw appError('err.return.rejectOnlyShi', undefined, 'Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.');
   }
   const shiCompanyId = ctx.companyId;
   if (input.rejectSource !== 'production' && input.rejectSource !== 'internal') {
-    throw new Error('Sumber reject manual harus "production" atau "internal".');
+    throw appError('err.return.rejectInvalidSource', undefined, 'Sumber reject manual harus "production" atau "internal".');
   }
   const qtyRej = Number(input.qtyRejected || 0);
   if (qtyRej <= 0) {
-    throw new Error('Kuantitas reject harus lebih besar dari 0.');
+    throw appError('err.return.rejectQtyInvalid', undefined, 'Kuantitas reject harus lebih besar dari 0.');
   }
 
   return await db.transaction(async (tx) => {
@@ -13754,10 +13886,14 @@ export async function createRejectRecordManual(
         .from(stockLots)
         .where(eq(stockLots.id, input.lotId))
         .for('update');
-      if (!srcLot) throw new Error('Lot asal tidak ditemukan.');
+      if (!srcLot) throw appError('err.return.rejectSourceLotNotFound', undefined, 'Lot asal tidak ditemukan.');
       const avail = Math.max(0, Number(srcLot.qtyOnHand) - Number(srcLot.qtyReserved));
       if (avail < qtyRej - 0.001) {
-        throw new Error(`Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`);
+        throw appError(
+          'err.return.rejectInsufficientLotStock',
+          { lot: srcLot.lotNumber, avail, qty: qtyRej },
+          `Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`
+        );
       }
       ownerCoId = srcLot.ownerCompanyId ?? shiCompanyId;
       fromLoc = srcLot.warehouseLocation || fromLoc;
@@ -15576,10 +15712,10 @@ export async function receiveSubcontractPo(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   if (ctx.companyRole === 'trading') {
-    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.');
+    throw appError('err.stock.subcontractOnlyShi', undefined, 'Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.');
   }
   const shiCompanyId = ctx.companyId;
 
@@ -15589,14 +15725,22 @@ export async function receiveSubcontractPo(
       .from(purchaseOrders)
       .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.userId, userId)))
       .for('update');
-    if (!po) throw new Error('PO Subkontrak tidak ditemukan.');
+    if (!po) throw appError('err.stock.subcontractPoNotFound', undefined, 'PO Subkontrak tidak ditemukan.');
     if (po.poScope !== 'subcontract') {
-      throw new Error(`PO ${po.poNumber} bukan PO subkontrak.`);
+      throw appError(
+        'err.stock.subcontractPoNotSubcontract',
+        { poNumber: po.poNumber },
+        `PO ${po.poNumber} bukan PO subkontrak.`
+      );
     }
     if (po.state === 'received') {
-      throw new Error(`PO Subkontrak ${po.poNumber} sudah diterima sebelumnya.`);
+      throw appError(
+        'err.stock.subcontractPoAlreadyReceived',
+        { poNumber: po.poNumber },
+        `PO Subkontrak ${po.poNumber} sudah diterima sebelumnya.`
+      );
     }
-    if (!po.productId) throw new Error('Produk jadi PO subkontrak tidak valid.');
+    if (!po.productId) throw appError('err.stock.subcontractProductInvalid', undefined, 'Produk jadi PO subkontrak tidak valid.');
 
     const qtyReceived = Number(po.qty || 0);
     const lotNumber = validateBatchLotFormat(input?.lotNumber, {
@@ -15922,18 +16066,18 @@ export async function createStockScrap(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   if (ctx.companyRole === 'trading') {
-    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).');
+    throw appError('err.stock.scrapOnlyShi', undefined, 'Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).');
   }
   const lotId = Number(input.lotId);
   const qty = Number(input.qty);
   if (!Number.isInteger(lotId) || lotId <= 0) {
-    throw new Error('Lot stok wajib dipilih.');
+    throw appError('err.stock.scrapLotRequired', undefined, 'Lot stok wajib dipilih.');
   }
   if (!Number.isFinite(qty) || qty <= 0) {
-    throw new Error('Kuantitas scrap harus lebih besar dari 0.');
+    throw appError('err.stock.scrapQtyInvalid', undefined, 'Kuantitas scrap harus lebih besar dari 0.');
   }
 
   return db.transaction(async (tx) => {
@@ -15944,11 +16088,15 @@ export async function createStockScrap(
       .where(and(eq(stockLots.id, lotId), eq(stockLots.userId, userId)))
       .for('update');
     if (!lot) {
-      throw new Error('Lot stok tidak ditemukan.');
+      throw appError('err.stock.lotNotFound', undefined, 'Lot stok tidak ditemukan.');
     }
     const onHand = Number(lot.qtyOnHand || 0);
     if (onHand < qty - 0.0001) {
-      throw new Error(`Stok lot ${lot.lotNumber} (${onHand}) tidak mencukupi untuk scrap ${qty}.`);
+      throw appError(
+        'err.stock.scrapInsufficientStock',
+        { lot: lot.lotNumber, onHand, qty },
+        `Stok lot ${lot.lotNumber} (${onHand}) tidak mencukupi untuk scrap ${qty}.`
+      );
     }
 
     const nextOnHand = Math.max(0, Number((onHand - qty).toFixed(2)));
@@ -16036,14 +16184,14 @@ export async function createMoUnbuild(
   ctx?: ErpMutationContext
 ) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error('Skema Multi-Company & konteks perusahaan aktif diperlukan.');
+    throw appError('err.common.multiCompanyRequired', undefined, 'Skema Multi-Company & konteks perusahaan aktif diperlukan.');
   }
   if (ctx.companyRole === 'trading') {
-    throw new Error('Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).');
+    throw appError('err.stock.unbuildOnlyShi', undefined, 'Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).');
   }
   const qty = Number(input.qty);
   if (!Number.isFinite(qty) || qty <= 0) {
-    throw new Error('Kuantitas unbuild harus lebih besar dari 0.');
+    throw appError('err.stock.unbuildQtyInvalid', undefined, 'Kuantitas unbuild harus lebih besar dari 0.');
   }
 
   return db.transaction(async (tx) => {
@@ -16054,13 +16202,13 @@ export async function createMoUnbuild(
         .select()
         .from(manufacturingOrders)
         .where(and(eq(manufacturingOrders.id, Number(input.moId)), eq(manufacturingOrders.userId, userId)));
-      if (!foundMo) throw new Error('Manufacturing Order asal tidak ditemukan.');
+      if (!foundMo) throw appError('err.stock.unbuildMoNotFound', undefined, 'Manufacturing Order asal tidak ditemukan.');
       moRow = foundMo;
     }
 
     const productId = Number(moRow?.productId ?? input.productId);
     if (!Number.isInteger(productId) || productId <= 0) {
-      throw new Error('Produk jadi wajib dipilih untuk unbuild.');
+      throw appError('err.stock.unbuildProductRequired', undefined, 'Produk jadi wajib dipilih untuk unbuild.');
     }
 
     let bomRow: typeof boms.$inferSelect | null = null;
@@ -16082,7 +16230,7 @@ export async function createMoUnbuild(
       bomRow = activeBom ?? null;
     }
     if (!bomRow) {
-      throw new Error('BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.');
+      throw appError('err.stock.unbuildBomNotFound', undefined, 'BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.');
     }
 
     let fgLot: typeof stockLots.$inferSelect | null = null;
@@ -16092,9 +16240,9 @@ export async function createMoUnbuild(
         .from(stockLots)
         .where(and(eq(stockLots.id, Number(input.lotId)), eq(stockLots.userId, userId)))
         .for('update');
-      if (!foundLot) throw new Error('Lot produk jadi tidak ditemukan.');
+      if (!foundLot) throw appError('err.stock.unbuildFgLotNotFound', undefined, 'Lot produk jadi tidak ditemukan.');
       if (foundLot.productId !== productId) {
-        throw new Error('Lot yang dipilih tidak sesuai dengan produk jadi.');
+        throw appError('err.stock.unbuildFgLotMismatch', undefined, 'Lot yang dipilih tidak sesuai dengan produk jadi.');
       }
       fgLot = foundLot;
     } else {
@@ -16114,11 +16262,15 @@ export async function createMoUnbuild(
       fgLot = autoLot ?? null;
     }
     if (!fgLot) {
-      throw new Error('Stok lot produk jadi tidak ditemukan untuk dibongkar.');
+      throw appError('err.stock.unbuildNoAvailableFgLot', undefined, 'Stok lot produk jadi tidak ditemukan untuk dibongkar.');
     }
     const fgOnHand = Number(fgLot.qtyOnHand || 0);
     if (fgOnHand < qty - 0.0001) {
-      throw new Error(`Stok lot produk jadi ${fgLot.lotNumber} (${fgOnHand}) tidak mencukupi untuk unbuild ${qty}.`);
+      throw appError(
+        'err.stock.unbuildInsufficientStock',
+        { lot: fgLot.lotNumber, onHand: fgOnHand, qty },
+        `Stok lot produk jadi ${fgLot.lotNumber} (${fgOnHand}) tidak mencukupi untuk unbuild ${qty}.`
+      );
     }
 
     const unbuildNumber = await getNextCompanySequence(tx, shiCompanyId, 'UNB');

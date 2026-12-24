@@ -11811,7 +11811,7 @@ async function createQualityControlPoint(userId, input, companyId) {
 async function updateQualityControlPoint(userId, qcpId, patch, companyId) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, void 0, void 0, companyId);
   const idx = bundle.controlPoints.findIndex((q) => q.id === qcpId);
-  if (idx === -1) throw new Error("Titik Kontrol Kualitas (QCP) tidak ditemukan.");
+  if (idx === -1) throw appError("err.qc.qcpNotFound", void 0, "Titik Kontrol Kualitas (QCP) tidak ditemukan.");
   const current = bundle.controlPoints[idx];
   const updated = {
     ...current,
@@ -11835,7 +11835,7 @@ async function deleteQualityControlPoint(userId, qcpId, companyId) {
   const before = bundle.controlPoints.length;
   bundle.controlPoints = bundle.controlPoints.filter((q) => q.id !== qcpId);
   if (bundle.controlPoints.length === before) {
-    throw new Error("Titik Kontrol Kualitas (QCP) tidak ditemukan.");
+    throw appError("err.qc.qcpNotFound", void 0, "Titik Kontrol Kualitas (QCP) tidak ditemukan.");
   }
   await saveQualityStore(rowId, bundle);
   return { deletedId: qcpId };
@@ -11877,7 +11877,7 @@ async function createQualityCheck(userId, input, companyId) {
 async function evaluateQualityCheck(userId, checkId, input, companyId) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, void 0, void 0, companyId);
   const idx = bundle.checks.findIndex((c) => c.id === checkId);
-  if (idx === -1) throw new Error("Dokumen Pemeriksaan Kualitas tidak ditemukan.");
+  if (idx === -1) throw appError("err.qc.checkNotFound", void 0, "Dokumen Pemeriksaan Kualitas tidak ditemukan.");
   const current = bundle.checks[idx];
   let resolvedState = input.outcome;
   const measureVal = input.measureValue !== void 0 && input.measureValue !== null ? Number(input.measureValue) : current.measureValue;
@@ -12083,7 +12083,7 @@ async function createQualityAlert(userId, input, companyId) {
 async function updateQualityAlert(userId, alertId, patch, companyId) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, void 0, void 0, companyId);
   const idx = bundle.alerts.findIndex((a) => a.id === alertId);
-  if (idx === -1) throw new Error("Peringatan Kualitas (Quality Alert) tidak ditemukan.");
+  if (idx === -1) throw appError("err.qc.alertNotFound", void 0, "Peringatan Kualitas (Quality Alert) tidak ditemukan.");
   const validStages = ["new", "confirmed", "progress", "solved"];
   const current = bundle.alerts[idx];
   const updated = {
@@ -13922,7 +13922,7 @@ async function addStockLot(userId, input, ctx) {
     const companyId = mcReady ? ctx?.companyId ?? null : null;
     const [product] = mcReady ? await db.select().from(products).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(products.id, input.productId), (0, import_drizzle_orm11.eq)(products.userId, userId))) : (await db.select(LEGACY_PRODUCT_COLS).from(products).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(products.id, input.productId), (0, import_drizzle_orm11.eq)(products.userId, userId)))).map(normalizeLegacyProduct);
     if (!product) {
-      throw new Error("Produk tidak ditemukan.");
+      throw appError("err.stock.productNotFound", void 0, "Produk tidak ditemukan.");
     }
     const defaultLocation = product.category === "finished_good" ? mcReady && companyId ? "WH-SHI/FG" : "WH/Finished-Goods" : product.ownership === "client_consigned" ? "WH/Stock/Client-Consigned" : mcReady && companyId ? "WH-SHI/RM" : "WH/Stock/Factory";
     const warehouseLocation = input.warehouseLocation?.trim() || defaultLocation;
@@ -13959,8 +13959,9 @@ async function addStockLot(userId, input, ctx) {
     });
     return lot;
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error("Database query failed in addStockLot:", error);
-    throw new Error("Gagal mencatat lot stok gudang.", { cause: error });
+    throw appError("err.stock.addLotFailed", void 0, "Gagal mencatat lot stok gudang.", { cause: error });
   }
 }
 async function createBom(userId, input, ctx) {
@@ -16265,7 +16266,7 @@ async function receiveClientMaterial(userId, receiptId, input, ctx) {
       const [cmr] = mcReady ? await tx.select().from(clientMaterialReceipts).where(cmrScope) : (await tx.select(LEGACY_CMR_COLS).from(clientMaterialReceipts).where(cmrScope)).map(
         normalizeLegacyCmr
       );
-      if (!cmr) throw new Error("Penerimaan bahan titipan klien tidak ditemukan.");
+      if (!cmr) throw appError("err.receipt.cmrNotFound", void 0, "Penerimaan bahan titipan klien tidak ditemukan.");
       if (cmr.state === "received") return cmr;
       const lotNumber = validateBatchLotFormat(input?.lotNumber, {
         required: true,
@@ -16317,8 +16318,9 @@ async function receiveClientMaterial(userId, receiptId, input, ctx) {
       return updatedCmr;
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error("Database query failed in receiveClientMaterial:", error);
-    throw new Error("Gagal memproses penerimaan bahan titipan klien.", { cause: error });
+    throw appError("err.receipt.cmrReceiveFailed", void 0, "Gagal memproses penerimaan bahan titipan klien.", { cause: error });
   }
 }
 async function scheduleManufacturingOrder(userId, moId, input, ctx) {
@@ -17863,7 +17865,7 @@ async function updateStockLotAdjustment(userId, lotId, input, ctx) {
     const [existing] = mcReady ? await db.select().from(stockLots).where(lotScope) : (await db.select(LEGACY_STOCK_LOT_COLS).from(stockLots).where(lotScope)).map(
       normalizeLegacyStockLot
     );
-    if (!existing) throw new Error("Lot stok tidak ditemukan.");
+    if (!existing) throw appError("err.stock.lotNotFound", void 0, "Lot stok tidak ditemukan.");
     const patch = {};
     if (input.qtyOnHand !== void 0) {
       const nextQty = Math.max(0, Number(input.qtyOnHand) || 0);
@@ -17872,7 +17874,7 @@ async function updateStockLotAdjustment(userId, lotId, input, ctx) {
     if (input.qcStatus !== void 0) {
       const validQc = ["pending", "passed", "rejected"];
       if (!validQc.includes(input.qcStatus)) {
-        throw new Error("Status QC lot tidak valid.");
+        throw appError("err.stock.invalidQcStatus", void 0, "Status QC lot tidak valid.");
       }
       patch.qcStatus = input.qcStatus;
     }
@@ -17887,8 +17889,11 @@ async function updateStockLotAdjustment(userId, lotId, input, ctx) {
     });
     return updated;
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error("Database query failed in updateStockLotAdjustment:", error);
-    throw new Error(
+    throw appError(
+      "err.stock.adjustFailed",
+      void 0,
       error instanceof Error ? error.message : "Gagal menyesuaikan stok lot.",
       { cause: error }
     );
@@ -18226,14 +18231,18 @@ async function recalculateMoMaterials(userId, moId, ctx) {
 }
 async function createComponentPickingForMo(userId, moId, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId)));
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
     if (mo.stage === "cancelled" || mo.stage === "done") {
-      throw new Error(`MO ${mo.moNumber} berstatus ${mo.stage} dan tidak dapat membuat picking.`);
+      throw appError(
+        "err.picking.moBlockedState",
+        { moNumber: mo.moNumber, stage: mo.stage },
+        `MO ${mo.moNumber} berstatus ${mo.stage} dan tidak dapat membuat picking.`
+      );
     }
     const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     const existingPickings = await tx.select().from(componentPickingRequests).where(
@@ -18272,7 +18281,7 @@ async function createComponentPickingForMo(userId, moId, ctx) {
       }
     }
     if (allocationsToCreate.length === 0) {
-      throw new Error("Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.");
+      throw appError("err.picking.allAlreadyCreated", void 0, "Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.");
     }
     const created = await upsertConsolidatedWaitingPickingForMo(
       tx,
@@ -18287,7 +18296,7 @@ async function createComponentPickingForMo(userId, moId, ctx) {
       `Picking komponen terpadu ${mo.moNumber}`
     );
     if (!created) {
-      throw new Error("Gagal membuat dokumen Picking Request komponen.");
+      throw appError("err.picking.createFailed", void 0, "Gagal membuat dokumen Picking Request komponen.");
     }
     await writeAuditLog(tx, {
       companyId: shiCompanyId,
@@ -18302,7 +18311,7 @@ async function createComponentPickingForMo(userId, moId, ctx) {
 }
 async function pickComponentRequest(userId, pickingId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -18312,14 +18321,18 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
         (0, import_drizzle_orm11.eq)(componentPickingRequests.companyId, shiCompanyId)
       )
     ).for("update");
-    if (!picking) throw new Error("Dokumen Component Picking tidak ditemukan.");
+    if (!picking) throw appError("err.picking.notFound", void 0, "Dokumen Component Picking tidak ditemukan.");
     if (picking.status !== "waiting_warehouse" && picking.status !== "partially_picked") {
-      throw new Error(`Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dipick lagi.`);
+      throw appError(
+        "err.picking.cannotPickState",
+        { pickNumber: picking.pickNumber, status: picking.status },
+        `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dipick lagi.`
+      );
     }
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, picking.moId));
-    if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
+    if (!mo) throw appError("err.picking.relatedMoNotFound", void 0, "Manufacturing Order terkait tidak ditemukan.");
     const lines = await tx.select().from(componentPickingLines).where((0, import_drizzle_orm11.eq)(componentPickingLines.pickingRequestId, picking.id)).orderBy((0, import_drizzle_orm11.asc)(componentPickingLines.id));
-    if (lines.length === 0) throw new Error("Picking Request tidak memiliki baris komponen.");
+    if (lines.length === 0) throw appError("err.picking.noLines", void 0, "Picking Request tidak memiliki baris komponen.");
     const moBomLines = await tx.select().from(bomLines).where((0, import_drizzle_orm11.eq)(bomLines.bomId, mo.bomId));
     const altGroupByComponent = /* @__PURE__ */ new Map();
     const componentsByAltGroup = /* @__PURE__ */ new Map();
@@ -18353,7 +18366,9 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
         const origGrp = altGroupByComponent.get(line.componentId);
         const allowedSet = origGrp ? componentsByAltGroup.get(origGrp) : null;
         if (!origGrp || !allowedSet || !allowedSet.has(subCompId)) {
-          throw new Error(
+          throw appError(
+            "err.picking.invalidSubstituteGroup",
+            { subCompId, compId: line.componentId },
             `Komponen pengganti #${subCompId} tidak berada pada alternative_group yang sama dengan komponen #${line.componentId}.`
           );
         }
@@ -18361,26 +18376,48 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
       const effectiveComponentId = subCompId ?? line.componentId;
       const targetLotId = override?.lotId || line.lotId;
       if (!targetLotId) {
-        throw new Error(`Lot sumber untuk komponen #${effectiveComponentId} wajib dipilih.`);
+        throw appError(
+          "err.picking.sourceLotRequired",
+          { compId: effectiveComponentId },
+          `Lot sumber untuk komponen #${effectiveComponentId} wajib dipilih.`
+        );
       }
       const [lot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, targetLotId)).for("update");
-      if (!lot) throw new Error(`Lot #${targetLotId} tidak ditemukan.`);
+      if (!lot) {
+        throw appError(
+          "err.picking.sourceLotNotFound",
+          { lotId: targetLotId },
+          `Lot #${targetLotId} tidak ditemukan.`
+        );
+      }
       if (lot.productId !== effectiveComponentId) {
-        throw new Error(
+        throw appError(
+          "err.picking.sourceLotComponentMismatch",
+          { lot: lot.lotNumber, compId: effectiveComponentId },
           `Lot ${lot.lotNumber} tidak cocok dengan komponen yang dipick (#${effectiveComponentId}).`
         );
       }
       if (lot.qcStatus !== "passed" || lot.stockStatus !== "available") {
-        throw new Error(`Lot ${lot.lotNumber} tidak berstatus available / passed QC.`);
+        throw appError(
+          "err.picking.sourceLotNotAvailable",
+          { lot: lot.lotNumber },
+          `Lot ${lot.lotNumber} tidak berstatus available / passed QC.`
+        );
       }
       if (picking.ownerCompanyId && lot.ownerCompanyId && lot.ownerCompanyId !== picking.ownerCompanyId) {
-        throw new Error(
+        throw appError(
+          "err.picking.sourceLotOwnerMismatch",
+          { lot: lot.lotNumber },
           `Lot ${lot.lotNumber} bukan milik Trading pemilik order (owner mismatch).`
         );
       }
       const onHand = Number(lot.qtyOnHand);
       if (onHand + 1e-3 < qtyToPick) {
-        throw new Error(`Saldo lot ${lot.lotNumber} (${onHand}) tidak cukup untuk picking ${qtyToPick}.`);
+        throw appError(
+          "err.picking.insufficientLotStock",
+          { lot: lot.lotNumber, onHand, qty: qtyToPick },
+          `Saldo lot ${lot.lotNumber} (${onHand}) tidak cukup untuk picking ${qtyToPick}.`
+        );
       }
       if (line.lotId && line.lotId !== lot.id) {
         const [origLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, line.lotId)).for("update");
@@ -18460,7 +18497,7 @@ async function pickComponentRequest(userId, pickingId, input, ctx) {
 }
 async function recheckComponentPickingAvailability(userId, pickingId, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -18470,12 +18507,16 @@ async function recheckComponentPickingAvailability(userId, pickingId, ctx) {
         (0, import_drizzle_orm11.eq)(componentPickingRequests.companyId, shiCompanyId)
       )
     ).for("update");
-    if (!picking) throw new Error("Dokumen Component Picking tidak ditemukan.");
+    if (!picking) throw appError("err.picking.notFound", void 0, "Dokumen Component Picking tidak ditemukan.");
     if (picking.status !== "waiting_warehouse" && picking.status !== "partially_picked") {
-      throw new Error(`Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dicek ulang.`);
+      throw appError(
+        "err.picking.cannotRecheckState",
+        { pickNumber: picking.pickNumber, status: picking.status },
+        `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dicek ulang.`
+      );
     }
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, picking.moId));
-    if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
+    if (!mo) throw appError("err.picking.relatedMoNotFound", void 0, "Manufacturing Order terkait tidak ditemukan.");
     const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     for (const move of moves) {
       if (move.status === "shortage_pr" || move.status === "shortage_po" || move.status === "shortage_client") {
@@ -18532,7 +18573,7 @@ async function recheckComponentPickingAvailability(userId, pickingId, ctx) {
 }
 async function cancelComponentPicking(userId, pickingId, reason, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -18542,9 +18583,11 @@ async function cancelComponentPicking(userId, pickingId, reason, ctx) {
         (0, import_drizzle_orm11.eq)(componentPickingRequests.companyId, shiCompanyId)
       )
     ).for("update");
-    if (!picking) throw new Error("Dokumen Component Picking tidak ditemukan.");
+    if (!picking) throw appError("err.picking.notFound", void 0, "Dokumen Component Picking tidak ditemukan.");
     if (picking.status !== "waiting_warehouse") {
-      throw new Error(
+      throw appError(
+        "err.picking.cannotCancelState",
+        { pickNumber: picking.pickNumber, status: picking.status },
         `Picking ${picking.pickNumber} berstatus "${picking.status}" dan tidak dapat dibatalkan.`
       );
     }
@@ -18591,7 +18634,7 @@ async function cancelComponentPicking(userId, pickingId, reason, ctx) {
 }
 async function confirmProductionComponentReceipt(userId, pickingId, notes, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -18601,9 +18644,11 @@ async function confirmProductionComponentReceipt(userId, pickingId, notes, ctx) 
         (0, import_drizzle_orm11.eq)(componentPickingRequests.companyId, shiCompanyId)
       )
     ).for("update");
-    if (!picking) throw new Error("Dokumen Component Picking tidak ditemukan.");
+    if (!picking) throw appError("err.picking.notFound", void 0, "Dokumen Component Picking tidak ditemukan.");
     if (picking.status !== "picked_by_warehouse" && picking.status !== "partially_picked") {
-      throw new Error(
+      throw appError(
+        "err.picking.mustPickFirst",
+        { pickNumber: picking.pickNumber, status: picking.status },
         `Picking ${picking.pickNumber} harus dipick oleh Gudang terlebih dahulu (status saat ini: ${picking.status}).`
       );
     }
@@ -19535,7 +19580,7 @@ async function validateMoCompletion(userId, moId, input, ctx) {
 }
 async function receiveFgTransfer(userId, transferId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -19545,13 +19590,17 @@ async function receiveFgTransfer(userId, transferId, input, ctx) {
         (0, import_drizzle_orm11.eq)(fgReceiptTransfers.companyId, shiCompanyId)
       )
     ).for("update");
-    if (!transfer) throw new Error("Dokumen FG Receipt Transfer tidak ditemukan.");
+    if (!transfer) throw appError("err.receipt.fgTransferNotFound", void 0, "Dokumen FG Receipt Transfer tidak ditemukan.");
     if (transfer.status === "received") {
-      throw new Error(`Transfer FG ${transfer.transferNumber} sudah diterima di Gudang FG.`);
+      throw appError(
+        "err.receipt.fgTransferAlreadyReceived",
+        { transferNumber: transfer.transferNumber },
+        `Transfer FG ${transfer.transferNumber} sudah diterima di Gudang FG.`
+      );
     }
     const qtyReceived = input?.actualQtyReceived !== void 0 ? Math.max(0.01, Number(input.actualQtyReceived)) : Number(transfer.qtyExpected);
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.eq)(manufacturingOrders.id, transfer.moId));
-    if (!mo) throw new Error("Manufacturing Order terkait tidak ditemukan.");
+    if (!mo) throw appError("err.picking.relatedMoNotFound", void 0, "Manufacturing Order terkait tidak ditemukan.");
     const normalizedLot = validateBatchLotFormat(transfer.lotNumber, {
       required: true,
       label: "Nomor Lot"
@@ -19697,15 +19746,15 @@ async function receiveFgTransfer(userId, transferId, input, ctx) {
 }
 async function createMaterialReturn(userId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, input.moId), (0, import_drizzle_orm11.eq)(manufacturingOrders.companyId, shiCompanyId)));
-    if (!mo) throw new Error("Manufacturing Order tidak ditemukan.");
+    if (!mo) throw appError("err.mo.notFound", void 0, "Manufacturing Order tidak ditemukan.");
     const cleanLines = (input.lines || []).filter((l) => Number(l.qtyReturned) > 0);
     if (cleanLines.length === 0) {
-      throw new Error("Minimal 1 baris sisa komponen dengan kuantitas > 0 wajib diisi.");
+      throw appError("err.return.materialMinOneLine", void 0, "Minimal 1 baris sisa komponen dengan kuantitas > 0 wajib diisi.");
     }
     const moves = await tx.select().from(moMaterialMoves).where((0, import_drizzle_orm11.eq)(moMaterialMoves.moId, mo.id));
     for (const line of cleanLines) {
@@ -19714,8 +19763,11 @@ async function createMaterialReturn(userId, input, ctx) {
         const picked = Number(move.qtyPicked || 0);
         const alreadyReturned = Number(move.qtyReturned || 0);
         if (picked > 0 && alreadyReturned + Number(line.qtyReturned) > picked + 1e-3) {
-          throw new Error(
-            `Qty retur komponen #${line.componentId} melebihi sisa yang dipick (sisa max ${Math.max(0, picked - alreadyReturned)}).`
+          const remaining = Math.max(0, picked - alreadyReturned);
+          throw appError(
+            "err.return.materialQtyExceedsPicked",
+            { compId: line.componentId, remaining },
+            `Qty retur komponen #${line.componentId} melebihi sisa yang dipick (sisa max ${remaining}).`
           );
         }
       }
@@ -19758,14 +19810,18 @@ async function createMaterialReturn(userId, input, ctx) {
 }
 async function receiveMaterialReturn(userId, returnId, notes, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [mr] = await tx.select().from(materialReturns).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(materialReturns.id, returnId), (0, import_drizzle_orm11.eq)(materialReturns.companyId, shiCompanyId))).for("update");
-    if (!mr) throw new Error("Dokumen Material Return tidak ditemukan.");
+    if (!mr) throw appError("err.return.materialNotFound", void 0, "Dokumen Material Return tidak ditemukan.");
     if (mr.status !== "requested") {
-      throw new Error(`Material Return ${mr.returnNumber} berstatus "${mr.status}".`);
+      throw appError(
+        "err.return.materialInvalidState",
+        { returnNumber: mr.returnNumber, status: mr.status },
+        `Material Return ${mr.returnNumber} berstatus "${mr.status}".`
+      );
     }
     const lines = await tx.select().from(materialReturnLines).where((0, import_drizzle_orm11.eq)(materialReturnLines.materialReturnId, mr.id));
     const [rmLoc] = await tx.select().from(warehouseLocations).where(
@@ -20052,10 +20108,10 @@ async function addManualMoComponentLine(userId, moId, input, ctx) {
 }
 async function createGoodsReceipt(userId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.");
+    throw appError("err.common.shiMultiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.");
+    throw appError("err.receipt.grOnlyShi", void 0, "Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -20070,15 +20126,19 @@ async function createGoodsReceipt(userId, input, ctx) {
       )
     ).for("update");
     if (!po) {
-      throw new Error("Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.");
+      throw appError("err.receipt.grPoNotFound", void 0, "Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.");
     }
     if (po.poScope === "intercompany_maklon") {
-      throw new Error(
+      throw appError(
+        "err.receipt.grIntercompanyBlocked",
+        void 0,
         "PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya."
       );
     }
     if (po.state === "draft" || po.state === "rfq" || po.state === "cancelled") {
-      throw new Error(
+      throw appError(
+        "err.receipt.grPoStateBlocked",
+        { poNumber: po.poNumber, state: po.state },
         `PO ${po.poNumber} berstatus "${po.state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum mencatat Goods Receipt.`
       );
     }
@@ -20102,7 +20162,11 @@ async function createGoodsReceipt(userId, input, ctx) {
       uom: l.uom || "Unit"
     })) : po.productId && Number(po.qty) > 0 ? [{ poLineId: null, productId: po.productId, qtyOrdered: Number(po.qty), uom: "Unit" }] : [];
     if (orderedBase.length === 0) {
-      throw new Error(`PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`);
+      throw appError(
+        "err.receipt.grPoNoLines",
+        { poNumber: po.poNumber },
+        `PO ${po.poNumber} tidak memiliki baris produk yang dapat diterima.`
+      );
     }
     const resolvedInputLines = [];
     if (input.lines && input.lines.length > 0) {
@@ -20111,12 +20175,18 @@ async function createGoodsReceipt(userId, input, ctx) {
         if (qtyRec <= 0) continue;
         const matched = (line.poLineId ? orderedBase.find((b) => b.poLineId === line.poLineId) : orderedBase.find((b) => b.productId === line.productId)) || null;
         if (!matched) {
-          throw new Error(`Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`);
+          throw appError(
+            "err.receipt.grProductNotInPo",
+            { productId: line.productId, poNumber: po.poNumber },
+            `Produk #${line.productId} tidak terdaftar pada PO ${po.poNumber}.`
+          );
         }
         const prevQty = matched.poLineId ? receivedByPoLineId.get(matched.poLineId) || 0 : receivedByProductId.get(matched.productId) || 0;
         const remaining = Math.max(0, Number((matched.qtyOrdered - prevQty).toFixed(3)));
         if (qtyRec > remaining + 1e-3) {
-          throw new Error(
+          throw appError(
+            "err.receipt.grQtyExceedsRemaining",
+            { qtyRec, remaining, productId: matched.productId },
             `Qty diterima (${qtyRec}) melebihi sisa qty PO (${remaining}) untuk produk #${matched.productId}.`
           );
         }
@@ -20147,7 +20217,11 @@ async function createGoodsReceipt(userId, input, ctx) {
       }
     }
     if (resolvedInputLines.length === 0) {
-      throw new Error(`Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`);
+      throw appError(
+        "err.receipt.grAllAlreadyReceived",
+        { poNumber: po.poNumber },
+        `Seluruh item pada PO ${po.poNumber} sudah pernah dibuatkan Goods Receipt.`
+      );
     }
     const [quarantineLoc] = await tx.select().from(warehouseLocations).where(
       (0, import_drizzle_orm11.and)(
@@ -20295,20 +20369,24 @@ async function createGoodsReceipt(userId, input, ctx) {
 }
 async function createQcIncomingFromGoodsReceipt(userId, grId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.");
+    throw appError("err.qc.createFromGrOnlyShi", void 0, "Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [gr] = await tx.select().from(goodsReceipts).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(goodsReceipts.id, grId), (0, import_drizzle_orm11.eq)(goodsReceipts.companyId, shiCompanyId))).for("update");
     if (!gr) {
-      throw new Error("Goods Receipt tidak ditemukan.");
+      throw appError("err.qc.grNotFound", void 0, "Goods Receipt tidak ditemukan.");
     }
     const lines = await tx.select().from(goodsReceiptLines).where((0, import_drizzle_orm11.eq)(goodsReceiptLines.goodsReceiptId, gr.id)).orderBy((0, import_drizzle_orm11.asc)(goodsReceiptLines.id));
     if (lines.length === 0) {
-      throw new Error(`Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`);
+      throw appError(
+        "err.qc.grNoLines",
+        { grNumber: gr.grNumber },
+        `Goods Receipt ${gr.grNumber} tidak memiliki baris barang.`
+      );
     }
     const existingQcs = await tx.select().from(qcInspections).where((0, import_drizzle_orm11.eq)(qcInspections.grId, gr.id));
     const existingLineIds = new Set(existingQcs.map((q) => q.grLineId).filter(Boolean));
@@ -20337,7 +20415,11 @@ async function createQcIncomingFromGoodsReceipt(userId, grId, input, ctx) {
       created.push(row);
     }
     if (created.length === 0) {
-      throw new Error(`Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`);
+      throw appError(
+        "err.qc.alreadyCreatedForGr",
+        { grNumber: gr.grNumber },
+        `Form QC Incoming untuk ${gr.grNumber} sudah dibuat sebelumnya.`
+      );
     }
     if (gr.status === "quarantined" || gr.status === "draft") {
       await tx.update(goodsReceipts).set({ status: "qc_pending" }).where((0, import_drizzle_orm11.eq)(goodsReceipts.id, gr.id));
@@ -20355,35 +20437,37 @@ async function createQcIncomingFromGoodsReceipt(userId, grId, input, ctx) {
 }
 async function decideQcIncoming(userId, qcId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.");
+    throw appError("err.qc.decideOnlyShi", void 0, "Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [qc] = await tx.select().from(qcInspections).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(qcInspections.id, qcId), (0, import_drizzle_orm11.eq)(qcInspections.companyId, shiCompanyId))).for("update");
     if (!qc) {
-      throw new Error("Dokumen QC Incoming tidak ditemukan.");
+      throw appError("err.qc.notFound", void 0, "Dokumen QC Incoming tidak ditemukan.");
     }
     if (qc.qcStage !== "incoming") {
-      throw new Error("Endpoint ini khusus untuk inspeksi QC Incoming.");
+      throw appError("err.qc.stageMustBeIncoming", void 0, "Endpoint ini khusus untuk inspeksi QC Incoming.");
     }
     if (qc.decisionLocked || qc.workflowStatus === "finalized" || qc.workflowStatus === "stock_validated") {
-      throw new Error("Keputusan QC sudah dikunci dan tidak dapat diubah.");
+      throw appError("err.qc.decisionLocked", void 0, "Keputusan QC sudah dikunci dan tidak dapat diubah.");
     }
     if (qc.workflowStatus === "sorting_requested" || qc.workflowStatus === "sorted_by_warehouse") {
-      throw new Error(
+      throw appError(
+        "err.qc.inSortingFlow",
+        void 0,
         "Inspeksi QC sedang dalam alur Sortir (Lulus Bersyarat). Selesaikan input/konfirmasi sortir terlebih dahulu."
       );
     }
     const qtyInspected = Number(qc.qtyInspected || 0);
     if (qtyInspected <= 0) {
-      throw new Error("Kuantitas inspeksi QC harus lebih besar dari 0.");
+      throw appError("err.qc.qtyInspectedInvalid", void 0, "Kuantitas inspeksi QC harus lebih besar dari 0.");
     }
     const decision = input.decision;
     if (decision !== "passed_full" && decision !== "passed_partial" && decision !== "conditional_sort" && decision !== "rejected_full") {
-      throw new Error("Pilihan keputusan QC Incoming tidak valid.");
+      throw appError("err.qc.invalidDecision", void 0, "Pilihan keputusan QC Incoming tidak valid.");
     }
     if (decision === "conditional_sort") {
       const sortNumber = await getNextCompanySequence(tx, shiCompanyId, "SORT");
@@ -20438,10 +20522,12 @@ async function decideQcIncoming(userId, qcId, input, ctx) {
       qtyPassed = Number(input.qtyPassed ?? -1);
       qtyRejected = Number(input.qtyRejected ?? -1);
       if (qtyPassed <= 0 || qtyRejected <= 0) {
-        throw new Error("Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.");
+        throw appError("err.qc.partialQtyPositive", void 0, "Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.");
       }
       if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
-        throw new Error(
+        throw appError(
+          "err.qc.partialQtyMismatch",
+          { qtyPassed, qtyRejected, qtyInspected },
           `Total Qty Lulus (${qtyPassed}) + Qty Reject (${qtyRejected}) harus sama dengan Qty Inspeksi (${qtyInspected}).`
         );
       }
@@ -20472,28 +20558,34 @@ async function decideQcIncoming(userId, qcId, input, ctx) {
 }
 async function submitWarehouseSorting(userId, sortId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.");
+    throw appError("err.qc.sortOnlyShi", void 0, "Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [sortRec] = await tx.select().from(qcSortingRecords).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(qcSortingRecords.id, sortId), (0, import_drizzle_orm11.eq)(qcSortingRecords.companyId, shiCompanyId))).for("update");
     if (!sortRec) {
-      throw new Error("Data sortir QC tidak ditemukan.");
+      throw appError("err.qc.sortNotFound", void 0, "Data sortir QC tidak ditemukan.");
     }
     if (sortRec.status !== "requested") {
-      throw new Error(`Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`);
+      throw appError(
+        "err.qc.sortAlreadySubmitted",
+        { sortNumber: sortRec.sortNumber },
+        `Hasil sortir ${sortRec.sortNumber} sudah diinput sebelumnya.`
+      );
     }
     const qtyToSort = Number(sortRec.qtyToSort || 0);
     const qtyOk = Number(input.qtyOk ?? -1);
     const qtyNg = Number(input.qtyNg ?? -1);
     if (qtyOk < 0 || qtyNg < 0) {
-      throw new Error("Qty OK dan Qty NG tidak boleh bernilai negatif.");
+      throw appError("err.qc.sortQtyNegative", void 0, "Qty OK dan Qty NG tidak boleh bernilai negatif.");
     }
     if (Math.abs(qtyOk + qtyNg - qtyToSort) > 0.01) {
-      throw new Error(
+      throw appError(
+        "err.qc.sortQtyMismatch",
+        { qtyOk, qtyNg, qtyToSort },
         `Total OK (${qtyOk}) + NG (${qtyNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
       );
     }
@@ -20519,19 +20611,21 @@ async function submitWarehouseSorting(userId, sortId, input, ctx) {
 }
 async function confirmQcSorting(userId, sortId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.");
+    throw appError("err.qc.sortConfirmOnlyShi", void 0, "Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [sortRec] = await tx.select().from(qcSortingRecords).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(qcSortingRecords.id, sortId), (0, import_drizzle_orm11.eq)(qcSortingRecords.companyId, shiCompanyId))).for("update");
     if (!sortRec) {
-      throw new Error("Data sortir QC tidak ditemukan.");
+      throw appError("err.qc.sortNotFound", void 0, "Data sortir QC tidak ditemukan.");
     }
     if (sortRec.status !== "sorted_by_warehouse") {
-      throw new Error(
+      throw appError(
+        "err.qc.sortNotSubmittedByWarehouse",
+        { sortNumber: sortRec.sortNumber, status: sortRec.status },
         `Sortir ${sortRec.sortNumber} berstatus "${sortRec.status}". Gudang harus menginput hasil sortir terlebih dahulu.`
       );
     }
@@ -20539,7 +20633,9 @@ async function confirmQcSorting(userId, sortId, input, ctx) {
     const finalOk = input?.qtyOk !== void 0 ? Number(input.qtyOk) : Number(sortRec.qtyOk);
     const finalNg = input?.qtyNg !== void 0 ? Number(input.qtyNg) : Number(sortRec.qtyNg);
     if (finalOk < 0 || finalNg < 0 || Math.abs(finalOk + finalNg - qtyToSort) > 0.01) {
-      throw new Error(
+      throw appError(
+        "err.qc.sortQtyMismatch",
+        { qtyOk: finalOk, qtyNg: finalNg, qtyToSort },
         `Total OK (${finalOk}) + NG (${finalNg}) harus sama dengan Qty Sortir (${qtyToSort}).`
       );
     }
@@ -20573,22 +20669,28 @@ async function confirmQcSorting(userId, sortId, input, ctx) {
 }
 async function validateQcIncomingStockMove(userId, qcId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.");
+    throw appError("err.qc.validateStockOnlyShi", void 0, "Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [qc] = await tx.select().from(qcInspections).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(qcInspections.id, qcId), (0, import_drizzle_orm11.eq)(qcInspections.companyId, shiCompanyId))).for("update");
     if (!qc) {
-      throw new Error("Dokumen QC Incoming tidak ditemukan.");
+      throw appError("err.qc.notFound", void 0, "Dokumen QC Incoming tidak ditemukan.");
     }
     if (qc.workflowStatus === "stock_validated") {
-      throw new Error(`Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`);
+      throw appError(
+        "err.qc.stockAlreadyValidated",
+        { inspectionNumber: qc.inspectionNumber },
+        `Validasi perpindahan stok untuk ${qc.inspectionNumber} sudah pernah dijalankan.`
+      );
     }
     if (qc.workflowStatus !== "finalized") {
-      throw new Error(
+      throw appError(
+        "err.qc.decisionNotFinal",
+        { inspectionNumber: qc.inspectionNumber, status: qc.workflowStatus },
         `Keputusan QC ${qc.inspectionNumber} belum final (status: ${qc.workflowStatus}).`
       );
     }
@@ -20596,17 +20698,21 @@ async function validateQcIncomingStockMove(userId, qcId, input, ctx) {
     const qtyRejected = Number(qc.qtyRejected || 0);
     const qtyInspected = Number(qc.qtyInspected || 0);
     if (Math.abs(qtyPassed + qtyRejected - qtyInspected) > 0.01) {
-      throw new Error("Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).");
+      throw appError("err.qc.resultQtyMismatch", void 0, "Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).");
     }
     if (!qc.lotId) {
-      throw new Error(`Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`);
+      throw appError(
+        "err.qc.quarantineLotUnlinked",
+        { inspectionNumber: qc.inspectionNumber },
+        `Lot karantina tidak terhubung dengan ${qc.inspectionNumber}.`
+      );
     }
     const [quarantineLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, qc.lotId)).for("update");
     if (!quarantineLot) {
-      throw new Error("Lot stok karantina tidak ditemukan.");
+      throw appError("err.qc.quarantineLotNotFound", void 0, "Lot stok karantina tidak ditemukan.");
     }
     if (quarantineLot.stockStatus !== "quarantine" && quarantineLot.warehouseLocation !== "WH-SHI/Quarantine") {
-      throw new Error("Lot tersebut sudah dipindahkan dari lokasi Karantina.");
+      throw appError("err.qc.lotAlreadyMovedFromQuarantine", void 0, "Lot tersebut sudah dipindahkan dari lokasi Karantina.");
     }
     const [gr] = qc.grId ? await tx.select().from(goodsReceipts).where((0, import_drizzle_orm11.eq)(goodsReceipts.id, qc.grId)).limit(1) : [];
     const [po] = qc.poId ? await tx.select().from(purchaseOrders).where((0, import_drizzle_orm11.eq)(purchaseOrders.id, qc.poId)).limit(1) : [];
@@ -20837,7 +20943,7 @@ async function validateQcIncomingStockMove(userId, qcId, input, ctx) {
 }
 async function updateVendorReturnPurchasingStage(userId, returnId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.activeCompanyRequired", void 0, "Konteks perusahaan aktif diperlukan.");
   }
   const activeCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
@@ -20852,21 +20958,27 @@ async function updateVendorReturnPurchasingStage(userId, returnId, input, ctx) {
       )
     ).for("update");
     if (!vr) {
-      throw new Error("Dokumen Retur Vendor tidak ditemukan.");
+      throw appError("err.return.vendorNotFound", void 0, "Dokumen Retur Vendor tidak ditemukan.");
     }
     if (vr.status === "completed" || vr.status === "cancelled") {
-      throw new Error(`Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`);
+      throw appError(
+        "err.return.vendorClosedState",
+        { returnNumber: vr.returnNumber, status: vr.status },
+        `Retur Vendor ${vr.returnNumber} sudah berstatus "${vr.status}".`
+      );
     }
     const nextStatus = input.status;
     if (nextStatus !== "contacted" && nextStatus !== "waiting_pickup" && nextStatus !== "cancelled") {
-      throw new Error(
+      throw appError(
+        "err.return.vendorInvalidNextStatus",
+        void 0,
         'Purchasing hanya dapat mengubah status ke "contacted", "waiting_pickup", atau "cancelled". Penyelesaian akhir melalui validasi pickup Gudang.'
       );
     }
     if (nextStatus === "cancelled") {
       const lines = await tx.select().from(vendorReturnLines).where((0, import_drizzle_orm11.eq)(vendorReturnLines.vendorReturnId, vr.id));
       if (lines.some((l) => Number(l.qtyPickedUp || 0) > 0)) {
-        throw new Error("Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.");
+        throw appError("err.return.vendorCancelPartialBlocked", void 0, "Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.");
       }
     }
     const [updated] = await tx.update(vendorReturns).set({
@@ -20889,22 +21001,28 @@ async function updateVendorReturnPurchasingStage(userId, returnId, input, ctx) {
 }
 async function validateVendorReturnPickup(userId, returnId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.");
+    throw appError("err.return.vendorPickupOnlyShi", void 0, "Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.");
   }
   const shiCompanyId = ctx.companyId;
   return await db.transaction(async (tx) => {
     const [vr] = await tx.select().from(vendorReturns).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(vendorReturns.id, returnId), (0, import_drizzle_orm11.eq)(vendorReturns.companyId, shiCompanyId))).for("update");
     if (!vr) {
-      throw new Error("Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.");
+      throw appError("err.return.vendorNotFoundShi", void 0, "Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.");
     }
     if (vr.status === "completed" || vr.status === "cancelled") {
-      throw new Error(`Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`);
+      throw appError(
+        "err.return.vendorAlreadyDone",
+        { returnNumber: vr.returnNumber },
+        `Retur Vendor ${vr.returnNumber} sudah selesai/dibatalkan.`
+      );
     }
     if (vr.status !== "waiting_pickup" && vr.status !== "partially_returned") {
-      throw new Error(
+      throw appError(
+        "err.return.vendorPickupWrongState",
+        { returnNumber: vr.returnNumber, status: vr.status },
         `Retur Vendor ${vr.returnNumber} masih berstatus "${vr.status}". Koordinasi Purchasing terlebih dahulu hingga status Menunggu Pickup Vendor.`
       );
     }
@@ -20916,22 +21034,36 @@ async function validateVendorReturnPickup(userId, returnId, input, ctx) {
       if (qtyPickup <= 0) continue;
       const vrLine = lineById.get(item.lineId);
       if (!vrLine) {
-        throw new Error(`Baris retur #${item.lineId} tidak ditemukan.`);
+        throw appError(
+          "err.return.vendorPickupLineNotFound",
+          { lineId: item.lineId },
+          `Baris retur #${item.lineId} tidak ditemukan.`
+        );
       }
       const remainingLine = Number(
         (Number(vrLine.qtyPlannedReturn) - Number(vrLine.qtyPickedUp)).toFixed(3)
       );
       if (qtyPickup > remainingLine + 1e-3) {
-        throw new Error(
+        throw appError(
+          "err.return.vendorPickupQtyExceedsLine",
+          { qty: qtyPickup, lineId: vrLine.id, remaining: remainingLine },
           `Qty pickup (${qtyPickup}) melebihi sisa retur pada baris #${vrLine.id} (${remainingLine}).`
         );
       }
       const [rej] = await tx.select().from(rejectRecords).where((0, import_drizzle_orm11.eq)(rejectRecords.id, vrLine.rejectRecordId)).for("update");
       if (!rej) {
-        throw new Error(`Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`);
+        throw appError(
+          "err.return.vendorPickupRejectNotFound",
+          { rejectId: vrLine.rejectRecordId },
+          `Catatan reject #${vrLine.rejectRecordId} tidak ditemukan.`
+        );
       }
       if (qtyPickup > Number(rej.qtyRemaining) + 1e-3) {
-        throw new Error(`Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`);
+        throw appError(
+          "err.return.vendorPickupQtyExceedsReject",
+          { remaining: rej.qtyRemaining },
+          `Qty pickup melebihi sisa stok reject (${rej.qtyRemaining}).`
+        );
       }
       if (vrLine.lotId) {
         const [rejLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, vrLine.lotId)).for("update");
@@ -20974,7 +21106,7 @@ async function validateVendorReturnPickup(userId, returnId, input, ctx) {
       processedCount += 1;
     }
     if (processedCount === 0) {
-      throw new Error("Masukkan minimal 1 kuantitas pickup > 0.");
+      throw appError("err.return.vendorPickupMinOneQty", void 0, "Masukkan minimal 1 kuantitas pickup > 0.");
     }
     const totalRemainingAll = dbLines.reduce(
       (s, l) => s + Math.max(0, Number(l.qtyPlannedReturn) - Number(l.qtyPickedUp)),
@@ -20999,18 +21131,18 @@ async function validateVendorReturnPickup(userId, returnId, input, ctx) {
 }
 async function createRejectRecordManual(userId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Konteks perusahaan PT SHI diperlukan.");
+    throw appError("err.common.shiContextRequired", void 0, "Konteks perusahaan PT SHI diperlukan.");
   }
   if (ctx.companyRole !== "manufacturer_maklon") {
-    throw new Error("Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.");
+    throw appError("err.return.rejectOnlyShi", void 0, "Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.");
   }
   const shiCompanyId = ctx.companyId;
   if (input.rejectSource !== "production" && input.rejectSource !== "internal") {
-    throw new Error('Sumber reject manual harus "production" atau "internal".');
+    throw appError("err.return.rejectInvalidSource", void 0, 'Sumber reject manual harus "production" atau "internal".');
   }
   const qtyRej = Number(input.qtyRejected || 0);
   if (qtyRej <= 0) {
-    throw new Error("Kuantitas reject harus lebih besar dari 0.");
+    throw appError("err.return.rejectQtyInvalid", void 0, "Kuantitas reject harus lebih besar dari 0.");
   }
   return await db.transaction(async (tx) => {
     const [rejLoc] = await tx.select().from(warehouseLocations).where(
@@ -21024,10 +21156,14 @@ async function createRejectRecordManual(userId, input, ctx) {
     let fromLoc = input.rejectSource === "production" ? "WH-SHI/Production" : "WH-SHI/RM";
     if (input.lotId) {
       const [srcLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.eq)(stockLots.id, input.lotId)).for("update");
-      if (!srcLot) throw new Error("Lot asal tidak ditemukan.");
+      if (!srcLot) throw appError("err.return.rejectSourceLotNotFound", void 0, "Lot asal tidak ditemukan.");
       const avail = Math.max(0, Number(srcLot.qtyOnHand) - Number(srcLot.qtyReserved));
       if (avail < qtyRej - 1e-3) {
-        throw new Error(`Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`);
+        throw appError(
+          "err.return.rejectInsufficientLotStock",
+          { lot: srcLot.lotNumber, avail, qty: qtyRej },
+          `Stok tersedia pada lot ${srcLot.lotNumber} (${avail}) kurang dari qty reject (${qtyRej}).`
+        );
       }
       ownerCoId = srcLot.ownerCompanyId ?? shiCompanyId;
       fromLoc = srcLot.warehouseLocation || fromLoc;
@@ -22178,22 +22314,30 @@ async function resupplySubcontractPo(userId, poId, ctx) {
 }
 async function receiveSubcontractPo(userId, poId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   if (ctx.companyRole === "trading") {
-    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.");
+    throw appError("err.stock.subcontractOnlyShi", void 0, "Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.");
   }
   const shiCompanyId = ctx.companyId;
   return db.transaction(async (tx) => {
     const [po] = await tx.select().from(purchaseOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(purchaseOrders.id, poId), (0, import_drizzle_orm11.eq)(purchaseOrders.userId, userId))).for("update");
-    if (!po) throw new Error("PO Subkontrak tidak ditemukan.");
+    if (!po) throw appError("err.stock.subcontractPoNotFound", void 0, "PO Subkontrak tidak ditemukan.");
     if (po.poScope !== "subcontract") {
-      throw new Error(`PO ${po.poNumber} bukan PO subkontrak.`);
+      throw appError(
+        "err.stock.subcontractPoNotSubcontract",
+        { poNumber: po.poNumber },
+        `PO ${po.poNumber} bukan PO subkontrak.`
+      );
     }
     if (po.state === "received") {
-      throw new Error(`PO Subkontrak ${po.poNumber} sudah diterima sebelumnya.`);
+      throw appError(
+        "err.stock.subcontractPoAlreadyReceived",
+        { poNumber: po.poNumber },
+        `PO Subkontrak ${po.poNumber} sudah diterima sebelumnya.`
+      );
     }
-    if (!po.productId) throw new Error("Produk jadi PO subkontrak tidak valid.");
+    if (!po.productId) throw appError("err.stock.subcontractProductInvalid", void 0, "Produk jadi PO subkontrak tidak valid.");
     const qtyReceived = Number(po.qty || 0);
     const lotNumber = validateBatchLotFormat(input?.lotNumber, {
       required: true,
@@ -22336,28 +22480,32 @@ function computeReorderSuggestion(params) {
 }
 async function createStockScrap(userId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   if (ctx.companyRole === "trading") {
-    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).");
+    throw appError("err.stock.scrapOnlyShi", void 0, "Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).");
   }
   const lotId = Number(input.lotId);
   const qty = Number(input.qty);
   if (!Number.isInteger(lotId) || lotId <= 0) {
-    throw new Error("Lot stok wajib dipilih.");
+    throw appError("err.stock.scrapLotRequired", void 0, "Lot stok wajib dipilih.");
   }
   if (!Number.isFinite(qty) || qty <= 0) {
-    throw new Error("Kuantitas scrap harus lebih besar dari 0.");
+    throw appError("err.stock.scrapQtyInvalid", void 0, "Kuantitas scrap harus lebih besar dari 0.");
   }
   return db.transaction(async (tx) => {
     const shiCompanyId = ctx.companyId;
     const [lot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(stockLots.id, lotId), (0, import_drizzle_orm11.eq)(stockLots.userId, userId))).for("update");
     if (!lot) {
-      throw new Error("Lot stok tidak ditemukan.");
+      throw appError("err.stock.lotNotFound", void 0, "Lot stok tidak ditemukan.");
     }
     const onHand = Number(lot.qtyOnHand || 0);
     if (onHand < qty - 1e-4) {
-      throw new Error(`Stok lot ${lot.lotNumber} (${onHand}) tidak mencukupi untuk scrap ${qty}.`);
+      throw appError(
+        "err.stock.scrapInsufficientStock",
+        { lot: lot.lotNumber, onHand, qty },
+        `Stok lot ${lot.lotNumber} (${onHand}) tidak mencukupi untuk scrap ${qty}.`
+      );
     }
     const nextOnHand = Math.max(0, Number((onHand - qty).toFixed(2)));
     const nextReserved = Math.min(nextOnHand, Math.max(0, Number(lot.qtyReserved || 0)));
@@ -22418,26 +22566,26 @@ async function createStockScrap(userId, input, ctx) {
 }
 async function createMoUnbuild(userId, input, ctx) {
   if (!isMultiCompanySchemaReady() || !ctx?.companyId) {
-    throw new Error("Skema Multi-Company & konteks perusahaan aktif diperlukan.");
+    throw appError("err.common.multiCompanyRequired", void 0, "Skema Multi-Company & konteks perusahaan aktif diperlukan.");
   }
   if (ctx.companyRole === "trading") {
-    throw new Error("Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).");
+    throw appError("err.stock.unbuildOnlyShi", void 0, "Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).");
   }
   const qty = Number(input.qty);
   if (!Number.isFinite(qty) || qty <= 0) {
-    throw new Error("Kuantitas unbuild harus lebih besar dari 0.");
+    throw appError("err.stock.unbuildQtyInvalid", void 0, "Kuantitas unbuild harus lebih besar dari 0.");
   }
   return db.transaction(async (tx) => {
     const shiCompanyId = ctx.companyId;
     let moRow = null;
     if (input.moId) {
       const [foundMo] = await tx.select().from(manufacturingOrders).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(manufacturingOrders.id, Number(input.moId)), (0, import_drizzle_orm11.eq)(manufacturingOrders.userId, userId)));
-      if (!foundMo) throw new Error("Manufacturing Order asal tidak ditemukan.");
+      if (!foundMo) throw appError("err.stock.unbuildMoNotFound", void 0, "Manufacturing Order asal tidak ditemukan.");
       moRow = foundMo;
     }
     const productId = Number(moRow?.productId ?? input.productId);
     if (!Number.isInteger(productId) || productId <= 0) {
-      throw new Error("Produk jadi wajib dipilih untuk unbuild.");
+      throw appError("err.stock.unbuildProductRequired", void 0, "Produk jadi wajib dipilih untuk unbuild.");
     }
     let bomRow = null;
     const candidateBomId = moRow?.bomId ?? (input.bomId ? Number(input.bomId) : null);
@@ -22450,14 +22598,14 @@ async function createMoUnbuild(userId, input, ctx) {
       bomRow = activeBom ?? null;
     }
     if (!bomRow) {
-      throw new Error("BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.");
+      throw appError("err.stock.unbuildBomNotFound", void 0, "BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.");
     }
     let fgLot = null;
     if (input.lotId) {
       const [foundLot] = await tx.select().from(stockLots).where((0, import_drizzle_orm11.and)((0, import_drizzle_orm11.eq)(stockLots.id, Number(input.lotId)), (0, import_drizzle_orm11.eq)(stockLots.userId, userId))).for("update");
-      if (!foundLot) throw new Error("Lot produk jadi tidak ditemukan.");
+      if (!foundLot) throw appError("err.stock.unbuildFgLotNotFound", void 0, "Lot produk jadi tidak ditemukan.");
       if (foundLot.productId !== productId) {
-        throw new Error("Lot yang dipilih tidak sesuai dengan produk jadi.");
+        throw appError("err.stock.unbuildFgLotMismatch", void 0, "Lot yang dipilih tidak sesuai dengan produk jadi.");
       }
       fgLot = foundLot;
     } else {
@@ -22471,11 +22619,15 @@ async function createMoUnbuild(userId, input, ctx) {
       fgLot = autoLot ?? null;
     }
     if (!fgLot) {
-      throw new Error("Stok lot produk jadi tidak ditemukan untuk dibongkar.");
+      throw appError("err.stock.unbuildNoAvailableFgLot", void 0, "Stok lot produk jadi tidak ditemukan untuk dibongkar.");
     }
     const fgOnHand = Number(fgLot.qtyOnHand || 0);
     if (fgOnHand < qty - 1e-4) {
-      throw new Error(`Stok lot produk jadi ${fgLot.lotNumber} (${fgOnHand}) tidak mencukupi untuk unbuild ${qty}.`);
+      throw appError(
+        "err.stock.unbuildInsufficientStock",
+        { lot: fgLot.lotNumber, onHand: fgOnHand, qty },
+        `Stok lot produk jadi ${fgLot.lotNumber} (${fgOnHand}) tidak mencukupi untuk unbuild ${qty}.`
+      );
     }
     const unbuildNumber = await getNextCompanySequence(tx, shiCompanyId, "UNB");
     const actorName = await resolveActorDisplayName(tx, ctx.actorUserId ?? userId);
@@ -29152,13 +29304,17 @@ function createApiApp() {
     withCompanyContext(async (req, res) => {
       try {
         if (!req.body?.productId || !req.body?.lotNumber) {
-          return res.status(400).json({ error: "Produk dan nomor lot wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.stock.productAndLotRequired", void 0, "Produk dan nomor lot wajib diisi."),
+            400,
+            "Produk dan nomor lot wajib diisi."
+          );
         }
         const lot = await addStockLot(req.workspaceUserId, req.body, getMutationCtx(req));
         res.status(201).json(lot);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menambah stok lot.";
-        res.status(500).json({ error: msg });
+        sendErrorResponse(res, error, 500, "Gagal menambah stok lot.", "err.stock.addLotFailed");
       }
     })
   );
@@ -29175,7 +29331,12 @@ function createApiApp() {
       try {
         const lotId = Number(req.params.id);
         if (!Number.isInteger(lotId) || lotId <= 0) {
-          return res.status(400).json({ error: "ID lot tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.stock.invalidLotId", void 0, "ID lot tidak valid."),
+            400,
+            "ID lot tidak valid."
+          );
         }
         const updated = await updateStockLotAdjustment(
           req.workspaceUserId,
@@ -29185,8 +29346,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menyesuaikan stok lot.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menyesuaikan stok lot.", "err.stock.adjustFailed");
       }
     })
   );
@@ -29515,7 +29675,12 @@ function createApiApp() {
       try {
         const poId = Number(req.params.id);
         if (!Number.isInteger(poId) || poId <= 0) {
-          return res.status(400).json({ error: "ID PO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.stock.subcontractPoInvalidId", void 0, "ID PO tidak valid."),
+            400,
+            "ID PO tidak valid."
+          );
         }
         const result = await receiveSubcontractPo(
           req.workspaceUserId,
@@ -29528,8 +29693,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menerima produk jadi subkontrak.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menerima produk jadi subkontrak.", "err.stock.subcontractReceiveFailed");
       }
     })
   );
@@ -29556,8 +29720,7 @@ function createApiApp() {
         );
         res.status(201).json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mencatat scrap stok.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mencatat scrap stok.", "err.stock.scrapFailed");
       }
     })
   );
@@ -29582,8 +29745,7 @@ function createApiApp() {
         );
         res.status(201).json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal melakukan unbuild produk.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal melakukan unbuild produk.", "err.stock.unbuildFailed");
       }
     })
   );
@@ -30143,7 +30305,12 @@ function createApiApp() {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: "ID MO tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.mo.invalidId", void 0, "ID MO tidak valid."),
+            400,
+            "ID MO tidak valid."
+          );
         }
         const picking = await createComponentPickingForMo(
           req.workspaceUserId,
@@ -30152,8 +30319,7 @@ function createApiApp() {
         );
         res.status(201).json(picking);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal membuat Component Picking Request.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal membuat Component Picking Request.", "err.picking.createFailed");
       }
     })
   );
@@ -30166,7 +30332,12 @@ function createApiApp() {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: "ID Component Picking tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.picking.invalidId", void 0, "ID Component Picking tidak valid."),
+            400,
+            "ID Component Picking tidak valid."
+          );
         }
         const updated = await pickComponentRequest(
           req.workspaceUserId,
@@ -30176,8 +30347,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memproses picking komponen gudang.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memproses picking komponen gudang.", "err.picking.pickFailed");
       }
     })
   );
@@ -30193,7 +30363,12 @@ function createApiApp() {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: "ID Component Picking tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.picking.invalidId", void 0, "ID Component Picking tidak valid."),
+            400,
+            "ID Component Picking tidak valid."
+          );
         }
         const result = await recheckComponentPickingAvailability(
           req.workspaceUserId,
@@ -30202,8 +30377,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengecek ketersediaan stok picking komponen.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mengecek ketersediaan stok picking komponen.", "err.picking.recheckFailed");
       }
     })
   );
@@ -30219,7 +30393,12 @@ function createApiApp() {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: "ID Component Picking tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.picking.invalidId", void 0, "ID Component Picking tidak valid."),
+            400,
+            "ID Component Picking tidak valid."
+          );
         }
         const updated = await cancelComponentPicking(
           req.workspaceUserId,
@@ -30229,8 +30408,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal membatalkan dokumen picking komponen.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal membatalkan dokumen picking komponen.", "err.picking.cancelFailed");
       }
     })
   );
@@ -30246,7 +30424,12 @@ function createApiApp() {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: "ID Component Picking tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.picking.invalidId", void 0, "ID Component Picking tidak valid."),
+            400,
+            "ID Component Picking tidak valid."
+          );
         }
         const updated = await confirmProductionComponentReceipt(
           req.workspaceUserId,
@@ -30256,8 +30439,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengonfirmasi penerimaan komponen oleh Produksi.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mengonfirmasi penerimaan komponen oleh Produksi.", "err.picking.confirmReceiptFailed");
       }
     })
   );
@@ -30635,7 +30817,12 @@ function createApiApp() {
       try {
         const transferId = Number(req.params.id);
         if (!Number.isInteger(transferId) || transferId <= 0) {
-          return res.status(400).json({ error: "ID FG Receipt Transfer tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.receipt.fgTransferInvalidId", void 0, "ID FG Receipt Transfer tidak valid."),
+            400,
+            "ID FG Receipt Transfer tidak valid."
+          );
         }
         const result = await receiveFgTransfer(
           req.workspaceUserId,
@@ -30645,8 +30832,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menerima Barang Jadi ke Gudang FG.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menerima Barang Jadi ke Gudang FG.", "err.receipt.fgTransferReceiveFailed");
       }
     })
   );
@@ -30662,7 +30848,12 @@ function createApiApp() {
       try {
         const moId = Number(req.body?.moId);
         if (!Number.isInteger(moId) || moId <= 0 || !Array.isArray(req.body?.lines)) {
-          return res.status(400).json({ error: "MO dan daftar baris sisa bahan wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.materialLinesRequired", void 0, "MO dan daftar baris sisa bahan wajib diisi."),
+            400,
+            "MO dan daftar baris sisa bahan wajib diisi."
+          );
         }
         const created = await createMaterialReturn(
           req.workspaceUserId,
@@ -30676,8 +30867,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengajukan Material Return.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mengajukan Material Return.", "err.return.materialCreateFailed");
       }
     })
   );
@@ -30693,7 +30883,12 @@ function createApiApp() {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: "ID Material Return tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.materialInvalidId", void 0, "ID Material Return tidak valid."),
+            400,
+            "ID Material Return tidak valid."
+          );
         }
         const updated = await receiveMaterialReturn(
           req.workspaceUserId,
@@ -30703,8 +30898,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menerima Material Return ke Gudang RM.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menerima Material Return ke Gudang RM.", "err.return.materialReceiveFailed");
       }
     })
   );
@@ -31317,8 +31511,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menerima barang PO.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menerima barang PO.", "err.receipt.poReceiveFailed");
       }
     })
   );
@@ -31334,7 +31527,12 @@ function createApiApp() {
       try {
         const poId = Number(req.body?.poId);
         if (!Number.isInteger(poId) || poId <= 0) {
-          return res.status(400).json({ error: "Purchase Order tujuan wajib dipilih." });
+          return sendErrorResponse(
+            res,
+            appError("err.receipt.grPoRequired", void 0, "Purchase Order tujuan wajib dipilih."),
+            400,
+            "Purchase Order tujuan wajib dipilih."
+          );
         }
         const created = await createGoodsReceipt(
           req.workspaceUserId,
@@ -31350,8 +31548,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mencatat Goods Receipt.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mencatat Goods Receipt.", "err.receipt.grCreateFailed");
       }
     })
   );
@@ -31367,7 +31564,12 @@ function createApiApp() {
       try {
         const grId = Number(req.params.id);
         if (!Number.isInteger(grId) || grId <= 0) {
-          return res.status(400).json({ error: "ID Goods Receipt tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.receipt.grInvalidId", void 0, "ID Goods Receipt tidak valid."),
+            400,
+            "ID Goods Receipt tidak valid."
+          );
         }
         const created = await createQcIncomingFromGoodsReceipt(
           req.workspaceUserId,
@@ -31377,8 +31579,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal membuat Form QC Incoming dari GR.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal membuat Form QC Incoming dari GR.", "err.qc.createFromGrFailed");
       }
     })
   );
@@ -31391,7 +31592,12 @@ function createApiApp() {
       try {
         const qcId = Number(req.params.id);
         if (!Number.isInteger(qcId) || qcId <= 0) {
-          return res.status(400).json({ error: "ID QC Inspection tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.invalidId", void 0, "ID QC Inspection tidak valid."),
+            400,
+            "ID QC Inspection tidak valid."
+          );
         }
         const result = await decideQcIncoming(
           req.workspaceUserId,
@@ -31407,8 +31613,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menyimpan keputusan QC Incoming.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menyimpan keputusan QC Incoming.", "err.qc.decideFailed");
       }
     })
   );
@@ -31424,7 +31629,12 @@ function createApiApp() {
       try {
         const sortId = Number(req.params.id);
         if (!Number.isInteger(sortId) || sortId <= 0) {
-          return res.status(400).json({ error: "ID Sortir QC tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.sortInvalidId", void 0, "ID Sortir QC tidak valid."),
+            400,
+            "ID Sortir QC tidak valid."
+          );
         }
         const updated = await submitWarehouseSorting(
           req.workspaceUserId,
@@ -31438,8 +31648,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menginput hasil sortir Gudang.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menginput hasil sortir Gudang.", "err.qc.sortSubmitFailed");
       }
     })
   );
@@ -31452,7 +31661,12 @@ function createApiApp() {
       try {
         const sortId = Number(req.params.id);
         if (!Number.isInteger(sortId) || sortId <= 0) {
-          return res.status(400).json({ error: "ID Sortir QC tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.sortInvalidId", void 0, "ID Sortir QC tidak valid."),
+            400,
+            "ID Sortir QC tidak valid."
+          );
         }
         const result = await confirmQcSorting(
           req.workspaceUserId,
@@ -31466,8 +31680,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengonfirmasi hasil sortir QC.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mengonfirmasi hasil sortir QC.", "err.qc.sortConfirmFailed");
       }
     })
   );
@@ -31483,7 +31696,12 @@ function createApiApp() {
       try {
         const qcId = Number(req.params.id);
         if (!Number.isInteger(qcId) || qcId <= 0) {
-          return res.status(400).json({ error: "ID QC Inspection tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.invalidId", void 0, "ID QC Inspection tidak valid."),
+            400,
+            "ID QC Inspection tidak valid."
+          );
         }
         const result = await validateQcIncomingStockMove(
           req.workspaceUserId,
@@ -31496,8 +31714,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memvalidasi perpindahan stok hasil QC.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memvalidasi perpindahan stok hasil QC.", "err.qc.validateStockFailed");
       }
     })
   );
@@ -31515,7 +31732,12 @@ function createApiApp() {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: "ID Retur Vendor tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.vendorInvalidId", void 0, "ID Retur Vendor tidak valid."),
+            400,
+            "ID Retur Vendor tidak valid."
+          );
         }
         const updated = await updateVendorReturnPurchasingStage(
           req.workspaceUserId,
@@ -31529,8 +31751,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memperbarui status Retur Vendor.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memperbarui status Retur Vendor.", "err.return.vendorUpdateFailed");
       }
     })
   );
@@ -31547,10 +31768,20 @@ function createApiApp() {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: "ID Retur Vendor tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.vendorInvalidId", void 0, "ID Retur Vendor tidak valid."),
+            400,
+            "ID Retur Vendor tidak valid."
+          );
         }
         if (!Array.isArray(req.body?.lines) || req.body.lines.length === 0) {
-          return res.status(400).json({ error: "Minimal 1 baris pickup retur wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.vendorPickupLinesRequired", void 0, "Minimal 1 baris pickup retur wajib diisi."),
+            400,
+            "Minimal 1 baris pickup retur wajib diisi."
+          );
         }
         const updated = await validateVendorReturnPickup(
           req.workspaceUserId,
@@ -31567,8 +31798,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memvalidasi pickup Retur Vendor.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memvalidasi pickup Retur Vendor.", "err.return.vendorPickupFailed");
       }
     })
   );
@@ -31586,7 +31816,12 @@ function createApiApp() {
         const productId = Number(req.body?.productId);
         const qtyRejected = Number(req.body?.qtyRejected);
         if (!Number.isInteger(productId) || productId <= 0 || qtyRejected <= 0) {
-          return res.status(400).json({ error: "Produk dan kuantitas reject wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.return.rejectProductQtyRequired", void 0, "Produk dan kuantitas reject wajib diisi."),
+            400,
+            "Produk dan kuantitas reject wajib diisi."
+          );
         }
         const created = await createRejectRecordManual(
           req.workspaceUserId,
@@ -31602,8 +31837,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mencatat barang ke Gudang Reject.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mencatat barang ke Gudang Reject.", "err.return.rejectCreateFailed");
       }
     })
   );
@@ -31623,8 +31857,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menerima bahan titipan klien.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menerima bahan titipan klien.", "err.receipt.cmrReceiveFailed");
       }
     })
   );
@@ -32785,7 +33018,12 @@ function createApiApp() {
     withCompanyContext(async (req, res) => {
       try {
         if (!req.body?.title || !String(req.body.title).trim()) {
-          return res.status(400).json({ error: "Judul Titik Kontrol Kualitas wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.qcpTitleRequired", void 0, "Judul Titik Kontrol Kualitas wajib diisi."),
+            400,
+            "Judul Titik Kontrol Kualitas wajib diisi."
+          );
         }
         const created = await createQualityControlPoint(
           req.workspaceUserId,
@@ -32794,8 +33032,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menyimpan Titik Kontrol Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menyimpan Titik Kontrol Kualitas.", "err.qc.qcpCreateFailed");
       }
     })
   );
@@ -32811,7 +33048,12 @@ function createApiApp() {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
-          return res.status(400).json({ error: "ID Titik Kontrol tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.qcpInvalidId", void 0, "ID Titik Kontrol tidak valid."),
+            400,
+            "ID Titik Kontrol tidak valid."
+          );
         }
         const updated = await updateQualityControlPoint(
           req.workspaceUserId,
@@ -32821,8 +33063,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memperbarui Titik Kontrol Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memperbarui Titik Kontrol Kualitas.", "err.qc.qcpUpdateFailed");
       }
     })
   );
@@ -32838,7 +33079,12 @@ function createApiApp() {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
-          return res.status(400).json({ error: "ID Titik Kontrol tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.qcpInvalidId", void 0, "ID Titik Kontrol tidak valid."),
+            400,
+            "ID Titik Kontrol tidak valid."
+          );
         }
         const result = await deleteQualityControlPoint(
           req.workspaceUserId,
@@ -32847,8 +33093,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menghapus Titik Kontrol Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menghapus Titik Kontrol Kualitas.", "err.qc.qcpDeleteFailed");
       }
     })
   );
@@ -32864,7 +33109,12 @@ function createApiApp() {
     withCompanyContext(async (req, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
-          return res.status(400).json({ error: "Judul pemeriksaan dan produk wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.checkTitleProductRequired", void 0, "Judul pemeriksaan dan produk wajib diisi."),
+            400,
+            "Judul pemeriksaan dan produk wajib diisi."
+          );
         }
         const created = await createQualityCheck(
           req.workspaceUserId,
@@ -32876,8 +33126,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal membuat Pemeriksaan Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal membuat Pemeriksaan Kualitas.", "err.qc.checkCreateFailed");
       }
     })
   );
@@ -32908,8 +33157,7 @@ function createApiApp() {
         );
         res.json(result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menyinkronkan Pemeriksaan Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menyinkronkan Pemeriksaan Kualitas.", "err.qc.checkSyncFailed");
       }
     })
   );
@@ -32923,7 +33171,12 @@ function createApiApp() {
         const checkId = Number(req.params.id);
         const { outcome, measureValue, notes } = req.body || {};
         if (!["passed", "failed", "todo"].includes(outcome)) {
-          return res.status(400).json({ error: "Hasil evaluasi QC tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.checkInvalidOutcome", void 0, "Hasil evaluasi QC tidak valid."),
+            400,
+            "Hasil evaluasi QC tidak valid."
+          );
         }
         const updated = await evaluateQualityCheck(
           req.workspaceUserId,
@@ -32939,8 +33192,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal mengevaluasi Pemeriksaan Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal mengevaluasi Pemeriksaan Kualitas.", "err.qc.checkEvaluateFailed");
       }
     })
   );
@@ -32952,7 +33204,12 @@ function createApiApp() {
     withCompanyContext(async (req, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
-          return res.status(400).json({ error: "Judul peringatan dan produk wajib diisi." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.alertTitleProductRequired", void 0, "Judul peringatan dan produk wajib diisi."),
+            400,
+            "Judul peringatan dan produk wajib diisi."
+          );
         }
         const created = await createQualityAlert(
           req.workspaceUserId,
@@ -32964,8 +33221,7 @@ function createApiApp() {
         );
         res.status(201).json(created);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal membuat Peringatan Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal membuat Peringatan Kualitas.", "err.qc.alertCreateFailed");
       }
     })
   );
@@ -32978,7 +33234,12 @@ function createApiApp() {
       try {
         const alertId = Number(req.params.id);
         if (!Number.isInteger(alertId) || alertId <= 0) {
-          return res.status(400).json({ error: "ID Peringatan Kualitas tidak valid." });
+          return sendErrorResponse(
+            res,
+            appError("err.qc.alertInvalidId", void 0, "ID Peringatan Kualitas tidak valid."),
+            400,
+            "ID Peringatan Kualitas tidak valid."
+          );
         }
         const updated = await updateQualityAlert(
           req.workspaceUserId,
@@ -32988,8 +33249,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal memperbarui Peringatan Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal memperbarui Peringatan Kualitas.", "err.qc.alertUpdateFailed");
       }
     })
   );
@@ -33007,8 +33267,7 @@ function createApiApp() {
         );
         res.json(updated);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Gagal menyimpan konfigurasi Kualitas.";
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, "Gagal menyimpan konfigurasi Kualitas.", "err.qc.configSaveFailed");
       }
     })
   );

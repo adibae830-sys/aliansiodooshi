@@ -361,15 +361,15 @@ async function main() {
   // T8.5 — UI Pecah Produksi button, dialog fields, editable table, exact-sum gate & diff display
   record('T8.5', 'UI Pecah Produksi lengkap dengan Ukuran Batch Maksimum, Jumlah Split, tabel baris & sisa selisih', () => {
     const view = readText('src/components/odoo/ManufacturingOrderDetailView.tsx');
-    assert.match(view, /Pecah Produksi/);
-    assert.match(view, /Ukuran Batch Maksimum/);
-    assert.match(view, /Jumlah Split/);
-    assert.match(view, /Penanggung Jawab/);
-    assert.match(view, /Tanggal Jadwal/);
-    assert.match(view, /Nomor Lot/);
-    assert.match(view, /Tanggal Kedaluwarsa/);
-    assert.match(view, /Tambah Baris/);
-    assert.match(view, /Sisa Selisih:/);
+    assert.match(view, /t\('manufacturing\.detail\.btnSplitMo'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spMaxBatch'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spCountLabel'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spColResp'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spColSched'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spColLot'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spColExp'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spAddRow'\)/);
+    assert.match(view, /t\('manufacturing\.detail\.spDiffLabel'/);
     assert.match(view, /disabled=\{!splitCanSubmit\}/);
     assert.match(view, /Math\.abs\(splitDiff\) <= 0\.001/);
     assert.match(view, /canSplitMo =/);

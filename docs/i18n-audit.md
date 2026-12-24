@@ -139,12 +139,14 @@ Perintah cek ulang: `npx tsx scripts/find-hardcoded-text.ts --write-report`
 ## Tahap 7 — Migrasi Pesan Error Server
 
 - Infrastruktur dua bahasa selesai:
-  - `src/server/errors.ts`: `AppError`, `appError(code, params, fallbackMessageId, options)`, `ERROR_CODES` (42 kode), `formatErrorBody()`, `sendErrorResponse()`, `apiErrorMiddleware`.
-  - `src/server/createApp.ts`: middleware & endpoint Kelompok (a) mengembalikan `{ error: <pesan Indonesia lama>, code, params, ...meta }` untuk kompatibilitas mundur.
+  - `src/server/errors.ts`: `AppError`, `appError(code, params, fallbackMessageId, options)`, `ERROR_CODES` (**198 kode**), `formatErrorBody()`, `sendErrorResponse()`, `apiErrorMiddleware`.
+  - `src/server/createApp.ts`: middleware & endpoint Kelompok (a) dan (b) mengembalikan `{ error: <pesan Indonesia lama>, code, params, ...meta }` untuk kompatibilitas mundur.
   - `src/lib/api.ts`: class `ApiError` menyimpan `status`, `code`, `params`, dan `meta`.
   - `src/lib/apiErrors.ts`: helper `translateApiError(error, t, fallback)` menerjemahkan via `code` + `params` bila tersedia di `ERP_I18N`, atau fallback ke `error.message` apa adanya.
-  - `scripts/check-i18n-keys.ts`: memvalidasi bahwa semua `ERROR_CODES` di `src/server/errors.ts` memiliki entri `err.*` di `ERP_I18N`.
-- Total baseline error backend (`throw new Error` / `json({ error:` di `src/db`, `src/server`, `src/middleware`): **912** kemunculan (`erp.ts`: 442, `createApp.ts`: 290, `step6.ts`: 87, `step7.ts`: 42, `settings.ts`: 26, `auth.ts`: 9, `coa.ts`: 7, `quality.ts`: 4, `step8.ts`: 2, `seed.ts`: 1, `drizzle.config.ts`: 1, `companies.ts`: 1).
+  - `scripts/check-i18n-keys.ts`: memvalidasi secara dinamis bahwa semua `ERROR_CODES` di `src/server/errors.ts` memiliki entri `err.*` di `ERP_I18N`.
+- Ringkasan progres error backend (`throw new Error` / `.json({ error:` di `src/db`, `src/server`, `src/middleware`):
+  - Baseline awal: **912** kemunculan (`erp.ts`: 442, `createApp.ts`: 290, `step6.ts`: 87, `step7.ts`: 42, `settings.ts`: 26, `auth.ts`: 9, `coa.ts`: 7, `quality.ts`: 4, `step8.ts`: 2, `seed.ts`: 1, `drizzle.config.ts`: 1, `companies.ts`: 1).
+  - Sisa setelah Kelompok (a) + (b): **664** kemunculan (`erp.ts`: 271, `createApp.ts`: 217, `step6.ts`: 87, `step7.ts`: 42, `settings.ts`: 26, `auth.ts`: 9, `coa.ts`: 7, `step8.ts`: 2, `seed.ts`: 1, `drizzle.config.ts`: 1, `companies.ts`: 1; **`quality.ts`: 0**).
 - Tidak ada pencocokan string pesan error di kode klien (`SHORTAGE_CONFIRMATION_REQUIRED`, `CONSUMPTION_VARIANCE_CONFIRMATION_REQUIRED`, `CONSUMPTION_STRICT_BLOCKED` hanya ada di server dan kini menggunakan `code` `err.mo.*` dengan status HTTP `409`/`403` dan `meta` tetap sama).
 
 ### Sudah Dimigrasi — Kelompok (a) (42 kode `err.*`)
@@ -195,11 +197,46 @@ Lokasi: `src/db/erp.ts` (`validateByproductsCostShare`, `validateBatchLotFormat`
   - `err.mo.splitTotalMismatch`
   - `err.mo.splitFailed`
 
-### Belum Dimigrasi — Kelompok (b)–(e)
-- **Kelompok (b)** — Validasi stok, penerimaan, retur, QC (`src/db/erp.ts`, `src/db/step6.ts`, `src/db/quality.ts`, `src/server/createApp.ts`): belum dimigrasi.
-- **Kelompok (c)** — Sales, Purchase, intercompany PO/SO (`src/db/erp.ts`, `src/db/step7.ts`, `src/server/createApp.ts`): belum dimigrasi.
-- **Kelompok (d)** — Akuntansi (posting, pembayaran), auth, dan akses perusahaan (`src/db/erp.ts`, `src/db/coa.ts`, `src/db/companies.ts`, `src/middleware/auth.ts`, `src/server/createApp.ts`): belum dimigrasi.
-- **Kelompok (e)** — Error umum (400 token, origin, ID perusahaan, pengaturan, dsb. di `src/db/settings.ts`, `src/db/step8.ts`, `src/server/createApp.ts`): belum dimigrasi.
+### Sudah Dimigrasi — Kelompok (b) (156 kode `err.*` baru)
+Lokasi:
+- `src/db/quality.ts` (selesai 100%, 4 error): `err.qc.qcpNotFound` (×2), `err.qc.checkNotFound`, `err.qc.alertNotFound`.
+- `src/db/erp.ts`: `addStockLot`, `receiveClientMaterial`, `updateStockLotAdjustment`, `createComponentPickingForMo`, `pickComponentRequest`, `recheckComponentPickingAvailability`, `cancelComponentPicking`, `confirmProductionComponentReceipt`, `receiveFgTransfer`, `createMaterialReturn`, `receiveMaterialReturn`, `createGoodsReceipt`, `createQcIncomingFromGoodsReceipt`, `decideQcIncoming`, `submitWarehouseSorting`, `confirmQcSorting`, `validateQcIncomingStockMove`, `updateVendorReturnPurchasingStage`, `validateVendorReturnPickup`, `createRejectRecordManual`, `receiveSubcontractPo`, `createStockScrap`, `createMoUnbuild`. (Blok `catch` pada `addStockLot`, `receiveClientMaterial`, dan `updateStockLotAdjustment` meneruskan ulang `AppError` agar kode validasi spesifik tidak tertelan.)
+- `src/server/createApp.ts` (29 endpoint): `POST /api/stock-lots`, `PATCH /api/stock-lots/:id`, `POST /api/purchase-orders/:id/subcontract-receive`, `POST /api/stock-scraps`, `POST /api/mo-unbuilds`, `POST /api/manufacturing-orders/:id/create-picking`, `POST /api/component-pickings/:id/pick`, `POST /api/component-pickings/:id/check-availability`, `POST /api/component-pickings/:id/cancel`, `POST /api/component-pickings/:id/confirm-receipt`, `POST /api/fg-transfers/:id/receive`, `POST /api/material-returns`, `POST /api/material-returns/:id/receive`, `POST /api/purchase-orders/:id/receive`, `POST /api/goods-receipts`, `POST /api/goods-receipts/:id/create-qc`, `POST /api/qc-inspections/:id/decide`, `POST /api/qc-sorting/:id/submit-warehouse`, `POST /api/qc-sorting/:id/confirm-qc`, `POST /api/qc-inspections/:id/validate-stock`, `PATCH /api/vendor-returns/:id/purchasing-stage`, `POST /api/vendor-returns/:id/validate-pickup`, `POST /api/reject-records`, `POST /api/client-receipts/:id/receive`, `POST/PATCH/DELETE /api/quality/control-points`, `POST /api/quality/checks`, `POST /api/quality/checks/sync`, `POST /api/quality/checks/:id/evaluate`, `POST/PATCH /api/quality/alerts`, `PUT /api/quality/config`.
+
+Rincian kode baru Kelompok (b) (daftar kanonik lengkap ada di `ERROR_CODES` pada `src/server/errors.ts`):
+- Umum (3 kode): `err.common.activeCompanyRequired`, `err.common.shiContextRequired`, `err.common.shiMultiCompanyRequired`
+- Stok, penyesuaian, scrap, unbuild, subcontract receive (29 kode):
+  - `err.stock.productNotFound`, `err.stock.productAndLotRequired`, `err.stock.invalidLotId`, `err.stock.lotNotFound`, `err.stock.invalidQcStatus`, `err.stock.addLotFailed`, `err.stock.adjustFailed`
+  - `err.stock.scrapOnlyShi`, `err.stock.scrapLotRequired`, `err.stock.scrapQtyInvalid`, `err.stock.scrapInsufficientStock`, `err.stock.scrapFailed`
+  - `err.stock.unbuildOnlyShi`, `err.stock.unbuildQtyInvalid`, `err.stock.unbuildMoNotFound`, `err.stock.unbuildProductRequired`, `err.stock.unbuildBomNotFound`, `err.stock.unbuildFgLotNotFound`, `err.stock.unbuildFgLotMismatch`, `err.stock.unbuildNoAvailableFgLot`, `err.stock.unbuildInsufficientStock`, `err.stock.unbuildFailed`
+  - `err.stock.subcontractOnlyShi`, `err.stock.subcontractPoInvalidId`, `err.stock.subcontractPoNotFound`, `err.stock.subcontractPoNotSubcontract`, `err.stock.subcontractPoAlreadyReceived`, `err.stock.subcontractProductInvalid`, `err.stock.subcontractReceiveFailed`
+- Picking komponen dua pihak (22 kode):
+  - `err.picking.invalidId`, `err.picking.notFound`, `err.picking.moBlockedState`, `err.picking.allAlreadyCreated`, `err.picking.createFailed`, `err.picking.cannotPickState`, `err.picking.relatedMoNotFound`, `err.picking.noLines`, `err.picking.invalidSubstituteGroup`, `err.picking.sourceLotRequired`, `err.picking.sourceLotNotFound`, `err.picking.sourceLotComponentMismatch`, `err.picking.sourceLotNotAvailable`, `err.picking.sourceLotOwnerMismatch`, `err.picking.insufficientLotStock`, `err.picking.pickFailed`, `err.picking.cannotRecheckState`, `err.picking.recheckFailed`, `err.picking.cannotCancelState`, `err.picking.cancelFailed`, `err.picking.mustPickFirst`, `err.picking.confirmReceiptFailed`
+- Penerimaan barang — CMR, PO/GR, FG transfer (18 kode):
+  - `err.receipt.cmrNotFound`, `err.receipt.cmrReceiveFailed`, `err.receipt.poReceiveFailed`
+  - `err.receipt.grOnlyShi`, `err.receipt.grPoRequired`, `err.receipt.grInvalidId`, `err.receipt.grPoNotFound`, `err.receipt.grIntercompanyBlocked`, `err.receipt.grPoStateBlocked`, `err.receipt.grPoNoLines`, `err.receipt.grProductNotInPo`, `err.receipt.grQtyExceedsRemaining`, `err.receipt.grAllAlreadyReceived`, `err.receipt.grCreateFailed`
+  - `err.receipt.fgTransferInvalidId`, `err.receipt.fgTransferNotFound`, `err.receipt.fgTransferAlreadyReceived`, `err.receipt.fgTransferReceiveFailed`
+- Retur material, retur vendor, reject manual (32 kode):
+  - `err.return.materialInvalidId`, `err.return.materialLinesRequired`, `err.return.materialMinOneLine`, `err.return.materialQtyExceedsPicked`, `err.return.materialNotFound`, `err.return.materialInvalidState`, `err.return.materialCreateFailed`, `err.return.materialReceiveFailed`
+  - `err.return.vendorInvalidId`, `err.return.vendorNotFound`, `err.return.vendorNotFoundShi`, `err.return.vendorClosedState`, `err.return.vendorAlreadyDone`, `err.return.vendorInvalidNextStatus`, `err.return.vendorCancelPartialBlocked`, `err.return.vendorUpdateFailed`
+  - `err.return.vendorPickupOnlyShi`, `err.return.vendorPickupWrongState`, `err.return.vendorPickupLinesRequired`, `err.return.vendorPickupLineNotFound`, `err.return.vendorPickupQtyExceedsLine`, `err.return.vendorPickupRejectNotFound`, `err.return.vendorPickupQtyExceedsReject`, `err.return.vendorPickupMinOneQty`, `err.return.vendorPickupFailed`
+  - `err.return.rejectOnlyShi`, `err.return.rejectProductQtyRequired`, `err.return.rejectInvalidSource`, `err.return.rejectQtyInvalid`, `err.return.rejectSourceLotNotFound`, `err.return.rejectInsufficientLotStock`, `err.return.rejectCreateFailed`
+- QC Incoming, sorting, pindah karantina & modul Quality (52 kode):
+  - `err.qc.createFromGrOnlyShi`, `err.qc.grNotFound`, `err.qc.grNoLines`, `err.qc.alreadyCreatedForGr`, `err.qc.createFromGrFailed`
+  - `err.qc.decideOnlyShi`, `err.qc.invalidId`, `err.qc.notFound`, `err.qc.stageMustBeIncoming`, `err.qc.decisionLocked`, `err.qc.inSortingFlow`, `err.qc.qtyInspectedInvalid`, `err.qc.invalidDecision`, `err.qc.partialQtyPositive`, `err.qc.partialQtyMismatch`, `err.qc.decideFailed`
+  - `err.qc.sortOnlyShi`, `err.qc.sortConfirmOnlyShi`, `err.qc.sortInvalidId`, `err.qc.sortNotFound`, `err.qc.sortAlreadySubmitted`, `err.qc.sortQtyNegative`, `err.qc.sortQtyMismatch`, `err.qc.sortNotSubmittedByWarehouse`, `err.qc.sortSubmitFailed`, `err.qc.sortConfirmFailed`
+  - `err.qc.validateStockOnlyShi`, `err.qc.stockAlreadyValidated`, `err.qc.decisionNotFinal`, `err.qc.resultQtyMismatch`, `err.qc.quarantineLotUnlinked`, `err.qc.quarantineLotNotFound`, `err.qc.lotAlreadyMovedFromQuarantine`, `err.qc.validateStockFailed`
+  - `err.qc.qcpTitleRequired`, `err.qc.qcpInvalidId`, `err.qc.qcpNotFound`, `err.qc.qcpCreateFailed`, `err.qc.qcpUpdateFailed`, `err.qc.qcpDeleteFailed`
+  - `err.qc.checkTitleProductRequired`, `err.qc.checkNotFound`, `err.qc.checkCreateFailed`, `err.qc.checkSyncFailed`, `err.qc.checkInvalidOutcome`, `err.qc.checkEvaluateFailed`
+  - `err.qc.alertTitleProductRequired`, `err.qc.alertInvalidId`, `err.qc.alertNotFound`, `err.qc.alertCreateFailed`, `err.qc.alertUpdateFailed`, `err.qc.configSaveFailed`
+
+Catatan: transfer internal di `src/db/erp.ts` yang ada adalah `receiveFgTransfer` (sudah dimigrasi); alur Delivery Instruction / Internal Warehouse DO / Customer DO berada di `src/db/step6.ts` (87 kemunculan, masuk sisa Kelompok c/d).
+
+### Belum Dimigrasi — Kelompok (c)–(e) (664 kemunculan tersisa)
+- **Kelompok (c)** — Sales, Purchase, intercompany PO/SO, Delivery Instruction/DO (`src/db/erp.ts`, `src/db/step6.ts`, `src/db/step7.ts`, `src/server/createApp.ts`): belum dimigrasi.
+- **Kelompok (d)** — Akuntansi (posting, pembayaran, faktur), auth, dan akses perusahaan (`src/db/erp.ts`, `src/db/step6.ts`, `src/db/coa.ts`, `src/db/companies.ts`, `src/middleware/auth.ts`, `src/server/createApp.ts`): belum dimigrasi.
+- **Kelompok (e)** — Error umum (400 token, origin, ID perusahaan, pengaturan, seed/config, dsb. di `src/db/settings.ts`, `src/db/step8.ts`, `src/db/seed.ts`, `src/db/drizzle.config.ts`, `src/server/createApp.ts`): belum dimigrasi.
+
 
 
 ## Sampel Temuan (maks. 5 per file)

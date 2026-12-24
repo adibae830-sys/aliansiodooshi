@@ -1026,13 +1026,17 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.productId || !req.body?.lotNumber) {
-          return res.status(400).json({ error: 'Produk dan nomor lot wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.stock.productAndLotRequired', undefined, 'Produk dan nomor lot wajib diisi.'),
+            400,
+            'Produk dan nomor lot wajib diisi.'
+          );
         }
         const lot = await addStockLot(req.workspaceUserId!, req.body, getMutationCtx(req));
         res.status(201).json(lot);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal menambah stok lot.';
-        res.status(500).json({ error: msg });
+        sendErrorResponse(res, error, 500, 'Gagal menambah stok lot.', 'err.stock.addLotFailed');
       }
     })
   );
@@ -1050,7 +1054,12 @@ export function createApiApp(): express.Express {
       try {
         const lotId = Number(req.params.id);
         if (!Number.isInteger(lotId) || lotId <= 0) {
-          return res.status(400).json({ error: 'ID lot tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.stock.invalidLotId', undefined, 'ID lot tidak valid.'),
+            400,
+            'ID lot tidak valid.'
+          );
         }
         const updated = await updateStockLotAdjustment(
           req.workspaceUserId!,
@@ -1060,8 +1069,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal menyesuaikan stok lot.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menyesuaikan stok lot.', 'err.stock.adjustFailed');
       }
     })
   );
@@ -1416,7 +1424,12 @@ export function createApiApp(): express.Express {
       try {
         const poId = Number(req.params.id);
         if (!Number.isInteger(poId) || poId <= 0) {
-          return res.status(400).json({ error: 'ID PO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.stock.subcontractPoInvalidId', undefined, 'ID PO tidak valid.'),
+            400,
+            'ID PO tidak valid.'
+          );
         }
         const result = await receiveSubcontractPo(
           req.workspaceUserId!,
@@ -1429,9 +1442,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menerima produk jadi subkontrak.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menerima produk jadi subkontrak.', 'err.stock.subcontractReceiveFailed');
       }
     })
   );
@@ -1463,8 +1474,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal mencatat scrap stok.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mencatat scrap stok.', 'err.stock.scrapFailed');
       }
     })
   );
@@ -1490,8 +1500,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal melakukan unbuild produk.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal melakukan unbuild produk.', 'err.stock.unbuildFailed');
       }
     })
   );
@@ -2118,7 +2127,12 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.params.id);
         if (!Number.isInteger(moId) || moId <= 0) {
-          return res.status(400).json({ error: 'ID MO tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.mo.invalidId', undefined, 'ID MO tidak valid.'),
+            400,
+            'ID MO tidak valid.'
+          );
         }
         const picking = await createComponentPickingForMo(
           req.workspaceUserId!,
@@ -2127,8 +2141,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(picking);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal membuat Component Picking Request.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal membuat Component Picking Request.', 'err.picking.createFailed');
       }
     })
   );
@@ -2142,7 +2155,12 @@ export function createApiApp(): express.Express {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.picking.invalidId', undefined, 'ID Component Picking tidak valid.'),
+            400,
+            'ID Component Picking tidak valid.'
+          );
         }
         const updated = await pickComponentRequest(
           req.workspaceUserId!,
@@ -2152,8 +2170,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal memproses picking komponen gudang.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memproses picking komponen gudang.', 'err.picking.pickFailed');
       }
     })
   );
@@ -2170,7 +2187,12 @@ export function createApiApp(): express.Express {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.picking.invalidId', undefined, 'ID Component Picking tidak valid.'),
+            400,
+            'ID Component Picking tidak valid.'
+          );
         }
         const result = await recheckComponentPickingAvailability(
           req.workspaceUserId!,
@@ -2179,9 +2201,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mengecek ketersediaan stok picking komponen.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mengecek ketersediaan stok picking komponen.', 'err.picking.recheckFailed');
       }
     })
   );
@@ -2198,7 +2218,12 @@ export function createApiApp(): express.Express {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.picking.invalidId', undefined, 'ID Component Picking tidak valid.'),
+            400,
+            'ID Component Picking tidak valid.'
+          );
         }
         const updated = await cancelComponentPicking(
           req.workspaceUserId!,
@@ -2208,9 +2233,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal membatalkan dokumen picking komponen.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal membatalkan dokumen picking komponen.', 'err.picking.cancelFailed');
       }
     })
   );
@@ -2227,7 +2250,12 @@ export function createApiApp(): express.Express {
       try {
         const pickingId = Number(req.params.id);
         if (!Number.isInteger(pickingId) || pickingId <= 0) {
-          return res.status(400).json({ error: 'ID Component Picking tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.picking.invalidId', undefined, 'ID Component Picking tidak valid.'),
+            400,
+            'ID Component Picking tidak valid.'
+          );
         }
         const updated = await confirmProductionComponentReceipt(
           req.workspaceUserId!,
@@ -2237,9 +2265,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mengonfirmasi penerimaan komponen oleh Produksi.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mengonfirmasi penerimaan komponen oleh Produksi.', 'err.picking.confirmReceiptFailed');
       }
     })
   );
@@ -2657,7 +2683,12 @@ export function createApiApp(): express.Express {
       try {
         const transferId = Number(req.params.id);
         if (!Number.isInteger(transferId) || transferId <= 0) {
-          return res.status(400).json({ error: 'ID FG Receipt Transfer tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.receipt.fgTransferInvalidId', undefined, 'ID FG Receipt Transfer tidak valid.'),
+            400,
+            'ID FG Receipt Transfer tidak valid.'
+          );
         }
         const result = await receiveFgTransfer(
           req.workspaceUserId!,
@@ -2667,8 +2698,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal menerima Barang Jadi ke Gudang FG.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menerima Barang Jadi ke Gudang FG.', 'err.receipt.fgTransferReceiveFailed');
       }
     })
   );
@@ -2685,7 +2715,12 @@ export function createApiApp(): express.Express {
       try {
         const moId = Number(req.body?.moId);
         if (!Number.isInteger(moId) || moId <= 0 || !Array.isArray(req.body?.lines)) {
-          return res.status(400).json({ error: 'MO dan daftar baris sisa bahan wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.materialLinesRequired', undefined, 'MO dan daftar baris sisa bahan wajib diisi.'),
+            400,
+            'MO dan daftar baris sisa bahan wajib diisi.'
+          );
         }
         const created = await createMaterialReturn(
           req.workspaceUserId!,
@@ -2699,8 +2734,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal mengajukan Material Return.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mengajukan Material Return.', 'err.return.materialCreateFailed');
       }
     })
   );
@@ -2717,7 +2751,12 @@ export function createApiApp(): express.Express {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: 'ID Material Return tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.materialInvalidId', undefined, 'ID Material Return tidak valid.'),
+            400,
+            'ID Material Return tidak valid.'
+          );
         }
         const updated = await receiveMaterialReturn(
           req.workspaceUserId!,
@@ -2727,8 +2766,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal menerima Material Return ke Gudang RM.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menerima Material Return ke Gudang RM.', 'err.return.materialReceiveFailed');
       }
     })
   );
@@ -3413,8 +3451,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal menerima barang PO.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menerima barang PO.', 'err.receipt.poReceiveFailed');
       }
     })
   );
@@ -3432,7 +3469,12 @@ export function createApiApp(): express.Express {
       try {
         const poId = Number(req.body?.poId);
         if (!Number.isInteger(poId) || poId <= 0) {
-          return res.status(400).json({ error: 'Purchase Order tujuan wajib dipilih.' });
+          return sendErrorResponse(
+            res,
+            appError('err.receipt.grPoRequired', undefined, 'Purchase Order tujuan wajib dipilih.'),
+            400,
+            'Purchase Order tujuan wajib dipilih.'
+          );
         }
         const created = await createGoodsReceipt(
           req.workspaceUserId!,
@@ -3452,8 +3494,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Gagal mencatat Goods Receipt.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mencatat Goods Receipt.', 'err.receipt.grCreateFailed');
       }
     })
   );
@@ -3470,7 +3511,12 @@ export function createApiApp(): express.Express {
       try {
         const grId = Number(req.params.id);
         if (!Number.isInteger(grId) || grId <= 0) {
-          return res.status(400).json({ error: 'ID Goods Receipt tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.receipt.grInvalidId', undefined, 'ID Goods Receipt tidak valid.'),
+            400,
+            'ID Goods Receipt tidak valid.'
+          );
         }
         const created = await createQcIncomingFromGoodsReceipt(
           req.workspaceUserId!,
@@ -3480,9 +3526,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal membuat Form QC Incoming dari GR.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal membuat Form QC Incoming dari GR.', 'err.qc.createFromGrFailed');
       }
     })
   );
@@ -3496,7 +3540,12 @@ export function createApiApp(): express.Express {
       try {
         const qcId = Number(req.params.id);
         if (!Number.isInteger(qcId) || qcId <= 0) {
-          return res.status(400).json({ error: 'ID QC Inspection tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.invalidId', undefined, 'ID QC Inspection tidak valid.'),
+            400,
+            'ID QC Inspection tidak valid.'
+          );
         }
         const result = await decideQcIncoming(
           req.workspaceUserId!,
@@ -3517,9 +3566,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menyimpan keputusan QC Incoming.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menyimpan keputusan QC Incoming.', 'err.qc.decideFailed');
       }
     })
   );
@@ -3536,7 +3583,12 @@ export function createApiApp(): express.Express {
       try {
         const sortId = Number(req.params.id);
         if (!Number.isInteger(sortId) || sortId <= 0) {
-          return res.status(400).json({ error: 'ID Sortir QC tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.sortInvalidId', undefined, 'ID Sortir QC tidak valid.'),
+            400,
+            'ID Sortir QC tidak valid.'
+          );
         }
         const updated = await submitWarehouseSorting(
           req.workspaceUserId!,
@@ -3550,9 +3602,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menginput hasil sortir Gudang.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menginput hasil sortir Gudang.', 'err.qc.sortSubmitFailed');
       }
     })
   );
@@ -3566,7 +3616,12 @@ export function createApiApp(): express.Express {
       try {
         const sortId = Number(req.params.id);
         if (!Number.isInteger(sortId) || sortId <= 0) {
-          return res.status(400).json({ error: 'ID Sortir QC tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.sortInvalidId', undefined, 'ID Sortir QC tidak valid.'),
+            400,
+            'ID Sortir QC tidak valid.'
+          );
         }
         const result = await confirmQcSorting(
           req.workspaceUserId!,
@@ -3580,9 +3635,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mengonfirmasi hasil sortir QC.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mengonfirmasi hasil sortir QC.', 'err.qc.sortConfirmFailed');
       }
     })
   );
@@ -3599,7 +3652,12 @@ export function createApiApp(): express.Express {
       try {
         const qcId = Number(req.params.id);
         if (!Number.isInteger(qcId) || qcId <= 0) {
-          return res.status(400).json({ error: 'ID QC Inspection tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.invalidId', undefined, 'ID QC Inspection tidak valid.'),
+            400,
+            'ID QC Inspection tidak valid.'
+          );
         }
         const result = await validateQcIncomingStockMove(
           req.workspaceUserId!,
@@ -3612,9 +3670,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memvalidasi perpindahan stok hasil QC.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memvalidasi perpindahan stok hasil QC.', 'err.qc.validateStockFailed');
       }
     })
   );
@@ -3633,7 +3689,12 @@ export function createApiApp(): express.Express {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: 'ID Retur Vendor tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.vendorInvalidId', undefined, 'ID Retur Vendor tidak valid.'),
+            400,
+            'ID Retur Vendor tidak valid.'
+          );
         }
         const updated = await updateVendorReturnPurchasingStage(
           req.workspaceUserId!,
@@ -3655,9 +3716,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memperbarui status Retur Vendor.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memperbarui status Retur Vendor.', 'err.return.vendorUpdateFailed');
       }
     })
   );
@@ -3675,10 +3734,20 @@ export function createApiApp(): express.Express {
       try {
         const returnId = Number(req.params.id);
         if (!Number.isInteger(returnId) || returnId <= 0) {
-          return res.status(400).json({ error: 'ID Retur Vendor tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.vendorInvalidId', undefined, 'ID Retur Vendor tidak valid.'),
+            400,
+            'ID Retur Vendor tidak valid.'
+          );
         }
         if (!Array.isArray(req.body?.lines) || req.body.lines.length === 0) {
-          return res.status(400).json({ error: 'Minimal 1 baris pickup retur wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.vendorPickupLinesRequired', undefined, 'Minimal 1 baris pickup retur wajib diisi.'),
+            400,
+            'Minimal 1 baris pickup retur wajib diisi.'
+          );
         }
         const updated = await validateVendorReturnPickup(
           req.workspaceUserId!,
@@ -3695,9 +3764,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memvalidasi pickup Retur Vendor.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memvalidasi pickup Retur Vendor.', 'err.return.vendorPickupFailed');
       }
     })
   );
@@ -3716,7 +3783,12 @@ export function createApiApp(): express.Express {
         const productId = Number(req.body?.productId);
         const qtyRejected = Number(req.body?.qtyRejected);
         if (!Number.isInteger(productId) || productId <= 0 || qtyRejected <= 0) {
-          return res.status(400).json({ error: 'Produk dan kuantitas reject wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.return.rejectProductQtyRequired', undefined, 'Produk dan kuantitas reject wajib diisi.'),
+            400,
+            'Produk dan kuantitas reject wajib diisi.'
+          );
         }
         const created = await createRejectRecordManual(
           req.workspaceUserId!,
@@ -3732,9 +3804,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mencatat barang ke Gudang Reject.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mencatat barang ke Gudang Reject.', 'err.return.rejectCreateFailed');
       }
     })
   );
@@ -3755,9 +3825,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menerima bahan titipan klien.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menerima bahan titipan klien.', 'err.receipt.cmrReceiveFailed');
       }
     })
   );
@@ -5015,7 +5083,12 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !String(req.body.title).trim()) {
-          return res.status(400).json({ error: 'Judul Titik Kontrol Kualitas wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.qcpTitleRequired', undefined, 'Judul Titik Kontrol Kualitas wajib diisi.'),
+            400,
+            'Judul Titik Kontrol Kualitas wajib diisi.'
+          );
         }
         const created = await createQualityControlPoint(
           req.workspaceUserId!,
@@ -5024,9 +5097,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menyimpan Titik Kontrol Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menyimpan Titik Kontrol Kualitas.', 'err.qc.qcpCreateFailed');
       }
     })
   );
@@ -5043,7 +5114,12 @@ export function createApiApp(): express.Express {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
-          return res.status(400).json({ error: 'ID Titik Kontrol tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.qcpInvalidId', undefined, 'ID Titik Kontrol tidak valid.'),
+            400,
+            'ID Titik Kontrol tidak valid.'
+          );
         }
         const updated = await updateQualityControlPoint(
           req.workspaceUserId!,
@@ -5053,9 +5129,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memperbarui Titik Kontrol Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memperbarui Titik Kontrol Kualitas.', 'err.qc.qcpUpdateFailed');
       }
     })
   );
@@ -5072,7 +5146,12 @@ export function createApiApp(): express.Express {
       try {
         const qcpId = Number(req.params.id);
         if (!Number.isInteger(qcpId) || qcpId <= 0) {
-          return res.status(400).json({ error: 'ID Titik Kontrol tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.qcpInvalidId', undefined, 'ID Titik Kontrol tidak valid.'),
+            400,
+            'ID Titik Kontrol tidak valid.'
+          );
         }
         const result = await deleteQualityControlPoint(
           req.workspaceUserId!,
@@ -5081,9 +5160,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menghapus Titik Kontrol Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menghapus Titik Kontrol Kualitas.', 'err.qc.qcpDeleteFailed');
       }
     })
   );
@@ -5100,7 +5177,12 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
-          return res.status(400).json({ error: 'Judul pemeriksaan dan produk wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.checkTitleProductRequired', undefined, 'Judul pemeriksaan dan produk wajib diisi.'),
+            400,
+            'Judul pemeriksaan dan produk wajib diisi.'
+          );
         }
         const created = await createQualityCheck(
           req.workspaceUserId!,
@@ -5112,9 +5194,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal membuat Pemeriksaan Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal membuat Pemeriksaan Kualitas.', 'err.qc.checkCreateFailed');
       }
     })
   );
@@ -5146,9 +5226,7 @@ export function createApiApp(): express.Express {
         );
         res.json(result);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menyinkronkan Pemeriksaan Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menyinkronkan Pemeriksaan Kualitas.', 'err.qc.checkSyncFailed');
       }
     })
   );
@@ -5163,7 +5241,12 @@ export function createApiApp(): express.Express {
         const checkId = Number(req.params.id);
         const { outcome, measureValue, notes } = req.body || {};
         if (!['passed', 'failed', 'todo'].includes(outcome)) {
-          return res.status(400).json({ error: 'Hasil evaluasi QC tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.checkInvalidOutcome', undefined, 'Hasil evaluasi QC tidak valid.'),
+            400,
+            'Hasil evaluasi QC tidak valid.'
+          );
         }
         const updated = await evaluateQualityCheck(
           req.workspaceUserId!,
@@ -5182,9 +5265,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal mengevaluasi Pemeriksaan Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal mengevaluasi Pemeriksaan Kualitas.', 'err.qc.checkEvaluateFailed');
       }
     })
   );
@@ -5197,9 +5278,12 @@ export function createApiApp(): express.Express {
     withCompanyContext(async (req: AuthRequest, res) => {
       try {
         if (!req.body?.title || !req.body?.productId) {
-          return res
-            .status(400)
-            .json({ error: 'Judul peringatan dan produk wajib diisi.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.alertTitleProductRequired', undefined, 'Judul peringatan dan produk wajib diisi.'),
+            400,
+            'Judul peringatan dan produk wajib diisi.'
+          );
         }
         const created = await createQualityAlert(
           req.workspaceUserId!,
@@ -5211,9 +5295,7 @@ export function createApiApp(): express.Express {
         );
         res.status(201).json(created);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal membuat Peringatan Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal membuat Peringatan Kualitas.', 'err.qc.alertCreateFailed');
       }
     })
   );
@@ -5227,7 +5309,12 @@ export function createApiApp(): express.Express {
       try {
         const alertId = Number(req.params.id);
         if (!Number.isInteger(alertId) || alertId <= 0) {
-          return res.status(400).json({ error: 'ID Peringatan Kualitas tidak valid.' });
+          return sendErrorResponse(
+            res,
+            appError('err.qc.alertInvalidId', undefined, 'ID Peringatan Kualitas tidak valid.'),
+            400,
+            'ID Peringatan Kualitas tidak valid.'
+          );
         }
         const updated = await updateQualityAlert(
           req.workspaceUserId!,
@@ -5237,9 +5324,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal memperbarui Peringatan Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal memperbarui Peringatan Kualitas.', 'err.qc.alertUpdateFailed');
       }
     })
   );
@@ -5258,9 +5343,7 @@ export function createApiApp(): express.Express {
         );
         res.json(updated);
       } catch (error: unknown) {
-        const msg =
-          error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi Kualitas.';
-        res.status(400).json({ error: msg });
+        sendErrorResponse(res, error, 400, 'Gagal menyimpan konfigurasi Kualitas.', 'err.qc.configSaveFailed');
       }
     })
   );

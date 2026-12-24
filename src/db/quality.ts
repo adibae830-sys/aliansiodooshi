@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { isMultiCompanySchemaReady } from './bootstrap.ts';
 import { writeAuditLog } from './companies.ts';
+import { appError } from '../server/errors.ts';
 import {
   LEGACY_EXTERNAL_INTEGRATION_COLS,
   normalizeLegacyExternalIntegration,
@@ -504,7 +505,7 @@ export async function updateQualityControlPoint(
 ) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.controlPoints.findIndex((q) => q.id === qcpId);
-  if (idx === -1) throw new Error('Titik Kontrol Kualitas (QCP) tidak ditemukan.');
+  if (idx === -1) throw appError('err.qc.qcpNotFound', undefined, 'Titik Kontrol Kualitas (QCP) tidak ditemukan.');
 
   const current = bundle.controlPoints[idx];
   const updated: QualityControlPoint = {
@@ -534,7 +535,7 @@ export async function deleteQualityControlPoint(
   const before = bundle.controlPoints.length;
   bundle.controlPoints = bundle.controlPoints.filter((q) => q.id !== qcpId);
   if (bundle.controlPoints.length === before) {
-    throw new Error('Titik Kontrol Kualitas (QCP) tidak ditemukan.');
+    throw appError('err.qc.qcpNotFound', undefined, 'Titik Kontrol Kualitas (QCP) tidak ditemukan.');
   }
   await saveQualityStore(rowId, bundle);
   return { deletedId: qcpId };
@@ -623,7 +624,7 @@ export async function evaluateQualityCheck(
 ) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.checks.findIndex((c) => c.id === checkId);
-  if (idx === -1) throw new Error('Dokumen Pemeriksaan Kualitas tidak ditemukan.');
+  if (idx === -1) throw appError('err.qc.checkNotFound', undefined, 'Dokumen Pemeriksaan Kualitas tidak ditemukan.');
 
   const current = bundle.checks[idx];
   let resolvedState: 'todo' | 'passed' | 'failed' = input.outcome;
@@ -902,7 +903,7 @@ export async function updateQualityAlert(
 ) {
   const { rowId, bundle } = await readOrSeedQualityStore(userId, undefined, undefined, companyId);
   const idx = bundle.alerts.findIndex((a) => a.id === alertId);
-  if (idx === -1) throw new Error('Peringatan Kualitas (Quality Alert) tidak ditemukan.');
+  if (idx === -1) throw appError('err.qc.alertNotFound', undefined, 'Peringatan Kualitas (Quality Alert) tidak ditemukan.');
 
   const validStages = ['new', 'confirmed', 'progress', 'solved'];
   const current = bundle.alerts[idx];

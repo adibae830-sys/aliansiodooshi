@@ -7348,6 +7348,636 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Gagal memecah Manufacturing Order.',
     en: 'Failed to split Manufacturing Order.',
   },
+  // Tahap 7 Group (b): Common
+  'err.common.activeCompanyRequired': {
+    id: 'Konteks perusahaan aktif diperlukan.',
+    en: 'Active company context is required.',
+  },
+  'err.common.shiContextRequired': {
+    id: 'Konteks perusahaan PT SHI diperlukan.',
+    en: 'PT SHI company context is required.',
+  },
+  'err.common.shiMultiCompanyRequired': {
+    id: 'Skema Multi-Company & konteks perusahaan aktif PT SHI diperlukan.',
+    en: 'Multi-company schema and active PT SHI company context are required.',
+  },
+  // Tahap 7 Group (b): Stock lots, adjustments, scrap, unbuild, subcontract receive
+  'err.stock.productNotFound': {
+    id: 'Produk tidak ditemukan.',
+    en: 'Product not found.',
+  },
+  'err.stock.productAndLotRequired': {
+    id: 'Produk dan nomor lot wajib diisi.',
+    en: 'Product and lot number are required.',
+  },
+  'err.stock.invalidLotId': {
+    id: 'ID lot tidak valid.',
+    en: 'Invalid lot ID.',
+  },
+  'err.stock.lotNotFound': {
+    id: 'Lot stok tidak ditemukan.',
+    en: 'Stock lot not found.',
+  },
+  'err.stock.invalidQcStatus': {
+    id: 'Status QC lot tidak valid.',
+    en: 'Invalid lot QC status.',
+  },
+  'err.stock.addLotFailed': {
+    id: 'Gagal mencatat lot stok gudang.',
+    en: 'Failed to record warehouse stock lot.',
+  },
+  'err.stock.adjustFailed': {
+    id: 'Gagal menyesuaikan stok lot.',
+    en: 'Failed to adjust stock lot.',
+  },
+  'err.stock.scrapOnlyShi': {
+    id: 'Hanya PT SHI (manufacturer_maklon) yang dapat memproses pembuangan stok (scrap).',
+    en: 'Only PT SHI (manufacturer_maklon) can process stock scrap.',
+  },
+  'err.stock.scrapLotRequired': {
+    id: 'Lot stok wajib dipilih.',
+    en: 'A stock lot must be selected.',
+  },
+  'err.stock.scrapQtyInvalid': {
+    id: 'Kuantitas scrap harus lebih besar dari 0.',
+    en: 'Scrap quantity must be greater than 0.',
+  },
+  'err.stock.scrapInsufficientStock': {
+    id: 'Stok lot {lot} ({onHand}) tidak mencukupi untuk scrap {qty}.',
+    en: 'Lot {lot} stock ({onHand}) is insufficient to scrap {qty}.',
+  },
+  'err.stock.scrapFailed': {
+    id: 'Gagal mencatat scrap stok.',
+    en: 'Failed to record stock scrap.',
+  },
+  'err.stock.unbuildOnlyShi': {
+    id: 'Hanya PT SHI (manufacturer_maklon) yang dapat membongkar produk (unbuild).',
+    en: 'Only PT SHI (manufacturer_maklon) can unbuild products.',
+  },
+  'err.stock.unbuildQtyInvalid': {
+    id: 'Kuantitas unbuild harus lebih besar dari 0.',
+    en: 'Unbuild quantity must be greater than 0.',
+  },
+  'err.stock.unbuildMoNotFound': {
+    id: 'Manufacturing Order asal tidak ditemukan.',
+    en: 'Source Manufacturing Order not found.',
+  },
+  'err.stock.unbuildProductRequired': {
+    id: 'Produk jadi wajib dipilih untuk unbuild.',
+    en: 'A finished product must be selected to unbuild.',
+  },
+  'err.stock.unbuildBomNotFound': {
+    id: 'BoM aktif untuk produk ini tidak ditemukan sehingga komponen tidak dapat dikembalikan.',
+    en: 'No active BoM was found for this product, so components cannot be returned.',
+  },
+  'err.stock.unbuildFgLotNotFound': {
+    id: 'Lot produk jadi tidak ditemukan.',
+    en: 'Finished product lot not found.',
+  },
+  'err.stock.unbuildFgLotMismatch': {
+    id: 'Lot yang dipilih tidak sesuai dengan produk jadi.',
+    en: 'The selected lot does not match the finished product.',
+  },
+  'err.stock.unbuildNoAvailableFgLot': {
+    id: 'Stok lot produk jadi tidak ditemukan untuk dibongkar.',
+    en: 'No finished product stock lot was found to unbuild.',
+  },
+  'err.stock.unbuildInsufficientStock': {
+    id: 'Stok lot produk jadi {lot} ({onHand}) tidak mencukupi untuk unbuild {qty}.',
+    en: 'Finished product lot {lot} stock ({onHand}) is insufficient to unbuild {qty}.',
+  },
+  'err.stock.unbuildFailed': {
+    id: 'Gagal melakukan unbuild produk.',
+    en: 'Failed to unbuild product.',
+  },
+  'err.stock.subcontractOnlyShi': {
+    id: 'Hanya PT SHI (manufacturer_maklon) yang dapat menerima produk jadi subkontrak.',
+    en: 'Only PT SHI (manufacturer_maklon) can receive subcontract finished goods.',
+  },
+  'err.stock.subcontractPoInvalidId': {
+    id: 'ID PO tidak valid.',
+    en: 'Invalid PO ID.',
+  },
+  'err.stock.subcontractPoNotFound': {
+    id: 'PO Subkontrak tidak ditemukan.',
+    en: 'Subcontract PO not found.',
+  },
+  'err.stock.subcontractPoNotSubcontract': {
+    id: 'PO {poNumber} bukan PO subkontrak.',
+    en: 'PO {poNumber} is not a subcontract PO.',
+  },
+  'err.stock.subcontractPoAlreadyReceived': {
+    id: 'PO Subkontrak {poNumber} sudah diterima sebelumnya.',
+    en: 'Subcontract PO {poNumber} has already been received.',
+  },
+  'err.stock.subcontractProductInvalid': {
+    id: 'Produk jadi PO subkontrak tidak valid.',
+    en: 'Subcontract PO finished product is invalid.',
+  },
+  'err.stock.subcontractReceiveFailed': {
+    id: 'Gagal menerima produk jadi subkontrak.',
+    en: 'Failed to receive subcontract finished goods.',
+  },
+  // Tahap 7 Group (b): Two-step component picking
+  'err.picking.invalidId': {
+    id: 'ID Component Picking tidak valid.',
+    en: 'Invalid Component Picking ID.',
+  },
+  'err.picking.notFound': {
+    id: 'Dokumen Component Picking tidak ditemukan.',
+    en: 'Component Picking document not found.',
+  },
+  'err.picking.moBlockedState': {
+    id: 'MO {moNumber} berstatus {stage} dan tidak dapat membuat picking.',
+    en: 'MO {moNumber} is in "{stage}" status and cannot create a picking.',
+  },
+  'err.picking.allAlreadyCreated': {
+    id: 'Semua komponen yang tereservasi sudah memiliki dokumen Picking Request.',
+    en: 'All reserved components already have a Picking Request.',
+  },
+  'err.picking.createFailed': {
+    id: 'Gagal membuat Component Picking Request.',
+    en: 'Failed to create Component Picking Request.',
+  },
+  'err.picking.cannotPickState': {
+    id: 'Picking {pickNumber} berstatus "{status}" dan tidak dapat dipick lagi.',
+    en: 'Picking {pickNumber} is in "{status}" status and cannot be picked again.',
+  },
+  'err.picking.relatedMoNotFound': {
+    id: 'Manufacturing Order terkait tidak ditemukan.',
+    en: 'Related Manufacturing Order not found.',
+  },
+  'err.picking.noLines': {
+    id: 'Picking Request tidak memiliki baris komponen.',
+    en: 'Picking Request has no component lines.',
+  },
+  'err.picking.invalidSubstituteGroup': {
+    id: 'Komponen pengganti #{subCompId} tidak berada pada alternative_group yang sama dengan komponen #{compId}.',
+    en: 'Substitute component #{subCompId} is not in the same alternative_group as component #{compId}.',
+  },
+  'err.picking.sourceLotRequired': {
+    id: 'Lot sumber untuk komponen #{compId} wajib dipilih.',
+    en: 'A source lot for component #{compId} must be selected.',
+  },
+  'err.picking.sourceLotNotFound': {
+    id: 'Lot #{lotId} tidak ditemukan.',
+    en: 'Lot #{lotId} not found.',
+  },
+  'err.picking.sourceLotComponentMismatch': {
+    id: 'Lot {lot} tidak cocok dengan komponen yang dipick (#{compId}).',
+    en: 'Lot {lot} does not match the component being picked (#{compId}).',
+  },
+  'err.picking.sourceLotNotAvailable': {
+    id: 'Lot {lot} tidak berstatus available / passed QC.',
+    en: 'Lot {lot} is not in available / passed QC status.',
+  },
+  'err.picking.sourceLotOwnerMismatch': {
+    id: 'Lot {lot} bukan milik Trading pemilik order (owner mismatch).',
+    en: 'Lot {lot} does not belong to the Trading company owning this order (owner mismatch).',
+  },
+  'err.picking.insufficientLotStock': {
+    id: 'Saldo lot {lot} ({onHand}) tidak cukup untuk picking {qty}.',
+    en: 'Lot {lot} balance ({onHand}) is insufficient to pick {qty}.',
+  },
+  'err.picking.pickFailed': {
+    id: 'Gagal memproses picking komponen gudang.',
+    en: 'Failed to process warehouse component picking.',
+  },
+  'err.picking.cannotRecheckState': {
+    id: 'Picking {pickNumber} berstatus "{status}" dan tidak dapat dicek ulang.',
+    en: 'Picking {pickNumber} is in "{status}" status and cannot be rechecked.',
+  },
+  'err.picking.recheckFailed': {
+    id: 'Gagal mengecek ketersediaan stok picking komponen.',
+    en: 'Failed to recheck component picking stock availability.',
+  },
+  'err.picking.cannotCancelState': {
+    id: 'Picking {pickNumber} berstatus "{status}" dan tidak dapat dibatalkan.',
+    en: 'Picking {pickNumber} is in "{status}" status and cannot be cancelled.',
+  },
+  'err.picking.cancelFailed': {
+    id: 'Gagal membatalkan dokumen picking komponen.',
+    en: 'Failed to cancel component picking document.',
+  },
+  'err.picking.mustPickFirst': {
+    id: 'Picking {pickNumber} harus dipick oleh Gudang terlebih dahulu (status saat ini: {status}).',
+    en: 'Picking {pickNumber} must be picked by the Warehouse first (current status: {status}).',
+  },
+  'err.picking.confirmReceiptFailed': {
+    id: 'Gagal mengonfirmasi penerimaan komponen oleh Produksi.',
+    en: 'Failed to confirm component receipt by Production.',
+  },
+  // Tahap 7 Group (b): Goods receipt (PO receipt), CMR, FG transfer
+  'err.receipt.cmrNotFound': {
+    id: 'Penerimaan bahan titipan klien tidak ditemukan.',
+    en: 'Client material receipt not found.',
+  },
+  'err.receipt.cmrReceiveFailed': {
+    id: 'Gagal memproses penerimaan bahan titipan klien.',
+    en: 'Failed to process client material receipt.',
+  },
+  'err.receipt.poReceiveFailed': {
+    id: 'Gagal menerima barang PO.',
+    en: 'Failed to receive PO goods.',
+  },
+  'err.receipt.grOnlyShi': {
+    id: 'Hanya Gudang PT SHI yang berwenang mencatat Goods Receipt fisik.',
+    en: 'Only PT SHI Warehouse is authorized to record physical Goods Receipts.',
+  },
+  'err.receipt.grPoRequired': {
+    id: 'Purchase Order tujuan wajib dipilih.',
+    en: 'A target Purchase Order must be selected.',
+  },
+  'err.receipt.grInvalidId': {
+    id: 'ID Goods Receipt tidak valid.',
+    en: 'Invalid Goods Receipt ID.',
+  },
+  'err.receipt.grPoNotFound': {
+    id: 'Purchase Order tidak ditemukan atau tidak ditujukan ke Gudang PT SHI.',
+    en: 'Purchase Order not found or not destined for PT SHI Warehouse.',
+  },
+  'err.receipt.grIntercompanyBlocked': {
+    id: 'PO Jasa Maklon antar perusahaan tidak diterima sebagai stok bahan baku. Buat SO Jasa Maklon SHI sebagai gantinya.',
+    en: 'Intercompany Maklon Service POs cannot be received as raw material stock. Create an SHI Maklon Service SO instead.',
+  },
+  'err.receipt.grPoStateBlocked': {
+    id: 'PO {poNumber} berstatus "{state}". Konfirmasi PO (Ordered) terlebih dahulu sebelum mencatat Goods Receipt.',
+    en: 'PO {poNumber} is in "{state}" status. Confirm the PO (Ordered) before recording a Goods Receipt.',
+  },
+  'err.receipt.grPoNoLines': {
+    id: 'PO {poNumber} tidak memiliki baris produk yang dapat diterima.',
+    en: 'PO {poNumber} has no receivable product lines.',
+  },
+  'err.receipt.grProductNotInPo': {
+    id: 'Produk #{productId} tidak terdaftar pada PO {poNumber}.',
+    en: 'Product #{productId} is not listed on PO {poNumber}.',
+  },
+  'err.receipt.grQtyExceedsRemaining': {
+    id: 'Qty diterima ({qtyRec}) melebihi sisa qty PO ({remaining}) untuk produk #{productId}.',
+    en: 'Received qty ({qtyRec}) exceeds remaining PO qty ({remaining}) for product #{productId}.',
+  },
+  'err.receipt.grAllAlreadyReceived': {
+    id: 'Seluruh item pada PO {poNumber} sudah pernah dibuatkan Goods Receipt.',
+    en: 'All items on PO {poNumber} already have Goods Receipts.',
+  },
+  'err.receipt.grCreateFailed': {
+    id: 'Gagal mencatat Goods Receipt.',
+    en: 'Failed to record Goods Receipt.',
+  },
+  'err.receipt.fgTransferInvalidId': {
+    id: 'ID FG Receipt Transfer tidak valid.',
+    en: 'Invalid FG Receipt Transfer ID.',
+  },
+  'err.receipt.fgTransferNotFound': {
+    id: 'Dokumen FG Receipt Transfer tidak ditemukan.',
+    en: 'FG Receipt Transfer document not found.',
+  },
+  'err.receipt.fgTransferAlreadyReceived': {
+    id: 'Transfer FG {transferNumber} sudah diterima di Gudang FG.',
+    en: 'FG Transfer {transferNumber} has already been received in the FG Warehouse.',
+  },
+  'err.receipt.fgTransferReceiveFailed': {
+    id: 'Gagal menerima Barang Jadi ke Gudang FG.',
+    en: 'Failed to receive Finished Goods into the FG Warehouse.',
+  },
+  // Tahap 7 Group (b): Material return, vendor return, manual reject
+  'err.return.materialInvalidId': {
+    id: 'ID Material Return tidak valid.',
+    en: 'Invalid Material Return ID.',
+  },
+  'err.return.materialLinesRequired': {
+    id: 'MO dan daftar baris sisa bahan wajib diisi.',
+    en: 'MO and list of remaining material lines are required.',
+  },
+  'err.return.materialMinOneLine': {
+    id: 'Minimal 1 baris sisa komponen dengan kuantitas > 0 wajib diisi.',
+    en: 'At least 1 remaining component line with quantity > 0 is required.',
+  },
+  'err.return.materialQtyExceedsPicked': {
+    id: 'Qty retur komponen #{compId} melebihi sisa yang dipick (sisa max {remaining}).',
+    en: 'Return qty for component #{compId} exceeds remaining picked qty (max remaining {remaining}).',
+  },
+  'err.return.materialNotFound': {
+    id: 'Dokumen Material Return tidak ditemukan.',
+    en: 'Material Return document not found.',
+  },
+  'err.return.materialInvalidState': {
+    id: 'Material Return {returnNumber} berstatus "{status}".',
+    en: 'Material Return {returnNumber} is in "{status}" status.',
+  },
+  'err.return.materialCreateFailed': {
+    id: 'Gagal mengajukan Material Return.',
+    en: 'Failed to submit Material Return.',
+  },
+  'err.return.materialReceiveFailed': {
+    id: 'Gagal menerima Material Return ke Gudang RM.',
+    en: 'Failed to receive Material Return into the RM Warehouse.',
+  },
+  'err.return.vendorInvalidId': {
+    id: 'ID Retur Vendor tidak valid.',
+    en: 'Invalid Vendor Return ID.',
+  },
+  'err.return.vendorNotFound': {
+    id: 'Dokumen Retur Vendor tidak ditemukan.',
+    en: 'Vendor Return document not found.',
+  },
+  'err.return.vendorNotFoundShi': {
+    id: 'Dokumen Retur Vendor tidak ditemukan pada Gudang PT SHI.',
+    en: 'Vendor Return document not found in PT SHI Warehouse.',
+  },
+  'err.return.vendorClosedState': {
+    id: 'Retur Vendor {returnNumber} sudah berstatus "{status}".',
+    en: 'Vendor Return {returnNumber} is already in "{status}" status.',
+  },
+  'err.return.vendorAlreadyDone': {
+    id: 'Retur Vendor {returnNumber} sudah selesai/dibatalkan.',
+    en: 'Vendor Return {returnNumber} is already completed or cancelled.',
+  },
+  'err.return.vendorInvalidNextStatus': {
+    id: 'Purchasing hanya dapat mengubah status ke "contacted", "waiting_pickup", atau "cancelled". Penyelesaian akhir melalui validasi pickup Gudang.',
+    en: 'Purchasing can only update status to "contacted", "waiting_pickup", or "cancelled". Final completion must go through Warehouse pickup validation.',
+  },
+  'err.return.vendorCancelPartialBlocked': {
+    id: 'Retur yang sudah memiliki pickup parsial tidak dapat dibatalkan.',
+    en: 'A return that already has partial pickups cannot be cancelled.',
+  },
+  'err.return.vendorUpdateFailed': {
+    id: 'Gagal memperbarui status Retur Vendor.',
+    en: 'Failed to update Vendor Return status.',
+  },
+  'err.return.vendorPickupOnlyShi': {
+    id: 'Hanya Gudang PT SHI yang berwenang memvalidasi pengambilan fisik barang retur.',
+    en: 'Only PT SHI Warehouse is authorized to validate physical return pickups.',
+  },
+  'err.return.vendorPickupWrongState': {
+    id: 'Retur Vendor {returnNumber} masih berstatus "{status}". Koordinasi Purchasing terlebih dahulu hingga status Menunggu Pickup Vendor.',
+    en: 'Vendor Return {returnNumber} is still in "{status}" status. Coordinate with Purchasing first until status is Waiting for Vendor Pickup.',
+  },
+  'err.return.vendorPickupLinesRequired': {
+    id: 'Minimal 1 baris pickup retur wajib diisi.',
+    en: 'At least 1 return pickup line is required.',
+  },
+  'err.return.vendorPickupLineNotFound': {
+    id: 'Baris retur #{lineId} tidak ditemukan.',
+    en: 'Return line #{lineId} not found.',
+  },
+  'err.return.vendorPickupQtyExceedsLine': {
+    id: 'Qty pickup ({qty}) melebihi sisa retur pada baris #{lineId} ({remaining}).',
+    en: 'Pickup qty ({qty}) exceeds remaining return qty on line #{lineId} ({remaining}).',
+  },
+  'err.return.vendorPickupRejectNotFound': {
+    id: 'Catatan reject #{rejectId} tidak ditemukan.',
+    en: 'Reject record #{rejectId} not found.',
+  },
+  'err.return.vendorPickupQtyExceedsReject': {
+    id: 'Qty pickup melebihi sisa stok reject ({remaining}).',
+    en: 'Pickup qty exceeds remaining reject stock ({remaining}).',
+  },
+  'err.return.vendorPickupMinOneQty': {
+    id: 'Masukkan minimal 1 kuantitas pickup > 0.',
+    en: 'Enter at least 1 pickup quantity > 0.',
+  },
+  'err.return.vendorPickupFailed': {
+    id: 'Gagal memvalidasi pickup Retur Vendor.',
+    en: 'Failed to validate Vendor Return pickup.',
+  },
+  'err.return.rejectOnlyShi': {
+    id: 'Hanya operasional PT SHI yang dapat mencatat stok ke Gudang Reject.',
+    en: 'Only PT SHI operations can record stock into the Reject Warehouse.',
+  },
+  'err.return.rejectProductQtyRequired': {
+    id: 'Produk dan kuantitas reject wajib diisi.',
+    en: 'Product and reject quantity are required.',
+  },
+  'err.return.rejectInvalidSource': {
+    id: 'Sumber reject manual harus "production" atau "internal".',
+    en: 'Manual reject source must be "production" or "internal".',
+  },
+  'err.return.rejectQtyInvalid': {
+    id: 'Kuantitas reject harus lebih besar dari 0.',
+    en: 'Reject quantity must be greater than 0.',
+  },
+  'err.return.rejectSourceLotNotFound': {
+    id: 'Lot asal tidak ditemukan.',
+    en: 'Source lot not found.',
+  },
+  'err.return.rejectInsufficientLotStock': {
+    id: 'Stok tersedia pada lot {lot} ({avail}) kurang dari qty reject ({qty}).',
+    en: 'Available stock in lot {lot} ({avail}) is less than reject qty ({qty}).',
+  },
+  'err.return.rejectCreateFailed': {
+    id: 'Gagal mencatat barang ke Gudang Reject.',
+    en: 'Failed to record goods into the Reject Warehouse.',
+  },
+  // Tahap 7 Group (b): QC Incoming, sorting, quarantine move, Quality module
+  'err.qc.createFromGrOnlyShi': {
+    id: 'Hanya Gudang PT SHI yang dapat membuat Form QC Incoming dari Goods Receipt.',
+    en: 'Only PT SHI Warehouse can create an Incoming QC Form from a Goods Receipt.',
+  },
+  'err.qc.grNotFound': {
+    id: 'Goods Receipt tidak ditemukan.',
+    en: 'Goods Receipt not found.',
+  },
+  'err.qc.grNoLines': {
+    id: 'Goods Receipt {grNumber} tidak memiliki baris barang.',
+    en: 'Goods Receipt {grNumber} has no item lines.',
+  },
+  'err.qc.alreadyCreatedForGr': {
+    id: 'Form QC Incoming untuk {grNumber} sudah dibuat sebelumnya.',
+    en: 'An Incoming QC Form for {grNumber} has already been created.',
+  },
+  'err.qc.createFromGrFailed': {
+    id: 'Gagal membuat Form QC Incoming dari GR.',
+    en: 'Failed to create Incoming QC Form from GR.',
+  },
+  'err.qc.decideOnlyShi': {
+    id: 'Hanya tim QC PT SHI yang berwenang memutuskan inspeksi QC Incoming.',
+    en: 'Only PT SHI QC team is authorized to decide Incoming QC inspections.',
+  },
+  'err.qc.invalidId': {
+    id: 'ID QC Inspection tidak valid.',
+    en: 'Invalid QC Inspection ID.',
+  },
+  'err.qc.notFound': {
+    id: 'Dokumen QC Incoming tidak ditemukan.',
+    en: 'Incoming QC document not found.',
+  },
+  'err.qc.stageMustBeIncoming': {
+    id: 'Endpoint ini khusus untuk inspeksi QC Incoming.',
+    en: 'This endpoint is only for Incoming QC inspections.',
+  },
+  'err.qc.decisionLocked': {
+    id: 'Keputusan QC sudah dikunci dan tidak dapat diubah.',
+    en: 'QC decision is already locked and cannot be changed.',
+  },
+  'err.qc.inSortingFlow': {
+    id: 'Inspeksi QC sedang dalam alur Sortir (Lulus Bersyarat). Selesaikan input/konfirmasi sortir terlebih dahulu.',
+    en: 'QC inspection is currently in the Sorting flow (Conditional Pass). Complete sorting input/confirmation first.',
+  },
+  'err.qc.qtyInspectedInvalid': {
+    id: 'Kuantitas inspeksi QC harus lebih besar dari 0.',
+    en: 'QC inspection quantity must be greater than 0.',
+  },
+  'err.qc.invalidDecision': {
+    id: 'Pilihan keputusan QC Incoming tidak valid.',
+    en: 'Invalid Incoming QC decision option.',
+  },
+  'err.qc.partialQtyPositive': {
+    id: 'Untuk Lulus Sebagian, Qty Lulus dan Qty Reject masing-masing harus > 0.',
+    en: 'For Partial Pass, both Passed Qty and Rejected Qty must be > 0.',
+  },
+  'err.qc.partialQtyMismatch': {
+    id: 'Total Qty Lulus ({qtyPassed}) + Qty Reject ({qtyRejected}) harus sama dengan Qty Inspeksi ({qtyInspected}).',
+    en: 'Total Passed Qty ({qtyPassed}) + Rejected Qty ({qtyRejected}) must equal Inspected Qty ({qtyInspected}).',
+  },
+  'err.qc.decideFailed': {
+    id: 'Gagal menyimpan keputusan QC Incoming.',
+    en: 'Failed to save Incoming QC decision.',
+  },
+  'err.qc.sortOnlyShi': {
+    id: 'Hanya Gudang PT SHI yang berwenang melakukan sortir fisik.',
+    en: 'Only PT SHI Warehouse is authorized to perform physical sorting.',
+  },
+  'err.qc.sortConfirmOnlyShi': {
+    id: 'Hanya tim QC PT SHI yang berwenang mengonfirmasi hasil sortir.',
+    en: 'Only PT SHI QC team is authorized to confirm sorting results.',
+  },
+  'err.qc.sortInvalidId': {
+    id: 'ID Sortir QC tidak valid.',
+    en: 'Invalid QC Sorting ID.',
+  },
+  'err.qc.sortNotFound': {
+    id: 'Data sortir QC tidak ditemukan.',
+    en: 'QC sorting record not found.',
+  },
+  'err.qc.sortAlreadySubmitted': {
+    id: 'Hasil sortir {sortNumber} sudah diinput sebelumnya.',
+    en: 'Sorting result {sortNumber} has already been submitted.',
+  },
+  'err.qc.sortQtyNegative': {
+    id: 'Qty OK dan Qty NG tidak boleh bernilai negatif.',
+    en: 'OK Qty and NG Qty cannot be negative.',
+  },
+  'err.qc.sortQtyMismatch': {
+    id: 'Total OK ({qtyOk}) + NG ({qtyNg}) harus sama dengan Qty Sortir ({qtyToSort}).',
+    en: 'Total OK ({qtyOk}) + NG ({qtyNg}) must equal Sort Qty ({qtyToSort}).',
+  },
+  'err.qc.sortNotSubmittedByWarehouse': {
+    id: 'Sortir {sortNumber} berstatus "{status}". Gudang harus menginput hasil sortir terlebih dahulu.',
+    en: 'Sorting {sortNumber} is in "{status}" status. Warehouse must submit sorting results first.',
+  },
+  'err.qc.sortSubmitFailed': {
+    id: 'Gagal menginput hasil sortir Gudang.',
+    en: 'Failed to submit Warehouse sorting results.',
+  },
+  'err.qc.sortConfirmFailed': {
+    id: 'Gagal mengonfirmasi hasil sortir QC.',
+    en: 'Failed to confirm QC sorting results.',
+  },
+  'err.qc.validateStockOnlyShi': {
+    id: 'Hanya Gudang PT SHI yang berwenang memvalidasi perpindahan stok hasil QC.',
+    en: 'Only PT SHI Warehouse is authorized to validate QC result stock moves.',
+  },
+  'err.qc.stockAlreadyValidated': {
+    id: 'Validasi perpindahan stok untuk {inspectionNumber} sudah pernah dijalankan.',
+    en: 'Stock move validation for {inspectionNumber} has already been performed.',
+  },
+  'err.qc.decisionNotFinal': {
+    id: 'Keputusan QC {inspectionNumber} belum final (status: {status}).',
+    en: 'QC decision {inspectionNumber} is not finalized yet (status: {status}).',
+  },
+  'err.qc.resultQtyMismatch': {
+    id: 'Ketidaksesuaian qty hasil QC (qtyPassed + qtyRejected != qtyInspected).',
+    en: 'QC result quantity mismatch (qtyPassed + qtyRejected != qtyInspected).',
+  },
+  'err.qc.quarantineLotUnlinked': {
+    id: 'Lot karantina tidak terhubung dengan {inspectionNumber}.',
+    en: 'Quarantine lot is not linked to {inspectionNumber}.',
+  },
+  'err.qc.quarantineLotNotFound': {
+    id: 'Lot stok karantina tidak ditemukan.',
+    en: 'Quarantine stock lot not found.',
+  },
+  'err.qc.lotAlreadyMovedFromQuarantine': {
+    id: 'Lot tersebut sudah dipindahkan dari lokasi Karantina.',
+    en: 'That lot has already been moved out of Quarantine.',
+  },
+  'err.qc.validateStockFailed': {
+    id: 'Gagal memvalidasi perpindahan stok hasil QC.',
+    en: 'Failed to validate QC result stock move.',
+  },
+  'err.qc.qcpTitleRequired': {
+    id: 'Judul Titik Kontrol Kualitas wajib diisi.',
+    en: 'Quality Control Point title is required.',
+  },
+  'err.qc.qcpInvalidId': {
+    id: 'ID Titik Kontrol tidak valid.',
+    en: 'Invalid Quality Control Point ID.',
+  },
+  'err.qc.qcpNotFound': {
+    id: 'Titik Kontrol Kualitas (QCP) tidak ditemukan.',
+    en: 'Quality Control Point (QCP) not found.',
+  },
+  'err.qc.qcpCreateFailed': {
+    id: 'Gagal menyimpan Titik Kontrol Kualitas.',
+    en: 'Failed to save Quality Control Point.',
+  },
+  'err.qc.qcpUpdateFailed': {
+    id: 'Gagal memperbarui Titik Kontrol Kualitas.',
+    en: 'Failed to update Quality Control Point.',
+  },
+  'err.qc.qcpDeleteFailed': {
+    id: 'Gagal menghapus Titik Kontrol Kualitas.',
+    en: 'Failed to delete Quality Control Point.',
+  },
+  'err.qc.checkTitleProductRequired': {
+    id: 'Judul pemeriksaan dan produk wajib diisi.',
+    en: 'Inspection title and product are required.',
+  },
+  'err.qc.checkNotFound': {
+    id: 'Dokumen Pemeriksaan Kualitas tidak ditemukan.',
+    en: 'Quality Check document not found.',
+  },
+  'err.qc.checkCreateFailed': {
+    id: 'Gagal membuat Pemeriksaan Kualitas.',
+    en: 'Failed to create Quality Check.',
+  },
+  'err.qc.checkSyncFailed': {
+    id: 'Gagal menyinkronkan Pemeriksaan Kualitas.',
+    en: 'Failed to sync Quality Checks.',
+  },
+  'err.qc.checkInvalidOutcome': {
+    id: 'Hasil evaluasi QC tidak valid.',
+    en: 'Invalid QC evaluation outcome.',
+  },
+  'err.qc.checkEvaluateFailed': {
+    id: 'Gagal mengevaluasi Pemeriksaan Kualitas.',
+    en: 'Failed to evaluate Quality Check.',
+  },
+  'err.qc.alertTitleProductRequired': {
+    id: 'Judul peringatan dan produk wajib diisi.',
+    en: 'Alert title and product are required.',
+  },
+  'err.qc.alertInvalidId': {
+    id: 'ID Peringatan Kualitas tidak valid.',
+    en: 'Invalid Quality Alert ID.',
+  },
+  'err.qc.alertNotFound': {
+    id: 'Peringatan Kualitas (Quality Alert) tidak ditemukan.',
+    en: 'Quality Alert not found.',
+  },
+  'err.qc.alertCreateFailed': {
+    id: 'Gagal membuat Peringatan Kualitas.',
+    en: 'Failed to create Quality Alert.',
+  },
+  'err.qc.alertUpdateFailed': {
+    id: 'Gagal memperbarui Peringatan Kualitas.',
+    en: 'Failed to update Quality Alert.',
+  },
+  'err.qc.configSaveFailed': {
+    id: 'Gagal menyimpan konfigurasi Kualitas.',
+    en: 'Failed to save Quality configuration.',
+  },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {
