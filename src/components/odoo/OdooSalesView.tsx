@@ -1278,7 +1278,7 @@ export function OdooSalesView({
       getStatusBadge(so).label,
     ]);
     const blob = buildCsvBlob(headers, rows);
-    triggerBlobDownload(blob, `spreadsheet_sales_${new Date().toISOString().slice(0, 10)}.csv`);
+    triggerBlobDownload(blob, `${t('sales.view.expSpreadsheetFilePrefix')}_${new Date().toISOString().slice(0, 10)}.csv`);
     onNotify('ok', t('sales.view.toastSpreadsheetCsv', { n: selectedOrderList.length }));
   };
 
@@ -3306,7 +3306,15 @@ export function OdooSalesView({
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `${subMenu}_${data.activeCompany?.code || 'ERP'}_${new Date().toISOString().slice(0, 10)}.csv`;
+            const reportFileSlug =
+              subMenu === 'report_customer'
+                ? t('sales.view.rptFileCustomer')
+                : subMenu === 'report_product'
+                  ? t('sales.view.rptFileProduct')
+                  : subMenu === 'report_salesperson'
+                    ? t('sales.view.rptFileSalesperson')
+                    : t('sales.view.rptFileSales');
+            a.download = `${reportFileSlug}_${data.activeCompany?.code || 'ERP'}_${new Date().toISOString().slice(0, 10)}.csv`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -3580,7 +3588,7 @@ export function OdooSalesView({
         isOpen={showExportModal}
         moduleKey="sales"
         moduleLabel={t('sales.view.expModuleLabel')}
-        filePrefix="sale_order"
+        filePrefix={t('sales.view.expFilePrefix')}
         sheetName={t('sales.view.expSheetName')}
         fields={salesExportFields}
         builtinTemplates={salesBuiltinTemplates}

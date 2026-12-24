@@ -128,7 +128,7 @@ function buildZipStore(files: Array<{ name: string; content: string }>): Blob {
 export function buildXlsxBlob(
   headers: string[],
   rows: Array<Array<string | number>>,
-  sheetName = 'Purchase Orders'
+  sheetName = 'Sheet1'
 ): Blob {
   const safeSheet = xmlEscape(sanitizeSheetName(sheetName));
   const allRows = [headers, ...rows];

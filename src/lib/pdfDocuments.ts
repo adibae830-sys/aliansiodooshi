@@ -43,13 +43,16 @@ import {
   ActiveFormattingConfig,
   formatDate,
   formatDateTime,
-  formatIDR,
+  formatDocumentCurrency,
   formatQty,
+  getDocumentFormattingConfig,
   getStateLabel,
   INVOICE_STATE_LABEL,
   PO_STATE_LABEL,
   SO_STATE_LABEL,
 } from './format.ts';
+import { docT, translateDefaultTemplateText } from './documentI18n.ts';
+import { isExternalDocumentType } from './documentLanguage.ts';
 
 export const VALID_PRINTABLE_DOCUMENT_TYPES = [
   'sales_order',
@@ -339,6 +342,24 @@ function labelText(
   return lang === 'en' ? enText : idText;
 }
 
+function fmtMoney(amount: string | number | null | undefined, lang: PreferenceLanguage): string {
+  return formatDocumentCurrency(amount, lang);
+}
+
+function resolveEffectiveDocLang(
+  docType: string,
+  ctx: DocumentPdfRequestContext,
+  requestedLang?: PreferenceLanguage
+): PreferenceLanguage {
+  if (requestedLang === 'id' || requestedLang === 'en') {
+    return requestedLang;
+  }
+  if (isExternalDocumentType(docType)) {
+    return 'id';
+  }
+  return ctx.preferences.language === 'en' ? 'en' : 'id';
+}
+
 async function loadCompanyContextBundle(companyId: number) {
   const [companyRows, settingRows, acctCfgRows, bankRows] = await runDbTasks([
     () => db.select().from(companies).where(eq(companies.id, companyId)).limit(1),
@@ -477,13 +498,13 @@ async function buildInvoicePayload(
           expiredDate: '-',
           qty: formatQty(line.qty, fmtCfg),
           uom: sanitizePdfText(line.uom || prod?.uom || 'Unit'),
-          unitPrice: formatIDR(line.unitPrice, fmtCfg),
+          unitPrice: fmtMoney(line.unitPrice, lang),
           discount: '0%',
           tax:
             Number(line.taxRate || 0) > 0 || Number(line.taxAmount || 0) > 0
-              ? `${formatIDR(line.taxAmount, fmtCfg)} (${Number(line.taxRate || 0)}%)`
+              ? `${fmtMoney(line.taxAmount, lang)} (${Number(line.taxRate || 0)}%)`
               : '-',
-          subtotal: formatIDR(line.subtotal, fmtCfg),
+          subtotal: fmtMoney(line.subtotal, lang),
           notes: '-',
         },
       };
@@ -508,10 +529,10 @@ async function buildInvoicePayload(
             expiredDate: '-',
             qty: formatQty(pl.qtyOrdered, fmtCfg),
             uom: sanitizePdfText(pl.uom || prod?.uom || 'Unit'),
-            unitPrice: formatIDR(pl.unitCost, fmtCfg),
+            unitPrice: fmtMoney(pl.unitCost, lang),
             discount: '0%',
             tax: Number(pl.taxRate || 0) > 0 ? `${Number(pl.taxRate)}%` : '-',
-            subtotal: formatIDR(pl.subtotal, fmtCfg),
+            subtotal: fmtMoney(pl.subtotal, lang),
             notes: '-',
           },
         };
@@ -529,10 +550,10 @@ async function buildInvoicePayload(
             expiredDate: '-',
             qty: formatQty(po.qty, fmtCfg),
             uom: sanitizePdfText(poProd?.uom || 'Unit'),
-            unitPrice: formatIDR(po.unitCost, fmtCfg),
+            unitPrice: fmtMoney(po.unitCost, lang),
             discount: '0%',
-            tax: Number(inv.taxAmount || 0) > 0 ? formatIDR(inv.taxAmount, fmtCfg) : '-',
-            subtotal: formatIDR(Math.max(0, inv.amount - (inv.taxAmount || 0)), fmtCfg),
+            tax: Number(inv.taxAmount || 0) > 0 ? fmtMoney(inv.taxAmount, lang) : '-',
+            subtotal: fmtMoney(Math.max(0, inv.amount - (inv.taxAmount || 0)), lang),
             notes: '-',
           },
         },
@@ -553,10 +574,10 @@ async function buildInvoicePayload(
           expiredDate: '-',
           qty: '1',
           uom: 'Lot',
-          unitPrice: formatIDR(dpp, fmtCfg),
+          unitPrice: fmtMoney(dpp, lang),
           discount: '0%',
-          tax: Number(inv.taxAmount || 0) > 0 ? formatIDR(inv.taxAmount, fmtCfg) : '-',
-          subtotal: formatIDR(dpp, fmtCfg),
+          tax: Number(inv.taxAmount || 0) > 0 ? fmtMoney(inv.taxAmount, lang) : '-',
+          subtotal: fmtMoney(dpp, lang),
           notes: '-',
         },
       },
@@ -755,15 +776,15 @@ async function buildInvoicePayload(
     summaryLines: [
       {
         label: labelText(lang, 'Subtotal (DPP)', 'Untaxed Amount'),
-        value: formatIDR(untaxedAmount, fmtCfg),
+        value: fmtMoney(untaxedAmount, lang),
       },
       {
         label: labelText(lang, 'Pajak (PPN)', 'Tax'),
-        value: formatIDR(taxAmount, fmtCfg),
+        value: fmtMoney(taxAmount, lang),
       },
       {
         label: labelText(lang, 'Total Tagihan', 'Grand Total'),
-        value: formatIDR(totalAmount, fmtCfg),
+        value: fmtMoney(totalAmount, lang),
         bold: true,
         highlight: true,
       },
@@ -771,11 +792,11 @@ async function buildInvoicePayload(
         ? [
             {
               label: labelText(lang, 'Sudah Dibayar', 'Amount Paid'),
-              value: formatIDR(amountPaid, fmtCfg),
+              value: fmtMoney(amountPaid, lang),
             },
             {
               label: labelText(lang, 'Sisa Tagihan', 'Balance Due'),
-              value: formatIDR(residualAmount, fmtCfg),
+              value: fmtMoney(residualAmount, lang),
               bold: true,
             },
           ]
@@ -908,7 +929,7 @@ async function buildCustomerDoPayload(
     const lineSub = Math.round(Number(line.qtyDelivered || 0) * unitPrice);
     totalValue += lineSub;
     const rawExp = expiryByProductBatch.get(`${line.productId}:${line.batchNumber || ''}`) || null;
-    const desc = sanitizePdfText(prod?.name || `Produk #${line.productId}`);
+    const desc = sanitizePdfText(prod?.name || docT(lang, 'lbl.productFallback', { id: line.productId }));
     return {
       kind: 'item',
       cells: {
@@ -920,10 +941,10 @@ async function buildCustomerDoPayload(
         expiredDate: rawExp ? formatDate(rawExp, fmtCfg) : '-',
         qty: formatQty(line.qtyDelivered, fmtCfg),
         uom: sanitizePdfText(prod?.uom || 'Unit'),
-        unitPrice: unitPrice > 0 ? formatIDR(unitPrice, fmtCfg) : '-',
+        unitPrice: unitPrice > 0 ? fmtMoney(unitPrice, lang) : '-',
         discount: '-',
         tax: '-',
-        subtotal: lineSub > 0 ? formatIDR(lineSub, fmtCfg) : '-',
+        subtotal: lineSub > 0 ? fmtMoney(lineSub, lang) : '-',
         notes: sanitizePdfText(intDo ? `Ref: ${intDo.doNumber}` : '-'),
       },
     };
@@ -1068,7 +1089,7 @@ async function buildCustomerDoPayload(
         ? [
             {
               label: labelText(lang, 'Total Nilai Barang', 'Total Value'),
-              value: formatIDR(totalValue, fmtCfg),
+              value: fmtMoney(totalValue, lang),
               bold: true,
             },
           ]
@@ -1179,10 +1200,10 @@ async function buildSalesOrderPayload(
             expiredDate: '-',
             qty: formatQty(line.qtyOrdered, fmtCfg),
             uom: sanitizePdfText(line.uom || prod?.uom || 'Unit'),
-            unitPrice: formatIDR(line.unitPrice, fmtCfg),
+            unitPrice: fmtMoney(line.unitPrice, lang),
             discount: '0%',
             tax: rate > 0 ? `${rate}%` : '-',
-            subtotal: formatIDR(sub, fmtCfg),
+            subtotal: fmtMoney(sub, lang),
             notes: '-',
           },
         });
@@ -1203,16 +1224,18 @@ async function buildSalesOrderPayload(
           no: '1',
           sku: sanitizePdfText(prod?.sku || '-'),
           description: sanitizePdfText(
-            prod ? `${prod.name}${bom ? ` (${bom.code})` : ''}` : `Item Sales Order ${so.orderNumber}`
+            prod
+              ? `${prod.name}${bom ? ` (${bom.code})` : ''}`
+              : docT(lang, 'lbl.soItemFallback', { num: so.orderNumber })
           ),
           batchNumber: '-',
           expiredDate: '-',
           qty: formatQty(so.qtyOrdered, fmtCfg),
           uom: sanitizePdfText(prod?.uom || 'Unit'),
-          unitPrice: formatIDR(so.unitPrice, fmtCfg),
+          unitPrice: fmtMoney(so.unitPrice, lang),
           discount: '0%',
           tax: '-',
-          subtotal: formatIDR(untaxedTotal, fmtCfg),
+          subtotal: fmtMoney(untaxedTotal, lang),
           notes: '-',
         },
       },
@@ -1343,15 +1366,15 @@ async function buildSalesOrderPayload(
     summaryLines: [
       {
         label: labelText(lang, 'Subtotal (DPP)', 'Untaxed Amount'),
-        value: formatIDR(untaxedTotal, fmtCfg),
+        value: fmtMoney(untaxedTotal, lang),
       },
       {
         label: labelText(lang, 'Pajak (PPN)', 'Taxes'),
-        value: formatIDR(effectiveTax, fmtCfg),
+        value: fmtMoney(effectiveTax, lang),
       },
       {
         label: labelText(lang, 'Total Order', 'Grand Total'),
-        value: formatIDR(grandTotal, fmtCfg),
+        value: fmtMoney(grandTotal, lang),
         bold: true,
         highlight: true,
       },
@@ -1462,7 +1485,7 @@ async function buildInternalDoPayload(
     const prod = productMap.get(line.productId);
     const issued = Number(line.qtyIssuedActual || 0);
     const qtyShown = issued > 0 ? issued : Number(line.qtyPlanned || 0);
-    const desc = sanitizePdfText(prod?.name || `Produk #${line.productId}`);
+    const desc = sanitizePdfText(prod?.name || docT(lang, 'lbl.productFallback', { id: line.productId }));
     return {
       kind: 'item',
       cells: {
@@ -1478,7 +1501,9 @@ async function buildInternalDoPayload(
         tax: '-',
         subtotal: '-',
         notes: sanitizePdfText(
-          `${line.warehouseLocation || 'WH-SHI/FG'} · Rencana ${formatQty(line.qtyPlanned, fmtCfg)}`
+          `${line.warehouseLocation || 'WH-SHI/FG'} · ${docT(lang, 'lbl.plannedQty', {
+            qty: formatQty(line.qtyPlanned, fmtCfg),
+          })}`
         ),
       },
     };
@@ -1681,7 +1706,7 @@ async function buildDeliveryInstructionPayload(
       cells: {
         no: String(idx + 1),
         sku: sanitizePdfText(prod?.sku || '-'),
-        description: sanitizePdfText(prod?.name || `Produk #${line.productId}`),
+        description: sanitizePdfText(prod?.name || docT(lang, 'lbl.productFallback', { id: line.productId })),
         batchNumber: sanitizePdfText(line.preferredBatchNumber || '-'),
         expiredDate: '-',
         qty: formatQty(line.qtyInstructed, fmtCfg),
@@ -1878,10 +1903,10 @@ async function buildPurchaseOrderPayload(
           expiredDate: '-',
           qty: formatQty(line.qtyOrdered, fmtCfg),
           uom: sanitizePdfText(line.uom || prod?.uom || 'Unit'),
-          unitPrice: formatIDR(line.unitCost, fmtCfg),
+          unitPrice: fmtMoney(line.unitCost, lang),
           discount: '0%',
           tax: rate > 0 ? `${rate}%` : '-',
-          subtotal: formatIDR(sub, fmtCfg),
+          subtotal: fmtMoney(sub, lang),
           notes: sanitizePdfText(line.notes || '-'),
         },
       });
@@ -1897,15 +1922,15 @@ async function buildPurchaseOrderPayload(
         cells: {
           no: '1',
           sku: sanitizePdfText(prod?.sku || '-'),
-          description: sanitizePdfText(prod?.name || `Item PO ${po.poNumber}`),
+          description: sanitizePdfText(prod?.name || docT(lang, 'lbl.poItemFallback', { num: po.poNumber })),
           batchNumber: '-',
           expiredDate: '-',
           qty: formatQty(po.qty, fmtCfg),
           uom: sanitizePdfText(prod?.uom || 'Unit'),
-          unitPrice: formatIDR(po.unitCost, fmtCfg),
+          unitPrice: fmtMoney(po.unitCost, lang),
           discount: '0%',
           tax: '-',
-          subtotal: formatIDR(untaxedTotal, fmtCfg),
+          subtotal: fmtMoney(untaxedTotal, lang),
           notes: '-',
         },
       },
@@ -1971,9 +1996,9 @@ async function buildPurchaseOrderPayload(
     ],
     rows: tableRows,
     summaryLines: [
-      { label: labelText(lang, 'Subtotal (DPP)', 'Untaxed Amount'), value: formatIDR(untaxedTotal, fmtCfg) },
-      { label: labelText(lang, 'Pajak (PPN)', 'Taxes'), value: formatIDR(effectiveTax, fmtCfg) },
-      { label: labelText(lang, 'Total PO', 'Total PO'), value: formatIDR(grandTotal, fmtCfg), bold: true, highlight: true },
+      { label: labelText(lang, 'Subtotal (DPP)', 'Untaxed Amount'), value: fmtMoney(untaxedTotal, lang) },
+      { label: labelText(lang, 'Pajak (PPN)', 'Taxes'), value: fmtMoney(effectiveTax, lang) },
+      { label: labelText(lang, 'Total PO', 'Total PO'), value: fmtMoney(grandTotal, lang), bold: true, highlight: true },
     ],
     notesTitle: labelText(lang, 'Catatan Pembelian', 'Purchase Notes'),
     notesText: po.notes || null,
@@ -2055,7 +2080,14 @@ async function buildPaymentReceiptPayload(
       ? labelText(lang, 'BUKTI PENERIMAAN PEMBAYARAN', 'OFFICIAL PAYMENT RECEIPT')
       : labelText(lang, 'BUKTI PENGELUARAN KAS / BANK', 'PAYMENT VOUCHER'),
     title: labelText(lang, 'TANDA TERIMA / KWITANSI', 'PAYMENT RECEIPT'),
-    statusText: pay.state === 'posted' ? labelText(lang, 'LUNAS / TERPOSTING', 'POSTED') : pay.state,
+    statusText:
+      pay.state === 'posted'
+        ? labelText(lang, 'LUNAS / TERPOSTING', 'POSTED')
+        : pay.state === 'draft'
+          ? docT(lang, 'lbl.draft')
+          : pay.state === 'reversed'
+            ? docT(lang, 'lbl.reversed')
+            : pay.state,
     leftCardTitle: isInbound
       ? labelText(lang, 'DITERIMA DARI', 'RECEIVED FROM')
       : labelText(lang, 'DIBAYARKAN KEPADA', 'PAID TO'),
@@ -2090,10 +2122,10 @@ async function buildPaymentReceiptPayload(
       { key: 'batchNumber', label: 'Batch', ...STANDARD_COLUMN_LAYOUT.batchNumber },
       { key: 'expiredDate', label: 'Exp', ...STANDARD_COLUMN_LAYOUT.expiredDate },
       { key: 'qty', label: 'Qty', ...STANDARD_COLUMN_LAYOUT.qty },
-      { key: 'uom', label: 'Satuan', ...STANDARD_COLUMN_LAYOUT.uom },
+      { key: 'uom', label: docT(lang, 'col.uom'), ...STANDARD_COLUMN_LAYOUT.uom },
       { key: 'unitPrice', label: labelText(lang, 'Nominal', 'Amount'), ...STANDARD_COLUMN_LAYOUT.unitPrice },
-      { key: 'discount', label: 'Diskon', ...STANDARD_COLUMN_LAYOUT.discount },
-      { key: 'tax', label: 'Pajak', ...STANDARD_COLUMN_LAYOUT.tax },
+      { key: 'discount', label: docT(lang, 'col.discount'), ...STANDARD_COLUMN_LAYOUT.discount },
+      { key: 'tax', label: docT(lang, 'col.tax'), ...STANDARD_COLUMN_LAYOUT.tax },
       { key: 'subtotal', label: labelText(lang, 'Jumlah Dibayar', 'Paid Amount'), ...STANDARD_COLUMN_LAYOUT.subtotal },
       { key: 'notes', label: labelText(lang, 'Catatan', 'Notes'), ...STANDARD_COLUMN_LAYOUT.notes },
     ],
@@ -2105,17 +2137,17 @@ async function buildPaymentReceiptPayload(
           sku: sanitizePdfText(linkedInv?.invoiceNumber || pay.paymentNumber),
           description: sanitizePdfText(
             linkedInv
-              ? `Pembayaran atas dokumen ${linkedInv.invoiceNumber}`
-              : `Transaksi pembayaran ${pay.paymentNumber}`
+              ? docT(lang, 'lbl.paymentForInvoice', { num: linkedInv.invoiceNumber })
+              : docT(lang, 'lbl.paymentTrx', { num: pay.paymentNumber })
           ),
           batchNumber: '-',
           expiredDate: '-',
           qty: '1',
           uom: 'Trx',
-          unitPrice: formatIDR(pay.amount, fmtCfg),
+          unitPrice: fmtMoney(pay.amount, lang),
           discount: '0%',
           tax: '-',
-          subtotal: formatIDR(pay.amount, fmtCfg),
+          subtotal: fmtMoney(pay.amount, lang),
           notes: sanitizePdfText(pay.notes || pay.reference || '-'),
         },
       },
@@ -2123,7 +2155,7 @@ async function buildPaymentReceiptPayload(
     summaryLines: [
       {
         label: labelText(lang, 'Total Diterima / Dibayar', 'Total Paid'),
-        value: formatIDR(pay.amount, fmtCfg),
+        value: fmtMoney(pay.amount, lang),
         bold: true,
         highlight: true,
       },
@@ -2320,7 +2352,7 @@ function resolveEffectiveBankBox(
   if (!payload.bankBox && !hasOverride) return null;
 
   const bankName =
-    ftr?.bankNameOverride?.trim() || payload.bankBox?.bankName || 'Bank Perusahaan';
+    ftr?.bankNameOverride?.trim() || payload.bankBox?.bankName || docT(payload.lang, 'default.bankName');
   const accountNumber =
     ftr?.bankAccountNumberOverride?.trim() || payload.bankBox?.accountNumber || '-';
   const accountName =
@@ -2569,8 +2601,12 @@ async function renderShippingLabelPdf(
           });
         const expText = [
           expedition.carrierName || '-',
-          expedition.vehiclePlate ? `Nopol: ${expedition.vehiclePlate}` : null,
-          expedition.driverName ? `Driver: ${expedition.driverName}` : null,
+          expedition.vehiclePlate
+            ? `${docT(payload.lang, 'lbl.platePrefix')}: ${expedition.vehiclePlate}`
+            : null,
+          expedition.driverName
+            ? `${docT(payload.lang, 'lbl.driverPrefix')}: ${expedition.driverName}`
+            : null,
         ]
           .filter(Boolean)
           .join(' · ');
@@ -2603,10 +2639,17 @@ async function renderShippingLabelPdf(
           .font('Helvetica-Bold')
           .fontSize(6)
           .fillColor(accentHex)
-          .text(sanitizePdfText(ftrCfg.koliUnitLabel || 'TOTAL KOLI').toUpperCase(), kx + 4, y + 4, {
-            width: kw - 8,
-            align: 'center',
-          });
+          .text(
+            sanitizePdfText(
+              translateDefaultTemplateText(ftrCfg.koliUnitLabel, payload.lang, 'lbl.totalKoli')
+            ).toUpperCase(),
+            kx + 4,
+            y + 4,
+            {
+              width: kw - 8,
+              align: 'center',
+            }
+          );
         doc
           .font('Courier-Bold')
           .fontSize(11)
@@ -2623,8 +2666,10 @@ async function renderShippingLabelPdf(
     const itemCount = payload.rows.filter((r) => r.kind !== 'section' && r.kind !== 'note').length;
     const firstItem = payload.rows.find((r) => r.kind !== 'section' && r.kind !== 'note');
     const summaryText = firstItem
-      ? `${itemCount} item: ${firstItem.cells.description || ''}${itemCount > 1 ? ` (+${itemCount - 1} lainnya)` : ''}`
-      : `${itemCount} item`;
+      ? `${docT(payload.lang, 'lbl.itemCount', { n: itemCount })}: ${firstItem.cells.description || ''}${
+          itemCount > 1 ? ` ${docT(payload.lang, 'lbl.moreItems', { n: itemCount - 1 })}` : ''
+        }`
+      : docT(payload.lang, 'lbl.itemCount', { n: itemCount });
 
     if (y + 14 < bottomLimitY) {
       doc
@@ -2639,7 +2684,10 @@ async function renderShippingLabelPdf(
       y = doc.y + 2;
     }
 
-    const labelNote = ftrCfg.customNotes?.trim() || payload.notesText?.trim() || '';
+    const labelNote = translateDefaultTemplateText(
+      ftrCfg.customNotes?.trim() || payload.notesText?.trim() || '',
+      payload.lang
+    );
     if (labelNote && y + 12 < bottomLimitY - 6) {
       doc
         .font(resolvePdfFont('Helvetica', typo.footerStyle))
@@ -2711,9 +2759,19 @@ function drawStandardDocumentOnDoc(
       if (!cfgCol.visible) continue;
       const baseCol = payloadColMap.get(cfgCol.key);
       const layout = STANDARD_COLUMN_LAYOUT[cfgCol.key] ?? { width: 60, align: 'left' as const };
+      const rawLabel = cfgCol.label?.trim();
+      const defaultColKey = `col.${cfgCol.key}`;
+      const isDefaultIdLabel =
+        rawLabel && translateDefaultTemplateText(rawLabel, 'id') === rawLabel &&
+        translateDefaultTemplateText(rawLabel, 'en') !== rawLabel;
+      const resolvedColLabel = !rawLabel
+        ? baseCol?.label || docT(payload.lang, defaultColKey)
+        : isDefaultIdLabel
+          ? baseCol?.label || translateDefaultTemplateText(rawLabel, payload.lang)
+          : rawLabel;
       rawVisibleCols.push({
         key: cfgCol.key,
-        label: cfgCol.label?.trim() || baseCol?.label || cfgCol.key,
+        label: resolvedColLabel,
         width: baseCol?.width ?? layout.width,
         align: baseCol?.align ?? layout.align,
         mono: baseCol?.mono ?? layout.mono,
@@ -3011,7 +3069,9 @@ function drawStandardDocumentOnDoc(
         expedition.driverName
           ? `${labelText(payload.lang, 'Pengemudi', 'Driver')}: ${expedition.driverName}`
           : null,
-        expedition.trackingNumber ? `Resi/AWB: ${expedition.trackingNumber}` : null,
+        expedition.trackingNumber
+          ? `${docT(payload.lang, 'lbl.awbPrefix')}: ${expedition.trackingNumber}`
+          : null,
       ].filter(Boolean);
       doc
         .font('Helvetica-Bold')
@@ -3141,7 +3201,9 @@ function drawStandardDocumentOnDoc(
 
     const effectiveBankBox = resolveEffectiveBankBox(payload, effectiveTpl);
     const effectiveFooterNotes = [
-      ftrCfg.customNotes?.trim() ? ftrCfg.customNotes.trim() : null,
+      ftrCfg.customNotes?.trim()
+        ? translateDefaultTemplateText(ftrCfg.customNotes.trim(), payload.lang)
+        : null,
       payload.footerNote?.trim() ? payload.footerNote.trim() : null,
     ]
       .filter(Boolean)
@@ -3150,7 +3212,9 @@ function drawStandardDocumentOnDoc(
     const activeSignatures =
       sigCfg.enabled === false
         ? []
-        : sigCfg.columns.filter((s) => s.visible).map((s) => s.label);
+        : sigCfg.columns
+            .filter((s) => s.visible)
+            .map((s) => translateDefaultTemplateText(s.label, payload.lang));
 
     const summaryW = summaryLines.length > 0 ? (isNarrowPage ? 155 : 210) : 0;
     const leftInfoW = summaryW > 0 ? contentWidth - summaryW - 12 : contentWidth;
@@ -3215,7 +3279,11 @@ function drawStandardDocumentOnDoc(
         .fillColor('#0F172A')
         .text(
           sanitizePdfText(
-            `${labelText(payload.lang, 'Total Kemasan', 'Total Packages')} (${ftrCfg.koliUnitLabel || 'Koli / Karton'}):  ${koliVal}`
+            `${docT(payload.lang, 'lbl.totalPackages')} (${translateDefaultTemplateText(
+              ftrCfg.koliUnitLabel,
+              payload.lang,
+              'default.koliUnit'
+            )}):  ${koliVal}`
           ),
           leftX + 8,
           ly + 7.5,
@@ -3275,7 +3343,12 @@ function drawStandardDocumentOnDoc(
         .font('Helvetica-Bold')
         .fontSize(bodyFontPt)
         .fillColor('#334155')
-        .text(sanitizePdfText(payload.notesTitle || 'Catatan'), leftX, ly, { width: leftInfoW });
+        .text(
+          sanitizePdfText(payload.notesTitle || docT(payload.lang, 'default.notesTitle')),
+          leftX,
+          ly,
+          { width: leftInfoW }
+        );
       ly = doc.y + 2;
       doc
         .font(resolvePdfFont('Helvetica', typo.notesStyle))
@@ -3371,7 +3444,7 @@ function drawStandardDocumentOnDoc(
           .fontSize(Math.max(6.2, footerFontPt - 0.5))
           .fillColor('#64748B')
           .text(
-            labelText(payload.lang, '( Nama & Tanggal )', '( Name & Date )'),
+            docT(payload.lang, 'lbl.nameAndDate'),
             sx + 6,
             sigY + sigLineOffset + 4,
             {
@@ -3413,10 +3486,10 @@ function drawStandardDocumentOnDoc(
         );
       if (ftrCfg.showPageNumber) {
         const localIdx = i - safeStart + 1;
-        const pageLabel =
-          payload.lang === 'en'
-            ? `Page ${localIdx} of ${docPageCount}`
-            : `Halaman ${localIdx} dari ${docPageCount}`;
+        const pageLabel = docT(payload.lang, 'lbl.pageOf', {
+          page: localIdx,
+          total: docPageCount,
+        });
         doc.text(pageLabel, rightX - 105, footerY, {
           width: 105,
           align: 'right',
@@ -3529,29 +3602,21 @@ export async function renderPdfByTemplate(
 export async function generateDocumentPdf(
   type: PrintableDocumentType,
   id: number,
-  ctx: DocumentPdfRequestContext
+  ctx: DocumentPdfRequestContext,
+  requestedDocLang?: PreferenceLanguage
 ): Promise<{
   buffer: Buffer;
   filename: string;
   docNumber: string;
   ownerCompanyCode: string;
+  docLang: PreferenceLanguage;
 }> {
   if (!Number.isInteger(id) || id <= 0) {
     throw new DocumentPdfError('INVALID_DOCUMENT_ID', 400, 'ID dokumen tidak valid.');
   }
 
-  const fmtCfg: ActiveFormattingConfig = {
-    language: ctx.preferences.language === 'en' ? 'en' : 'id',
-    numberFormat:
-      ctx.preferences.numberFormat === 'en-US' || ctx.preferences.numberFormat === 'space'
-        ? ctx.preferences.numberFormat
-        : 'id-ID',
-    dateFormat:
-      ctx.preferences.dateFormat === 'YYYY-MM-DD' ||
-      ctx.preferences.dateFormat === 'DD MMM YYYY'
-        ? ctx.preferences.dateFormat
-        : 'DD/MM/YYYY',
-  };
+  const docLang = resolveEffectiveDocLang(type, ctx, requestedDocLang);
+  const fmtCfg: ActiveFormattingConfig = getDocumentFormattingConfig(docLang);
 
   let payload: PdfRenderPayload;
   switch (type) {
@@ -3602,18 +3667,21 @@ export async function generateDocumentPdf(
     filename: payload.filename,
     docNumber: payload.docNumber,
     ownerCompanyCode: payload.ownerCompany.code,
+    docLang,
   };
 }
 
 export async function generateCombinedPurchaseOrderPdf(
   poIds: number[],
   variant: 'purchase_order' | 'rfq',
-  ctx: DocumentPdfRequestContext
+  ctx: DocumentPdfRequestContext,
+  requestedDocLang?: PreferenceLanguage
 ): Promise<{
   buffer: Buffer;
   filename: string;
   count: number;
   ownerCompanyCode: string;
+  docLang: PreferenceLanguage;
 }> {
   const uniqueIds = Array.from(
     new Set(poIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
@@ -3626,18 +3694,8 @@ export async function generateCombinedPurchaseOrderPdf(
     );
   }
 
-  const fmtCfg: ActiveFormattingConfig = {
-    language: ctx.preferences.language === 'en' ? 'en' : 'id',
-    numberFormat:
-      ctx.preferences.numberFormat === 'en-US' || ctx.preferences.numberFormat === 'space'
-        ? ctx.preferences.numberFormat
-        : 'id-ID',
-    dateFormat:
-      ctx.preferences.dateFormat === 'YYYY-MM-DD' ||
-      ctx.preferences.dateFormat === 'DD MMM YYYY'
-        ? ctx.preferences.dateFormat
-        : 'DD/MM/YYYY',
-  };
+  const docLang = resolveEffectiveDocLang('purchase_order', ctx, requestedDocLang);
+  const fmtCfg: ActiveFormattingConfig = getDocumentFormattingConfig(docLang);
 
   const payloads: PdfRenderPayload[] = [];
   for (const id of uniqueIds) {
@@ -3693,31 +3751,23 @@ export async function generateCombinedPurchaseOrderPdf(
     filename,
     count: payloads.length,
     ownerCompanyCode: firstOwner.code,
+    docLang,
   };
 }
 
 export async function generateTemplateTestPdf(
   documentType: TemplateDocumentType,
   ctx: DocumentPdfRequestContext,
-  draftInput?: Record<string, unknown>
+  draftInput?: Record<string, unknown>,
+  requestedDocLang?: PreferenceLanguage
 ): Promise<{
   buffer: Buffer;
   filename: string;
   ownerCompanyCode: string;
+  docLang: PreferenceLanguage;
 }> {
-  const fmtCfg: ActiveFormattingConfig = {
-    language: ctx.preferences.language === 'en' ? 'en' : 'id',
-    numberFormat:
-      ctx.preferences.numberFormat === 'en-US' || ctx.preferences.numberFormat === 'space'
-        ? ctx.preferences.numberFormat
-        : 'id-ID',
-    dateFormat:
-      ctx.preferences.dateFormat === 'YYYY-MM-DD' ||
-      ctx.preferences.dateFormat === 'DD MMM YYYY'
-        ? ctx.preferences.dateFormat
-        : 'DD/MM/YYYY',
-  };
-  const lang = fmtCfg.language;
+  const lang = resolveEffectiveDocLang(documentType, ctx, requestedDocLang);
+  const fmtCfg: ActiveFormattingConfig = getDocumentFormattingConfig(lang);
 
   const bundle = await loadCompanyContextBundle(ctx.activeCompany.id);
   const savedTemplate = await getDocumentPrintTemplateForPdf(
@@ -3873,10 +3923,10 @@ export async function generateTemplateTestPdf(
       expiredDate: it.exp,
       qty: formatQty(it.qty, fmtCfg),
       uom: it.uom,
-      unitPrice: formatIDR(it.price, fmtCfg),
+      unitPrice: fmtMoney(it.price, lang),
       discount: it.disc,
       tax: it.tax,
-      subtotal: formatIDR(it.sub, fmtCfg),
+      subtotal: fmtMoney(it.sub, lang),
       notes: it.notes,
     },
   }));
@@ -3896,7 +3946,7 @@ export async function generateTemplateTestPdf(
     accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
     categoryLabel: docMeta.cat,
     title: docMeta.title,
-    statusText: 'TEST PRINT PREVIEW',
+    statusText: docT(lang, 'lbl.testPreviewBadge'),
     leftCardTitle: docMeta.partnerLabel,
     leftCardLines: [
       { label: labelText(lang, 'Mitra', 'Partner'), value: 'CV Barakah Grosir Herbal', bold: true },
@@ -3926,24 +3976,24 @@ export async function generateTemplateTestPdf(
     },
     totalKoli: mergedTemplate.footerConfig.defaultTotalKoli > 0 ? mergedTemplate.footerConfig.defaultTotalKoli : 6,
     columns: [
-      { key: 'no', label: 'No', ...STANDARD_COLUMN_LAYOUT.no },
-      { key: 'sku', label: 'Kode SKU', ...STANDARD_COLUMN_LAYOUT.sku },
-      { key: 'description', label: 'Nama Produk', ...STANDARD_COLUMN_LAYOUT.description },
-      { key: 'batchNumber', label: 'No. Batch', ...STANDARD_COLUMN_LAYOUT.batchNumber },
-      { key: 'expiredDate', label: 'Exp. Date', ...STANDARD_COLUMN_LAYOUT.expiredDate },
-      { key: 'qty', label: 'Qty', ...STANDARD_COLUMN_LAYOUT.qty },
-      { key: 'uom', label: 'Satuan', ...STANDARD_COLUMN_LAYOUT.uom },
-      { key: 'unitPrice', label: 'Harga Satuan', ...STANDARD_COLUMN_LAYOUT.unitPrice },
-      { key: 'discount', label: 'Diskon', ...STANDARD_COLUMN_LAYOUT.discount },
-      { key: 'tax', label: 'Pajak', ...STANDARD_COLUMN_LAYOUT.tax },
-      { key: 'subtotal', label: 'Subtotal', ...STANDARD_COLUMN_LAYOUT.subtotal },
-      { key: 'notes', label: 'Keterangan', ...STANDARD_COLUMN_LAYOUT.notes },
+      { key: 'no', label: docT(lang, 'col.no'), ...STANDARD_COLUMN_LAYOUT.no },
+      { key: 'sku', label: docT(lang, 'col.sku'), ...STANDARD_COLUMN_LAYOUT.sku },
+      { key: 'description', label: docT(lang, 'col.description'), ...STANDARD_COLUMN_LAYOUT.description },
+      { key: 'batchNumber', label: docT(lang, 'col.batchNumber'), ...STANDARD_COLUMN_LAYOUT.batchNumber },
+      { key: 'expiredDate', label: docT(lang, 'col.expiredDate'), ...STANDARD_COLUMN_LAYOUT.expiredDate },
+      { key: 'qty', label: docT(lang, 'col.qty'), ...STANDARD_COLUMN_LAYOUT.qty },
+      { key: 'uom', label: docT(lang, 'col.uom'), ...STANDARD_COLUMN_LAYOUT.uom },
+      { key: 'unitPrice', label: docT(lang, 'col.unitPrice'), ...STANDARD_COLUMN_LAYOUT.unitPrice },
+      { key: 'discount', label: docT(lang, 'col.discount'), ...STANDARD_COLUMN_LAYOUT.discount },
+      { key: 'tax', label: docT(lang, 'col.tax'), ...STANDARD_COLUMN_LAYOUT.tax },
+      { key: 'subtotal', label: docT(lang, 'col.subtotal'), ...STANDARD_COLUMN_LAYOUT.subtotal },
+      { key: 'notes', label: docT(lang, 'col.notes'), ...STANDARD_COLUMN_LAYOUT.notes },
     ],
     rows,
     summaryLines: [
-      { label: 'Subtotal (DPP)', value: formatIDR(totalUntaxed, fmtCfg) },
-      { label: 'Pajak (PPN 11%)', value: formatIDR(totalTax, fmtCfg) },
-      { label: 'Total', value: formatIDR(grandTotal, fmtCfg), bold: true, highlight: true },
+      { label: docT(lang, 'lbl.summaryUntaxed'), value: fmtMoney(totalUntaxed, lang) },
+      { label: docT(lang, 'lbl.summaryTax11'), value: fmtMoney(totalTax, lang) },
+      { label: docT(lang, 'lbl.summaryTotal'), value: fmtMoney(grandTotal, lang), bold: true, highlight: true },
     ],
     bankBox: bank
       ? {
@@ -3961,10 +4011,12 @@ export async function generateTemplateTestPdf(
           dueDateText: dueDate,
         },
     notesTitle: labelText(lang, 'Catatan Dokumen', 'Document Notes'),
-    notesText:
-      mergedTemplate.footerConfig.customNotes ||
-      'Terima kasih atas kerja sama Anda. Harap periksa kesesuaian batch saat barang diterima.',
-    signatures: mergedTemplate.signatureConfig.columns.map((s) => s.label),
+    notesText: mergedTemplate.footerConfig.customNotes
+      ? translateDefaultTemplateText(mergedTemplate.footerConfig.customNotes, lang)
+      : docT(lang, 'default.testFooterNote'),
+    signatures: mergedTemplate.signatureConfig.columns.map((s) =>
+      translateDefaultTemplateText(s.label, lang)
+    ),
     lang,
   };
 
@@ -3977,6 +4029,7 @@ export async function generateTemplateTestPdf(
     buffer,
     filename: payload.filename,
     ownerCompanyCode: bundle.company.code,
+    docLang: lang,
   };
 }
 

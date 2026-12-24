@@ -1280,6 +1280,7 @@ export function OdooStep6DeliveryPanel({
                             docType="customer_do"
                             docId={cdo.id}
                             docNumber={cdo.suratJalanNumber}
+                            partnerId={cdo.customerId}
                             variant="compact"
                             accentColor={accentColor}
                           />
@@ -1287,6 +1288,7 @@ export function OdooStep6DeliveryPanel({
                             docType="shipping_label"
                             docId={cdo.id}
                             docNumber={`LABEL-${cdo.suratJalanNumber}`}
+                            partnerId={cdo.customerId}
                             variant="compact"
                             accentColor={accentColor}
                             customLabel="Label 100×100"

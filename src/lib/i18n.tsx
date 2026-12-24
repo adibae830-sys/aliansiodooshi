@@ -1909,7 +1909,7 @@ export const ERP_I18N: I18nDictionary = {
   'sales.view.rptProductFallback': { id: 'Produk #{id}', en: 'Product #{id}' },
 
   'sales.view.expModuleLabel': { id: 'Sales Order', en: 'Sales Order' },
-  'sales.view.expSheetName': { id: 'Sales Orders', en: 'Sales Orders' },
+  'sales.view.expSheetName': { id: 'Pesanan Penjualan', en: 'Sales Orders' },
   'sales.view.expGrpOrder': { id: 'Order', en: 'Order' },
   'sales.view.expGrpCustomer': { id: 'Pelanggan', en: 'Customer' },
   'sales.view.expGrpFinance': { id: 'Keuangan', en: 'Finance' },
@@ -3099,7 +3099,7 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Purchase Order',
   },
   'purchase.view.exportSheetName': {
-    id: 'Purchase Orders',
+    id: 'Pesanan Pembelian',
     en: 'Purchase Orders',
   },
   'purchase.view.emailModalTitle': {
@@ -4074,7 +4074,7 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Manufacturing Order',
   },
   'manufacturing.view.expSheetName': {
-    id: 'Manufacturing Orders',
+    id: 'Perintah Produksi',
     en: 'Manufacturing Orders',
   },
   // Manufacturing Order Detail View (Pass 1 & Pass 2)
@@ -5754,7 +5754,7 @@ export const ERP_I18N: I18nDictionary = {
   'inventory.mfgOps.creating': { id: 'Membuat...', en: 'Creating...' },
   'inventory.mfgOps.confirmCreateMo': { id: 'Konfirmasi & Buat MO', en: 'Confirm & Create MO' },
   'inventory.mfgOps.exportLabel': { id: 'Operasi Manufaktur Gudang', en: 'Warehouse Manufacturing Operations' },
-  'inventory.mfgOps.exportSheet': { id: 'Inventory Ops', en: 'Inventory Ops' },
+  'inventory.mfgOps.exportSheet': { id: 'Operasi Gudang', en: 'Inventory Ops' },
   'inventory.mfgOps.exportLot': { id: 'Lot / Batch', en: 'Lot / Batch' },
   'inventory.mfgOps.exportQty': { id: 'Qty', en: 'Qty' },
   'inventory.mfgOps.fallbackProduct': { id: 'Produk Herbal', en: 'Herbal Product' },
@@ -7978,6 +7978,57 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Gagal menyimpan konfigurasi Kualitas.',
     en: 'Failed to save Quality configuration.',
   },
+
+  // Print / PDF document language & preview controls
+  'print.docLangLabel': { id: 'Bahasa Dokumen', en: 'Document Language' },
+  'print.docLangShort': { id: 'Bahasa:', en: 'Lang:' },
+  'print.docLangId': { id: 'Bahasa Indonesia', en: 'Indonesian (ID)' },
+  'print.docLangEn': { id: 'English (EN)', en: 'English (EN)' },
+  'print.docLangHint': {
+    id: 'Terpisah dari bahasa aplikasi. Disimpan sebagai preferensi partner.',
+    en: 'Separate from UI language. Remembered per partner.',
+  },
+  'print.printFormalTitle': { id: 'Cetak Dokumen Formal', en: 'Print Formal Document' },
+  'print.downloadFormalTitle': { id: 'Unduh PDF Formal', en: 'Download Formal PDF' },
+  'print.previewTitle': { id: 'Pratinjau Cetak Dokumen', en: 'Print Preview (Formal Document)' },
+  'print.testPreviewTitle': { id: 'Pratinjau Cetak Test PDF', en: 'Test Print PDF Preview' },
+  'print.testBtn': { id: 'Cetak Test PDF', en: 'Test Print PDF' },
+  'print.printNow': { id: 'Cetak Sekarang', en: 'Print Now' },
+  'print.downloadPdf': { id: 'Unduh PDF', en: 'Download PDF' },
+  'print.errLoadPdf': { id: 'Gagal mengunduh PDF.', en: 'Failed to download PDF.' },
+  'print.errPreparePdf': { id: 'Gagal menyiapkan dokumen PDF.', en: 'Failed to prepare print PDF.' },
+  'print.errTestPdf': { id: 'Gagal membuat test PDF.', en: 'Failed to generate test PDF.' },
+  'print.savedForPartner': {
+    id: 'Preferensi bahasa dokumen partner disimpan: {lang}',
+    en: 'Partner document language saved: {lang}',
+  },
+
+  // Export filenames & sheet names (UI language)
+  'sales.view.expFilePrefix': { id: 'pesanan_penjualan', en: 'sales_orders' },
+  'sales.view.expSpreadsheetFilePrefix': { id: 'spreadsheet_penjualan', en: 'spreadsheet_sales' },
+  'sales.view.rptFileCustomer': { id: 'laporan_pelanggan', en: 'customer_report' },
+  'sales.view.rptFileProduct': { id: 'laporan_produk', en: 'product_report' },
+  'sales.view.rptFileSalesperson': { id: 'laporan_tim_penjualan', en: 'sales_team_report' },
+  'sales.view.rptFileSales': { id: 'laporan_penjualan', en: 'sales_report' },
+  'purchase.view.exportFilePrefix': { id: 'pesanan_pembelian', en: 'purchase_orders' },
+  'purchase.view.expSpreadsheetFilePrefix': { id: 'spreadsheet_pembelian', en: 'spreadsheet_purchase' },
+  'manufacturing.view.expFilePrefix': { id: 'perintah_produksi', en: 'manufacturing_orders' },
+  'inventory.view.prExportFilePrefix': { id: 'kekurangan_pr_inventaris', en: 'inventory_pr_shortage' },
+  'inventory.view.prExportSheetName': { id: 'Kekurangan PR', en: 'PR Shortage' },
+  'inventory.mfgOps.exportFilePrefix': { id: 'operasi_manufaktur_gudang', en: 'inventory_mfg_ops' },
+  'quality.checks.exportFilePrefix': { id: 'laporan_kualitas', en: 'quality_checks' },
+  'quality.checks.exportSheetName': { id: 'Pemeriksaan QC', en: 'Quality Checks' },
+  'contacts.export.filePrefix': { id: 'kontak', en: 'contacts' },
+  'accounting.coa.exportFilePrefix': { id: 'bagan_akun', en: 'chart_of_accounts' },
+  'accounting.export.filePrefix': { id: 'jurnal_faktur_akuntansi', en: 'accounting_moves' },
+  'accounting.export.fileGl': { id: 'buku_besar', en: 'general_ledger' },
+  'accounting.export.fileTb': { id: 'neraca_saldo', en: 'trial_balance' },
+  'accounting.export.fileBs': { id: 'neraca', en: 'balance_sheet' },
+  'accounting.export.fileApAging': { id: 'umur_hutang', en: 'ap_aging' },
+  'accounting.export.fileArAging': { id: 'umur_piutang', en: 'ar_aging' },
+  'accounting.export.fileCf': { id: 'arus_kas', en: 'cash_flow' },
+  'accounting.export.filePnl': { id: 'laba_rugi', en: 'profit_and_loss' },
+  'accounting.export.csvGl.matched': { id: 'Cocok', en: 'Matched' },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {

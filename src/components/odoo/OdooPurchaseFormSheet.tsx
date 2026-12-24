@@ -946,6 +946,7 @@ export function OdooPurchaseFormSheet({
                           docType="invoice"
                           docId={existingVendorBill.id}
                           docNumber={existingVendorBill.invoiceNumber}
+                          partnerId={selectedPo.supplierId}
                           isBill
                           variant="toolbar"
                           accentColor="#714B67"
@@ -1030,6 +1031,7 @@ export function OdooPurchaseFormSheet({
                     docType="purchase_order"
                     docId={selectedPo.id}
                     docNumber={selectedPo.poNumber}
+                    partnerId={selectedPo.supplierId}
                     variant="toolbar"
                     accentColor={accentColor}
                   />

@@ -3750,7 +3750,7 @@ export function OdooManufacturingView({
         isOpen={showExportModal}
         moduleKey="manufacturing"
         moduleLabel={t('manufacturing.view.expModuleLabel')}
-        filePrefix="manufacturing_orders"
+        filePrefix={t('manufacturing.view.expFilePrefix')}
         sheetName={t('manufacturing.view.expSheetName')}
         fields={moExportFields}
         rows={filteredMos}

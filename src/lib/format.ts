@@ -4,6 +4,8 @@ import type {
   PreferenceNumberFormat,
 } from '../types/erp';
 
+export type { PreferenceLanguage };
+
 export interface ActiveFormattingConfig {
   language: PreferenceLanguage;
   numberFormat: PreferenceNumberFormat;
@@ -159,6 +161,31 @@ export function formatIDR(
     configOverride
   );
   return negative ? `-Rp ${formatted}` : `Rp ${formatted}`;
+}
+
+export function getDocumentFormattingConfig(
+  docLang: PreferenceLanguage
+): ActiveFormattingConfig {
+  return docLang === 'en'
+    ? { language: 'en', numberFormat: 'en-US', dateFormat: 'DD MMM YYYY' }
+    : { language: 'id', numberFormat: 'id-ID', dateFormat: 'DD MMM YYYY' };
+}
+
+export function formatDocumentCurrency(
+  amount: string | number | null | undefined,
+  docLang: PreferenceLanguage
+): string {
+  const num = toFiniteNumber(amount);
+  const rounded = Math.round(num);
+  const negative = rounded < 0;
+  const cfg = getDocumentFormattingConfig(docLang);
+  const formatted = formatNumber(
+    Math.abs(rounded),
+    { minDecimals: 0, maxDecimals: 0 },
+    cfg
+  );
+  const prefix = docLang === 'en' ? 'IDR' : 'Rp';
+  return negative ? `-${prefix} ${formatted}` : `${prefix} ${formatted}`;
 }
 
 export function formatQty(

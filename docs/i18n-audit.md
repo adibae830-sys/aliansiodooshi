@@ -237,6 +237,75 @@ Catatan: transfer internal di `src/db/erp.ts` yang ada adalah `receiveFgTransfer
 - **Kelompok (d)** — Akuntansi (posting, pembayaran, faktur), auth, dan akses perusahaan (`src/db/erp.ts`, `src/db/step6.ts`, `src/db/coa.ts`, `src/db/companies.ts`, `src/middleware/auth.ts`, `src/server/createApp.ts`): belum dimigrasi.
 - **Kelompok (e)** — Error umum (400 token, origin, ID perusahaan, pengaturan, seed/config, dsb. di `src/db/settings.ts`, `src/db/step8.ts`, `src/db/seed.ts`, `src/db/drizzle.config.ts`, `src/server/createApp.ts`): belum dimigrasi.
 
+## Cetak & Ekspor (Tahap 8)
+
+### Kebijakan Bahasa Dokumen
+- **Dokumen eksternal** (dikirim ke vendor/pelanggan): menggunakan **"bahasa dokumen"** (`'id' | 'en'`), **terpisah dari bahasa UI**, **default: Bahasa Indonesia (`'id'`)**. Pilihan bahasa tersedia di:
+  - `DocumentPdfActionGroup.tsx` (tombol toolbar kompak untuk dokumen eksternal dan dropdown di header modal Pratinjau Cetak yang langsung memuat ulang PDF saat diganti).
+  - `OdooPurchaseView.tsx` (modal Kirim Email PO/RFQ & cetak gabungan PO/RFQ).
+  - `DocumentPrintTemplatesPanel.tsx` (pemilih bahasa `ID`/`EN` di samping tombol **Cetak Test PDF** dan di header modal pratinjau Test PDF).
+  - Preferensi per partner diingat di `localStorage` (`shi_partner_doc_lang_v1`) melalui `src/lib/documentLanguage.ts` — catatan: tabel `partners` di `src/db/schema.ts` belum memiliki kolom `document_language`; disarankan menambahkannya bila kelak perlu sinkronisasi lintas perangkat.
+- **Dokumen internal** (`delivery_instruction`, `internal_do`, laporan operasional/akuntansi, serta seluruh ekspor XLSX/CSV): mengikuti **bahasa antarmuka (UI)** aktif (`id` / `en`).
+- **Data pengguna tidak diterjemahkan**: nama produk, nama partner, alamat, nomor dokumen, nomor lot, catatan custom, dan label kustom yang ditulis admin di template cetak tidak diterjemahkan. Label bawaan template berbahasa Indonesia otomatis diterjemahkan ke Inggris via `translateDefaultTemplateText()` (`src/lib/documentI18n.ts`) tanpa menimpa kustomisasi admin.
+
+### Aturan Format Tanggal & Angka Dokumen
+Diatur oleh `getDocumentFormattingConfig()` dan `formatDocumentCurrency()` pada `src/lib/format.ts` (tidak mengubah `formatIDR()` tampilan UI):
+- **Bahasa dokumen `id`**: tanggal `21 Des 2026` (`DD MMM YYYY`, locale `id-ID`), mata uang `Rp 1.000.000` (negatif: `-Rp 1.000.000`).
+- **Bahasa dokumen `en`**: tanggal `21 Dec 2026` (`DD MMM YYYY`, locale `en-US`), mata uang `IDR 1,000,000` (negatif: `-IDR 1,000,000`).
+
+### Daftar Template Cetak / PDF Server (`src/lib/pdfDocuments.ts`)
+Semua endpoint (`GET /api/documents/:type/:id/pdf`, `POST /api/purchase-orders/bulk-pdf`, `POST /api/document-print-templates/:documentType/test-pdf`) menerima parameter `lang` / `docLang` dan mengembalikan header `X-Document-Language`. Kamus statis berada di `src/lib/documentI18n.ts` (`DOCUMENT_PRINT_I18N`, bebas impor React agar `api/_server.cjs` tetap ringan).
+
+| Jenis Dokumen | Kode | Kategori Bahasa | Pemilih Bahasa |
+|---|---|---|---|
+| Purchase Order / RFQ (satuan & gabungan) | `purchase_order` / `rfq` | Eksternal (default `id`, ingat per supplier) | `DocumentPdfActionGroup`, modal Email/Bulk PO |
+| Quotation / Sales Order | `sales_order` | Eksternal (default `id`, ingat per customer) | `DocumentPdfActionGroup` (`OdooSalesFormSheet`) |
+| Faktur Penjualan / Maklon & Nota Kredit | `invoice` | Eksternal (default `id`, ingat per partner) | `DocumentPdfActionGroup` (`OdooAccountingView`) |
+| Tagihan Vendor (Vendor Bill) | `invoice` (`isBill`) | Eksternal (default `id`, ingat per supplier) | `DocumentPdfActionGroup` (`OdooPurchaseFormSheet`, `OdooAccountingView`) |
+| Tanda Terima Pembayaran / Kwitansi | `payment_receipt` | Eksternal (default `id`, ingat per partner) | `DocumentPdfActionGroup` (`OdooAccountingView`) |
+| Surat Jalan Pelanggan (Customer DO) | `customer_do` | Eksternal (default `id`, ingat per customer) | `DocumentPdfActionGroup` (`OdooStep6DeliveryPanel`) |
+| Label Alamat Pengiriman 100×100mm | `shipping_label` | Eksternal (default `id`, ingat per customer) | `DocumentPdfActionGroup` (`OdooStep6DeliveryPanel`) |
+| Surat Jalan Internal (Internal DO) | `internal_do` | Internal (ikuti bahasa UI) | Modal Pratinjau Cetak |
+| Instruksi Pengiriman (Delivery Instruction) | `delivery_instruction` | Internal (ikuti bahasa UI) | Modal Pratinjau Cetak |
+| Cetak Test PDF Template | semua tipe di atas | Dipilih manual (default `id`) | `DocumentPrintTemplatesPanel` |
+
+Catatan: **Laporan Produksi** belum memiliki generator PDF server tersendiri — cetak laporan produksi tersedia melalui ekspor XLSX/CSV di `OdooManufacturingView.tsx` dan tampilan cetak browser.
+
+### Daftar Tampilan Cetak Browser (`window.print()`)
+Semua tampilan berikut sudah mengikuti bahasa UI aktif melalui `t()` / `isEn`:
+1. `src/components/odoo/OdooComponentPickingSheet.tsx` (L706) — Slip transfer/picking komponen.
+2. `src/components/odoo/OdooSalesView.tsx` (L3949) — Pratinjau cetak laporan penjualan.
+3. `src/components/odoo/OdooExecutiveDashboard.tsx` (L1015, L1341) — Laporan eksekutif & intercompany.
+4. `src/components/odoo/OdooAccountingView.tsx` (L4004, L4318) — Laporan keuangan (GL, Neraca Saldo, Laba Rugi, Neraca, Umur Piutang/Hutang, Arus Kas).
+
+### Daftar Ekspor XLSX/CSV (`OdooExportDialog` & Ekspor Langsung)
+Seluruh **header kolom, nama sheet, dan nama file** mengikuti bahasa UI aktif (`id` / `en`). Default `sheetName` di `src/lib/spreadsheetExport.ts` diubah dari `'Purchase Orders'` menjadi `'Sheet1'`.
+
+**9 Instance `OdooExportDialog`:**
+| Modul / File | `filePrefix` (`id` / `en`) | `sheetName` (`id` / `en`) |
+|---|---|---|
+| Sales (`OdooSalesView.tsx`) | `pesanan_penjualan` / `sales_orders` | `Pesanan Penjualan` / `Sales Orders` |
+| Purchase (`OdooPurchaseView.tsx`) | `pesanan_pembelian` / `purchase_orders` | `Pesanan Pembelian` / `Purchase Orders` |
+| Manufacturing (`OdooManufacturingView.tsx`) | `perintah_produksi` / `manufacturing_orders` | `Perintah Produksi` / `Manufacturing Orders` |
+| Inventory PR (`OdooInventoryView.tsx`) | `kekurangan_pr_inventaris` / `inventory_pr_shortage` | `Kekurangan PR` / `PR Shortage` |
+| Inventory Mfg Ops (`OdooInventoryMfgOpsView.tsx`) | `operasi_manufaktur_gudang` / `inventory_mfg_ops` | `Operasi Gudang` / `Warehouse Operations` |
+| Quality (`OdooQualityView.tsx`) | `laporan_kualitas` / `quality_checks` | `Pemeriksaan QC` / `Quality Checks` |
+| Contacts (`OdooContactsView.tsx`) | `kontak` / `contacts` | `contacts.export.sheetName` |
+| Chart of Accounts (`OdooChartOfAccountsView.tsx`) | `bagan_akun` / `chart_of_accounts` | `accounting.coa.exportSheetName` |
+| Accounting Moves (`OdooAccountingView.tsx`) | `jurnal_faktur_akuntansi` / `accounting_moves` | `accounting.export.sheetName` |
+
+**5 Ekspor CSV Langsung:**
+1. `OdooSalesView.tsx` — Quick spreadsheet (`spreadsheet_penjualan_*.csv` / `spreadsheet_sales_*.csv`) dan laporan penjualan/pelanggan/produk/tim (`laporan_*` / `*_report`).
+2. `OdooPurchaseView.tsx` — Quick spreadsheet (`spreadsheet_pembelian_*.csv` / `spreadsheet_purchase_*.csv`).
+3. `OdooAccountingView.tsx` — Buku Besar (`buku_besar` / `general_ledger`, status `Cocok` / `Matched`), Neraca Saldo (`neraca_saldo` / `trial_balance`), Neraca (`neraca` / `balance_sheet`), Umur Hutang/Piutang (`umur_hutang`/`umur_piutang` vs `ap_aging`/`ar_aging`), Arus Kas (`arus_kas` / `cash_flow`), Laba Rugi (`laba_rugi` / `profit_and_loss`).
+4. `OdooExecutiveDashboard.tsx` — Laporan operasional (sudah berganti nama file & header dengan `isEn`).
+5. `OdooProductForecastView.tsx` — Perkiraan stok produk (sudah menggunakan `t('inventory.forecast.*')`).
+
+### Pengecualian & Catatan Tahap 8
+- `src/components/odoo/OdooAccountingView.tsx` — Nilai `r.state` mentah pada kolom status ekspor Buku Besar (`'posted'`, `'draft'`) dan kode akun/partner dipertahankan sesuai data DB; label `reconciled` (`'Cocok'` / `'Matched'`) diterjemahkan.
+- `src/components/odoo/DocumentPrintTemplatesPanel.tsx` — Live preview statis di kolom kanan masih memiliki beberapa label contoh berbahasa Indonesia/Inggris (seperti tercatat di tabel temuan awal Tahap 1); hasil **Cetak Test PDF** server-side sudah penuh mengikuti pemilih bahasa dokumen `ID`/`EN`.
+- Preferensi bahasa dokumen per partner saat ini disimpan di `localStorage` browser (`shi_partner_doc_lang_v1`) karena belum ada kolom `document_language` pada tabel `partners`.
+
 
 
 ## Sampel Temuan (maks. 5 per file)

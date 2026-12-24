@@ -41,6 +41,7 @@ import {
 import {
   ErpWorkspace,
   PoMessage,
+  PreferenceLanguage,
   PurchaseOrder,
   PurchaseOrderLine,
   SalesOrder,
@@ -55,6 +56,10 @@ import {
   PR_STATUS_LABEL,
   VENDOR_RETURN_STATUS_LABEL,
 } from '../../lib/format';
+import {
+  getDefaultDocumentLanguage,
+  savePartnerDocumentLanguage,
+} from '../../lib/documentLanguage';
 import { SkeletonCards, SkeletonTable } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
 import { translateApiError } from '../../lib/apiErrors';
@@ -150,7 +155,8 @@ interface OdooPurchaseViewProps {
   }>;
   onBulkPrintPosPdf?: (
     poIds: number[],
-    variant: 'purchase_order' | 'rfq'
+    variant: 'purchase_order' | 'rfq',
+    docLang?: PreferenceLanguage
   ) => Promise<void>;
   onOpenReceiveCmr: (receiptId: number) => void;
   onApprovePr?: (prId: number, notes?: string) => Promise<void>;
@@ -351,6 +357,7 @@ export function OdooPurchaseView({
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
+  const [bulkDocLang, setBulkDocLang] = useState<PreferenceLanguage>('id');
   const [bulkResultModal, setBulkResultModal] = useState<{
     title: string;
     summary: string;
@@ -1131,12 +1138,18 @@ export function OdooPurchaseView({
 
   const handleBulkPrint = async (variant: 'purchase_order' | 'rfq') => {
     if (!onBulkPrintPosPdf || selectedPos.length === 0) return;
+    const uniqueSuppliers = Array.from(new Set(selectedPos.map((p) => p.supplierId).filter((id) => id > 0)));
+    const targetDocLang: PreferenceLanguage =
+      uniqueSuppliers.length === 1
+        ? getDefaultDocumentLanguage('purchase_order', { partnerId: uniqueSuppliers[0], uiLanguage: language })
+        : bulkDocLang;
     setBulkBusy(variant === 'rfq' ? 'pdf_rfq' : 'pdf_po');
     setBulkNotice(null);
     try {
       await onBulkPrintPosPdf(
         selectedPos.map((p) => p.id),
-        variant
+        variant,
+        targetDocLang
       );
       setBulkNotice({
         tone: 'success',
@@ -1237,7 +1250,7 @@ export function OdooPurchaseView({
       getStateLabel(PO_STATE_LABEL, po.state, language).label,
     ]);
     const blob = buildCsvBlob(headers, rows);
-    triggerBlobDownload(blob, `spreadsheet_purchase_${new Date().toISOString().slice(0, 10)}.csv`);
+    triggerBlobDownload(blob, `${t('purchase.view.expSpreadsheetFilePrefix')}_${new Date().toISOString().slice(0, 10)}.csv`);
     setBulkNotice({
       tone: 'success',
       text: t('purchase.view.csvExportedNotice', { n: selectedPos.length }),
@@ -1360,6 +1373,12 @@ export function OdooPurchaseView({
 
   const handleOpenPoEmailModal = () => {
     const nums = selectedPos.map((p) => p.poNumber).join(', ');
+    const uniqueSuppliers = Array.from(new Set(selectedPos.map((p) => p.supplierId).filter((id) => id > 0)));
+    setBulkDocLang(
+      uniqueSuppliers.length === 1
+        ? getDefaultDocumentLanguage('purchase_order', { partnerId: uniqueSuppliers[0], uiLanguage: language })
+        : 'id'
+    );
     setEmailSubject(t('purchase.view.emailSubjectDefault', { docs: nums }));
     setEmailBody(t('purchase.view.emailBodyDefault', { docs: nums, buyer: buyerName }));
     setShowEmailModal(true);
@@ -1367,6 +1386,8 @@ export function OdooPurchaseView({
 
   const handleConfirmSendPoEmail = async () => {
     const rfqsToMarkSent = markSentEligiblePos;
+    const uniqueSuppliers = Array.from(new Set(selectedPos.map((p) => p.supplierId).filter((id) => id > 0)));
+    uniqueSuppliers.forEach((sid) => savePartnerDocumentLanguage(sid, bulkDocLang));
     setBulkBusy('email');
     try {
       for (const po of rfqsToMarkSent) {
@@ -4207,7 +4228,7 @@ export function OdooPurchaseView({
         isOpen={showExportModal}
         moduleKey="purchase"
         moduleLabel={t('purchase.view.exportModuleLabel')}
-        filePrefix="purchase_orders"
+        filePrefix={t('purchase.view.exportFilePrefix')}
         sheetName={t('purchase.view.exportSheetName')}
         fields={poExportFields}
         legacyTemplateKeys={['shi_po_export_templates_v1']}
@@ -4271,6 +4292,24 @@ export function OdooPurchaseView({
                   onChange={(e) => setEmailSubject(e.target.value)}
                   className="w-full px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded focus:outline-none focus:border-[#017E84]"
                 />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  {t('print.docLangLabel')}
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={bulkDocLang}
+                    onChange={(e) => setBulkDocLang(e.target.value === 'en' ? 'en' : 'id')}
+                    className="px-3 py-1.5 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded focus:outline-none focus:border-[#017E84]"
+                  >
+                    <option value="id">{t('print.docLangId')}</option>
+                    <option value="en">{t('print.docLangEn')}</option>
+                  </select>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('print.docLangHint')}
+                  </span>
+                </div>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">

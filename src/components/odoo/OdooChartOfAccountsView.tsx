@@ -1215,7 +1215,7 @@ export function OdooChartOfAccountsView({
         isOpen={showExportModal}
         moduleKey="coa"
         moduleLabel={t('accounting.coa.title')}
-        filePrefix="bagan_akun"
+        filePrefix={t('accounting.coa.exportFilePrefix')}
         sheetName={t('accounting.coa.exportSheetName')}
         fields={coaExportFields}
         rows={filteredAccounts}

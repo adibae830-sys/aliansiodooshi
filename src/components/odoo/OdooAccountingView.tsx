@@ -1494,7 +1494,7 @@ export function OdooAccountingView({
     const stamp = `${reportDateFrom}_${reportDateTo}`;
     if (subMenu === 'general_ledger' || subMenu === 'journal_items' || subMenu === 'partner_ledger') {
       downloadCsvFile(
-        `${compCode}_buku_besar_${stamp}.csv`,
+        `${compCode}_${t('accounting.export.fileGl')}_${stamp}.csv`,
         [
           t('common.date'),
           t('accounting.export.csvGl.journalNo'),
@@ -1513,14 +1513,14 @@ export function OdooAccountingView({
           r.label,
           r.debit,
           r.credit,
-          r.reconciled ? 'Matched' : r.state,
+          r.reconciled ? t('accounting.export.csvGl.matched') : r.state,
         ])
       );
       return;
     }
     if (subMenu === 'trial_balance') {
       downloadCsvFile(
-        `${compCode}_neraca_saldo_${stamp}.csv`,
+        `${compCode}_${t('accounting.export.fileTb')}_${stamp}.csv`,
         [
           t('accounting.coa.field.code'),
           t('accounting.coa.col.name'),
@@ -1551,7 +1551,7 @@ export function OdooAccountingView({
         ...effectiveBalanceSheet.equityRows.map((r) => [t('accounting.export.csvBs.equity'), r.code, r.name, r.balance]),
       ];
       downloadCsvFile(
-        `${compCode}_neraca_${reportDateTo}.csv`,
+        `${compCode}_${t('accounting.export.fileBs')}_${reportDateTo}.csv`,
         [
           t('accounting.export.csvBs.category'),
           t('accounting.coa.col.code'),
@@ -1569,7 +1569,7 @@ export function OdooAccountingView({
     ) {
       const aging = subMenu === 'aged_payable' ? effectiveApAging : effectiveArAging;
       downloadCsvFile(
-        `${compCode}_${subMenu === 'aged_payable' ? 'ap_aging' : 'ar_aging'}_${reportDateTo}.csv`,
+        `${compCode}_${subMenu === 'aged_payable' ? t('accounting.export.fileApAging') : t('accounting.export.fileArAging')}_${reportDateTo}.csv`,
         [
           t('accounting.export.partner'),
           t('accounting.export.csvAging.intercompany'),
@@ -1595,7 +1595,7 @@ export function OdooAccountingView({
     }
     if (subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') {
       downloadCsvFile(
-        `${compCode}_arus_kas_${stamp}.csv`,
+        `${compCode}_${t('accounting.export.fileCf')}_${stamp}.csv`,
         [
           t('common.date'),
           t('accounting.export.csvCf.journal'),
@@ -1630,7 +1630,7 @@ export function OdooAccountingView({
       [t('accounting.export.csvPnl.summary'), '', t('accounting.export.csvPnl.netProfit'), effectiveProfitAndLoss.netProfit],
     ];
     downloadCsvFile(
-      `${compCode}_laba_rugi_${stamp}.csv`,
+      `${compCode}_${t('accounting.export.filePnl')}_${stamp}.csv`,
       [
         t('accounting.export.csvPnl.group'),
         t('accounting.coa.col.code'),
@@ -2812,6 +2812,7 @@ export function OdooAccountingView({
                               docType="payment_receipt"
                               docId={pay.id}
                               docNumber={pay.paymentNumber}
+                              partnerId={pay.partnerId}
                               variant="compact"
                               accentColor={accentColor}
                               hideDownloadButton
@@ -3117,6 +3118,7 @@ export function OdooAccountingView({
                         docType="invoice"
                         docId={selectedInv.id}
                         docNumber={selectedInv.invoiceNumber}
+                        partnerId={selectedInv.partnerId}
                         isBill={
                           selectedInv.moveType === 'in_bill' ||
                           selectedInv.moveType === 'in_refund'
@@ -3608,6 +3610,7 @@ export function OdooAccountingView({
                                 docType="payment_receipt"
                                 docId={p.id}
                                 docNumber={p.paymentNumber}
+                                partnerId={p.partnerId}
                                 variant="compact"
                                 accentColor={accentColor}
                                 hideDownloadButton
@@ -6178,7 +6181,7 @@ export function OdooAccountingView({
         isOpen={showMoveExportModal}
         moduleKey="accounting"
         moduleLabel={t('accounting.export.moduleLabel')}
-        filePrefix="accounting_moves"
+        filePrefix={t('accounting.export.filePrefix')}
         sheetName={t('accounting.export.sheetName')}
         fields={accountingExportFields}
         rows={moveListForMenu}

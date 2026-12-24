@@ -3443,8 +3443,8 @@ export function OdooQualityView({
         isOpen={showExportModal}
         moduleKey="quality"
         moduleLabel={t('quality.checks.exportModuleLabel')}
-        filePrefix="laporan_kualitas"
-        sheetName="Quality Checks"
+        filePrefix={t('quality.checks.exportFilePrefix')}
+        sheetName={t('quality.checks.exportSheetName')}
         fields={checkExportFields}
         rows={filteredChecks}
         selectedRows={selectedChecks}

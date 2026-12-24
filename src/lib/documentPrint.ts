@@ -109,7 +109,7 @@ export async function fetchDocumentPdfBlob(
   type: PrintableDocumentType,
   id: number,
   getToken: () => Promise<string | null>,
-  options?: { download?: boolean; fallbackDocNumber?: string }
+  options?: { download?: boolean; fallbackDocNumber?: string; lang?: 'id' | 'en' }
 ): Promise<{ blob: Blob; filename: string }> {
   const token = await getToken();
   const activeId = getActiveCompanyHeaderId();
@@ -123,11 +123,15 @@ export async function fetchDocumentPdfBlob(
   };
 
   const dl = options?.download ? '1' : '0';
-  const res = await fetch(`/api/documents/${encodeURIComponent(type)}/${id}/pdf?download=${dl}`, {
-    method: 'GET',
-    credentials: 'include',
-    headers,
-  });
+  const langParam = options?.lang ? `&lang=${encodeURIComponent(options.lang)}` : '';
+  const res = await fetch(
+    `/api/documents/${encodeURIComponent(type)}/${id}/pdf?download=${dl}${langParam}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+    }
+  );
 
   if (!res.ok) {
     const errPayload = await res.json().catch(() => ({}));
@@ -150,7 +154,8 @@ export async function fetchDocumentPdfBlob(
 export async function fetchTemplateTestPdfBlob(
   documentType: string,
   getToken: () => Promise<string | null>,
-  draftPayload?: Record<string, unknown>
+  draftPayload?: Record<string, unknown>,
+  docLang?: 'id' | 'en'
 ): Promise<{ blob: Blob; filename: string }> {
   const token = await getToken();
   const activeId = getActiveCompanyHeaderId();
@@ -164,13 +169,17 @@ export async function fetchTemplateTestPdfBlob(
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 
+  const langParam = docLang ? `?lang=${encodeURIComponent(docLang)}` : '';
   const res = await fetch(
-    `/api/document-print-templates/${encodeURIComponent(documentType)}/test-pdf`,
+    `/api/document-print-templates/${encodeURIComponent(documentType)}/test-pdf${langParam}`,
     {
       method: 'POST',
       credentials: 'include',
       headers,
-      body: JSON.stringify(draftPayload ?? {}),
+      body: JSON.stringify({
+        ...(draftPayload ?? {}),
+        ...(docLang ? { docLang } : {}),
+      }),
     }
   );
 

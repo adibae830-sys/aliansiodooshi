@@ -42,7 +42,7 @@ import {
 import { formatDate, formatIDR, formatQty } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { buildDocumentQrMatrix } from '../../lib/qrMatrix';
-import { ErpWorkspace } from '../../types/erp';
+import type { ErpWorkspace, PreferenceLanguage } from '../../types/erp';
 
 interface DocumentPrintTemplatesPanelProps {
   data: ErpWorkspace;
@@ -363,6 +363,7 @@ export function DocumentPrintTemplatesPanel({
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [testingPdf, setTestingPdf] = useState(false);
+  const [testDocLang, setTestDocLang] = useState<PreferenceLanguage>('id');
   const [dirty, setDirty] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{
     type: 'success' | 'error';
@@ -567,8 +568,9 @@ export function DocumentPrintTemplatesPanel({
     }
   };
 
-  const handleTestPdf = async () => {
+  const handleTestPdf = async (langOverride?: PreferenceLanguage) => {
     if (!companyId || testingPdf) return;
+    const targetLang = langOverride ?? testDocLang;
     setTestingPdf(true);
     setStatusMsg(null);
     try {
@@ -586,7 +588,8 @@ export function DocumentPrintTemplatesPanel({
           footerConfig: draft.footerConfig,
           tableConfig: draft.tableConfig,
           signatureConfig: draft.signatureConfig,
-        }
+        },
+        targetLang
       );
       const blobUrl = URL.createObjectURL(blob);
       setTestPreviewModal((prev) => {
@@ -596,13 +599,7 @@ export function DocumentPrintTemplatesPanel({
     } catch (err) {
       setStatusMsg({
         type: 'error',
-        text: translateApiError(
-          err,
-          t,
-          isEn
-            ? 'Failed to generate test PDF.'
-            : 'Gagal membuat test PDF.'
-        ),
+        text: translateApiError(err, t, t('print.errTestPdf')),
       });
     } finally {
       setTestingPdf(false);
@@ -1728,19 +1725,31 @@ export function DocumentPrintTemplatesPanel({
                 {isEn ? 'Real-time Print Preview' : 'Pratinjau Cetak'}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={testingPdf || loading}
-              onClick={() => void handleTestPdf()}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-emerald-500 text-emerald-700 hover:bg-emerald-50 rounded inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-            >
-              {testingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Printer className="w-3.5 h-3.5" />
-              )}
-              <span>{isEn ? 'Test Print PDF' : 'Cetak Test PDF'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <select
+                value={testDocLang}
+                onChange={(e) => setTestDocLang(e.target.value === 'en' ? 'en' : 'id')}
+                aria-label={t('print.docLangLabel')}
+                title={t('print.docLangLabel')}
+                className="px-2 py-1.5 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 rounded focus:outline-none"
+              >
+                <option value="id">ID</option>
+                <option value="en">EN</option>
+              </select>
+              <button
+                type="button"
+                disabled={testingPdf || loading}
+                onClick={() => void handleTestPdf()}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-emerald-500 text-emerald-700 hover:bg-emerald-50 rounded inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                {testingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
+                <span>{t('print.testBtn')}</span>
+              </button>
+            </div>
           </div>
 
           {/* Paper Canvas */}
@@ -2312,13 +2321,32 @@ export function DocumentPrintTemplatesPanel({
             <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 truncate">
-                  {isEn ? 'Test Print PDF Preview' : 'Pratinjau Cetak Test PDF'} — {activeCoProfile.code}
+                  {t('print.testPreviewTitle')} — {activeCoProfile.code}
                 </h3>
                 <p className="text-[11px] font-mono text-slate-500 truncate">
                   {testPreviewModal.filename}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white border border-slate-300 rounded text-slate-700">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {t('print.docLangShort')}
+                  </span>
+                  <select
+                    value={testDocLang}
+                    disabled={testingPdf}
+                    onChange={(e) => {
+                      const nextLang: PreferenceLanguage = e.target.value === 'en' ? 'en' : 'id';
+                      setTestDocLang(nextLang);
+                      void handleTestPdf(nextLang);
+                    }}
+                    aria-label={t('print.docLangLabel')}
+                    className="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer"
+                  >
+                    <option value="id">{t('print.docLangId')}</option>
+                    <option value="en">{t('print.docLangEn')}</option>
+                  </select>
+                </label>
                 <button
                   type="button"
                   onClick={() =>
@@ -2327,7 +2355,7 @@ export function DocumentPrintTemplatesPanel({
                   className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Download PDF' : 'Unduh PDF'}</span>
+                  <span>{t('print.downloadPdf')}</span>
                 </button>
                 <button
                   type="button"
@@ -2342,7 +2370,7 @@ export function DocumentPrintTemplatesPanel({
                   style={{ backgroundColor: previewAccent }}
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Print Now' : 'Cetak Sekarang'}</span>
+                  <span>{t('print.printNow')}</span>
                 </button>
                 <button
                   type="button"

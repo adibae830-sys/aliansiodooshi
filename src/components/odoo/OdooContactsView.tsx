@@ -384,7 +384,7 @@ export function OdooContactsView({
         isOpen={showExportModal}
         moduleKey="contacts"
         moduleLabel={t('contacts.title.all')}
-        filePrefix="contacts"
+        filePrefix={t('contacts.export.filePrefix')}
         sheetName={t('contacts.export.sheetName')}
         fields={contactExportFields}
         rows={filtered}

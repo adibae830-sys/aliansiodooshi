@@ -1774,7 +1774,7 @@ export function OdooInventoryMfgOpsView({
         isOpen={showExportModal}
         moduleKey="inventory"
         moduleLabel={t('inventory.mfgOps.exportLabel')}
-        filePrefix="inventory_mfg_ops"
+        filePrefix={t('inventory.mfgOps.exportFilePrefix')}
         sheetName={t('inventory.mfgOps.exportSheet')}
         fields={mfgOpsExportFields}
         rows={filteredRows}

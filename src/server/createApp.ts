@@ -3194,20 +3194,28 @@ export function createApiApp(): express.Express {
             .json({ error: 'Pilih minimal satu Purchase Order untuk dicetak.' });
         }
         const variant = req.body?.variant === 'rfq' ? 'rfq' : 'purchase_order';
+        const rawDocLang = req.body?.docLang ?? req.query?.lang;
+        const requestedDocLang =
+          rawDocLang === 'en' || rawDocLang === 'id' ? rawDocLang : undefined;
         const prefs = await getUserPreferences(req.dbUser!.id);
-        const result = await generateCombinedPurchaseOrderPdf(poIds, variant, {
-          workspaceUserId: req.workspaceUserId!,
-          actorUserId: req.dbUser!.id,
-          activeCompany: req.activeCompany!,
-          allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
-          allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
-          userRole: req.dbUser!.role,
-          preferences: {
-            language: prefs.language,
-            numberFormat: prefs.numberFormat,
-            dateFormat: prefs.dateFormat,
+        const result = await generateCombinedPurchaseOrderPdf(
+          poIds,
+          variant,
+          {
+            workspaceUserId: req.workspaceUserId!,
+            actorUserId: req.dbUser!.id,
+            activeCompany: req.activeCompany!,
+            allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
+            allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
+            userRole: req.dbUser!.role,
+            preferences: {
+              language: prefs.language,
+              numberFormat: prefs.numberFormat,
+              dateFormat: prefs.dateFormat,
+            },
           },
-        });
+          requestedDocLang
+        );
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(
           'Content-Disposition',
@@ -3216,6 +3224,7 @@ export function createApiApp(): express.Express {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Document-Count', String(result.count));
         res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        res.setHeader('X-Document-Language', result.docLang);
         return res.status(200).send(result.buffer);
       } catch (error: unknown) {
         if (error instanceof DocumentPdfError) {
@@ -5435,6 +5444,8 @@ export function createApiApp(): express.Express {
           });
         }
 
+        const rawLang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
+        const requestedDocLang = rawLang === 'en' || rawLang === 'id' ? rawLang : undefined;
         const prefs = await getUserPreferences(req.dbUser!.id);
         const result = await generateDocumentPdf(
           rawType as PrintableDocumentType,
@@ -5451,7 +5462,8 @@ export function createApiApp(): express.Express {
               numberFormat: prefs.numberFormat,
               dateFormat: prefs.dateFormat,
             },
-          }
+          },
+          requestedDocLang
         );
 
         const isDownload = req.query.download === '1' || req.query.download === 'true';
@@ -5462,6 +5474,7 @@ export function createApiApp(): express.Express {
         );
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        res.setHeader('X-Document-Language', result.docLang);
         return res.status(200).send(result.buffer);
       } catch (error: unknown) {
         if (error instanceof DocumentPdfError) {
@@ -5611,6 +5624,9 @@ export function createApiApp(): express.Express {
           req.body && typeof req.body === 'object' && !Array.isArray(req.body)
             ? (req.body as Record<string, unknown>)
             : undefined;
+        const rawDocLang = req.query.lang ?? draftInput?.docLang;
+        const requestedDocLang =
+          rawDocLang === 'en' || rawDocLang === 'id' ? rawDocLang : undefined;
 
         const result = await generateTemplateTestPdf(
           docType,
@@ -5627,13 +5643,15 @@ export function createApiApp(): express.Express {
               dateFormat: prefs.dateFormat,
             },
           },
-          draftInput
+          draftInput,
+          requestedDocLang
         );
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${result.filename}"`);
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        res.setHeader('X-Document-Language', result.docLang);
         return res.status(200).send(result.buffer);
       } catch (error: unknown) {
         if (error instanceof DocumentPrintTemplateError || error instanceof DocumentPdfError) {

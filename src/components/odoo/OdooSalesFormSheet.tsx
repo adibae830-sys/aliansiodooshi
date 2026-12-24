@@ -1190,6 +1190,7 @@ export function OdooSalesFormSheet({
                   docType="sales_order"
                   docId={selectedSo.id}
                   docNumber={selectedSo.orderNumber}
+                  partnerId={selectedSo.clientId}
                   variant="toolbar"
                   accentColor={accentColor}
                 />
@@ -1432,6 +1433,7 @@ export function OdooSalesFormSheet({
                   docType="sales_order"
                   docId={selectedSo.id}
                   docNumber={selectedSo.orderNumber}
+                  partnerId={selectedSo.clientId}
                   variant="toolbar"
                   accentColor={accentColor}
                 />

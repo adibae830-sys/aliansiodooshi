@@ -3307,8 +3307,8 @@ export function OdooInventoryView({
         isOpen={showPrExportModal}
         moduleKey="inventory"
         moduleLabel={t('inventory.view.prExportLabel')}
-        filePrefix="inventory_pr_shortage"
-        sheetName="PR Shortage"
+        filePrefix={t('inventory.view.prExportFilePrefix')}
+        sheetName={t('inventory.view.prExportSheetName')}
         fields={prExportFields}
         rows={filteredPrsForSelection}
         selectedRows={selectedPrRowsForExport}

@@ -4623,13 +4623,13 @@ export default function App() {
                 }
                 return res;
               }}
-              onBulkPrintPosPdf={async (poIds, variant) => {
+              onBulkPrintPosPdf={async (poIds, variant, docLang) => {
                 const { blob, filename } = await apiDownloadBlob(
                   '/api/purchase-orders/bulk-pdf',
                   getToken,
                   {
                     method: 'POST',
-                    body: JSON.stringify({ poIds, variant }),
+                    body: JSON.stringify({ poIds, variant, ...(docLang ? { docLang } : {}) }),
                   }
                 );
                 const fallbackName =
