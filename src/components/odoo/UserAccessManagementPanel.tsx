@@ -14,6 +14,7 @@ import { CompanyProfile, RegisteredCompanyUser } from '../../types/erp';
 import type { SettingsSubMenu, UserCompanyAssignmentDraft } from './OdooSettingsView';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards } from '../ui/Skeleton';
+import { useI18n } from '../../lib/i18n';
 
 export interface RolePresetMeta {
   label: string;
@@ -32,28 +33,28 @@ export interface ModuleColumnActionMap {
 
 type GranularColumnKey = keyof ModuleColumnActionMap;
 
-const GRANULAR_COLUMNS: Array<{ key: GranularColumnKey; label: string }> = [
-  { key: 'view', label: 'Lihat' },
-  { key: 'create', label: 'Tambah' },
-  { key: 'edit', label: 'Edit' },
-  { key: 'delete', label: 'Hapus' },
-  { key: 'approve', label: 'Approve' },
+const GRANULAR_COLUMNS: Array<{ key: GranularColumnKey; labelKey: string }> = [
+  { key: 'view', labelKey: 'access.col.view' },
+  { key: 'create', labelKey: 'access.col.create' },
+  { key: 'edit', labelKey: 'access.col.edit' },
+  { key: 'delete', labelKey: 'access.col.delete' },
+  { key: 'approve', labelKey: 'access.col.approve' },
 ];
 
 const MATRIX_MODULES_ORDER: Array<{
   key: string;
-  defaultLabel: string;
+  labelKey: string;
   manufacturingOnly?: boolean;
 }> = [
-  { key: 'sales', defaultLabel: 'Sales & Marketing' },
-  { key: 'inventory', defaultLabel: 'Inventaris & Gudang' },
-  { key: 'manufacturing', defaultLabel: 'Manufaktur & Produksi', manufacturingOnly: true },
-  { key: 'invoicing', defaultLabel: 'Akuntansi' },
-  { key: 'contacts', defaultLabel: 'Kontak' },
-  { key: 'purchase', defaultLabel: 'Pembelian & Vendor' },
-  { key: 'quality', defaultLabel: 'Quality Control (QC)', manufacturingOnly: true },
-  { key: 'shopfloor', defaultLabel: 'Shop Floor', manufacturingOnly: true },
-  { key: 'settings', defaultLabel: 'Pengaturan Sistem' },
+  { key: 'sales', labelKey: 'access.mod.sales' },
+  { key: 'inventory', labelKey: 'access.mod.inventory' },
+  { key: 'manufacturing', labelKey: 'access.mod.manufacturing', manufacturingOnly: true },
+  { key: 'invoicing', labelKey: 'access.mod.invoicing' },
+  { key: 'contacts', labelKey: 'access.mod.contacts' },
+  { key: 'purchase', labelKey: 'access.mod.purchase' },
+  { key: 'quality', labelKey: 'access.mod.quality', manufacturingOnly: true },
+  { key: 'shopfloor', labelKey: 'access.mod.shopfloor', manufacturingOnly: true },
+  { key: 'settings', labelKey: 'access.mod.settings' },
 ];
 
 /**
@@ -129,18 +130,32 @@ const MODULE_GRANULAR_MAP: Record<string, ModuleColumnActionMap> = {
 
 const TRADING_EXCLUDED_MODULES = new Set(['manufacturing', 'quality', 'shopfloor']);
 
-const STANDARD_DEPARTMENTS = [
-  'Sales & Maklon',
-  'Purchasing & Vendor',
-  'Produksi & Shop Floor',
-  'Produksi (Leader)',
-  'Quality Control / QA',
-  'Gudang Fisik SHI',
-  'Keuangan & Pajak',
-  'Operasional',
-  'Administrator',
-  'Menunggu Penempatan',
-];
+const DEPARTMENT_LABEL_KEYS: Record<string, string> = {
+  'Sales & Maklon': 'access.dept.sales',
+  'Purchasing & Vendor': 'access.dept.purchasing',
+  'Produksi & Shop Floor': 'access.dept.production',
+  'Produksi (Leader)': 'access.dept.productionLead',
+  'Quality Control / QA': 'access.dept.qc',
+  'Gudang Fisik SHI': 'access.dept.warehouse',
+  'Keuangan & Pajak': 'access.dept.finance',
+  Operasional: 'access.dept.operations',
+  Administrator: 'access.dept.admin',
+  'Menunggu Penempatan': 'access.dept.unassigned',
+};
+
+const ROLE_LABEL_KEYS: Record<string, string> = {
+  sales: 'access.role.sales',
+  purchasing: 'access.role.purchasing',
+  manufacturing: 'access.role.manufacturing',
+  production_leader: 'access.role.production_leader',
+  qc: 'access.role.qc',
+  warehouse: 'access.role.warehouse',
+  accounting: 'access.role.accounting',
+  staff: 'access.role.staff',
+  admin: 'access.role.admin',
+};
+
+const STANDARD_DEPARTMENTS = Object.keys(DEPARTMENT_LABEL_KEYS);
 
 function getInitials(nameOrEmail: string): string {
   const clean = nameOrEmail.trim();
@@ -286,6 +301,11 @@ export function UserAccessManagementPanel({
   onOpenNewMemberForm,
   onChangeSubMenu,
 }: UserAccessManagementPanelProps) {
+  const { t } = useI18n();
+  const getDeptLabel = (dept: string) =>
+    DEPARTMENT_LABEL_KEYS[dept] ? t(DEPARTMENT_LABEL_KEYS[dept]) : dept;
+  const getRoleLabel = (roleKey: string, fallback?: string) =>
+    ROLE_LABEL_KEYS[roleKey] ? t(ROLE_LABEL_KEYS[roleKey]) : fallback || roleKey;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(activeCompanyId);
@@ -320,16 +340,20 @@ export function UserAccessManagementPanel({
     return sortedUsers.filter((u) => {
       const name = (u.displayName || u.email.split('@')[0]).toLowerCase();
       const email = u.email.toLowerCase();
-      const roleLabel = (jobDeskPresets[u.role]?.label || u.role || '').toLowerCase();
+      const rawRoleLabel = (jobDeskPresets[u.role]?.label || u.role || '').toLowerCase();
+      const trRoleLabel = getRoleLabel(u.role, jobDeskPresets[u.role]?.label).toLowerCase();
       const dept = (u.department || '').toLowerCase();
+      const trDept = getDeptLabel(u.department || '').toLowerCase();
       return (
         name.includes(q) ||
         email.includes(q) ||
-        roleLabel.includes(q) ||
-        dept.includes(q)
+        rawRoleLabel.includes(q) ||
+        trRoleLabel.includes(q) ||
+        dept.includes(q) ||
+        trDept.includes(q)
       );
     });
-  }, [sortedUsers, searchQuery, jobDeskPresets]);
+  }, [sortedUsers, searchQuery, jobDeskPresets, t]);
 
   // Keep selected user synced
   useEffect(() => {
@@ -608,7 +632,7 @@ export function UserAccessManagementPanel({
 
     setShowCopyMenu(false);
     setInlineNotice(
-      `Izin disalin dari ${sourceCo.code} (${sourceCo.shortName}). Klik "Simpan Perubahan Akses" untuk menerapkan.`
+      t('access.matrix.copiedNotice', { code: sourceCo.code, name: sourceCo.shortName })
     );
   };
 
@@ -676,7 +700,7 @@ export function UserAccessManagementPanel({
       ) {
         await onUpdateUserCompanies(selectedUser.id, assignments);
       }
-      setInlineNotice('Perubahan akses berhasil disimpan.');
+      setInlineNotice(t('access.notice.saved'));
     } finally {
       setSavingAllForUserId(null);
     }
@@ -693,7 +717,7 @@ export function UserAccessManagementPanel({
         department: effectiveDepartment,
         allowedModules: [],
       });
-      setInlineNotice('Akses akun dikunci.');
+      setInlineNotice(t('access.notice.locked'));
     } finally {
       setSavingAllForUserId(null);
     }
@@ -739,17 +763,17 @@ export function UserAccessManagementPanel({
       <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3.5 w-full min-w-0">
         <div>
           <h2 className="text-base font-bold text-slate-900">
-            Daftar Akun Tim ({registeredUsers.length})
+            {t('access.list.title', { count: registeredUsers.length })}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Kelola pengguna &amp; hak akses tim
+            {t('access.list.subtitle')}
           </p>
         </div>
 
         <OdooSearchBar
           search={searchQuery}
           onSearchChange={setSearchQuery}
-          placeholder="Cari akun tim, email, peran, atau departemen..."
+          placeholder={t('access.list.searchPlaceholder')}
           showFilters={false}
           showGroupBy={false}
           showFavorites={false}
@@ -770,8 +794,8 @@ export function UserAccessManagementPanel({
                 : u.displayName || u.email.split('@')[0];
             const roleDisplay =
               u.id === currentUserId && u.role === 'admin'
-                ? 'Administrator Utama'
-                : jobDeskPresets[u.role]?.label || u.role || 'Staff';
+                ? t('access.role.primaryAdmin')
+                : getRoleLabel(u.role, jobDeskPresets[u.role]?.label) || t('access.role.staffFallback');
 
             const userMatrix = companyMatrixDrafts[u.id] || {};
             const activeModsCount =
@@ -806,11 +830,11 @@ export function UserAccessManagementPanel({
                   </span>
                   {isPending ? (
                     <span className="shrink-0 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 whitespace-nowrap">
-                      Menunggu
+                      {t('access.status.pending')}
                     </span>
                   ) : isRejected ? (
                     <span className="shrink-0 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800 whitespace-nowrap">
-                      Dikunci
+                      {t('access.status.locked')}
                     </span>
                   ) : (
                     <span
@@ -821,8 +845,8 @@ export function UserAccessManagementPanel({
                       }`}
                     >
                       {isSelected && u.role !== 'admin'
-                        ? `Aktif · ${activeModsCount} Modul Terbuka`
-                        : 'Aktif'}
+                        ? t('access.status.activeModules', { count: activeModsCount })
+                        : t('access.status.active')}
                     </span>
                   )}
                 </div>
@@ -838,11 +862,11 @@ export function UserAccessManagementPanel({
               hasActiveFilter={Boolean(searchQuery.trim())}
               title={
                 registeredUsers.length === 0
-                  ? 'Belum ada akun karyawan terdaftar'
-                  : 'Tidak ada akun yang cocok'
+                  ? t('access.list.emptyNone')
+                  : t('access.list.emptyNoMatch')
               }
               onReset={() => setSearchQuery('')}
-              resetLabel="Reset Pencarian"
+              resetLabel={t('access.list.resetSearch')}
               className="border border-dashed border-slate-200 rounded-lg"
             />
           )}
@@ -876,11 +900,11 @@ export function UserAccessManagementPanel({
                         type="text"
                         value={currentDisplayName}
                         onChange={(e) => onChangeCurrentDisplayName(e.target.value)}
-                        placeholder="Nama Administrator"
+                        placeholder={t('access.profile.namePlaceholder')}
                         className="text-sm font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1 max-w-xs focus:outline-none focus:border-emerald-500"
                       />
                       <span className="text-[11px] font-medium text-emerald-700 whitespace-nowrap">
-                        Akun Anda · Administrator Utama
+                        {t('access.profile.yourAccountAdmin')}
                       </span>
                     </div>
                   ) : (
@@ -902,10 +926,10 @@ export function UserAccessManagementPanel({
                       }
                     >
                       {stagedApprovalStatus === 'approved'
-                        ? 'Akun Terverifikasi'
+                        ? t('access.status.verified')
                         : stagedApprovalStatus === 'pending'
-                          ? 'Menunggu Persetujuan'
-                          : 'Akses Dikunci'}
+                          ? t('access.status.pendingApproval')
+                          : t('access.status.accessLocked')}
                     </span>
                   </div>
                 </div>
@@ -913,11 +937,11 @@ export function UserAccessManagementPanel({
 
               <div className="flex items-center gap-3 shrink-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-slate-600">Status</span>
+                  <span className="text-xs font-medium text-slate-600">{t('common.status')}</span>
                   <ToggleSwitch
                     checked={stagedApprovalStatus === 'approved'}
                     disabled={isSelf || isRowBusy}
-                    ariaLabel="Status aktif akun"
+                    ariaLabel={t('access.profile.activeAria')}
                     onChange={(checked) => {
                       setStatusDraftByUser((prev) => ({
                         ...prev,
@@ -925,8 +949,8 @@ export function UserAccessManagementPanel({
                       }));
                       setInlineNotice(
                         checked
-                          ? 'Status diaktifkan di draft — klik "Simpan Perubahan Akses" untuk menyimpan.'
-                          : 'Status dinonaktifkan di draft — klik "Simpan Perubahan Akses" untuk mengunci.'
+                          ? t('access.profile.draftEnabled')
+                          : t('access.profile.draftDisabled')
                       );
                     }}
                   />
@@ -938,7 +962,7 @@ export function UserAccessManagementPanel({
                   className="px-3 py-1.5 text-xs font-semibold border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Akun</span>
+                  <span>{t('access.profile.addAccount')}</span>
                 </button>
               </div>
             </div>
@@ -947,7 +971,7 @@ export function UserAccessManagementPanel({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs [&>*]:min-w-0">
               <div className="flex items-center gap-3">
                 <label className="text-slate-500 font-medium whitespace-nowrap w-24 shrink-0">
-                  Job Desk / Role
+                  {t('access.form.roleLabel')}
                 </label>
                 <select
                   value={effectiveRole}
@@ -957,7 +981,7 @@ export function UserAccessManagementPanel({
                 >
                   {Object.entries(jobDeskPresets).map(([roleKey, info]) => (
                     <option key={roleKey} value={roleKey}>
-                      {info.label}
+                      {getRoleLabel(roleKey, info.label)}
                     </option>
                   ))}
                 </select>
@@ -965,7 +989,7 @@ export function UserAccessManagementPanel({
 
               <div className="flex items-center gap-3">
                 <label className="text-slate-500 font-medium whitespace-nowrap w-24 shrink-0">
-                  Departemen
+                  {t('access.form.deptLabel')}
                 </label>
                 {customDeptEditing ? (
                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
@@ -973,14 +997,14 @@ export function UserAccessManagementPanel({
                       type="text"
                       value={effectiveDepartment}
                       onChange={(e) => handleDepartmentChange(e.target.value)}
-                      placeholder="Nama departemen..."
+                      placeholder={t('access.form.deptPlaceholder')}
                       className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-500"
                     />
                     <button
                       type="button"
                       onClick={() => setCustomDeptEditing(false)}
                       className="p-2 border border-slate-200 rounded-lg text-slate-500 hover:text-slate-800"
-                      title="Kembali ke daftar departemen"
+                      title={t('access.form.deptBackTitle')}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1000,10 +1024,10 @@ export function UserAccessManagementPanel({
                   >
                     {deptOptions.map((dept) => (
                       <option key={dept} value={dept}>
-                        {dept}
+                        {getDeptLabel(dept)}
                       </option>
                     ))}
-                    <option value="__custom__">+ Tulis Departemen Lain...</option>
+                    <option value="__custom__">{t('access.form.deptCustomOption')}</option>
                   </select>
                 )}
               </div>
@@ -1014,10 +1038,10 @@ export function UserAccessManagementPanel({
               <div className="space-y-3 pt-1">
                 <div>
                   <h4 className="text-[13px] font-bold text-slate-900">
-                    1. Hak Akses Multi-Company
+                    {t('access.company.sectionTitle')}
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih perusahaan untuk mengatur hak akses modul spesifik user ini
+                    {t('access.company.sectionDesc')}
                   </p>
                 </div>
 
@@ -1054,10 +1078,10 @@ export function UserAccessManagementPanel({
                           }}
                           title={
                             isDefault
-                              ? 'Perusahaan Default saat login'
+                              ? t('access.company.defaultTitle')
                               : isCoActive
-                                ? 'Klik untuk jadikan perusahaan Default'
-                                : 'Aktifkan perusahaan untuk menjadikannya Default'
+                                ? t('access.company.setDefaultTitle')
+                                : t('access.company.enableForDefaultTitle')
                           }
                           className={`${isCoActive ? 'cursor-pointer' : 'cursor-default opacity-40'}`}
                         >
@@ -1089,8 +1113,8 @@ export function UserAccessManagementPanel({
                           </span>
                           <span className={!isCoActive ? 'opacity-60' : ''}>
                             {c.shortName}
-                            {isDefault ? ' (Default)' : ''}
-                            {!isCoActive ? ' (Nonaktif)' : ''}
+                            {isDefault ? t('access.company.tagDefault') : ''}
+                            {!isCoActive ? t('access.company.tagInactive') : ''}
                           </span>
                         </button>
                       </div>
@@ -1114,7 +1138,7 @@ export function UserAccessManagementPanel({
                             return { ...prev, [selectedUser.id]: userMap };
                           });
                           setInlineNotice(
-                            `Akses ke ${targetCo.shortName} diaktifkan di draft.`
+                            t('access.company.draftActivated', { name: targetCo.shortName })
                           );
                         } else if (inactiveCompaniesForUser.length > 1) {
                           setShowAddCompanyMenu((v) => !v);
@@ -1125,13 +1149,13 @@ export function UserAccessManagementPanel({
                       className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-500 hover:text-emerald-700 whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Company</span>
+                      <span>{t('access.company.addButton')}</span>
                     </button>
 
                     {showAddCompanyMenu && inactiveCompaniesForUser.length > 0 && (
                       <div className="absolute left-0 top-full mt-1 w-60 bg-white border border-slate-200 rounded-lg shadow-lg p-1.5 z-20 space-y-1 text-xs">
                         <div className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">
-                          Aktifkan Perusahaan untuk User
+                          {t('access.company.menuHeader')}
                         </div>
                         {inactiveCompaniesForUser.map((co) => (
                           <button
@@ -1163,7 +1187,7 @@ export function UserAccessManagementPanel({
                             }}
                             className="w-full text-left px-2.5 py-1.5 rounded text-emerald-700 hover:bg-emerald-50 font-medium"
                           >
-                            + Buat Perusahaan Baru di Pengaturan Umum
+                            {t('access.company.createInGeneral')}
                           </button>
                         </div>
                       </div>
@@ -1188,13 +1212,13 @@ export function UserAccessManagementPanel({
                           }
                           className="accent-emerald-600 rounded"
                         />
-                        <span>Akses aktif di {currentCompany.shortName}</span>
+                        <span>{t('access.company.activeIn', { name: currentCompany.shortName })}</span>
                       </label>
 
                       {currentAssign.isActive && (
                         <>
                           <label className="inline-flex items-center gap-1.5 text-slate-700">
-                            <span className="text-slate-500">Level Approval:</span>
+                            <span className="text-slate-500">{t('access.company.approvalLevel')}</span>
                             <select
                               disabled={isSelf}
                               value={currentAssign.approvalLevel}
@@ -1205,11 +1229,11 @@ export function UserAccessManagementPanel({
                               }
                               className="px-2 py-1 bg-white border border-slate-200 rounded text-[11px] font-medium"
                             >
-                              <option value={0}>0 · Staff</option>
-                              <option value={1}>1 · Supervisor / Lead</option>
-                              <option value={2}>2 · Manager</option>
-                              <option value={3}>3 · Finance / Direktur</option>
-                              <option value={9}>9 · Administrator</option>
+                              <option value={0}>{t('access.company.level0')}</option>
+                              <option value={1}>{t('access.company.level1')}</option>
+                              <option value={2}>{t('access.company.level2')}</option>
+                              <option value={3}>{t('access.company.level3')}</option>
+                              <option value={9}>{t('access.company.level9')}</option>
                             </select>
                           </label>
 
@@ -1225,7 +1249,7 @@ export function UserAccessManagementPanel({
                               }
                               className="accent-emerald-600 rounded"
                             />
-                            <span>Izin Finance Lintas PT</span>
+                            <span>{t('access.company.crossFinance')}</span>
                           </label>
                         </>
                       )}
@@ -1237,7 +1261,7 @@ export function UserAccessManagementPanel({
                         onClick={() => updateCurrentCompanyAssignment({ isDefault: true })}
                         className="text-[11px] font-semibold text-emerald-700 hover:underline whitespace-nowrap"
                       >
-                        Jadikan Default
+                        {t('access.company.makeDefault')}
                       </button>
                     )}
                   </div>
@@ -1248,7 +1272,7 @@ export function UserAccessManagementPanel({
                   <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/40">
                     <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
                       <h4 className="text-[13px] font-bold text-slate-900">
-                        2. Matriks Modul &amp; Aksi Granular: {currentCompany.shortName}
+                        {t('access.matrix.sectionTitle', { name: currentCompany.shortName })}
                       </h4>
 
                       <div className="flex items-center gap-3">
@@ -1263,13 +1287,13 @@ export function UserAccessManagementPanel({
                                 ),
                               });
                               setInlineNotice(
-                                `Aksi modular ${currentCompany.code} direset sesuai preset role.`
+                                t('access.matrix.resetNotice', { code: currentCompany.code })
                               );
                             }}
                             className="text-[11px] font-medium text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
                           >
                             <RotateCcw className="w-3 h-3" />
-                            <span>Reset Preset</span>
+                            <span>{t('access.matrix.resetPreset')}</span>
                           </button>
                         )}
 
@@ -1281,13 +1305,13 @@ export function UserAccessManagementPanel({
                               className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1.5 whitespace-nowrap"
                             >
                               <Copy className="w-3.5 h-3.5" />
-                              <span>Salin izin dari company lain</span>
+                              <span>{t('access.matrix.copyFromOther')}</span>
                             </button>
 
                             {showCopyMenu && (
                               <div className="absolute right-0 top-full mt-1.5 w-64 bg-white border border-slate-200 rounded-lg shadow-lg p-1.5 z-20 text-xs">
                                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-400">
-                                  Pilih Company Sumber
+                                  {t('access.matrix.selectSource')}
                                 </div>
                                 {otherCompanies.map((src) => {
                                   const srcAssign =
@@ -1305,8 +1329,8 @@ export function UserAccessManagementPanel({
                                         </div>
                                         <div className="text-[10px] text-slate-500">
                                           {srcAssign?.isActive
-                                            ? `${srcAssign.allowedModules.length} modul aktif`
-                                            : 'Menggunakan preset role'}
+                                            ? t('access.matrix.activeModCount', { count: srcAssign.allowedModules.length })
+                                            : t('access.matrix.usingPreset')}
                                         </div>
                                       </div>
                                       <Copy className="w-3 h-3 text-emerald-600 shrink-0" />
@@ -1323,14 +1347,14 @@ export function UserAccessManagementPanel({
                     {!currentAssign.isActive && !isSelf && (
                       <div className="px-4 py-2.5 bg-amber-50/70 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
                         <span>
-                          User ini belum memiliki akses aktif ke <strong>{currentCompany.shortName}</strong>. Aktifkan di atas atau salin izin dari perusahaan lain.
+                          {t('access.matrix.inactiveBanner', { name: currentCompany.shortName })}
                         </span>
                         <button
                           type="button"
                           onClick={() => updateCurrentCompanyAssignment({ isActive: true })}
                           className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold text-[11px] hover:bg-emerald-700 whitespace-nowrap"
                         >
-                          Aktifkan {currentCompany.code}
+                          {t('access.matrix.enableCode', { code: currentCompany.code })}
                         </button>
                       </div>
                     )}
@@ -1339,14 +1363,14 @@ export function UserAccessManagementPanel({
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                            <th className="py-2.5 px-4">Modul</th>
-                            <th className="py-2.5 px-3 text-center w-20">Status</th>
+                            <th className="py-2.5 px-4">{t('access.matrix.colModule')}</th>
+                            <th className="py-2.5 px-3 text-center w-20">{t('common.status')}</th>
                             {GRANULAR_COLUMNS.map((col) => (
                               <th
                                 key={col.key}
                                 className="py-2.5 px-3 text-center w-16 whitespace-nowrap"
                               >
-                                {col.label}
+                                {t(col.labelKey)}
                               </th>
                             ))}
                           </tr>
@@ -1361,7 +1385,7 @@ export function UserAccessManagementPanel({
                                 currentAssign.allowedModules.includes(mod.key));
                             const currentModActions =
                               currentAssign.allowedActions?.[mod.key] || [];
-                            const displayName = appLabels[mod.key] || mod.defaultLabel;
+                            const displayName = t(mod.labelKey) || appLabels[mod.key] || mod.key;
                             const isRowLocked =
                               isSelf || isEffectiveAdmin || disabledForTrading || !currentAssign.isActive;
 
@@ -1378,7 +1402,7 @@ export function UserAccessManagementPanel({
                                   <span>{displayName}</span>
                                   {disabledForTrading && (
                                     <span className="ml-2 text-[10px] text-slate-400">
-                                      (Khusus Manufaktur)
+                                      {t('access.matrix.mfgOnlyTag')}
                                     </span>
                                   )}
                                 </td>
@@ -1388,7 +1412,7 @@ export function UserAccessManagementPanel({
                                     <ToggleSwitch
                                       checked={modEnabled}
                                       disabled={isRowLocked}
-                                      ariaLabel={`Status modul ${displayName}`}
+                                      ariaLabel={t('access.matrix.moduleStatusAria', { name: displayName })}
                                       onChange={(next) =>
                                         handleToggleModuleStatus(mod.key, next)
                                       }
@@ -1424,7 +1448,7 @@ export function UserAccessManagementPanel({
                                         <MatrixCheckbox
                                           checked={checked}
                                           disabled={isRowLocked}
-                                          ariaLabel={`${col.label} ${displayName}`}
+                                          ariaLabel={`${t(col.labelKey)} ${displayName}`}
                                           onChange={() =>
                                             handleToggleGranularBucket(mod.key, col.key)
                                           }
@@ -1456,7 +1480,7 @@ export function UserAccessManagementPanel({
                 {!isSelf && (
                   confirmDeleteUserId === selectedUser.id ? (
                     <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 text-xs">
-                      <span className="text-rose-800 font-medium">Hapus akun?</span>
+                      <span className="text-rose-800 font-medium">{t('access.footer.deleteConfirm')}</span>
                       <button
                         type="button"
                         disabled={isRowBusy}
@@ -1466,14 +1490,14 @@ export function UserAccessManagementPanel({
                         }}
                         className="px-2 py-0.5 bg-rose-700 text-white rounded text-[11px] font-semibold"
                       >
-                        Ya
+                        {t('common.yes')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteUserId(null)}
                         className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 rounded text-[11px]"
                       >
-                        Batal
+                        {t('common.cancel')}
                       </button>
                     </div>
                   ) : (
@@ -1483,7 +1507,7 @@ export function UserAccessManagementPanel({
                       className="px-2.5 py-1.5 text-xs text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg inline-flex items-center gap-1.5 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus Akun</span>
+                      <span>{t('access.footer.deleteAccount')}</span>
                     </button>
                   )
                 )}
@@ -1498,7 +1522,7 @@ export function UserAccessManagementPanel({
                     className="px-3.5 py-2 text-xs font-semibold border border-slate-300 bg-slate-50 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 text-slate-700 rounded-lg inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap transition-colors"
                   >
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Kunci Akses</span>
+                    <span>{t('access.footer.lockAccess')}</span>
                   </button>
                 )}
 
@@ -1516,11 +1540,11 @@ export function UserAccessManagementPanel({
                   <Check className="w-3.5 h-3.5" />
                   <span>
                     {isRowBusy || isSavingSelfProfile
-                      ? 'Menyimpan...'
+                      ? t('common.saving')
                       : selectedUser.approvalStatus === 'pending' &&
                           stagedApprovalStatus !== 'rejected'
-                        ? 'Setujui & Simpan Akses'
-                        : 'Simpan Perubahan Akses'}
+                        ? t('access.footer.approveAndSave')
+                        : t('access.footer.saveChanges')}
                   </span>
                 </button>
               </div>
@@ -1530,10 +1554,10 @@ export function UserAccessManagementPanel({
           <div className="py-12 text-center space-y-3">
             <UserPlus className="w-8 h-8 text-slate-400 mx-auto" />
             <div className="text-sm font-semibold text-slate-800">
-              Pilih atau Tambah Akun Tim
+              {t('access.empty.title')}
             </div>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Akun karyawan yang mendaftar melalui halaman login akan muncul di daftar sebelah kiri untuk persetujuan dan pengaturan matriks akses multi-company.
+              {t('access.empty.desc')}
             </p>
             <button
               type="button"
@@ -1542,7 +1566,7 @@ export function UserAccessManagementPanel({
               style={{ backgroundColor: accentColor || '#16A34A' }}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Akun</span>
+              <span>{t('access.profile.addAccount')}</span>
             </button>
           </div>
         )}

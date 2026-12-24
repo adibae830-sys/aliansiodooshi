@@ -6,6 +6,7 @@ import { SkeletonCards } from '../ui/Skeleton';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import { useI18n } from '../../lib/i18n';
 
 export type ContactsSubMenu = 'all' | 'clients' | 'suppliers';
 
@@ -22,6 +23,7 @@ export function OdooContactsView({
   isLoading = false,
   onOpenNewPartner,
 }: OdooContactsViewProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
@@ -52,9 +54,16 @@ export function OdooContactsView({
 
       if (search.trim()) {
         const q = search.toLowerCase();
+        const typeRaw = p.partnerType;
+        const typeLabel =
+          p.partnerType === 'client'
+            ? t('contacts.type.client')
+            : p.partnerType === 'supplier'
+              ? t('contacts.type.supplier')
+              : t('contacts.type.both');
         const hay = `${p.name} ${p.city || ''} ${p.email || ''} ${p.phone || ''} ${
           p.bpomRegPrefix || ''
-        }`.toLowerCase();
+        } ${typeRaw} ${typeLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -95,7 +104,7 @@ export function OdooContactsView({
 
       return true;
     });
-  }, [data.partners, subMenu, search, activeFilters, customFilters]);
+  }, [data.partners, subMenu, search, activeFilters, customFilters, t]);
 
   const pagePartnerIds = useMemo(() => filtered.map((p) => p.id), [filtered]);
   const contactSelection = useRowSelection<number>(pagePartnerIds, [
@@ -112,56 +121,56 @@ export function OdooContactsView({
 
   const contactExportFields = useMemo<Array<ExportDialogField<Partner>>>(
     () => [
-      { id: 'name', label: 'Nama Kontak', defaultSelected: true, getter: (p) => p.name },
+      { id: 'name', label: t('contacts.export.name'), defaultSelected: true, getter: (p) => p.name },
       {
         id: 'partnerType',
-        label: 'Tipe Mitra',
+        label: t('contacts.export.partnerType'),
         defaultSelected: true,
         getter: (p) =>
           p.partnerType === 'client'
-            ? 'Klien'
+            ? t('contacts.type.client')
             : p.partnerType === 'supplier'
-              ? 'Supplier'
-              : 'Klien & Supplier',
+              ? t('contacts.type.supplier')
+              : t('contacts.type.both'),
       },
-      { id: 'city', label: 'Kota', defaultSelected: true, getter: (p) => p.city || '' },
-      { id: 'phone', label: 'Telepon', defaultSelected: true, getter: (p) => p.phone || '' },
-      { id: 'email', label: 'Email', defaultSelected: true, getter: (p) => p.email || '' },
-      { id: 'bpom', label: 'Prefix BPOM', defaultSelected: true, getter: (p) => p.bpomRegPrefix || '' },
-      { id: 'address', label: 'Alamat', getter: (p) => p.address || '' },
-      { id: 'notes', label: 'Catatan', getter: (p) => p.notes || '' },
+      { id: 'city', label: t('contacts.export.city'), defaultSelected: true, getter: (p) => p.city || '' },
+      { id: 'phone', label: t('contacts.export.phone'), defaultSelected: true, getter: (p) => p.phone || '' },
+      { id: 'email', label: t('contacts.export.email'), defaultSelected: true, getter: (p) => p.email || '' },
+      { id: 'bpom', label: t('contacts.export.bpom'), defaultSelected: true, getter: (p) => p.bpomRegPrefix || '' },
+      { id: 'address', label: t('contacts.export.address'), getter: (p) => p.address || '' },
+      { id: 'notes', label: t('common.notes'), getter: (p) => p.notes || '' },
     ],
-    []
+    [t]
   );
 
   const grouped = useMemo(() => {
     if (!groupBy) return [{ label: '', rows: filtered }];
     const map = new Map<string, Partner[]>();
     filtered.forEach((p) => {
-      let key = 'Lainnya';
+      let key = t('contacts.group.other');
       if (groupBy === 'partnerType') {
         key =
           p.partnerType === 'client'
-            ? 'Klien Maklon'
+            ? t('contacts.title.clients')
             : p.partnerType === 'supplier'
-              ? 'Supplier Bahan'
-              : 'Klien & Supplier';
+              ? t('contacts.title.suppliers')
+              : t('contacts.type.both');
       } else if (groupBy === 'city') {
-        key = p.city || '(Kota Belum Diisi)';
+        key = p.city || t('contacts.group.cityEmpty');
       } else if (groupBy === 'bpom') {
-        key = p.bpomRegPrefix ? 'Memiliki Prefix BPOM' : 'Tanpa Prefix BPOM';
+        key = p.bpomRegPrefix ? t('contacts.group.hasBpom') : t('contacts.group.noBpom');
       }
       const list = map.get(key) || [];
       list.push(p);
       map.set(key, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [filtered, groupBy]);
+  }, [filtered, groupBy, t]);
 
   const subTitleMap: Record<ContactsSubMenu, string> = {
-    all: 'Kontak',
-    clients: 'Klien Maklon',
-    suppliers: 'Supplier Bahan',
+    all: t('contacts.title.all'),
+    clients: t('contacts.title.clients'),
+    suppliers: t('contacts.title.suppliers'),
   };
 
   return (
@@ -175,7 +184,7 @@ export function OdooContactsView({
               menuActions={[
                 {
                   id: 'export',
-                  label: 'Ekspor',
+                  label: t('contacts.toolbar.export'),
                   icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                   onClick: () => setShowExportModal(true),
                 },
@@ -189,7 +198,7 @@ export function OdooContactsView({
                 disabled={isLoading}
                 className="px-3.5 py-1.5 text-xs font-semibold bg-[#2E7D32] hover:bg-[#236327] text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                <Plus className="w-3.5 h-3.5" /> Baru
+                <Plus className="w-3.5 h-3.5" /> {t('contacts.toolbar.new')}
               </button>
               <button
                 type="button"
@@ -198,7 +207,7 @@ export function OdooContactsView({
                 className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Ekspor</span>
+                <span>{t('contacts.toolbar.export')}</span>
               </button>
               <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
                 {subTitleMap[subMenu]}
@@ -213,25 +222,25 @@ export function OdooContactsView({
           onSearchChange={setSearch}
           filterSections={[
             [
-              { key: 'individuals', label: 'Perorangan' },
-              { key: 'companies', label: 'Perusahaan' },
+              { key: 'individuals', label: t('contacts.filter.individuals') },
+              { key: 'companies', label: t('contacts.filter.companies') },
             ],
             [
-              { key: 'clients', label: 'Klien / Pelanggan' },
-              { key: 'suppliers', label: 'Vendor / Supplier' },
+              { key: 'clients', label: t('contacts.filter.clients') },
+              { key: 'suppliers', label: t('contacts.filter.suppliers') },
             ],
             [
-              { key: 'has_bpom', label: 'Terdaftar BPOM' },
-              { key: 'has_email', label: 'Memiliki Email' },
+              { key: 'has_bpom', label: t('contacts.filter.hasBpom') },
+              { key: 'has_email', label: t('contacts.filter.hasEmail') },
             ],
           ]}
           activeFilters={activeFilters}
           onToggleFilter={toggleFilter}
           customFilterFields={[
-            { key: 'name', label: 'Nama Kontak' },
-            { key: 'city', label: 'Kota' },
-            { key: 'email', label: 'Email' },
-            { key: 'bpom', label: 'Prefix BPOM' },
+            { key: 'name', label: t('contacts.export.name') },
+            { key: 'city', label: t('contacts.export.city') },
+            { key: 'email', label: t('contacts.export.email') },
+            { key: 'bpom', label: t('contacts.export.bpom') },
           ]}
           customFilters={customFilters}
           onAddCustomFilter={(rule) =>
@@ -241,9 +250,9 @@ export function OdooContactsView({
             setCustomFilters((prev) => prev.filter((item) => item.id !== id))
           }
           groupOptions={[
-            { key: 'partnerType', label: 'Tipe Mitra' },
-            { key: 'city', label: 'Kota / Negara' },
-            { key: 'bpom', label: 'Status BPOM', section: 'custom' },
+            { key: 'partnerType', label: t('contacts.export.partnerType') },
+            { key: 'city', label: t('contacts.group.cityCountry') },
+            { key: 'bpom', label: t('contacts.group.bpomStatus'), section: 'custom' },
           ]}
           groupBy={groupBy}
           onChangeGroupBy={setGroupBy}
@@ -312,7 +321,7 @@ export function OdooContactsView({
                                     checked={isSelected}
                                     onChange={() => contactSelection.toggle(p.id)}
                                     onClick={(e) => e.stopPropagation()}
-                                    aria-label={`Pilih ${p.name}`}
+                                    aria-label={t('contacts.aria.select', { name: p.name })}
                                     className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84] shrink-0"
                                   />
                                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -321,10 +330,10 @@ export function OdooContactsView({
                                 </div>
                                 <span className="text-[11px] font-medium text-[#017E84] dark:text-teal-300 shrink-0">
                                   {p.partnerType === 'client'
-                                    ? 'Klien'
+                                    ? t('contacts.type.client')
                                     : p.partnerType === 'supplier'
-                                      ? 'Supplier'
-                                      : 'Klien & Supplier'}
+                                      ? t('contacts.type.supplier')
+                                      : t('contacts.type.both')}
                                 </span>
                               </div>
                               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -351,7 +360,7 @@ export function OdooContactsView({
 
             {filtered.length === 0 && (
               <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                Belum ada kontak yang sesuai filter pencarian.
+                {t('contacts.empty')}
               </div>
             )}
           </>
@@ -366,7 +375,7 @@ export function OdooContactsView({
             onClick={() => setExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -374,9 +383,9 @@ export function OdooContactsView({
       <OdooExportDialog<Partner>
         isOpen={showExportModal}
         moduleKey="contacts"
-        moduleLabel="Kontak"
+        moduleLabel={t('contacts.title.all')}
         filePrefix="contacts"
-        sheetName="Kontak"
+        sheetName={t('contacts.export.sheetName')}
         fields={contactExportFields}
         rows={filtered}
         selectedRows={selectedPartners}

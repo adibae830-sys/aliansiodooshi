@@ -19,6 +19,7 @@ import { SkeletonTable } from '../ui/Skeleton';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooSelectionBar, SELECTED_ROW_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import { useI18n } from '../../lib/i18n';
 
 const ACCOUNT_TYPES = [
   'Bank dan Tunai',
@@ -40,6 +41,27 @@ const ACCOUNT_TYPES = [
   'Depresiasi',
   'Pengeluaran Lainnya',
 ] as const;
+
+const ACCOUNT_TYPE_KEYS: Record<string, string> = {
+  'Bank dan Tunai': 'accounting.coa.type.bankCash',
+  'Aktiva Lancar': 'accounting.coa.type.currentAsset',
+  Piutang: 'accounting.coa.type.receivable',
+  Prabayar: 'accounting.coa.type.prepayment',
+  'Aktiva Tetap': 'accounting.coa.type.fixedAsset',
+  'Aset Tidak Lancar': 'accounting.coa.type.nonCurrentAsset',
+  Utang: 'accounting.coa.type.payable',
+  'Kartu Kredit': 'accounting.coa.type.creditCard',
+  'Kewajiban Lancar': 'accounting.coa.type.currentLiability',
+  'Kewajiban Tidak Lancar': 'accounting.coa.type.nonCurrentLiability',
+  Ekuitas: 'accounting.coa.type.equity',
+  'Penghasilan Tahun Berjalan': 'accounting.coa.type.currentYearEarnings',
+  Pendapatan: 'accounting.coa.type.income',
+  'Pendapatan Lainnya': 'accounting.coa.type.otherIncome',
+  'Harga Pokok Penjualan': 'accounting.coa.type.cogs',
+  Beban: 'accounting.coa.type.expense',
+  Depresiasi: 'accounting.coa.type.depreciation',
+  'Pengeluaran Lainnya': 'accounting.coa.type.otherExpense',
+};
 
 const STANDARD_PREFIXES = ['1', '2', '3', '4', '5', '6', '8', '9'];
 const PAGE_SIZE = 80;
@@ -125,6 +147,11 @@ export function OdooChartOfAccountsView({
   onImportAccounts,
   onDeleteAccount,
 }: OdooChartOfAccountsViewProps) {
+  const { t } = useI18n();
+  const getAccountTypeLabel = (rawType: string) => {
+    const key = ACCOUNT_TYPE_KEYS[rawType];
+    return key ? t(key) : rawType;
+  };
   const [search, setSearch] = useState('');
   const [selectedPrefix, setSelectedPrefix] = useState<string>('all');
   const [expandedPrefix, setExpandedPrefix] = useState<string | null>(null);
@@ -206,22 +233,24 @@ export function OdooChartOfAccountsView({
       for (const cf of customFilters) {
         const needle = cf.value.trim().toLowerCase();
         if (!needle) continue;
-        const target =
-          cf.field === 'code'
-            ? acc.code
-            : cf.field === 'accountType'
-              ? acc.accountType
-              : acc.name;
+        if (cf.field === 'accountType') {
+          const rawMatch = acc.accountType.toLowerCase().includes(needle);
+          const translatedMatch = getAccountTypeLabel(acc.accountType).toLowerCase().includes(needle);
+          if (!rawMatch && !translatedMatch) return false;
+          continue;
+        }
+        const target = cf.field === 'code' ? acc.code : acc.name;
         if (!target.toLowerCase().includes(needle)) return false;
       }
       if (!q) return true;
       return (
         acc.code.toLowerCase().includes(q) ||
         acc.name.toLowerCase().includes(q) ||
-        acc.accountType.toLowerCase().includes(q)
+        acc.accountType.toLowerCase().includes(q) ||
+        getAccountTypeLabel(acc.accountType).toLowerCase().includes(q)
       );
     });
-  }, [accounts, selectedPrefix, coaFilters, customFilters, search]);
+  }, [accounts, selectedPrefix, coaFilters, customFilters, search, t]);
 
   const totalCount = filteredAccounts.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -237,18 +266,18 @@ export function OdooChartOfAccountsView({
     pageAccounts.forEach((acc) => {
       const label =
         groupBy === 'accountType'
-          ? acc.accountType
+          ? getAccountTypeLabel(acc.accountType)
           : groupBy === 'prefix'
-            ? `Golongan ${acc.code.trim().charAt(0) || '-'}`
+            ? t('accounting.coa.group.prefix', { prefix: acc.code.trim().charAt(0) || '-' })
             : acc.allowReconcile
-              ? 'Izinkan Rekonsiliasi'
-              : 'Tanpa Rekonsiliasi';
+              ? t('accounting.coa.filter.reconcileYes')
+              : t('accounting.coa.filter.reconcileNo');
       const list = map.get(label) || [];
       list.push(acc);
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [pageAccounts, groupBy]);
+  }, [pageAccounts, groupBy, t]);
 
   const startCreateInline = () => {
     const prefix = selectedPrefix !== 'all' ? selectedPrefix.charAt(0) : '1';
@@ -305,17 +334,22 @@ export function OdooChartOfAccountsView({
 
   const coaExportFields = useMemo<Array<ExportDialogField<ChartAccount>>>(
     () => [
-      { id: 'code', label: 'Kode', defaultSelected: true, getter: (a) => a.code },
-      { id: 'name', label: 'Nama Akun', defaultSelected: true, getter: (a) => a.name },
-      { id: 'accountType', label: 'Jenis', defaultSelected: true, getter: (a) => a.accountType },
+      { id: 'code', label: t('accounting.coa.col.code'), defaultSelected: true, getter: (a) => a.code },
+      { id: 'name', label: t('accounting.coa.col.name'), defaultSelected: true, getter: (a) => a.name },
+      {
+        id: 'accountType',
+        label: t('accounting.coa.col.type'),
+        defaultSelected: true,
+        getter: (a) => getAccountTypeLabel(a.accountType),
+      },
       {
         id: 'allowReconcile',
-        label: 'Rekonsiliasi Pembayaran',
+        label: t('accounting.coa.col.reconcile'),
         defaultSelected: true,
-        getter: (a) => (a.allowReconcile ? 'Ya' : 'Tidak'),
+        getter: (a) => (a.allowReconcile ? t('common.yes') : t('common.no')),
       },
     ],
-    []
+    [t]
   );
 
   const toggleSelectAll = coaSelection.togglePage;
@@ -338,7 +372,7 @@ export function OdooChartOfAccountsView({
               menuActions={[
                 {
                   id: 'export',
-                  label: 'Ekspor (XLSX / CSV)',
+                  label: t('accounting.coa.exportXlsx'),
                   icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                   onClick: () => setShowExportModal(true),
                 },
@@ -351,7 +385,7 @@ export function OdooChartOfAccountsView({
                 className="px-3 py-1.5 text-xs font-semibold text-white rounded whitespace-nowrap shrink-0"
                 style={{ backgroundColor: accentColor }}
               >
-                Baru
+                {t('accounting.coa.newBtn')}
               </button>
 
               {viewMode === 'list' && (
@@ -359,7 +393,7 @@ export function OdooChartOfAccountsView({
                   onClick={() => setShowImportModal(true)}
                   className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
                 >
-                  Impor
+                  {t('accounting.coa.importBtn')}
                 </button>
               )}
             </>
@@ -371,19 +405,19 @@ export function OdooChartOfAccountsView({
                 onClick={() => setViewMode('list')}
                 className="text-[11px] font-medium text-[#017E84] hover:underline block"
               >
-                Bagan Akun
+                {t('accounting.coa.title')}
               </button>
               <div className="text-xs font-semibold text-slate-900 font-mono">
-                {activeFormAccount ? `${activeFormAccount.code} ${activeFormAccount.name}` : 'Akun Baru'}
+                {activeFormAccount ? `${activeFormAccount.code} ${activeFormAccount.name}` : t('accounting.coa.newAccount')}
               </div>
             </div>
           ) : (
             <div className="flex items-center gap-1 ml-1">
-              <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">Bagan Akun</h1>
+              <h1 className="text-sm font-medium text-slate-800 whitespace-nowrap">{t('accounting.coa.title')}</h1>
               <button
                 onClick={() => setShowActionMenu((p) => !p)}
                 className="p-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded"
-                title="Opsi Bagan Akun"
+                title={t('accounting.coa.optionsTitle')}
               >
                 <MoreVertical className="w-3.5 h-3.5" />
               </button>
@@ -400,7 +434,9 @@ export function OdooChartOfAccountsView({
                 className="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
               >
                 <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                Ekspor Data ({coaSelection.count > 0 ? `${coaSelection.count} dipilih` : `${filteredAccounts.length} akun`})
+                {coaSelection.count > 0
+                  ? t('accounting.coa.exportDataSelected', { count: coaSelection.count })
+                  : t('accounting.coa.exportDataCount', { count: filteredAccounts.length })}
               </button>
               <button
                 onClick={() => {
@@ -410,7 +446,7 @@ export function OdooChartOfAccountsView({
                 className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-100 flex items-center gap-2"
               >
                 <Upload className="w-3.5 h-3.5 text-slate-500" />
-                Impor Data Akun
+                {t('accounting.coa.importDataMenu')}
               </button>
             </div>
           )}
@@ -430,20 +466,25 @@ export function OdooChartOfAccountsView({
               [
                 ...(selectedPrefix !== 'all' &&
                 !['1', '2', '3', '4', '5', '6'].includes(selectedPrefix)
-                  ? [{ key: `prefix:${selectedPrefix}`, label: `Awalan ${selectedPrefix}` }]
+                  ? [
+                      {
+                        key: `prefix:${selectedPrefix}`,
+                        label: t('accounting.coa.filter.prefixDynamic', { prefix: selectedPrefix }),
+                      },
+                    ]
                   : []),
-                { key: 'prefix:1', label: 'Aktiva (Awalan 1)' },
-                { key: 'prefix:2', label: 'Kewajiban (Awalan 2)' },
-                { key: 'prefix:3', label: 'Ekuitas (Awalan 3)' },
-                { key: 'prefix:4', label: 'Pendapatan (Awalan 4)' },
-                { key: 'prefix:5', label: 'HPP (Awalan 5)' },
-                { key: 'prefix:6', label: 'Beban (Awalan 6)' },
+                { key: 'prefix:1', label: t('accounting.coa.filter.prefix1') },
+                { key: 'prefix:2', label: t('accounting.coa.filter.prefix2') },
+                { key: 'prefix:3', label: t('accounting.coa.filter.prefix3') },
+                { key: 'prefix:4', label: t('accounting.coa.filter.prefix4') },
+                { key: 'prefix:5', label: t('accounting.coa.filter.prefix5') },
+                { key: 'prefix:6', label: t('accounting.coa.filter.prefix6') },
               ],
               [
-                { key: 'reconcile_yes', label: 'Izinkan Rekonsiliasi' },
-                { key: 'reconcile_no', label: 'Tanpa Rekonsiliasi' },
-                { key: 'bank_cash', label: 'Bank dan Tunai' },
-                { key: 'receivable_payable', label: 'Piutang & Utang' },
+                { key: 'reconcile_yes', label: t('accounting.coa.filter.reconcileYes') },
+                { key: 'reconcile_no', label: t('accounting.coa.filter.reconcileNo') },
+                { key: 'bank_cash', label: t('accounting.coa.type.bankCash') },
+                { key: 'receivable_payable', label: t('accounting.coa.filter.recPay') },
               ],
             ]}
             activeFilters={
@@ -467,9 +508,9 @@ export function OdooChartOfAccountsView({
               );
             }}
             customFilterFields={[
-              { key: 'code', label: 'Kode Akun' },
-              { key: 'name', label: 'Nama Akun' },
-              { key: 'accountType', label: 'Jenis Akun' },
+              { key: 'code', label: t('accounting.coa.field.code') },
+              { key: 'name', label: t('accounting.coa.col.name') },
+              { key: 'accountType', label: t('accounting.coa.field.type') },
             ]}
             customFilters={customFilters}
             onAddCustomFilter={(rule) => {
@@ -481,9 +522,9 @@ export function OdooChartOfAccountsView({
               setCustomFilters((prev) => prev.filter((item) => item.id !== id));
             }}
             groupOptions={[
-              { key: 'accountType', label: 'Jenis Akun' },
-              { key: 'prefix', label: 'Golongan Kode (1 Digit)' },
-              { key: 'allowReconcile', label: 'Rekonsiliasi Pembayaran' },
+              { key: 'accountType', label: t('accounting.coa.field.type') },
+              { key: 'prefix', label: t('accounting.coa.group.prefixOption') },
+              { key: 'allowReconcile', label: t('accounting.coa.col.reconcile') },
             ]}
             groupBy={groupBy}
             onChangeGroupBy={setGroupBy}
@@ -510,7 +551,7 @@ export function OdooChartOfAccountsView({
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                   className="p-1.5 hover:bg-slate-100 disabled:opacity-40 text-slate-700"
-                  title="Halaman Sebelumnya"
+                  title={t('accounting.coa.view.prevPage')}
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -518,7 +559,7 @@ export function OdooChartOfAccountsView({
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   className="p-1.5 border-l border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700"
-                  title="Halaman Berikutnya"
+                  title={t('accounting.coa.view.nextPage')}
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -532,7 +573,7 @@ export function OdooChartOfAccountsView({
               className={`p-1.5 ${
                 viewMode === 'list' ? 'bg-slate-200 text-slate-900' : 'bg-white text-slate-500'
               }`}
-              title="Tampilan Daftar"
+              title={t('accounting.coa.view.list')}
             >
               <List className="w-3.5 h-3.5" />
             </button>
@@ -548,7 +589,7 @@ export function OdooChartOfAccountsView({
               className={`p-1.5 border-l border-slate-300 ${
                 viewMode === 'form' ? 'bg-slate-200 text-slate-900' : 'bg-white text-slate-500'
               }`}
-              title="Tampilan Form"
+              title={t('accounting.coa.view.form')}
             >
               <Columns3 className="w-3.5 h-3.5" />
             </button>
@@ -577,7 +618,7 @@ export function OdooChartOfAccountsView({
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              Semua
+              {t('common.all')}
             </button>
 
             <div className="mt-1 space-y-0.5">
@@ -647,17 +688,17 @@ export function OdooChartOfAccountsView({
                       className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84] focus:ring-0"
                     />
                   </th>
-                  <th className="w-36 py-2.5 px-3">Kode</th>
-                  <th className="py-2.5 px-3">Nama Akun</th>
-                  {showJenisCol && <th className="w-56 py-2.5 px-3">Jenis</th>}
+                  <th className="w-36 py-2.5 px-3">{t('accounting.coa.col.code')}</th>
+                  <th className="py-2.5 px-3">{t('accounting.coa.col.name')}</th>
+                  {showJenisCol && <th className="w-56 py-2.5 px-3">{t('accounting.coa.col.type')}</th>}
                   {showReconcileCol && (
-                    <th className="w-52 py-2.5 px-3">Rekonsiliasi Pembayaran</th>
+                    <th className="w-52 py-2.5 px-3">{t('accounting.coa.col.reconcile')}</th>
                   )}
                   <th className="w-14 py-2.5 px-3 text-right relative">
                     <button
                       onClick={() => setShowColMenu((p) => !p)}
                       className="p-1 text-slate-600 hover:text-slate-900 rounded hover:bg-slate-100"
-                      title="Atur Kolom"
+                      title={t('accounting.coa.colMenuTitle')}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                     </button>
@@ -670,7 +711,7 @@ export function OdooChartOfAccountsView({
                             checked={showJenisCol}
                             onChange={(e) => setShowJenisCol(e.target.checked)}
                           />
-                          Jenis
+                          {t('accounting.coa.col.type')}
                         </label>
                         <label className="flex items-center gap-2 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 rounded cursor-pointer">
                           <input
@@ -678,7 +719,7 @@ export function OdooChartOfAccountsView({
                             checked={showReconcileCol}
                             onChange={(e) => setShowReconcileCol(e.target.checked)}
                           />
-                          Rekonsiliasi Pembayaran
+                          {t('accounting.coa.col.reconcile')}
                         </label>
                       </div>
                     )}
@@ -708,7 +749,7 @@ export function OdooChartOfAccountsView({
                         type="text"
                         value={newName}
                         onChange={(e) => setNewName(e.target.value)}
-                        placeholder="Nama akun baru..."
+                        placeholder={t('accounting.coa.newNamePlaceholder')}
                         autoFocus
                         className="w-full px-2 py-1 text-xs border border-[#017E84] rounded bg-white focus:outline-none"
                       />
@@ -720,9 +761,9 @@ export function OdooChartOfAccountsView({
                           onChange={(e) => setNewType(e.target.value)}
                           className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white focus:outline-none"
                         >
-                          {ACCOUNT_TYPES.map((t) => (
-                            <option key={t} value={t}>
-                              {t}
+                          {ACCOUNT_TYPES.map((accType) => (
+                            <option key={accType} value={accType}>
+                              {getAccountTypeLabel(accType)}
                             </option>
                           ))}
                         </select>
@@ -769,13 +810,13 @@ export function OdooChartOfAccountsView({
                           className="px-2 py-1 text-[11px] font-semibold text-white rounded disabled:opacity-50"
                           style={{ backgroundColor: accentColor }}
                         >
-                          Simpan
+                          {t('common.save')}
                         </button>
                         <button
                           onClick={() => setIsCreatingInline(false)}
                           className="px-2 py-1 text-[11px] border border-slate-300 rounded bg-white text-slate-600 hover:bg-slate-50"
                         >
-                          Batal
+                          {t('common.cancel')}
                         </button>
                       </div>
                     </td>
@@ -855,14 +896,14 @@ export function OdooChartOfAccountsView({
                                   onChange={(e) => setEditType(e.target.value)}
                                   className="w-full px-2 py-0.5 text-xs border border-slate-300 rounded bg-white focus:outline-none"
                                 >
-                                  {ACCOUNT_TYPES.map((t) => (
-                                    <option key={t} value={t}>
-                                      {t}
+                                  {ACCOUNT_TYPES.map((accType) => (
+                                    <option key={accType} value={accType}>
+                                      {getAccountTypeLabel(accType)}
                                     </option>
                                   ))}
                                 </select>
                               ) : (
-                                acc.accountType
+                                getAccountTypeLabel(acc.accountType)
                               )}
                             </td>
                           )}
@@ -891,8 +932,8 @@ export function OdooChartOfAccountsView({
                                   }`}
                                   title={
                                     acc.allowReconcile
-                                      ? 'Rekonsiliasi Pembayaran Aktif'
-                                      : 'Rekonsiliasi Pembayaran Nonaktif'
+                                      ? t('accounting.coa.reconcileOn')
+                                      : t('accounting.coa.reconcileOff')
                                   }
                                 >
                                   <span
@@ -924,13 +965,13 @@ export function OdooChartOfAccountsView({
                                   className="px-2 py-0.5 text-[11px] font-semibold text-white rounded"
                                   style={{ backgroundColor: accentColor }}
                                 >
-                                  Simpan
+                                  {t('common.save')}
                                 </button>
                                 <button
                                   onClick={() => setEditingId(null)}
                                   className="px-2 py-0.5 text-[11px] border border-slate-300 rounded bg-white text-slate-600"
                                 >
-                                  Batal
+                                  {t('common.cancel')}
                                 </button>
                               </div>
                             ) : (
@@ -938,7 +979,7 @@ export function OdooChartOfAccountsView({
                                 <button
                                   onClick={() => beginEditRow(acc)}
                                   className="p-1 text-slate-400 hover:text-[#017E84] rounded"
-                                  title="Edit Baris"
+                                  title={t('accounting.coa.editRowTitle')}
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
@@ -946,7 +987,7 @@ export function OdooChartOfAccountsView({
                                   disabled={busyId === `del-coa-${acc.id}`}
                                   onClick={() => onDeleteAccount(acc.id)}
                                   className="p-1 text-slate-400 hover:text-rose-600 rounded"
-                                  title="Hapus Akun"
+                                  title={t('accounting.coa.deleteRowTitle')}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -965,7 +1006,7 @@ export function OdooChartOfAccountsView({
                       colSpan={6}
                       className="py-10 text-center text-xs text-slate-500"
                     >
-                      Tidak ada akun yang cocok dengan filter atau pencarian.
+                      {t('accounting.coa.empty')}
                     </td>
                   </tr>
                 )}
@@ -982,10 +1023,10 @@ export function OdooChartOfAccountsView({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
-                  Detail Akun Akuntansi
+                  {t('accounting.coa.form.section')}
                 </div>
                 <h2 className="text-xl font-bold text-slate-900 mt-0.5 font-mono">
-                  {editCode || '-'} · {editName || 'Akun'}
+                  {editCode || '-'} · {editName || t('accounting.coa.accountFallback')}
                 </h2>
               </div>
               <div className="flex items-center gap-2">
@@ -999,7 +1040,7 @@ export function OdooChartOfAccountsView({
                     }}
                     className="px-3 py-1.5 border border-rose-300 text-rose-700 rounded hover:bg-rose-50 font-medium"
                   >
-                    Hapus
+                    {t('common.delete')}
                   </button>
                 )}
                 <button
@@ -1017,14 +1058,14 @@ export function OdooChartOfAccountsView({
                   className="px-4 py-1.5 text-white font-semibold rounded disabled:opacity-50"
                   style={{ backgroundColor: accentColor }}
                 >
-                  Simpan Perubahan
+                  {t('accounting.coa.form.saveChanges')}
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Kode Akun</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.coa.field.code')}</label>
                 <input
                   type="text"
                   value={editCode}
@@ -1033,21 +1074,21 @@ export function OdooChartOfAccountsView({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Jenis Akun</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.coa.field.type')}</label>
                 <select
                   value={editType}
                   onChange={(e) => setEditType(e.target.value)}
                   className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white focus:outline-none focus:border-[#017E84]"
                 >
-                  {ACCOUNT_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                  {ACCOUNT_TYPES.map((accType) => (
+                    <option key={accType} value={accType}>
+                      {getAccountTypeLabel(accType)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">Nama Akun</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.coa.col.name')}</label>
                 <input
                   type="text"
                   value={editName}
@@ -1058,9 +1099,9 @@ export function OdooChartOfAccountsView({
               {editType !== 'Bank dan Tunai' && (
                 <div className="sm:col-span-2 flex items-center justify-between pt-2 border-t border-slate-100">
                   <div>
-                    <div className="font-semibold text-slate-800">Izinkan Rekonsiliasi Pembayaran</div>
+                    <div className="font-semibold text-slate-800">{t('accounting.coa.filter.reconcileYes')}</div>
                     <div className="text-[11px] text-slate-500">
-                      Aktifkan agar akun ini bisa dicocokkan dengan faktur dan mutasi bank.
+                      {t('accounting.coa.form.reconcileHelp')}
                     </div>
                   </div>
                   <button
@@ -1092,7 +1133,7 @@ export function OdooChartOfAccountsView({
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="w-full max-w-xl bg-white border border-slate-200 rounded-md shadow-xl overflow-hidden text-xs">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Impor Bagan Akun (CSV)</h3>
+              <h3 className="text-sm font-semibold text-slate-900">{t('accounting.coa.import.title')}</h3>
               <button
                 onClick={() => setShowImportModal(false)}
                 className="p-1 text-slate-400 hover:text-slate-700"
@@ -1102,9 +1143,9 @@ export function OdooChartOfAccountsView({
             </div>
             <div className="p-5 space-y-3">
               <p className="text-slate-600">
-                Tempel baris CSV atau unggah file CSV dengan format:{' '}
+                {t('accounting.coa.import.descPrefix')}{' '}
                 <span className="font-mono font-semibold text-slate-800">
-                  Kode,Nama Akun,Jenis,Rekonsiliasi (Ya/Tidak)
+                  {t('accounting.coa.import.formatHint')}
                 </span>
               </p>
 
@@ -1127,11 +1168,11 @@ export function OdooChartOfAccountsView({
               />
 
               <div className="text-[11px] text-slate-500">
-                Terdeteksi{' '}
+                {t('accounting.coa.import.detectedPrefix')}{' '}
                 <span className="font-semibold text-slate-800">
                   {parsedImportPreview.length}
                 </span>{' '}
-                akun siap diimpor / diperbarui.
+                {t('accounting.coa.import.detectedSuffix')}
               </div>
             </div>
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
@@ -1139,7 +1180,7 @@ export function OdooChartOfAccountsView({
                 onClick={() => setShowImportModal(false)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded bg-white text-slate-700 font-medium"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 disabled={busyId === 'import-coa' || parsedImportPreview.length === 0}
@@ -1150,7 +1191,7 @@ export function OdooChartOfAccountsView({
                 className="px-4 py-1.5 text-white font-semibold rounded disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
               >
-                Impor {parsedImportPreview.length} Akun
+                {t('accounting.coa.import.submitCount', { count: parsedImportPreview.length })}
               </button>
             </div>
           </div>
@@ -1165,7 +1206,7 @@ export function OdooChartOfAccountsView({
             onClick={() => setExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -1173,9 +1214,9 @@ export function OdooChartOfAccountsView({
       <OdooExportDialog<ChartAccount>
         isOpen={showExportModal}
         moduleKey="coa"
-        moduleLabel="Bagan Akun"
+        moduleLabel={t('accounting.coa.title')}
         filePrefix="bagan_akun"
-        sheetName="Bagan Akun"
+        sheetName={t('accounting.coa.exportSheetName')}
         fields={coaExportFields}
         rows={filteredAccounts}
         selectedRows={selectedAccounts}

@@ -278,77 +278,77 @@ const BANK_TILES = [
   { name: 'OVO / QRIS', color: '#4C3494' },
 ];
 
-const SUB_TITLES: Record<AccountingSubMenu, string> = {
-  dashboard: 'Dashboard',
-  customer_invoices: 'Faktur Pelanggan',
-  credit_notes: 'Nota Kredit',
-  customer_payments: 'Pembayaran Pelanggan',
-  customer_products: 'Produk Penjualan',
-  customers: 'Pelanggan',
-  vendor_bills: 'Tagihan Vendor',
-  vendor_refunds: 'Pengembalian Vendor',
-  vendor_payments: 'Pembayaran Vendor',
-  vendor_products: 'Produk Pembelian',
-  vendors: 'Vendor',
-  journal_entries: 'Entri Jurnal (General Ledger)',
-  assets: 'Aktiva Tetap',
-  loans: 'Pinjaman & Pembiayaan',
-  reconciliation: 'Rekonsiliasi Bank & Faktur',
-  tax_return: 'SPT Masa PPN',
-  lock_dates: 'Kunci Periode & Tanggal Akuntansi',
-  lock_entries: 'Amankan Entri Jurnal',
-  journal_items: 'Item Jurnal (Debit / Kredit)',
-  audit_trail: 'Audit Trail',
-  audit_journals: 'Audit Jurnal',
-  workpapers: 'File Kerja Audit',
-  inventory_valuation: 'Inventory Valuation',
-  deferred_revenues: 'Deferred Revenues',
-  deferred_expenses: 'Deferred Expenses',
-  bills_to_receive: 'Bills To Receive (PO Belum Ditagih)',
-  billed_not_received: 'Ditagih Belum Diterima',
-  invoices_to_issue: 'Faktur Untuk Diterbitkan',
-  invoiced_not_delivered: 'Difaktur Belum Dikirim',
-  balance_sheet: 'Neraca Keuangan (Balance Sheet)',
-  profit_loss: 'Laba dan Rugi (Profit & Loss)',
-  cash_flow: 'Laporan Alur Kas',
-  depreciation: 'Jadwal Depresiasi',
-  trial_balance: 'Neraca Saldo (Trial Balance)',
-  general_ledger: 'Buku Besar Umum (General Ledger)',
-  partner_ledger: 'Buku Besar Mitra (Partner Ledger)',
-  aged_receivable_summary: 'Laporan Pelanggan',
-  aged_receivable: 'Umur Piutang (AR Aging)',
-  aged_payable: 'Umur Utang Dagang (AP Aging)',
-  tax_report: 'Laporan Pajak (PPN)',
-  fiscal_report: 'Laporan Fiskal',
-  invoice_analysis: 'Analisis Faktur',
-  cash_flow_analysis: 'Analisis Arus Kas',
-  analytic_report: 'Laporan Analitik',
-  executive_summary: 'Ringkasan Eksekutif',
-  loan_analysis: 'Analisis Pinjaman',
-  config_settings: 'Pengaturan Akuntansi & Pemetaan Akun',
-  config_online_payments: 'Online Payments',
-  chart_of_accounts: 'Bagan Akun (CoA)',
-  taxes: 'Konfigurasi Pajak (PPN)',
-  journals: 'Jurnal Akuntansi & Rekening Bank',
-  currencies: 'Mata Uang',
-  fiscal_positions: 'Posisi Fiskal',
-  multi_ledger: 'Multi-Ledger',
-  tax_groups: 'Tax Groups',
-  tax_units: 'Unit-Unit Pajak',
-  rounding: 'Metode Pembulatan',
-  account_tags: 'Tanda Akun',
-  accounting_reports: 'Konfigurasi Laporan Akuntansi',
-  horizontal_groups: 'Grup Horizontal',
-  checks: 'Pemeriksaan',
-  fiscal_categories: 'Kategori Fiskal',
-  depreciation_models: 'Model Penyusutan',
-  spt_types: 'Tipe SPT',
-  invoice_followups: 'Pengingat Faktur',
-  budgets: 'Budget Keuangan',
-  online_sync: 'Sinkronisasi Bank Online',
-  payment_terms: 'Termin Pembayaran',
-  incoterms: 'Incoterm',
-  product_categories: 'Kategori Produk',
+const SUB_TITLE_KEYS: Record<AccountingSubMenu, string> = {
+  dashboard: 'accounting.subtitle.dashboard',
+  customer_invoices: 'accounting.subtitle.customer_invoices',
+  credit_notes: 'accounting.subtitle.credit_notes',
+  customer_payments: 'accounting.subtitle.customer_payments',
+  customer_products: 'accounting.subtitle.customer_products',
+  customers: 'accounting.subtitle.customers',
+  vendor_bills: 'accounting.subtitle.vendor_bills',
+  vendor_refunds: 'accounting.subtitle.vendor_refunds',
+  vendor_payments: 'accounting.subtitle.vendor_payments',
+  vendor_products: 'accounting.subtitle.vendor_products',
+  vendors: 'accounting.subtitle.vendors',
+  journal_entries: 'accounting.subtitle.journal_entries',
+  assets: 'accounting.subtitle.assets',
+  loans: 'accounting.subtitle.loans',
+  reconciliation: 'accounting.subtitle.reconciliation',
+  tax_return: 'accounting.subtitle.tax_return',
+  lock_dates: 'accounting.subtitle.lock_dates',
+  lock_entries: 'accounting.subtitle.lock_entries',
+  journal_items: 'accounting.subtitle.journal_items',
+  audit_trail: 'accounting.subtitle.audit_trail',
+  audit_journals: 'accounting.subtitle.audit_journals',
+  workpapers: 'accounting.subtitle.workpapers',
+  inventory_valuation: 'accounting.subtitle.inventory_valuation',
+  deferred_revenues: 'accounting.subtitle.deferred_revenues',
+  deferred_expenses: 'accounting.subtitle.deferred_expenses',
+  bills_to_receive: 'accounting.subtitle.bills_to_receive',
+  billed_not_received: 'accounting.subtitle.billed_not_received',
+  invoices_to_issue: 'accounting.subtitle.invoices_to_issue',
+  invoiced_not_delivered: 'accounting.subtitle.invoiced_not_delivered',
+  balance_sheet: 'accounting.subtitle.balance_sheet',
+  profit_loss: 'accounting.subtitle.profit_loss',
+  cash_flow: 'accounting.subtitle.cash_flow',
+  depreciation: 'accounting.subtitle.depreciation',
+  trial_balance: 'accounting.subtitle.trial_balance',
+  general_ledger: 'accounting.subtitle.general_ledger',
+  partner_ledger: 'accounting.subtitle.partner_ledger',
+  aged_receivable_summary: 'accounting.subtitle.aged_receivable_summary',
+  aged_receivable: 'accounting.subtitle.aged_receivable',
+  aged_payable: 'accounting.subtitle.aged_payable',
+  tax_report: 'accounting.subtitle.tax_report',
+  fiscal_report: 'accounting.subtitle.fiscal_report',
+  invoice_analysis: 'accounting.subtitle.invoice_analysis',
+  cash_flow_analysis: 'accounting.subtitle.cash_flow_analysis',
+  analytic_report: 'accounting.subtitle.analytic_report',
+  executive_summary: 'accounting.subtitle.executive_summary',
+  loan_analysis: 'accounting.subtitle.loan_analysis',
+  config_settings: 'accounting.subtitle.config_settings',
+  config_online_payments: 'accounting.subtitle.config_online_payments',
+  chart_of_accounts: 'accounting.subtitle.chart_of_accounts',
+  taxes: 'accounting.subtitle.taxes',
+  journals: 'accounting.subtitle.journals',
+  currencies: 'accounting.subtitle.currencies',
+  fiscal_positions: 'accounting.subtitle.fiscal_positions',
+  multi_ledger: 'accounting.subtitle.multi_ledger',
+  tax_groups: 'accounting.subtitle.tax_groups',
+  tax_units: 'accounting.subtitle.tax_units',
+  rounding: 'accounting.subtitle.rounding',
+  account_tags: 'accounting.subtitle.account_tags',
+  accounting_reports: 'accounting.subtitle.accounting_reports',
+  horizontal_groups: 'accounting.subtitle.horizontal_groups',
+  checks: 'accounting.subtitle.checks',
+  fiscal_categories: 'accounting.subtitle.fiscal_categories',
+  depreciation_models: 'accounting.subtitle.depreciation_models',
+  spt_types: 'accounting.subtitle.spt_types',
+  invoice_followups: 'accounting.subtitle.invoice_followups',
+  budgets: 'accounting.subtitle.budgets',
+  online_sync: 'accounting.subtitle.online_sync',
+  payment_terms: 'accounting.subtitle.payment_terms',
+  incoterms: 'accounting.subtitle.incoterms',
+  product_categories: 'accounting.subtitle.product_categories',
 };
 
 function addDaysIso(days: number): string {
@@ -397,7 +397,7 @@ export function OdooAccountingView({
   onOpenNewPartner,
   onJumpToApp,
 }: OdooAccountingViewProps) {
-  const { language } = useI18n();
+  const { t, language } = useI18n();
   const todayIso = new Date().toISOString().slice(0, 10);
   const yearStartIso = `${todayIso.slice(0, 4)}-01-01`;
   const monthPrefix = todayIso.slice(0, 7);
@@ -689,7 +689,7 @@ export function OdooAccountingView({
         internalWarehouseDoId: d.id as number | null,
         salesOrderId: d.tradingSalesOrderId ?? null,
         docNumber: d.doNumber,
-        refText: 'Validated SHI Internal DO (Belum Surat Jalan)',
+        refText: t('accounting.invoices.validatedNoSj'),
         partnerName: d.customerId ? partnerMap.get(d.customerId)?.name || 'Customer' : 'Customer',
         soNumber: d.tradingSalesOrderId ? soMap.get(d.tradingSalesOrderId)?.orderNumber || '-' : '-',
         dateText: d.validatedAt ? String(d.validatedAt).slice(0, 10) : d.scheduledDate,
@@ -705,6 +705,7 @@ export function OdooAccountingView({
     partnerMap,
     soMap,
     todayIso,
+    t,
   ]);
 
   const shiReadyForServiceInvoice = useMemo(() => {
@@ -898,10 +899,13 @@ export function OdooAccountingView({
       }
       if (!search.trim()) return true;
       const q = search.toLowerCase();
+      const stateLabel = getStateLabel(INVOICE_STATE_LABEL, inv.state, language).label;
       return (
         inv.invoiceNumber.toLowerCase().includes(q) ||
         inv.description.toLowerCase().includes(q) ||
-        partnerName.toLowerCase().includes(q)
+        partnerName.toLowerCase().includes(q) ||
+        inv.state.toLowerCase().includes(q) ||
+        stateLabel.toLowerCase().includes(q)
       );
     });
   };
@@ -934,17 +938,17 @@ export function OdooAccountingView({
   );
   const accountingExportFields = useMemo<Array<ExportDialogField<Invoice>>>(
     () => [
-      { id: 'number', label: 'Nomor', defaultSelected: true, getter: (i) => i.invoiceNumber },
-      { id: 'partner', label: 'Mitra', defaultSelected: true, getter: (i) => partnerMap.get(i.partnerId)?.name || '-' },
-      { id: 'dueDate', label: 'Jatuh Tempo', defaultSelected: true, getter: (i) => i.dueDate || '' },
-      { id: 'description', label: 'Keterangan', defaultSelected: true, getter: (i) => i.description || '' },
-      { id: 'amount', label: 'Total', defaultSelected: true, getter: (i) => Number(i.amount || 0) },
-      { id: 'residual', label: 'Sisa Tagihan', defaultSelected: true, getter: (i) => Number(getInvoiceResidual(i) || 0) },
-      { id: 'state', label: 'Status', defaultSelected: true, getter: (i) => getStateLabel(INVOICE_STATE_LABEL, i.state, language).label },
-      { id: 'journal', label: 'Jurnal GL', getter: (i) => (i.journalEntryId ? jeMap.get(i.journalEntryId)?.entryNumber || '' : '') },
-      { id: 'tradingPoRef', label: 'Ref PO Trading', getter: (i) => i.tradingPoRef || '' },
+      { id: 'number', label: t('accounting.export.number'), defaultSelected: true, getter: (i) => i.invoiceNumber },
+      { id: 'partner', label: t('accounting.export.partner'), defaultSelected: true, getter: (i) => partnerMap.get(i.partnerId)?.name || '-' },
+      { id: 'dueDate', label: t('accounting.export.dueDate'), defaultSelected: true, getter: (i) => i.dueDate || '' },
+      { id: 'description', label: t('accounting.export.description'), defaultSelected: true, getter: (i) => i.description || '' },
+      { id: 'amount', label: t('common.total'), defaultSelected: true, getter: (i) => Number(i.amount || 0) },
+      { id: 'residual', label: t('accounting.export.residual'), defaultSelected: true, getter: (i) => Number(getInvoiceResidual(i) || 0) },
+      { id: 'state', label: t('common.status'), defaultSelected: true, getter: (i) => getStateLabel(INVOICE_STATE_LABEL, i.state, language).label },
+      { id: 'journal', label: t('accounting.export.journalGl'), getter: (i) => (i.journalEntryId ? jeMap.get(i.journalEntryId)?.entryNumber || '' : '') },
+      { id: 'tradingPoRef', label: t('accounting.export.tradingPoRef'), getter: (i) => i.tradingPoRef || '' },
     ],
-    [partnerMap, jeMap, language]
+    [partnerMap, jeMap, language, t]
   );
 
   const groupedMoves = useMemo(() => {
@@ -952,8 +956,8 @@ export function OdooAccountingView({
     if (!groupBy) return [{ label: '', rows: list }];
     const map = new Map<string, Invoice[]>();
     list.forEach((inv) => {
-      let label = 'Lainnya';
-      if (groupBy === 'partner') label = partnerMap.get(inv.partnerId)?.name || 'Mitra';
+      let label = t('accounting.group.other');
+      if (groupBy === 'partner') label = partnerMap.get(inv.partnerId)?.name || t('accounting.export.partner');
       else if (groupBy === 'status') label = getStateLabel(INVOICE_STATE_LABEL, inv.state, language).label;
       else if (groupBy === 'due_year') label = inv.dueDate.slice(0, 4);
       else if (groupBy === 'due_month') label = inv.dueDate.slice(0, 7);
@@ -961,26 +965,37 @@ export function OdooAccountingView({
       else if (groupBy === 'moveType') {
         label =
           inv.moveType === 'out_invoice'
-            ? 'Faktur Pelanggan'
+            ? t('accounting.subtitle.customer_invoices')
             : inv.moveType === 'in_bill'
-              ? 'Tagihan Vendor'
+              ? t('accounting.subtitle.vendor_bills')
               : inv.moveType === 'out_refund'
-                ? 'Nota Kredit'
+                ? t('accounting.subtitle.credit_notes')
                 : inv.moveType === 'in_refund'
-                  ? 'Retur Vendor'
-                  : 'Entri Jurnal';
+                  ? t('accounting.subtitle.vendor_refunds')
+                  : t('accounting.group.entry');
       }
       const rows = map.get(label) || [];
       rows.push(inv);
       map.set(label, rows);
     });
     return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
-  }, [data.invoices, data.partners, subMenu, activeFilters, customFilters, search, groupBy]);
+  }, [data.invoices, data.partners, subMenu, activeFilters, customFilters, search, groupBy, language, t]);
 
   const dashboardCardVisible = (
     cardKey: 'sale' | 'purchase' | 'bank' | 'cash' | 'tax',
     title: string
   ) => {
+    const bilingualHaystack = `${title} ${
+      cardKey === 'sale'
+        ? `${t('accounting.dashboard.searchSale')} Penjualan Sales`
+        : cardKey === 'purchase'
+          ? `${t('accounting.dashboard.searchPurchase')} Pembelian Purchases`
+          : cardKey === 'bank'
+            ? `${t('accounting.dashboard.searchBank')} Bank`
+            : cardKey === 'cash'
+              ? `${t('accounting.dashboard.searchCash')} Tunai Kas Cash`
+              : `${t('accounting.dashboard.searchTax')} SPT PPN Tax VAT`
+    }`.toLowerCase();
     for (const fk of activeFilters) {
       if (fk === 'type_sale' && cardKey !== 'sale') return false;
       if (fk === 'type_purchase' && cardKey !== 'purchase') return false;
@@ -989,9 +1004,9 @@ export function OdooAccountingView({
     }
     for (const cf of customFilters) {
       const needle = cf.value.trim().toLowerCase();
-      if (needle && !title.toLowerCase().includes(needle)) return false;
+      if (needle && !bilingualHaystack.includes(needle)) return false;
     }
-    if (search.trim() && !title.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search.trim() && !bilingualHaystack.includes(search.toLowerCase())) return false;
     return true;
   };
 
@@ -1023,7 +1038,7 @@ export function OdooAccountingView({
           ref: je?.ref || '',
           state: je?.state || 'posted',
           accountId: ji.accountId,
-          account: acc ? `${acc.code} ${acc.name}` : `Akun #${ji.accountId}`,
+          account: acc ? `${acc.code} ${acc.name}` : t('accounting.journals.accountFallback', { id: ji.accountId }),
           partner: partnerName,
           label: ji.label,
           debit: Number(ji.debit || 0),
@@ -1244,13 +1259,15 @@ export function OdooAccountingView({
         if (cancelled || !res) return;
         setServerReportState({ key: activeServerRequestKey, payload: res });
         setServerReportNote(
-          `Sinkron langsung dari Buku Besar Server (${formatTime()})`
+          t('accounting.sync.syncedAt', { time: formatTime() })
         );
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         setServerReportNote(
-          e instanceof Error ? `Gagal sinkronisasi server: ${e.message}` : 'Gagal sinkronisasi server'
+          e instanceof Error
+            ? t('accounting.sync.failedWithMsg', { msg: e.message })
+            : t('accounting.sync.failed')
         );
       })
       .finally(() => {
@@ -1285,11 +1302,13 @@ export function OdooAccountingView({
         setServerReportState({ key: activeServerRequestKey, payload: res });
       }
       setServerReportNote(
-        `Terverifikasi langsung dari PostgreSQL GL (${formatTime()})`
+        t('accounting.sync.verifiedAt', { time: formatTime() })
       );
     } catch (e: unknown) {
       setServerReportNote(
-        e instanceof Error ? `Gagal verifikasi server: ${e.message}` : 'Gagal verifikasi server'
+        e instanceof Error
+          ? t('accounting.sync.verifyFailedWithMsg', { msg: e.message })
+          : t('accounting.sync.verifyFailed')
       );
     } finally {
       setLoadingServerReport(false);
@@ -1475,7 +1494,16 @@ export function OdooAccountingView({
     if (subMenu === 'general_ledger' || subMenu === 'journal_items' || subMenu === 'partner_ledger') {
       downloadCsvFile(
         `${compCode}_buku_besar_${stamp}.csv`,
-        ['Tanggal', 'Nomor Jurnal', 'Akun', 'Mitra', 'Label', 'Debit', 'Kredit', 'Status'],
+        [
+          t('common.date'),
+          t('accounting.export.csvGl.journalNo'),
+          t('accounting.export.csvGl.account'),
+          t('accounting.export.partner'),
+          t('accounting.export.csvGl.label'),
+          t('accounting.export.csvGl.debit'),
+          t('accounting.export.csvGl.credit'),
+          t('common.status'),
+        ],
         effectiveGlRows.map((r) => [
           r.date,
           r.move,
@@ -1493,14 +1521,14 @@ export function OdooAccountingView({
       downloadCsvFile(
         `${compCode}_neraca_saldo_${stamp}.csv`,
         [
-          'Kode Akun',
-          'Nama Akun',
-          'Saldo Awal Dr',
-          'Saldo Awal Cr',
-          'Mutasi Dr',
-          'Mutasi Cr',
-          'Saldo Akhir Dr',
-          'Saldo Akhir Cr',
+          t('accounting.coa.field.code'),
+          t('accounting.coa.col.name'),
+          t('accounting.export.csvTb.openDr'),
+          t('accounting.export.csvTb.openCr'),
+          t('accounting.export.csvTb.mutDr'),
+          t('accounting.export.csvTb.mutCr'),
+          t('accounting.export.csvTb.endDr'),
+          t('accounting.export.csvTb.endCr'),
         ],
         effectiveTrialBalance.rows.map((r) => [
           r.code,
@@ -1517,11 +1545,20 @@ export function OdooAccountingView({
     }
     if (subMenu === 'balance_sheet') {
       const bsRows: Array<Array<string | number>> = [
-        ...effectiveBalanceSheet.assetRows.map((r) => ['ASET', r.code, r.name, r.balance]),
-        ...effectiveBalanceSheet.liabilityRows.map((r) => ['KEWAJIBAN', r.code, r.name, r.balance]),
-        ...effectiveBalanceSheet.equityRows.map((r) => ['EKUITAS', r.code, r.name, r.balance]),
+        ...effectiveBalanceSheet.assetRows.map((r) => [t('accounting.export.csvBs.assets'), r.code, r.name, r.balance]),
+        ...effectiveBalanceSheet.liabilityRows.map((r) => [t('accounting.export.csvBs.liabilities'), r.code, r.name, r.balance]),
+        ...effectiveBalanceSheet.equityRows.map((r) => [t('accounting.export.csvBs.equity'), r.code, r.name, r.balance]),
       ];
-      downloadCsvFile(`${compCode}_neraca_${reportDateTo}.csv`, ['Kategori', 'Kode', 'Akun', 'Saldo'], bsRows);
+      downloadCsvFile(
+        `${compCode}_neraca_${reportDateTo}.csv`,
+        [
+          t('accounting.export.csvBs.category'),
+          t('accounting.coa.col.code'),
+          t('accounting.export.csvGl.account'),
+          t('accounting.export.csvBs.balance'),
+        ],
+        bsRows
+      );
       return;
     }
     if (
@@ -1532,10 +1569,19 @@ export function OdooAccountingView({
       const aging = subMenu === 'aged_payable' ? effectiveApAging : effectiveArAging;
       downloadCsvFile(
         `${compCode}_${subMenu === 'aged_payable' ? 'ap_aging' : 'ar_aging'}_${reportDateTo}.csv`,
-        ['Mitra', 'Intercompany', 'Belum Jatuh Tempo', '1-30 Hari', '31-60 Hari', '61-90 Hari', '>90 Hari', 'Total Sisa'],
+        [
+          t('accounting.export.partner'),
+          t('accounting.export.csvAging.intercompany'),
+          t('accounting.export.csvAging.current'),
+          t('accounting.export.csvAging.d1_30'),
+          t('accounting.export.csvAging.d31_60'),
+          t('accounting.export.csvAging.d61_90'),
+          t('accounting.export.csvAging.over90'),
+          t('accounting.export.csvAging.totalResidual'),
+        ],
         aging.rows.map((r) => [
           r.partnerName,
-          r.hasIntercompany ? 'Ya' : 'Tidak',
+          r.hasIntercompany ? t('common.yes') : t('common.no'),
           r.current,
           r.days1_30,
           r.days31_60,
@@ -1549,7 +1595,17 @@ export function OdooAccountingView({
     if (subMenu === 'cash_flow' || subMenu === 'cash_flow_analysis') {
       downloadCsvFile(
         `${compCode}_arus_kas_${stamp}.csv`,
-        ['Tanggal', 'Jurnal', 'Akun Kas/Bank', 'Mitra', 'Keterangan', 'Kategori', 'Kas Masuk', 'Kas Keluar', 'Perubahan Bersih'],
+        [
+          t('common.date'),
+          t('accounting.export.csvCf.journal'),
+          t('accounting.export.csvCf.cashAccount'),
+          t('accounting.export.partner'),
+          t('accounting.export.description'),
+          t('accounting.export.csvBs.category'),
+          t('accounting.export.csvCf.inflow'),
+          t('accounting.export.csvCf.outflow'),
+          t('accounting.export.csvCf.netChange'),
+        ],
         effectiveCashFlow.rows.map((r) => [
           r.entryDate,
           r.entryNumber,
@@ -1565,16 +1621,21 @@ export function OdooAccountingView({
       return;
     }
     const pnlRows: Array<Array<string | number>> = [
-      ...effectiveProfitAndLoss.revenueRows.map((r) => ['Pendapatan', r.code, r.name, r.amount]),
-      ...effectiveProfitAndLoss.cogsRows.map((r) => ['HPP', r.code, r.name, -r.amount]),
-      ...effectiveProfitAndLoss.expenseRows.map((r) => ['Beban Operasional', r.code, r.name, -r.amount]),
-      ...effectiveProfitAndLoss.otherIncomeRows.map((r) => ['Pendapatan Lain', r.code, r.name, r.amount]),
-      ...effectiveProfitAndLoss.otherExpenseRows.map((r) => ['Beban Lain', r.code, r.name, -r.amount]),
-      ['Ringkasan', '', 'Laba / (Rugi) Bersih', effectiveProfitAndLoss.netProfit],
+      ...effectiveProfitAndLoss.revenueRows.map((r) => [t('accounting.export.csvPnl.revenue'), r.code, r.name, r.amount]),
+      ...effectiveProfitAndLoss.cogsRows.map((r) => [t('accounting.export.csvPnl.cogs'), r.code, r.name, -r.amount]),
+      ...effectiveProfitAndLoss.expenseRows.map((r) => [t('accounting.export.csvPnl.opex'), r.code, r.name, -r.amount]),
+      ...effectiveProfitAndLoss.otherIncomeRows.map((r) => [t('accounting.export.csvPnl.otherIncome'), r.code, r.name, r.amount]),
+      ...effectiveProfitAndLoss.otherExpenseRows.map((r) => [t('accounting.export.csvPnl.otherExpense'), r.code, r.name, -r.amount]),
+      [t('accounting.export.csvPnl.summary'), '', t('accounting.export.csvPnl.netProfit'), effectiveProfitAndLoss.netProfit],
     ];
     downloadCsvFile(
       `${compCode}_laba_rugi_${stamp}.csv`,
-      ['Kelompok', 'Kode', 'Akun', 'Nominal'],
+      [
+        t('accounting.export.csvPnl.group'),
+        t('accounting.coa.col.code'),
+        t('accounting.export.csvGl.account'),
+        t('accounting.export.csvPnl.amount'),
+      ],
       pnlRows
     );
   };
@@ -1602,7 +1663,7 @@ export function OdooAccountingView({
               className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
               style={{ backgroundColor: accentColor }}
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('accounting.toolbar.new')}
             </button>
           )}
 
@@ -1612,7 +1673,7 @@ export function OdooAccountingView({
               className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
               style={{ backgroundColor: accentColor }}
             >
-              <Plus className="w-3.5 h-3.5" /> Jurnal Manual
+              <Plus className="w-3.5 h-3.5" /> {t('accounting.toolbar.manualJournal')}
             </button>
           )}
 
@@ -1625,7 +1686,7 @@ export function OdooAccountingView({
               className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
               style={{ backgroundColor: accentColor }}
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('accounting.toolbar.new')}
             </button>
           )}
 
@@ -1635,7 +1696,7 @@ export function OdooAccountingView({
               className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
               style={{ backgroundColor: accentColor }}
             >
-              <Plus className="w-3.5 h-3.5" /> Baru
+              <Plus className="w-3.5 h-3.5" /> {t('accounting.toolbar.new')}
             </button>
           )}
 
@@ -1649,18 +1710,18 @@ export function OdooAccountingView({
                 }}
                 className="text-[11px] font-medium text-[#017E84] hover:underline block"
               >
-                {SUB_TITLES[subMenu]}
+                {t(SUB_TITLE_KEYS[subMenu])}
               </button>
               <div className="text-xs font-semibold text-slate-900 font-mono">
-                {creatingMoveType ? 'Baru' : selectedInv?.invoiceNumber}
+                {creatingMoveType ? t('accounting.toolbar.new') : selectedInv?.invoiceNumber}
               </div>
             </div>
           ) : (
             <div>
-              <div className="text-sm font-semibold text-slate-900">{SUB_TITLES[subMenu]}</div>
+              <div className="text-sm font-semibold text-slate-900">{t(SUB_TITLE_KEYS[subMenu])}</div>
               {data.activeCompany && (
                 <div className="text-[10px] text-slate-500">
-                  Buku Besar Terisolasi: <span className="font-semibold">{data.activeCompany.shortName}</span> ({data.activeCompany.code})
+                  {t('accounting.toolbar.isolatedLedger')} <span className="font-semibold">{data.activeCompany.shortName}</span> ({data.activeCompany.code})
                 </div>
               )}
             </div>
@@ -1672,7 +1733,7 @@ export function OdooAccountingView({
               menuActions={[
                 {
                   id: 'export',
-                  label: 'Ekspor (XLSX / CSV)',
+                  label: t('accounting.coa.exportXlsx'),
                   icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
                   onClick: () => setShowMoveExportModal(true),
                 },
@@ -1691,47 +1752,47 @@ export function OdooAccountingView({
             filterSections={
               subMenu === 'dashboard'
                 ? [
-                    [{ key: 'favorite', label: 'Favorit' }],
+                    [{ key: 'favorite', label: t('accounting.filter.favorite') }],
                     [
-                      { key: 'type_sale', label: 'Penjualan (Faktur)' },
-                      { key: 'type_purchase', label: 'Pembelian (Tagihan)' },
-                      { key: 'type_bank', label: 'Bank & Tunai' },
-                      { key: 'type_tax', label: 'Pajak / SPT' },
+                      { key: 'type_sale', label: t('accounting.filter.typeSale') },
+                      { key: 'type_purchase', label: t('accounting.filter.typePurchase') },
+                      { key: 'type_bank', label: t('accounting.filter.typeBank') },
+                      { key: 'type_tax', label: t('accounting.filter.typeTax') },
                     ],
                   ]
                 : subMenu === 'customer_products' || subMenu === 'vendor_products'
                   ? [
                       [
-                        { key: 'factory', label: 'Milik Pabrik' },
-                        { key: 'client_consigned', label: 'Titipan Klien' },
+                        { key: 'factory', label: t('accounting.filter.factory') },
+                        { key: 'client_consigned', label: t('accounting.filter.clientConsigned') },
                       ],
                     ]
                   : subMenu === 'customers' || subMenu === 'vendors'
                     ? [
                         [
-                          { key: 'has_bpom', label: 'Terdaftar BPOM' },
-                          { key: 'has_email', label: 'Memiliki Email' },
+                          { key: 'has_bpom', label: t('contacts.filter.hasBpom') },
+                          { key: 'has_email', label: t('contacts.filter.hasEmail') },
                         ],
                       ]
                     : [
-                        [{ key: 'my_invoices', label: 'Dokumen Saya' }],
+                        [{ key: 'my_invoices', label: t('accounting.filter.myInvoices') }],
                         [
-                          { key: 'draft', label: 'Draft' },
-                          { key: 'posted', label: 'Posted (Terbuka)' },
-                          { key: 'paid', label: 'Lunas / Rekonsiliasi' },
+                          { key: 'draft', label: t('accounting.filter.draft') },
+                          { key: 'posted', label: t('accounting.filter.posted') },
+                          { key: 'paid', label: t('accounting.filter.paid') },
                         ],
                         [
-                          { key: 'to_pay', label: 'Belum Lunas' },
-                          { key: 'overdue', label: 'Jatuh Tempo Terlewat' },
+                          { key: 'to_pay', label: t('accounting.filter.toPay') },
+                          { key: 'overdue', label: t('accounting.filter.overdue') },
                         ],
                         [
                           {
                             key: 'due_date',
-                            label: 'Tanggal Jatuh Tempo',
+                            label: t('accounting.filter.dueDate'),
                             children: [
-                              { key: 'due_today', label: 'Hari Ini' },
-                              { key: 'due_month', label: 'Bulan Ini' },
-                              { key: 'due_year', label: 'Tahun Ini' },
+                              { key: 'due_today', label: t('accounting.filter.dueToday') },
+                              { key: 'due_month', label: t('accounting.filter.dueMonth') },
+                              { key: 'due_year', label: t('accounting.filter.dueYear') },
                             ],
                           },
                         ],
@@ -1745,21 +1806,21 @@ export function OdooAccountingView({
             }
             customFilterFields={
               subMenu === 'dashboard'
-                ? [{ key: 'title', label: 'Nama Jurnal' }]
+                ? [{ key: 'title', label: t('accounting.field.journalName') }]
                 : subMenu === 'customer_products' || subMenu === 'vendor_products'
                   ? [
-                      { key: 'name', label: 'Nama Produk' },
+                      { key: 'name', label: t('accounting.field.productName') },
                       { key: 'sku', label: 'SKU' },
                     ]
                   : subMenu === 'customers' || subMenu === 'vendors'
                     ? [
-                        { key: 'name', label: 'Nama Mitra' },
-                        { key: 'city', label: 'Kota' },
+                        { key: 'name', label: t('accounting.field.partnerName') },
+                        { key: 'city', label: t('contacts.export.city') },
                       ]
                     : [
-                        { key: 'invoiceNumber', label: 'Nomor Dokumen' },
-                        { key: 'partner', label: 'Mitra' },
-                        { key: 'description', label: 'Keterangan' },
+                        { key: 'invoiceNumber', label: t('accounting.export.number') },
+                        { key: 'partner', label: t('accounting.export.partner') },
+                        { key: 'description', label: t('accounting.export.description') },
                       ]
             }
             customFilters={customFilters}
@@ -1771,27 +1832,27 @@ export function OdooAccountingView({
             }
             groupOptions={
               subMenu === 'dashboard'
-                ? [{ key: 'journalType', label: 'Tipe Jurnal' }]
+                ? [{ key: 'journalType', label: t('accounting.group.journalType') }]
                 : subMenu === 'customer_products' || subMenu === 'vendor_products'
                   ? [
-                      { key: 'ownership', label: 'Kepemilikan' },
-                      { key: 'uom', label: 'Satuan' },
+                      { key: 'ownership', label: t('accounting.group.ownership') },
+                      { key: 'uom', label: t('accounting.group.uom') },
                     ]
                   : subMenu === 'customers' || subMenu === 'vendors'
-                    ? [{ key: 'city', label: 'Kota' }]
+                    ? [{ key: 'city', label: t('contacts.export.city') }]
                     : [
-                        { key: 'partner', label: 'Mitra' },
-                        { key: 'status', label: 'Status' },
+                        { key: 'partner', label: t('accounting.export.partner') },
+                        { key: 'status', label: t('common.status') },
                         {
                           key: 'due_grp',
-                          label: 'Tanggal Jatuh Tempo',
+                          label: t('accounting.filter.dueDate'),
                           children: [
-                            { key: 'due_year', label: 'Tahun' },
-                            { key: 'due_month', label: 'Bulan' },
-                            { key: 'due_day', label: 'Hari' },
+                            { key: 'due_year', label: t('accounting.group.year') },
+                            { key: 'due_month', label: t('accounting.group.month') },
+                            { key: 'due_day', label: t('accounting.group.day') },
                           ],
                         },
-                        { key: 'moveType', label: 'Tipe Dokumen', section: 'custom' },
+                        { key: 'moveType', label: t('accounting.group.moveType'), section: 'custom' },
                       ]
             }
             groupBy={groupBy}
@@ -1807,19 +1868,21 @@ export function OdooAccountingView({
         {/* Right Controls */}
         {subMenu === 'dashboard' ? (
           <div className="flex items-center gap-2 text-xs text-slate-600 shrink-0">
-            <span className="font-mono tabular-nums">{companyJournals.length || 5} Jurnal Aktif</span>
+            <span className="font-mono tabular-nums">
+              {t('accounting.toolbar.activeJournals', { count: companyJournals.length || 5 })}
+            </span>
             <div className="flex items-center border border-slate-300 rounded overflow-hidden bg-white">
               <button
                 onClick={() => onChangeSubMenu('customer_invoices')}
                 className="p-1.5 hover:bg-slate-100"
-                title="Faktur Pelanggan"
+                title={t('accounting.subtitle.customer_invoices')}
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onChangeSubMenu('vendor_bills')}
                 className="p-1.5 border-l border-slate-300 hover:bg-slate-100"
-                title="Tagihan Vendor"
+                title={t('accounting.subtitle.vendor_bills')}
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -1835,7 +1898,7 @@ export function OdooAccountingView({
               className={`p-1.5 ${
                 viewMode === 'list' ? 'bg-slate-200 text-slate-900' : 'bg-white text-slate-500'
               }`}
-              title="Daftar"
+              title={t('accounting.toolbar.listView')}
             >
               <List className="w-3.5 h-3.5" />
             </button>
@@ -1849,7 +1912,7 @@ export function OdooAccountingView({
               className={`p-1.5 border-l border-slate-300 ${
                 viewMode === 'form' ? 'bg-slate-200 text-slate-900' : 'bg-white text-slate-500'
               }`}
-              title="Form"
+              title={t('accounting.toolbar.formView')}
             >
               <Columns3 className="w-3.5 h-3.5" />
             </button>
@@ -1867,7 +1930,11 @@ export function OdooAccountingView({
                 <div className="flex items-center gap-2 text-amber-900">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    Terdapat <span className="font-bold">{unjournaledPostedCount}</span> dokumen Posted/Lunas historis yang belum memiliki Entri Jurnal Step 7 di Buku Besar {data.activeCompany?.shortName}.
+                    {t('accounting.dashboard.backfillNoticePre')}{' '}
+                    <span className="font-bold">{unjournaledPostedCount}</span>{' '}
+                    {t('accounting.dashboard.backfillNoticePost', {
+                      company: data.activeCompany?.shortName || '',
+                    })}
                   </span>
                 </div>
                 <button
@@ -1877,7 +1944,7 @@ export function OdooAccountingView({
                   className="px-3 py-1 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
                   {busyId === 'backfill-journals' && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>Lengkapi Jurnal Histori</span>
+                  <span>{t('accounting.dashboard.backfillBtn')}</span>
                 </button>
               </div>
             )}
@@ -1888,12 +1955,12 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('customer_invoices')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Faktur Terbit</div>
+                <div className="text-xs text-slate-600 font-medium">{t('accounting.dashboard.kpiInvoiced')}</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(totalCustomerInvoiced)}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  {customerInvoices.length} dokumen
+                  {t('accounting.dashboard.docCount', { count: customerInvoices.length })}
                 </div>
               </button>
 
@@ -1901,12 +1968,12 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('vendor_bills')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Tagihan Vendor</div>
+                <div className="text-xs text-slate-600 font-medium">{t('accounting.subtitle.vendor_bills')}</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(totalVendorBilled)}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  {vendorBills.length} tagihan
+                  {t('accounting.dashboard.billCount', { count: vendorBills.length })}
                 </div>
               </button>
 
@@ -1914,12 +1981,14 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('trial_balance')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Kas &amp; Bank (GL)</div>
+                <div className="text-xs text-slate-600 font-medium">{t('accounting.dashboard.kpiCashBank')}</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(netCash)}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  {liquidityInfo.fromLedger ? 'Dari Buku Besar' : 'Dari Pembayaran'}
+                  {liquidityInfo.fromLedger
+                    ? t('accounting.dashboard.fromLedger')
+                    : t('accounting.dashboard.fromPayments')}
                 </div>
               </button>
 
@@ -1927,17 +1996,17 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('aged_receivable')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Sisa Piutang (AR)</div>
+                <div className="text-xs text-slate-600 font-medium">{t('accounting.dashboard.kpiAr')}</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(receivableTotal)}
                 </div>
                 {intercompanyReceivableTotal > 0 ? (
                   <div className="text-[10px] text-emerald-700 mt-0.5">
-                    Intercompany: {formatIDR(intercompanyReceivableTotal)}
+                    {t('accounting.dashboard.intercompanyAmt', { amt: formatIDR(intercompanyReceivableTotal) })}
                   </div>
                 ) : (
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Dagang: {formatIDR(tradeReceivableTotal)}
+                    {t('accounting.dashboard.tradeAmt', { amt: formatIDR(tradeReceivableTotal) })}
                   </div>
                 )}
               </button>
@@ -1946,12 +2015,14 @@ export function OdooAccountingView({
                 onClick={() => onChangeSubMenu('aged_payable')}
                 className="bg-white border border-slate-200 hover:border-[#714B67] rounded px-4 py-3 text-left transition-colors"
               >
-                <div className="text-xs text-slate-600 font-medium">Sisa Utang (AP)</div>
+                <div className="text-xs text-slate-600 font-medium">{t('accounting.dashboard.kpiAp')}</div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
                   {formatIDR(payableTotal)}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  {companyJournalEntries.filter((e) => e.state === 'posted').length} Jurnal Posted
+                  {t('accounting.dashboard.postedJournalCount', {
+                    count: companyJournalEntries.filter((e) => e.state === 'posted').length,
+                  })}
                 </div>
               </button>
 
@@ -1961,10 +2032,13 @@ export function OdooAccountingView({
               >
                 <div>
                   <span className="text-xs font-semibold text-slate-700 block">
-                    Buku Besar &amp; Jurnal
+                    {t('accounting.dashboard.glTitle')}
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    {companyJournalEntries.length} entri · {companyPayments.length} pembayaran
+                    {t('accounting.dashboard.glStats', {
+                      je: companyJournalEntries.length,
+                      pay: companyPayments.length,
+                    })}
                   </span>
                 </div>
                 <BookOpen className="w-5 h-5 text-[#714B67] shrink-0" />
@@ -1974,7 +2048,7 @@ export function OdooAccountingView({
             {/* 2-Column Journal Kanban Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Penjualan Card */}
-              {dashboardCardVisible('sale', 'Penjualan') && (
+              {dashboardCardVisible('sale', t('accounting.dashboard.searchSale')) && (
                 <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -1982,17 +2056,19 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('customer_invoices')}
                         className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        Penjualan ({isTradingRole ? 'Trading Customer' : 'Jasa Maklon SHI'})
+                        {isTradingRole
+                          ? t('accounting.dashboard.saleTradingTitle')
+                          : t('accounting.dashboard.saleMaklonTitle')}
                       </button>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {isTradingRole
-                          ? 'Faktur Penjualan ke Customer (AR 11210010 & Pendapatan 41100020).'
-                          : 'Invoice Jasa Maklon ke Trading (AR Intercompany 11210015 & Jasa 41100010).'}
+                          ? t('accounting.dashboard.saleTradingDesc')
+                          : t('accounting.dashboard.saleMaklonDesc')}
                       </p>
                     </div>
                     <div className="text-right text-xs">
                       <div className="font-mono tabular-nums font-semibold text-slate-800">
-                        {openCustomerReceivables.length} Faktur Terbuka
+                        {t('accounting.dashboard.openInvoicesCount', { count: openCustomerReceivables.length })}
                       </div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-500">
                         {formatIDR(receivableTotal)}
@@ -2009,7 +2085,7 @@ export function OdooAccountingView({
                       className="px-3.5 py-1.5 text-xs font-semibold text-white rounded shrink-0"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Baru
+                      {t('accounting.toolbar.new')}
                     </button>
 
                     <div className="flex-1 flex items-center justify-center gap-6 text-xs">
@@ -2018,33 +2094,33 @@ export function OdooAccountingView({
                         className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
                       >
                         <Building2 className="w-7 h-7 text-slate-400" />
-                        <span>Pemetaan COA</span>
+                        <span>{t('accounting.dashboard.coaMapping')}</span>
                       </button>
-                      <span className="text-slate-400">dan</span>
+                      <span className="text-slate-400">{t('accounting.dashboard.and')}</span>
                       <button
                         onClick={() => onChangeSubMenu('trial_balance')}
                         className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
                       >
                         <FileSpreadsheet className="w-7 h-7 text-slate-400" />
-                        <span>Neraca Saldo</span>
+                        <span>{t('accounting.subtitle.trial_balance')}</span>
                       </button>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Total Faktur Terbit: {customerInvoices.length}</span>
+                    <span>{t('accounting.dashboard.totalIssuedInvoices', { count: customerInvoices.length })}</span>
                     <button
                       onClick={() => onChangeSubMenu('customer_invoices')}
                       className="text-[#017E84] font-medium hover:underline"
                     >
-                      Lihat Semua Faktur
+                      {t('accounting.dashboard.viewAllInvoices')}
                     </button>
                   </div>
                 </div>
               )}
 
               {/* Pembelian Card */}
-              {dashboardCardVisible('purchase', 'Pembelian') && (
+              {dashboardCardVisible('purchase', t('accounting.dashboard.searchPurchase')) && (
                 <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between min-h-[210px]">
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -2052,15 +2128,17 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('vendor_bills')}
                         className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        Pembelian &amp; Vendor Bill
+                        {t('accounting.dashboard.purchaseTitle')}
                       </button>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Tagihan vendor bahan baku &amp; jasa (Clearing 11300210 / Beban vs AP 21110010).
+                        {t('accounting.dashboard.purchaseDesc')}
                       </p>
                     </div>
                     <div className="text-right text-xs">
                       <div className="font-mono tabular-nums font-semibold text-slate-800">
-                        {vendorBills.filter((i) => i.state === 'posted').length} Tagihan Terbuka
+                        {t('accounting.dashboard.openBillsCount', {
+                          count: vendorBills.filter((i) => i.state === 'posted').length,
+                        })}
                       </div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-500">
                         {formatIDR(payableTotal)}
@@ -2078,7 +2156,7 @@ export function OdooAccountingView({
                       style={{ backgroundColor: accentColor }}
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      Buat Tagihan
+                      {t('accounting.dashboard.createBill')}
                     </button>
 
                     <div className="flex-1 flex items-center justify-center gap-6 text-xs">
@@ -2087,33 +2165,33 @@ export function OdooAccountingView({
                         className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
                       >
                         <FileText className="w-7 h-7 text-slate-400" />
-                        <span>PO Siap Ditagih</span>
+                        <span>{t('accounting.dashboard.poToBill')}</span>
                       </button>
-                      <span className="text-slate-400">atau</span>
+                      <span className="text-slate-400">{t('accounting.dashboard.or')}</span>
                       <button
                         onClick={() => onChangeSubMenu('vendor_payments')}
                         className="flex flex-col items-center gap-1.5 text-[#017E84] hover:underline"
                       >
                         <CreditCard className="w-7 h-7 text-slate-400" />
-                        <span>Pembayaran Vendor</span>
+                        <span>{t('accounting.subtitle.vendor_payments')}</span>
                       </button>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Total Tagihan Supplier: {vendorBills.length}</span>
+                    <span>{t('accounting.dashboard.totalSupplierBills', { count: vendorBills.length })}</span>
                     <button
                       onClick={() => onChangeSubMenu('vendor_bills')}
                       className="text-[#017E84] font-medium hover:underline"
                     >
-                      Lihat Semua Tagihan
+                      {t('accounting.dashboard.viewAllBills')}
                     </button>
                   </div>
                 </div>
               )}
 
               {/* Bank Card */}
-              {dashboardCardVisible('bank', 'Bank') && (
+              {dashboardCardVisible('bank', t('accounting.dashboard.searchBank')) && (
                 <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -2121,19 +2199,19 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('reconciliation')}
                         className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        Bank &amp; Rekonsiliasi
+                        {t('accounting.dashboard.bankTitle')}
                       </button>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {companyBankAccounts[0]
                           ? `${companyBankAccounts[0].bankName} (${companyBankAccounts[0].accountNumber})`
-                          : 'Rekening operasional perusahaan aktif.'}
+                          : t('accounting.dashboard.bankActiveFallback')}
                       </p>
                     </div>
                     <button
                       onClick={() => onChangeSubMenu('journals')}
                       className="text-[11px] text-[#017E84] hover:underline font-medium"
                     >
-                      {companyJournals.length} Jurnal
+                      {t('accounting.dashboard.journalCount', { count: companyJournals.length })}
                     </button>
                   </div>
 
@@ -2143,7 +2221,7 @@ export function OdooAccountingView({
                       className="aspect-square rounded p-2 text-white text-[11px] font-semibold flex items-center justify-center text-center leading-tight"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Rekonsiliasi
+                      {t('accounting.dashboard.reconcileBtn')}
                     </button>
                     {BANK_TILES.map((bank) => (
                       <button
@@ -2164,7 +2242,7 @@ export function OdooAccountingView({
               )}
 
               {/* Tunai Card */}
-              {dashboardCardVisible('cash', 'Tunai') && (
+              {dashboardCardVisible('cash', t('accounting.dashboard.searchCash')) && (
                 <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between relative overflow-hidden">
                   <div className="flex items-start justify-between">
                     <div>
@@ -2172,14 +2250,14 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('customer_payments')}
                         className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        Kas &amp; Pembayaran
+                        {t('accounting.dashboard.cashTitle')}
                       </button>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Mutasi kas &amp; bank real dari register pembayaran ({companyPayments.length} transaksi).
+                        {t('accounting.dashboard.cashDesc', { count: companyPayments.length })}
                       </p>
                     </div>
                     <div className="text-right">
-                      <div className="text-[11px] text-slate-500">Saldo Kas &amp; Bank</div>
+                      <div className="text-[11px] text-slate-500">{t('accounting.dashboard.cashBalanceLabel')}</div>
                       <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
                         {formatIDR(netCash)}
                       </div>
@@ -2192,13 +2270,13 @@ export function OdooAccountingView({
                       className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
                       style={{ backgroundColor: accentColor }}
                     >
-                      Penerimaan
+                      {t('accounting.dashboard.receiptsBtn')}
                     </button>
                     <button
                       onClick={() => onChangeSubMenu('vendor_payments')}
                       className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
                     >
-                      Pengeluaran
+                      {t('accounting.dashboard.disbursementsBtn')}
                     </button>
                   </div>
 
@@ -2223,7 +2301,7 @@ export function OdooAccountingView({
               )}
 
               {/* SPT Card */}
-              {dashboardCardVisible('tax', 'SPT') && (
+              {dashboardCardVisible('tax', t('accounting.dashboard.searchTax')) && (
                 <div className="bg-white border border-slate-200 rounded p-5 flex flex-col justify-between">
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -2231,10 +2309,10 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('tax_return')}
                         className="text-sm font-bold text-[#017E84] hover:underline"
                       >
-                        SPT &amp; PPN 11%
+                        {t('accounting.dashboard.taxTitle')}
                       </button>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        PPN Keluaran &amp; Masukan dari jurnal dokumen terposting.
+                        {t('accounting.dashboard.taxDesc')}
                       </p>
                     </div>
                     <div className="text-right text-xs">
@@ -2242,10 +2320,10 @@ export function OdooAccountingView({
                         onClick={() => onChangeSubMenu('tax_report')}
                         className="text-[#017E84] font-medium hover:underline"
                       >
-                        Laporan PPN
+                        {t('accounting.dashboard.vatReport')}
                       </button>
                       <div className="text-[11px] font-mono text-amber-700 mt-0.5">
-                        Kurang Bayar: {formatIDR(ppnKurangBayar)}
+                        {t('accounting.dashboard.vatPayable', { amt: formatIDR(ppnKurangBayar) })}
                       </div>
                     </div>
                   </div>
@@ -2255,7 +2333,7 @@ export function OdooAccountingView({
                       onClick={() => onChangeSubMenu('tax_return')}
                       className="px-3.5 py-1.5 text-xs font-bold bg-[#E5A00D] hover:bg-[#cc8e0b] text-slate-900 rounded"
                     >
-                      SPT Masa PPN
+                      {t('accounting.subtitle.tax_return')}
                     </button>
                     <div className="pt-1 space-y-1 text-xs">
                       <button
@@ -2263,14 +2341,14 @@ export function OdooAccountingView({
                         className="flex items-center gap-2 text-[#017E84] hover:underline"
                       >
                         <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
-                        Kunci Periode Fiskal
+                        {t('accounting.dashboard.lockFiscalPeriod')}
                       </button>
                       <button
                         onClick={() => onChangeSubMenu('chart_of_accounts')}
                         className="flex items-center gap-2 text-[#017E84] hover:underline"
                       >
                         <span className="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block" />
-                        Tinjau Bagan Akun
+                        {t('accounting.dashboard.reviewCoa')}
                       </button>
                     </div>
                   </div>
@@ -2291,14 +2369,16 @@ export function OdooAccountingView({
                   <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold text-slate-900">
-                        Siap Dibuatkan Draft Faktur Penjualan Customer (Trading Company)
+                        {t('accounting.invoices.readyTradingTitle')}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Berdasarkan Surat Jalan / DO terkirim · Dibuat sebagai Draft lalu di-Posting oleh Finance
+                        {t('accounting.invoices.readyTradingDesc')}
                       </div>
                     </div>
                     <span className="text-[11px] font-mono text-slate-600">
-                      {tradingReadyForCustomerInvoice.length} DO Siap Tagih
+                      {t('accounting.invoices.readyTradingCount', {
+                        count: tradingReadyForCustomerInvoice.length,
+                      })}
                     </span>
                   </div>
                   <div className="divide-y divide-slate-100">
@@ -2340,7 +2420,7 @@ export function OdooAccountingView({
                             `draft-trd-inv-${row.customerDoId || row.internalWarehouseDoId || row.salesOrderId}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Buat Draft Faktur Customer</span>
+                          <span>{t('accounting.invoices.createDraftCustomerInv')}</span>
                         </button>
                       </div>
                     ))}
@@ -2356,14 +2436,16 @@ export function OdooAccountingView({
                   <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold text-slate-900">
-                        Siap Dibuatkan Draft Invoice Jasa Maklon (PT SHI → Trading)
+                        {t('accounting.invoices.readyShiTitle')}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Berdasarkan Internal Warehouse DO yang sudah divalidasi Gudang SHI · Terpisah dari Faktur Customer
+                        {t('accounting.invoices.readyShiDesc')}
                       </div>
                     </div>
                     <span className="text-[11px] font-mono text-slate-600">
-                      {shiReadyForServiceInvoice.length} Internal DO Siap Tagih
+                      {t('accounting.invoices.readyShiCount', {
+                        count: shiReadyForServiceInvoice.length,
+                      })}
                     </span>
                   </div>
                   <div className="divide-y divide-slate-100">
@@ -2377,8 +2459,11 @@ export function OdooAccountingView({
                             {row.doNumber} · {row.soNumber}
                           </div>
                           <div className="text-[11px] text-slate-600">
-                            Ditagihkan ke {row.partnerName} · Ref PO Maklon: {row.tradingPoRef} ·{' '}
-                            {row.dateText}
+                            {t('accounting.invoices.billedTo', {
+                              partner: row.partnerName,
+                              poRef: row.tradingPoRef,
+                              date: row.dateText,
+                            })}
                           </div>
                         </div>
                         <button
@@ -2405,7 +2490,7 @@ export function OdooAccountingView({
                             `draft-shi-inv-${row.internalWarehouseDoId || row.salesOrderId}` && (
                             <Loader2 className="w-3 h-3 animate-spin" />
                           )}
-                          <span>Buat Draft Invoice Jasa Maklon</span>
+                          <span>{t('accounting.invoices.createDraftShiInv')}</span>
                         </button>
                       </div>
                     ))}
@@ -2423,18 +2508,18 @@ export function OdooAccountingView({
                           type="checkbox"
                           checked={accSelection.isAllOnPage}
                           onChange={accSelection.togglePage}
-                          aria-label="Pilih semua dokumen akuntansi"
+                          aria-label={t('accounting.invoices.selectAllAria')}
                           className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
                         />
                       </th>
-                      <th className="py-2.5 px-4">Nomor &amp; Jurnal</th>
-                      <th className="py-2.5 px-4">Mitra</th>
-                      <th className="py-2.5 px-4">Keterangan</th>
-                      <th className="py-2.5 px-4">Jatuh Tempo</th>
-                      <th className="py-2.5 px-4 text-right">Total</th>
-                      <th className="py-2.5 px-4 text-right">Sisa Tagihan</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-4">{t('accounting.invoices.colNumJournal')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.partner')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.description')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.dueDate')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.export.residual')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.invoices.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -2501,7 +2586,7 @@ export function OdooAccountingView({
                                       type="checkbox"
                                       checked={isSelected}
                                       onChange={() => accSelection.toggle(inv.id)}
-                                      aria-label={`Pilih ${inv.invoiceNumber}`}
+                                      aria-label={t('accounting.invoices.selectRowAria', { num: inv.invoiceNumber })}
                                       className="rounded border-slate-300 dark:border-slate-600 accent-[#017E84]"
                                     />
                                   </td>
@@ -2509,12 +2594,12 @@ export function OdooAccountingView({
                                     <div>{inv.invoiceNumber}</div>
                                     {inv.invoiceScope === 'shi_maklon_service' && (
                                       <div className="text-[10px] font-sans font-normal text-emerald-700">
-                                        Jasa Maklon (Intercompany)
+                                        {t('accounting.invoices.scopeShi')}
                                       </div>
                                     )}
                                     {inv.invoiceScope === 'trading_customer_sales' && (
                                       <div className="text-[10px] font-sans font-normal text-slate-500">
-                                        Faktur Customer (Trading)
+                                        {t('accounting.invoices.scopeTrading')}
                                       </div>
                                     )}
                                     {linkedJe && (
@@ -2557,8 +2642,8 @@ export function OdooAccountingView({
                                         <span>
                                           {busyId === `inv-${inv.id}` ||
                                           busyId === `post-inv-${inv.id}`
-                                            ? 'Memposting...'
-                                            : 'Posting'}
+                                            ? t('accounting.invoices.posting')
+                                            : t('accounting.invoices.postBtn')}
                                         </span>
                                       </button>
                                     ) : inv.state === 'posted' && residual > 0 ? (
@@ -2575,14 +2660,16 @@ export function OdooAccountingView({
                                           busyId === `pay-inv-${inv.id}`) && (
                                           <Loader2 className="w-3 h-3 animate-spin" />
                                         )}
-                                        <span>Catat Pembayaran</span>
+                                        <span>{t('accounting.invoices.registerPayment')}</span>
                                       </button>
                                     ) : inv.state === 'paid' ? (
                                       <span className="text-[11px] text-emerald-700 font-medium">
-                                        Lunas
+                                        {t('accounting.invoices.paidLabel')}
                                       </span>
                                     ) : (
-                                      <span className="text-[11px] text-slate-400">Dibatalkan</span>
+                                      <span className="text-[11px] text-slate-400">
+                                        {t('accounting.invoices.cancelledLabel')}
+                                      </span>
                                     )}
                                   </td>
                                 </tr>
@@ -2594,7 +2681,7 @@ export function OdooAccountingView({
                     {getMoveListForMenu().length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
-                          Belum ada dokumen pada kategori ini. Klik &quot;Baru&quot; untuk membuat dokumen.
+                          {t('accounting.invoices.empty')}
                         </td>
                       </tr>
                     )}
@@ -2614,10 +2701,10 @@ export function OdooAccountingView({
               <div className="bg-white border border-slate-200 rounded p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
                   <div className="font-semibold text-slate-900">
-                    Tagihan Terbuka Siap Dibayar ({openPostableInvoicesForPayment.length})
+                    {t('accounting.payments.openTitle', { count: openPostableInvoicesForPayment.length })}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Pilih dokumen untuk mencatat pembayaran penuh atau parsial (otomatis membuat entri jurnal Bank/Kas).
+                    {t('accounting.payments.openDesc')}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2631,7 +2718,10 @@ export function OdooAccountingView({
                     >
                       <CreditCard className="w-3.5 h-3.5" />
                       <span>
-                        Bayar {inv.invoiceNumber} ({formatIDR(getInvoiceResidual(inv))})
+                        {t('accounting.payments.payBtn', {
+                          num: inv.invoiceNumber,
+                          amt: formatIDR(getInvoiceResidual(inv)),
+                        })}
                       </span>
                     </button>
                   ))}
@@ -2644,15 +2734,15 @@ export function OdooAccountingView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">No. Pembayaran</th>
-                      <th className="py-2.5 px-4">Tanggal</th>
-                      <th className="py-2.5 px-4">Mitra</th>
-                      <th className="py-2.5 px-4">Dokumen Invoice / Bill</th>
-                      <th className="py-2.5 px-4">Jurnal &amp; Metode</th>
-                      <th className="py-2.5 px-4">Jurnal GL</th>
-                      <th className="py-2.5 px-4 text-right">Nominal</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Kwitansi</th>
+                      <th className="py-2.5 px-4">{t('accounting.payments.colNumber')}</th>
+                      <th className="py-2.5 px-4">{t('common.date')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.partner')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.payments.colDoc')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.payments.colJournalMethod')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.journalGl')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.export.csvPnl.amount')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.payments.colReceipt')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2711,7 +2801,9 @@ export function OdooAccountingView({
                                 pay.state === 'posted' ? 'text-emerald-700' : 'text-rose-700'
                               }`}
                             >
-                              {pay.state === 'posted' ? 'Posted' : 'Reversed'}
+                              {pay.state === 'posted'
+                                ? t('accounting.payments.statePosted')
+                                : t('accounting.payments.stateReversed')}
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -2730,7 +2822,7 @@ export function OdooAccountingView({
                     {filteredPayments.length === 0 && (
                       <tr>
                         <td colSpan={9} className="py-10 text-center text-slate-500">
-                          Belum ada riwayat pembayaran pada kategori ini. Gunakan tombol &quot;Catat Pembayaran&quot; pada faktur/tagihan Posted.
+                          {t('accounting.payments.empty')}
                         </td>
                       </tr>
                     )}
@@ -2750,14 +2842,14 @@ export function OdooAccountingView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">No. Jurnal</th>
-                    <th className="py-2.5 px-4">Tanggal</th>
-                    <th className="py-2.5 px-4">Jurnal</th>
-                    <th className="py-2.5 px-4">Referensi &amp; Sumber</th>
-                    <th className="py-2.5 px-4 text-right">Total Debit</th>
-                    <th className="py-2.5 px-4 text-right">Total Kredit</th>
-                    <th className="py-2.5 px-4">Status</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
+                    <th className="py-2.5 px-4">{t('accounting.journals.colNumber')}</th>
+                    <th className="py-2.5 px-4">{t('common.date')}</th>
+                    <th className="py-2.5 px-4">{t('accounting.journals.colJournal')}</th>
+                    <th className="py-2.5 px-4">{t('accounting.journals.colRefSource')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('accounting.journals.colTotalDebit')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('accounting.journals.colTotalCredit')}</th>
+                    <th className="py-2.5 px-4">{t('common.status')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('accounting.invoices.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2787,7 +2879,7 @@ export function OdooAccountingView({
                           </td>
                           <td className="py-2.5 px-4 font-mono text-slate-600">{formatDate(je.entryDate)}</td>
                           <td className="py-2.5 px-4 text-slate-700">
-                            {j ? `${j.code} · ${j.name}` : 'Jurnal Umum'}
+                            {j ? `${j.code} · ${j.name}` : t('accounting.journals.generalFallback')}
                           </td>
                           <td className="py-2.5 px-4 text-slate-700">
                             <div>{je.ref || je.notes || '-'}</div>
@@ -2833,7 +2925,7 @@ export function OdooAccountingView({
                                 onClick={() => onPostJournalEntry(je.id)}
                                 className="px-2.5 py-1 bg-[#017E84] text-white rounded text-[11px] font-semibold"
                               >
-                                Posting
+                                {t('accounting.invoices.postBtn')}
                               </button>
                             )}
                             {je.state === 'posted' &&
@@ -2849,7 +2941,7 @@ export function OdooAccountingView({
                                   }
                                   className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded text-[11px] font-medium inline-flex items-center gap-1"
                                 >
-                                  <RotateCcw className="w-3 h-3" /> Reverse
+                                  <RotateCcw className="w-3 h-3" /> {t('accounting.journals.reverseBtn')}
                                 </button>
                               )}
                           </td>
@@ -2860,12 +2952,12 @@ export function OdooAccountingView({
                               <table className="w-full text-left border-collapse text-[11px] bg-white border border-slate-200 rounded">
                                 <thead>
                                   <tr className="border-b border-slate-200 bg-slate-100/70 text-slate-600">
-                                    <th className="py-1.5 px-3">Akun COA</th>
-                                    <th className="py-1.5 px-3">Mitra</th>
-                                    <th className="py-1.5 px-3">Keterangan Baris</th>
-                                    <th className="py-1.5 px-3 text-right">Debit</th>
-                                    <th className="py-1.5 px-3 text-right">Kredit</th>
-                                    <th className="py-1.5 px-3">Rekonsiliasi</th>
+                                    <th className="py-1.5 px-3">{t('accounting.journals.colCoa')}</th>
+                                    <th className="py-1.5 px-3">{t('accounting.export.partner')}</th>
+                                    <th className="py-1.5 px-3">{t('accounting.journals.colLineDesc')}</th>
+                                    <th className="py-1.5 px-3 text-right">{t('accounting.export.csvGl.debit')}</th>
+                                    <th className="py-1.5 px-3 text-right">{t('accounting.export.csvGl.credit')}</th>
+                                    <th className="py-1.5 px-3">{t('accounting.journals.colReconcile')}</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
@@ -2875,7 +2967,7 @@ export function OdooAccountingView({
                                     return (
                                       <tr key={it.id}>
                                         <td className="py-1.5 px-3 font-mono text-slate-800">
-                                          {acc ? `${acc.code} ${acc.name}` : `Akun #${it.accountId}`}
+                                          {acc ? `${acc.code} ${acc.name}` : t('accounting.journals.accountFallback', { id: it.accountId })}
                                         </td>
                                         <td className="py-1.5 px-3 text-slate-700">
                                           {p?.name || '-'}
@@ -2889,7 +2981,7 @@ export function OdooAccountingView({
                                         </td>
                                         <td className="py-1.5 px-3 font-mono text-[10px] text-emerald-700">
                                           {it.reconciled
-                                            ? `Matched ${it.reconcileRef || ''}`
+                                            ? t('accounting.journals.matchedPrefix', { ref: it.reconcileRef || '' })
                                             : '-'}
                                         </td>
                                       </tr>
@@ -2906,7 +2998,7 @@ export function OdooAccountingView({
                   {filteredJournalEntries.length === 0 && (
                     <tr>
                       <td colSpan={8} className="py-10 text-center text-slate-500">
-                        Belum ada Entri Jurnal di Buku Besar perusahaan ini. Posting faktur/tagihan atau buat Jurnal Manual.
+                        {t('accounting.journals.empty')}
                       </td>
                     </tr>
                   )}
@@ -2944,7 +3036,9 @@ export function OdooAccountingView({
                     >
                       {busyId === 'create-invoice' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>
-                        {busyId === 'create-invoice' ? 'Memproses...' : 'Konfirmasi & Posting'}
+                        {busyId === 'create-invoice'
+                          ? t('accounting.form.processing')
+                          : t('accounting.form.confirmPost')}
                       </span>
                     </button>
                     <button
@@ -2963,7 +3057,9 @@ export function OdooAccountingView({
                       }}
                       className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
-                      {busyId === 'create-invoice' ? 'Menyimpan...' : 'Simpan Draft'}
+                      {busyId === 'create-invoice'
+                        ? t('common.saving')
+                        : t('accounting.form.saveDraft')}
                     </button>
                   </>
                 ) : selectedInv ? (
@@ -2985,8 +3081,8 @@ export function OdooAccountingView({
                         <span>
                           {busyId === `inv-${selectedInv.id}` ||
                           busyId === `post-inv-${selectedInv.id}`
-                            ? 'Memposting...'
-                            : 'Konfirmasi / Posting'}
+                            ? t('accounting.invoices.posting')
+                            : t('accounting.form.confirmOrPost')}
                         </span>
                       </button>
                     )}
@@ -3004,7 +3100,7 @@ export function OdooAccountingView({
                           busyId === `pay-inv-${selectedInv.id}`) && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         )}
-                        <span>Catat Pembayaran</span>
+                        <span>{t('accounting.invoices.registerPayment')}</span>
                       </button>
                     )}
                     {selectedInv.moveType === 'out_invoice' && (
@@ -3012,7 +3108,7 @@ export function OdooAccountingView({
                         onClick={() => openCreateForm('out_refund')}
                         className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-50"
                       >
-                        Buat Nota Kredit
+                        {t('accounting.form.createCreditNote')}
                       </button>
                     )}
                     {selectedInv.moveType !== 'entry' && (
@@ -3044,7 +3140,11 @@ export function OdooAccountingView({
                           : 'text-slate-500'
                       }`}
                     >
-                      {st === 'draft' ? 'Draft' : st === 'posted' ? 'Posted' : 'Lunas'}
+                      {st === 'draft'
+                        ? t('accounting.filter.draft')
+                        : st === 'posted'
+                          ? t('accounting.payments.statePosted')
+                          : t('accounting.invoices.paidLabel')}
                     </div>
                   );
                 })}
@@ -3056,24 +3156,24 @@ export function OdooAccountingView({
                 <div>
                   <div className="text-xs text-slate-500 font-medium">
                     {creatingMoveType === 'in_bill' || selectedInv?.moveType === 'in_bill'
-                      ? 'Tagihan Vendor'
+                      ? t('accounting.subtitle.vendor_bills')
                       : creatingMoveType === 'out_refund' || selectedInv?.moveType === 'out_refund'
-                        ? 'Nota Kredit'
+                        ? t('accounting.subtitle.credit_notes')
                         : creatingMoveType === 'entry' || selectedInv?.moveType === 'entry'
-                          ? 'Entri Jurnal'
+                          ? t('accounting.group.entry')
                           : selectedInv?.invoiceScope === 'shi_maklon_service'
-                            ? 'Invoice Jasa Maklon (PT SHI → Trading)'
+                            ? t('accounting.form.docShiService')
                             : selectedInv?.invoiceScope === 'trading_customer_sales'
-                              ? 'Faktur Penjualan Customer (Trading Company)'
-                              : 'Faktur Pelanggan'}
+                              ? t('accounting.form.docTradingSales')
+                              : t('accounting.subtitle.customer_invoices')}
                   </div>
                   <h2 className="text-2xl font-bold font-mono text-slate-900 mt-0.5">
-                    {creatingMoveType ? 'Draft Baru' : selectedInv?.invoiceNumber}
+                    {creatingMoveType ? t('accounting.form.newDraft') : selectedInv?.invoiceNumber}
                   </h2>
                 </div>
                 {!creatingMoveType && selectedInvJournalData.invoiceEntry && (
                   <div className="text-right text-xs">
-                    <div className="text-slate-500">Nomor Entri Jurnal GL</div>
+                    <div className="text-slate-500">{t('accounting.form.glEntryNo')}</div>
                     <div className="font-mono font-bold text-[#017E84]">
                       {selectedInvJournalData.invoiceEntry.entryNumber}
                     </div>
@@ -3083,7 +3183,7 @@ export function OdooAccountingView({
 
               <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-3 text-xs">
                 <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                  <span className="font-semibold text-slate-700">Mitra</span>
+                  <span className="font-semibold text-slate-700">{t('accounting.export.partner')}</span>
                   <div className="col-span-2">
                     {creatingMoveType ? (
                       <select
@@ -3106,7 +3206,7 @@ export function OdooAccountingView({
                 </div>
 
                 <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                  <span className="font-semibold text-slate-700">Jatuh Tempo</span>
+                  <span className="font-semibold text-slate-700">{t('accounting.export.dueDate')}</span>
                   <div className="col-span-2">
                     {creatingMoveType ? (
                       <input
@@ -3124,13 +3224,13 @@ export function OdooAccountingView({
                 {!creatingMoveType && selectedInv && (
                   <>
                     <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Sudah Dibayar</span>
+                      <span className="font-semibold text-slate-700">{t('accounting.form.amountPaid')}</span>
                       <span className="col-span-2 font-mono text-emerald-700 font-semibold">
                         {formatIDR(Number(selectedInv.amountPaid || 0))}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                      <span className="font-semibold text-slate-700">Sisa Tagihan</span>
+                      <span className="font-semibold text-slate-700">{t('accounting.export.residual')}</span>
                       <span className="col-span-2 font-mono text-slate-900 font-semibold">
                         {formatIDR(getInvoiceResidual(selectedInv))}
                       </span>
@@ -3149,7 +3249,7 @@ export function OdooAccountingView({
                     <>
                       {selectedInv.customerDoId && (
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                          <span className="font-semibold text-slate-700">Surat Jalan Customer</span>
+                          <span className="font-semibold text-slate-700">{t('accounting.form.customerDo')}</span>
                           <span className="col-span-2 font-mono text-slate-800">
                             {customerDoMap.get(selectedInv.customerDoId)?.suratJalanNumber ||
                               `DO #${selectedInv.customerDoId}`}
@@ -3158,7 +3258,7 @@ export function OdooAccountingView({
                       )}
                       {selectedInv.internalWarehouseDoId && (
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                          <span className="font-semibold text-slate-700">Internal Warehouse DO</span>
+                          <span className="font-semibold text-slate-700">{t('accounting.form.internalDo')}</span>
                           <span className="col-span-2 font-mono text-slate-800">
                             {internalDoMap.get(selectedInv.internalWarehouseDoId)?.doNumber ||
                               `DO-INT #${selectedInv.internalWarehouseDoId}`}
@@ -3167,7 +3267,7 @@ export function OdooAccountingView({
                       )}
                       {(selectedInv.purchaseOrderId || selectedInv.tradingPoRef) && (
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                          <span className="font-semibold text-slate-700">Ref. PO Maklon</span>
+                          <span className="font-semibold text-slate-700">{t('accounting.form.poMaklonRef')}</span>
                           <span className="col-span-2 font-mono text-slate-800">
                             {selectedInv.tradingPoRef ||
                               (selectedInv.purchaseOrderId
@@ -3178,13 +3278,13 @@ export function OdooAccountingView({
                       )}
                       {selectedInv.paymentTerm && (
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                          <span className="font-semibold text-slate-700">Termin Pembayaran</span>
+                          <span className="font-semibold text-slate-700">{t('accounting.form.paymentTerm')}</span>
                           <span className="col-span-2 text-slate-800">{selectedInv.paymentTerm}</span>
                         </div>
                       )}
                       {selectedInv.postedAt && (
                         <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                          <span className="font-semibold text-slate-700">Waktu Posting</span>
+                          <span className="font-semibold text-slate-700">{t('accounting.form.postedAt')}</span>
                           <span className="col-span-2 font-mono text-slate-700">
                             {formatDateTime(selectedInv.postedAt)}
                           </span>
@@ -3198,7 +3298,7 @@ export function OdooAccountingView({
                   (selectedInv.buyerCompanyId || selectedInv.shippingAddress) && (
                     <>
                       <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                        <span className="font-semibold text-slate-700">Pembeli Resmi</span>
+                        <span className="font-semibold text-slate-700">{t('accounting.form.officialBuyer')}</span>
                         <span className="col-span-2 font-medium text-teal-800">
                           {(() => {
                             const buyerCo = [
@@ -3212,7 +3312,7 @@ export function OdooAccountingView({
                         </span>
                       </div>
                       <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2">
-                        <span className="font-semibold text-slate-700">Tujuan Ship-To</span>
+                        <span className="font-semibold text-slate-700">{t('accounting.form.shipTo')}</span>
                         <span className="col-span-2 text-slate-700">
                           {selectedInv.shippingAddress || 'Gudang PT SHI'}
                         </span>
@@ -3223,7 +3323,7 @@ export function OdooAccountingView({
                 {creatingMoveType === 'in_bill' && (
                   <div className="grid grid-cols-3 items-center border-b border-slate-100 pb-2 md:col-span-2">
                     <span className="font-semibold text-slate-700">
-                      Produk Biaya (Can be Expensed)
+                      {t('accounting.form.expenseProduct')}
                     </span>
                     <div className="col-span-2 flex flex-wrap items-center gap-2">
                       <select
@@ -3243,7 +3343,7 @@ export function OdooAccountingView({
                         className="w-full max-w-md py-1 bg-transparent border-b border-slate-300 focus:outline-none text-slate-800"
                       >
                         <option value={0}>
-                          -- Pilih produk dengan status Can be Expensed (opsional) --
+                          {t('accounting.form.expenseProductNone')}
                         </option>
                         {data.products
                           .filter((p) => p.canExpense)
@@ -3256,7 +3356,7 @@ export function OdooAccountingView({
                       </select>
                       {data.products.filter((p) => p.canExpense).length === 0 && (
                         <span className="text-[11px] text-amber-700">
-                          Aktifkan centang &quot;Can be Expensed&quot; di master produk untuk memilih item biaya di sini.
+                          {t('accounting.form.expenseProductHint')}
                         </span>
                       )}
                     </div>
@@ -3274,7 +3374,7 @@ export function OdooAccountingView({
                       : 'text-slate-600'
                   }`}
                 >
-                  Baris Faktur
+                  {t('accounting.form.tabLines')}
                 </button>
                 <button
                   onClick={() => setFormTab('journal')}
@@ -3284,7 +3384,9 @@ export function OdooAccountingView({
                       : 'text-slate-600'
                   }`}
                 >
-                  Item Jurnal ({selectedInvJournalData.rows.length || 'Preview'})
+                  {t('accounting.form.tabJournal', {
+                    count: selectedInvJournalData.rows.length || t('accounting.form.preview'),
+                  })}
                 </button>
               </div>
 
@@ -3300,11 +3402,11 @@ export function OdooAccountingView({
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                              <th className="py-2 pr-3">Deskripsi Item</th>
-                              <th className="py-2 px-3 text-right">Qty</th>
-                              <th className="py-2 px-3 text-right">Harga Satuan</th>
-                              <th className="py-2 px-3 text-right">Pajak</th>
-                              <th className="py-2 pl-3 text-right">Subtotal</th>
+                              <th className="py-2 pr-3">{t('accounting.form.colItemDesc')}</th>
+                              <th className="py-2 px-3 text-right">{t('accounting.form.colQty')}</th>
+                              <th className="py-2 px-3 text-right">{t('accounting.form.colUnitPrice')}</th>
+                              <th className="py-2 px-3 text-right">{t('accounting.form.colTax')}</th>
+                              <th className="py-2 pl-3 text-right">{t('accounting.form.colSubtotal')}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -3335,9 +3437,9 @@ export function OdooAccountingView({
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                            <th className="py-2 pr-4">Label / Keterangan</th>
-                            <th className="py-2 px-4">Akun</th>
-                            <th className="py-2 pl-4 text-right">Subtotal</th>
+                            <th className="py-2 pr-4">{t('accounting.form.colLabelDesc')}</th>
+                            <th className="py-2 px-4">{t('accounting.export.csvGl.account')}</th>
+                            <th className="py-2 pl-4 text-right">{t('accounting.form.colSubtotal')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -3389,14 +3491,14 @@ export function OdooAccountingView({
                   <div className="mt-4 flex flex-col items-end gap-1 text-xs text-slate-700">
                     {!creatingMoveType && Number(selectedInv?.taxAmount || 0) > 0 && (
                       <div className="w-64 flex justify-between text-slate-600">
-                        <span>Pajak (PPN):</span>
+                        <span>{t('accounting.form.vatLabel')}</span>
                         <span className="font-mono tabular-nums">
                           {formatIDR(selectedInv?.taxAmount || 0)}
                         </span>
                       </div>
                     )}
                     <div className="w-64 flex justify-between pt-2 border-t border-slate-200 text-sm font-bold text-slate-900">
-                      <span>Total:</span>
+                      <span>{t('common.total')}:</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(creatingMoveType ? formAmount : selectedInv?.amount || 0)}
                       </span>
@@ -3409,11 +3511,11 @@ export function OdooAccountingView({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                          <th className="py-2 pr-3">Entri Jurnal</th>
-                          <th className="py-2 px-3">Akun COA</th>
-                          <th className="py-2 px-3">Label</th>
-                          <th className="py-2 px-3 text-right">Debit</th>
-                          <th className="py-2 pl-3 text-right">Kredit</th>
+                          <th className="py-2 pr-3">{t('accounting.group.entry')}</th>
+                          <th className="py-2 px-3">{t('accounting.journals.colCoa')}</th>
+                          <th className="py-2 px-3">{t('accounting.export.csvGl.label')}</th>
+                          <th className="py-2 px-3 text-right">{t('accounting.export.csvGl.debit')}</th>
+                          <th className="py-2 pl-3 text-right">{t('accounting.export.csvGl.credit')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -3435,14 +3537,14 @@ export function OdooAccountingView({
                   ) : (
                     <div className="space-y-2">
                       <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-1.5">
-                        Preview jurnal otomatis (akan diposting ke Buku Besar {data.activeCompany?.shortName} saat dokumen di-Posting):
+                        {t('accounting.form.autoPreviewNote', { company: data.activeCompany?.shortName || '' })}
                       </div>
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-600 font-semibold">
-                            <th className="py-2 pr-4">Akun</th>
-                            <th className="py-2 px-4 text-right">Debit</th>
-                            <th className="py-2 pl-4 text-right">Kredit</th>
+                            <th className="py-2 pr-4">{t('accounting.export.csvGl.account')}</th>
+                            <th className="py-2 px-4 text-right">{t('accounting.export.csvGl.debit')}</th>
+                            <th className="py-2 pl-4 text-right">{t('accounting.export.csvGl.credit')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -3486,7 +3588,7 @@ export function OdooAccountingView({
                   {!creatingMoveType && selectedInvJournalData.payments.length > 0 && (
                     <div className="pt-3 border-t border-slate-200">
                       <div className="text-xs font-semibold text-slate-800 mb-2">
-                        Riwayat Pembayaran Terhubung ({selectedInvJournalData.payments.length})
+                        {t('accounting.form.linkedPayments', { count: selectedInvJournalData.payments.length })}
                       </div>
                       <div className="space-y-1.5">
                         {selectedInvJournalData.payments.map((p) => (
@@ -3564,7 +3666,7 @@ export function OdooAccountingView({
                     <div className="text-[11px] font-mono text-slate-400">{p.sku}</div>
                     {subMenu === 'vendor_products' && p.canExpense && (
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                        Expense Akunting
+                        {t('accounting.products.expenseBadge')}
                       </span>
                     )}
                   </div>
@@ -3576,7 +3678,9 @@ export function OdooAccountingView({
                   )}
                   <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs">
                     <span className="text-slate-500">
-                      {subMenu === 'customer_products' ? 'Harga Jual' : 'Biaya Beli'}
+                      {subMenu === 'customer_products'
+                        ? t('accounting.products.salePrice')
+                        : t('accounting.products.buyCost')}
                     </span>
                     <span className="font-mono font-semibold text-slate-900">
                       {formatIDR(subMenu === 'customer_products' ? p.salePrice : p.unitCost)} /{' '}
@@ -3637,20 +3741,22 @@ export function OdooAccountingView({
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                 <Landmark className="w-4 h-4 text-[#017E84]" />
-                Rekonsiliasi Mutasi Bank dengan Faktur &amp; Tagihan Terbuka
+                {t('accounting.reconcile.title')}
               </div>
               <span className="text-xs text-slate-500">
-                {data.invoices.filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0).length} item terbuka
+                {t('accounting.reconcile.openCount', {
+                  count: data.invoices.filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0).length,
+                })}
               </span>
             </div>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">Dokumen</th>
-                  <th className="py-2.5 px-4">Mitra</th>
-                  <th className="py-2.5 px-4">Keterangan</th>
-                  <th className="py-2.5 px-4 text-right">Sisa Tagihan</th>
-                  <th className="py-2.5 px-4 text-right">Cocokkan Bank</th>
+                  <th className="py-2.5 px-4">{t('accounting.reconcile.colDoc')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.export.partner')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.export.description')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.export.residual')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.reconcile.colMatch')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -3674,7 +3780,7 @@ export function OdooAccountingView({
                           onClick={() => openPaymentModal(inv)}
                           className="px-3 py-1 bg-[#017E84] text-white text-xs font-semibold rounded"
                         >
-                          Rekonsiliasi &amp; Bayar
+                          {t('accounting.reconcile.btn')}
                         </button>
                       </td>
                     </tr>
@@ -3682,7 +3788,7 @@ export function OdooAccountingView({
                 {data.invoices.filter((i) => i.state === 'posted' && getInvoiceResidual(i) > 0).length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-slate-500">
-                      Semua faktur dan tagihan Posted sudah direkonsiliasi / lunas.
+                      {t('accounting.reconcile.empty')}
                     </td>
                   </tr>
                 )}
@@ -3697,42 +3803,51 @@ export function OdooAccountingView({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  {SUB_TITLES[subMenu]} — PPN 11% ({data.activeCompany?.shortName})
+                  {t('accounting.tax.header', {
+                    title: t(SUB_TITLE_KEYS[subMenu]),
+                    company: data.activeCompany?.shortName || '',
+                  })}
                 </h2>
                 <p className="text-slate-500 mt-0.5">
-                  Ringkasan PPN Keluaran &amp; PPN Masukan dari {taxSummary.fromLedger ? 'jurnal Buku Besar terposting' : 'dokumen faktur & tagihan terposting'}.
+                  {t('accounting.tax.descPrefix', {
+                    source: taxSummary.fromLedger
+                      ? t('accounting.tax.sourceLedger')
+                      : t('accounting.tax.sourceDocs'),
+                  })}
                 </p>
               </div>
-              <span className="font-mono font-semibold text-[#017E84]">Tahun Buku {yearPrefix}</span>
+              <span className="font-mono font-semibold text-[#017E84]">
+                {t('accounting.tax.fiscalYear', { year: yearPrefix })}
+              </span>
             </div>
 
             <div className="divide-y divide-slate-100">
               <div className="py-3 flex justify-between">
-                <span>DPP Penjualan / Jasa Posted ({taxSummary.salesCount} Faktur)</span>
+                <span>{t('accounting.tax.dppSales', { count: taxSummary.salesCount })}</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(taxSummary.dppSales)}
                 </span>
               </div>
               <div className="py-3 flex justify-between text-slate-800">
-                <span>PPN Keluaran (21210010)</span>
+                <span>{t('accounting.tax.ppnOut')}</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(ppnKeluaran)}
                 </span>
               </div>
               <div className="py-3 flex justify-between">
-                <span>DPP Pembelian Posted ({taxSummary.billsCount} Tagihan)</span>
+                <span>{t('accounting.tax.dppBills', { count: taxSummary.billsCount })}</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(taxSummary.dppBills)}
                 </span>
               </div>
               <div className="py-3 flex justify-between text-slate-800">
-                <span>PPN Masukan (11210030)</span>
+                <span>{t('accounting.tax.ppnIn')}</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatIDR(ppnMasukan)}
                 </span>
               </div>
               <div className="py-3 flex justify-between text-sm font-bold text-slate-900">
-                <span>PPN Kurang / (Lebih) Bayar</span>
+                <span>{t('accounting.tax.ppnNet')}</span>
                 <span className="font-mono tabular-nums text-[#714B67]">
                   {formatIDR(taxSummary.ppnNet)}
                 </span>
@@ -3747,10 +3862,10 @@ export function OdooAccountingView({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                 <Lock className="w-4 h-4 text-[#714B67]" />
-                {SUB_TITLES[subMenu]} — {data.activeCompany?.shortName}
+                {t(SUB_TITLE_KEYS[subMenu])} — {data.activeCompany?.shortName}
               </div>
               <span className="text-[11px] text-slate-500">
-                Posting jurnal otomatis pada periode berstatus &quot;locked&quot; akan ditolak server.
+                {t('accounting.lock.note')}
               </span>
             </div>
 
@@ -3758,11 +3873,11 @@ export function OdooAccountingView({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2 px-3">Periode</th>
-                    <th className="py-2 px-3">Mulai</th>
-                    <th className="py-2 px-3">Akhir</th>
-                    <th className="py-2 px-3">Status</th>
-                    <th className="py-2 px-3 text-right">Aksi</th>
+                    <th className="py-2 px-3">{t('accounting.lock.colPeriod')}</th>
+                    <th className="py-2 px-3">{t('accounting.lock.colStart')}</th>
+                    <th className="py-2 px-3">{t('accounting.lock.colEnd')}</th>
+                    <th className="py-2 px-3">{t('common.status')}</th>
+                    <th className="py-2 px-3 text-right">{t('accounting.invoices.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -3803,11 +3918,11 @@ export function OdooAccountingView({
                           >
                             {fp.status === 'open' ? (
                               <>
-                                <Lock className="w-3 h-3" /> Kunci Periode
+                                <Lock className="w-3 h-3" /> {t('accounting.lock.lockBtn')}
                               </>
                             ) : (
                               <>
-                                <Unlock className="w-3 h-3" /> Buka Kembali
+                                <Unlock className="w-3 h-3" /> {t('accounting.lock.unlockBtn')}
                               </>
                             )}
                           </button>
@@ -3818,7 +3933,7 @@ export function OdooAccountingView({
                   {companyFiscalPeriods.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-500">
-                        Belum ada periode fiskal terdaftar.
+                        {t('accounting.lock.empty')}
                       </td>
                     </tr>
                   )}
@@ -3839,7 +3954,7 @@ export function OdooAccountingView({
               <div className="bg-white border border-slate-200 rounded px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-slate-600 font-medium">Dari:</span>
+                    <span className="text-slate-600 font-medium">{t('accounting.gl.from')}</span>
                     <input
                       type="date"
                       value={reportDateFrom}
@@ -3848,7 +3963,7 @@ export function OdooAccountingView({
                     />
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-slate-600 font-medium">Sampai:</span>
+                    <span className="text-slate-600 font-medium">{t('accounting.gl.to')}</span>
                     <input
                       type="date"
                       value={reportDateTo}
@@ -3862,7 +3977,7 @@ export function OdooAccountingView({
                       onChange={(e) => setGlAccountFilter(Number(e.target.value))}
                       className="px-2 py-1 border border-slate-300 rounded max-w-xs"
                     >
-                      <option value={0}>Semua Akun COA</option>
+                      <option value={0}>{t('accounting.gl.allCoa')}</option>
                       {data.accounts.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.code} — {a.name}
@@ -3878,7 +3993,7 @@ export function OdooAccountingView({
                     className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Ekspor CSV</span>
+                    <span>{t('common.exportCsv')}</span>
                   </button>
                   <button
                     type="button"
@@ -3886,7 +4001,7 @@ export function OdooAccountingView({
                     className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak / PDF</span>
+                    <span>{t('accounting.toolbar.printPdf')}</span>
                   </button>
                   {onFetchAccountingReport && serverReportKeyForSubMenu() && (
                     <button
@@ -3896,7 +4011,7 @@ export function OdooAccountingView({
                       className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded font-medium inline-flex items-center gap-1.5"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${loadingServerReport ? 'animate-spin' : ''}`} />
-                      <span>Verifikasi Server GL</span>
+                      <span>{t('accounting.toolbar.verifyServerGl')}</span>
                     </button>
                   )}
                 </div>
@@ -3914,14 +4029,14 @@ export function OdooAccountingView({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">Tanggal</th>
-                      <th className="py-2.5 px-4">Entri Jurnal</th>
-                      <th className="py-2.5 px-4">Akun</th>
-                      <th className="py-2.5 px-4">Mitra</th>
-                      <th className="py-2.5 px-4">Label</th>
-                      <th className="py-2.5 px-4 text-right">Debit</th>
-                      <th className="py-2.5 px-4 text-right">Kredit</th>
-                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">{t('common.date')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.group.entry')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.csvGl.account')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.partner')}</th>
+                      <th className="py-2.5 px-4">{t('accounting.export.csvGl.label')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.export.csvGl.debit')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('accounting.export.csvGl.credit')}</th>
+                      <th className="py-2.5 px-4">{t('common.status')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -3943,7 +4058,7 @@ export function OdooAccountingView({
                         <td className="py-2 px-4 text-[11px]">
                           {row.reconciled ? (
                             <span className="text-emerald-700 font-semibold">
-                              Matched {row.reconcileRef || ''}
+                              {t('accounting.journals.matchedPrefix', { ref: row.reconcileRef || '' })}
                             </span>
                           ) : (
                             <span className="text-slate-500 capitalize">{row.state}</span>
@@ -3954,7 +4069,7 @@ export function OdooAccountingView({
                     {effectiveGlRows.length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-10 text-center text-slate-500">
-                          Belum ada item jurnal pada filter ini.
+                          {t('accounting.gl.empty')}
                         </td>
                       </tr>
                     )}
@@ -3963,7 +4078,7 @@ export function OdooAccountingView({
                     <tfoot>
                       <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
                         <td colSpan={5} className="py-2.5 px-4 text-right">
-                          Total ({effectiveGlRows.length} baris):
+                          {t('accounting.gl.totalRows', { count: effectiveGlRows.length })}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                           {formatIDR(effectiveGlRows.reduce((s, r) => s + r.debit, 0))}
@@ -3986,20 +4101,20 @@ export function OdooAccountingView({
           <div className="bg-white border border-slate-200 rounded overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex justify-between items-center text-xs">
               <span className="font-semibold text-slate-800">
-                Valuasi Persediaan Gudang Pabrik vs Konsinyasi Klien
+                {t('accounting.invVal.title')}
               </span>
               <span className="font-mono font-bold text-slate-900">
-                Total Nilai Aset Pabrik: {formatIDR(inventoryValue)}
+                {t('accounting.invVal.totalFactory', { amt: formatIDR(inventoryValue) })}
               </span>
             </div>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">Lot</th>
-                  <th className="py-2.5 px-4">Produk / Bahan</th>
-                  <th className="py-2.5 px-4">Kepemilikan</th>
-                  <th className="py-2.5 px-4 text-right">Qty On Hand</th>
-                  <th className="py-2.5 px-4 text-right">Nilai Valuasi</th>
+                  <th className="py-2.5 px-4">{t('accounting.invVal.colLot')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.invVal.colProduct')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.invVal.colOwnership')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.invVal.colQty')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.invVal.colValue')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -4012,7 +4127,9 @@ export function OdooAccountingView({
                       <td className="py-2.5 px-4 font-mono text-[#017E84]">{lot.lotNumber}</td>
                       <td className="py-2.5 px-4 font-medium text-slate-900">{prod?.name}</td>
                       <td className="py-2.5 px-4 text-slate-600">
-                        {isClient ? 'Titipan Klien (Rp 0)' : 'Milik Perusahaan'}
+                        {isClient
+                          ? t('accounting.invVal.clientConsigned')
+                          : t('accounting.invVal.companyOwned')}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {formatQty(lot.qtyOnHand)} {prod?.uom}
@@ -4034,13 +4151,13 @@ export function OdooAccountingView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">PO Number</th>
-                  <th className="py-2.5 px-4">Supplier</th>
-                  <th className="py-2.5 px-4">Bahan</th>
-                  <th className="py-2.5 px-4">Ship-To Fisik</th>
-                  <th className="py-2.5 px-4 text-right">Total</th>
-                  <th className="py-2.5 px-4">Status PO</th>
-                  <th className="py-2.5 px-4 text-right">Vendor Bill</th>
+                  <th className="py-2.5 px-4">{t('accounting.btr.colPo')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.btr.colSupplier')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.btr.colMaterial')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.btr.colShipTo')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('common.total')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.btr.colPoStatus')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.btr.colBill')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -4097,8 +4214,8 @@ export function OdooAccountingView({
                               style={{ backgroundColor: '#714B67' }}
                             >
                               {busyId === `create-bill-po-${po.id}`
-                                ? 'Memproses...'
-                                : 'Buat Vendor Bill'}
+                                ? t('accounting.form.processing')
+                                : t('accounting.btr.createBill')}
                             </button>
                           ) : (
                             <span className="text-[11px] text-slate-400">-</span>
@@ -4117,11 +4234,11 @@ export function OdooAccountingView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-4">Sales Order</th>
-                  <th className="py-2.5 px-4">Pelanggan</th>
-                  <th className="py-2.5 px-4 text-right">Nilai Order</th>
-                  <th className="py-2.5 px-4 text-right">Sudah Difakturkan</th>
-                  <th className="py-2.5 px-4 text-right">Sisa Belum Difaktur</th>
+                  <th className="py-2.5 px-4">{t('accounting.iti.colSo')}</th>
+                  <th className="py-2.5 px-4">{t('accounting.iti.colCustomer')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.iti.colOrderValue')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.iti.colBilled')}</th>
+                  <th className="py-2.5 px-4 text-right">{t('accounting.iti.colUnbilled')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -4158,13 +4275,13 @@ export function OdooAccountingView({
           <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded p-6 sm:p-8 space-y-5 text-xs print:border-0 print:p-0">
             <div className="border-b border-slate-200 pb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">{SUB_TITLES[subMenu]}</h2>
+                <h2 className="text-lg font-bold text-slate-900">{t(SUB_TITLE_KEYS[subMenu])}</h2>
                 <p className="text-slate-500">
                   {data.activeCompany?.legalName || data.user.companyName} ({data.activeCompany?.code || 'ERP'})
                   {data.activeCompany?.npwp ? ` · NPWP: ${data.activeCompany.npwp}` : ''}
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                  Periode: {reportDateFrom} s/d {reportDateTo}
+                  {t('accounting.reports.period', { from: reportDateFrom, to: reportDateTo })}
                 </p>
                 {serverReportNote && (
                   <p className="text-[11px] text-emerald-700 font-medium mt-1 print:hidden">{serverReportNote}</p>
@@ -4177,7 +4294,7 @@ export function OdooAccountingView({
                   onChange={(e) => setReportDateFrom(e.target.value)}
                   className="px-2 py-1 border border-slate-300 rounded font-mono text-[11px]"
                 />
-                <span className="text-slate-400">s/d</span>
+                <span className="text-slate-400">{t('common.to')}</span>
                 <input
                   type="date"
                   value={reportDateTo}
@@ -4190,7 +4307,7 @@ export function OdooAccountingView({
                   className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
                 >
                   <Download className="w-3 h-3" />
-                  <span>Ekspor CSV</span>
+                  <span>{t('common.exportCsv')}</span>
                 </button>
                 <button
                   type="button"
@@ -4198,7 +4315,7 @@ export function OdooAccountingView({
                   className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded font-medium inline-flex items-center gap-1 text-slate-700"
                 >
                   <Printer className="w-3 h-3" />
-                  <span>Cetak / PDF</span>
+                  <span>{t('accounting.toolbar.printPdf')}</span>
                 </button>
                 {onFetchAccountingReport && serverReportKeyForSubMenu() && (
                   <button
@@ -4210,7 +4327,7 @@ export function OdooAccountingView({
                     <RefreshCw
                       className={`w-3 h-3 ${loadingServerReport ? 'animate-spin' : ''}`}
                     />
-                    <span>Verifikasi GL</span>
+                    <span>{t('accounting.toolbar.verifyGl')}</span>
                   </button>
                 )}
               </div>
@@ -4221,7 +4338,10 @@ export function OdooAccountingView({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-600">
-                    Berdasarkan {effectiveTrialBalance.postedEntryCount} Entri Jurnal Posted s/d {reportDateTo}
+                    {t('accounting.tb.subtitle', {
+                      count: effectiveTrialBalance.postedEntryCount,
+                      date: reportDateTo,
+                    })}
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded font-semibold ${
@@ -4230,21 +4350,23 @@ export function OdooAccountingView({
                         : 'bg-rose-50 text-rose-700 border border-rose-200'
                     }`}
                   >
-                    {effectiveTrialBalance.isBalanced ? 'Balanced (Debit = Kredit)' : 'Tidak Seimbang'}
+                    {effectiveTrialBalance.isBalanced
+                      ? t('accounting.tb.balanced')
+                      : t('accounting.tb.unbalanced')}
                   </span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2 px-3">Kode</th>
-                        <th className="py-2 px-3">Nama Akun</th>
-                        <th className="py-2 px-3 text-right">Saldo Awal Dr</th>
-                        <th className="py-2 px-3 text-right">Saldo Awal Cr</th>
-                        <th className="py-2 px-3 text-right">Mutasi Dr</th>
-                        <th className="py-2 px-3 text-right">Mutasi Cr</th>
-                        <th className="py-2 px-3 text-right">Akhir Dr</th>
-                        <th className="py-2 px-3 text-right">Akhir Cr</th>
+                        <th className="py-2 px-3">{t('accounting.coa.col.code')}</th>
+                        <th className="py-2 px-3">{t('accounting.coa.col.name')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvTb.openDr')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvTb.openCr')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvTb.mutDr')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvTb.mutCr')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.tb.colEndDr')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.tb.colEndCr')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -4275,7 +4397,7 @@ export function OdooAccountingView({
                       {effectiveTrialBalance.rows.length === 0 && (
                         <tr>
                           <td colSpan={8} className="py-8 text-center text-slate-500">
-                            Belum ada mutasi jurnal terposting pada periode ini.
+                            {t('accounting.tb.empty')}
                           </td>
                         </tr>
                       )}
@@ -4283,7 +4405,7 @@ export function OdooAccountingView({
                     <tfoot>
                       <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
                         <td colSpan={2} className="py-2.5 px-3">
-                          TOTAL NERACA SALDO
+                          {t('accounting.tb.totalLabel')}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                           {formatIDR(effectiveTrialBalance.totals.openingDebit)}
@@ -4322,14 +4444,14 @@ export function OdooAccountingView({
                     }`}
                   >
                     {effectiveBalanceSheet.isBalanced
-                      ? 'Neraca Seimbang (Aset = Kewajiban + Ekuitas)'
-                      : 'Neraca Tidak Seimbang'}
+                      ? t('accounting.bs.balanced')
+                      : t('accounting.bs.unbalanced')}
                   </span>
                 </div>
 
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    ASET
+                    {t('accounting.export.csvBs.assets')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveBalanceSheet.assetRows.map((r) => (
@@ -4342,10 +4464,10 @@ export function OdooAccountingView({
                       </div>
                     ))}
                     {effectiveBalanceSheet.assetRows.length === 0 && (
-                      <div className="py-3 text-slate-400">Belum ada saldo aset di Buku Besar.</div>
+                      <div className="py-3 text-slate-400">{t('accounting.bs.emptyAssets')}</div>
                     )}
                     <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
-                      <span>Total Aset</span>
+                      <span>{t('accounting.bs.totalAssets')}</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(effectiveBalanceSheet.totalAssets)}
                       </span>
@@ -4355,7 +4477,7 @@ export function OdooAccountingView({
 
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    KEWAJIBAN
+                    {t('accounting.export.csvBs.liabilities')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveBalanceSheet.liabilityRows.map((r) => (
@@ -4368,7 +4490,7 @@ export function OdooAccountingView({
                       </div>
                     ))}
                     <div className="flex justify-between font-semibold py-2 border-t border-slate-200">
-                      <span>Total Kewajiban</span>
+                      <span>{t('accounting.bs.totalLiabilities')}</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(effectiveBalanceSheet.totalLiabilities)}
                       </span>
@@ -4378,7 +4500,7 @@ export function OdooAccountingView({
 
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    EKUITAS
+                    {t('accounting.export.csvBs.equity')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveBalanceSheet.equityRows.map((r) => (
@@ -4391,7 +4513,7 @@ export function OdooAccountingView({
                       </div>
                     ))}
                     <div className="flex justify-between font-bold py-2.5 border-t border-slate-300 text-slate-900">
-                      <span>Total Kewajiban &amp; Ekuitas</span>
+                      <span>{t('accounting.bs.totalLiabEq')}</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(effectiveBalanceSheet.totalLiabilitiesAndEquity)}
                       </span>
@@ -4413,13 +4535,13 @@ export function OdooAccountingView({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                            <th className="py-2 px-3">Mitra</th>
-                            <th className="py-2 px-3 text-right">Belum Jatuh Tempo</th>
-                            <th className="py-2 px-3 text-right">1–30 Hari</th>
-                            <th className="py-2 px-3 text-right">31–60 Hari</th>
-                            <th className="py-2 px-3 text-right">61–90 Hari</th>
-                            <th className="py-2 px-3 text-right">&gt;90 Hari</th>
-                            <th className="py-2 px-3 text-right">Total Sisa</th>
+                            <th className="py-2 px-3">{t('accounting.export.partner')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.current')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.d1_30')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.d31_60')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.d61_90')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.over90')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.export.csvAging.totalResidual')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -4460,12 +4582,20 @@ export function OdooAccountingView({
                               {r.documents.map((doc) => (
                                 <tr key={doc.invoiceId} className="text-[11px] text-slate-600">
                                   <td className="py-1.5 pl-8 pr-3 font-mono">
-                                    {doc.invoiceNumber} · JT: {doc.dueDate}
-                                    {doc.daysOverdue > 0 ? ` (${doc.daysOverdue} hr lewat)` : ''}
+                                    {t('accounting.aging.docMeta', {
+                                      num: doc.invoiceNumber,
+                                      due: doc.dueDate,
+                                      overdue:
+                                        doc.daysOverdue > 0
+                                          ? t('accounting.aging.overdueDays', { days: doc.daysOverdue })
+                                          : '',
+                                    })}
                                   </td>
                                   <td colSpan={5} className="py-1.5 px-3 text-right">
-                                    Total {formatIDR(doc.totalAmount)} · Terbayar{' '}
-                                    {formatIDR(doc.amountPaid)}
+                                    {t('accounting.aging.docSummary', {
+                                      total: formatIDR(doc.totalAmount),
+                                      paid: formatIDR(doc.amountPaid),
+                                    })}
                                   </td>
                                   <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-800">
                                     {formatIDR(doc.residualAmount)}
@@ -4477,7 +4607,7 @@ export function OdooAccountingView({
                           {aging.rows.length === 0 && (
                             <tr>
                               <td colSpan={7} className="py-8 text-center text-slate-500">
-                                Tidak ada saldo terbuka per {reportDateTo}.
+                                {t('accounting.aging.empty', { date: reportDateTo })}
                               </td>
                             </tr>
                           )}
@@ -4486,7 +4616,7 @@ export function OdooAccountingView({
                         </tbody>
                         <tfoot>
                           <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
-                            <td className="py-2.5 px-3">TOTAL</td>
+                            <td className="py-2.5 px-3">{t('accounting.aging.totalUpper')}</td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               {formatIDR(aging.totals.current)}
                             </td>
@@ -4519,25 +4649,25 @@ export function OdooAccountingView({
               <div className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div className="border border-slate-200 rounded p-3 bg-slate-50">
-                    <div className="text-[11px] text-slate-500">Saldo Kas Awal</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.cf.openingCash')}</div>
                     <div className="font-mono font-bold text-sm text-slate-900 mt-0.5 tabular-nums">
                       {formatIDR(effectiveCashFlow.openingCash)}
                     </div>
                   </div>
                   <div className="border border-emerald-200 rounded p-3 bg-emerald-50/50">
-                    <div className="text-[11px] text-emerald-700">Kas Masuk (Inflow)</div>
+                    <div className="text-[11px] text-emerald-700">{t('accounting.cf.inflow')}</div>
                     <div className="font-mono font-bold text-sm text-emerald-700 mt-0.5 tabular-nums">
                       +{formatIDR(effectiveCashFlow.totalInflow)}
                     </div>
                   </div>
                   <div className="border border-rose-200 rounded p-3 bg-rose-50/50">
-                    <div className="text-[11px] text-rose-700">Kas Keluar (Outflow)</div>
+                    <div className="text-[11px] text-rose-700">{t('accounting.cf.outflow')}</div>
                     <div className="font-mono font-bold text-sm text-rose-700 mt-0.5 tabular-nums">
                       -{formatIDR(effectiveCashFlow.totalOutflow)}
                     </div>
                   </div>
                   <div className="border border-slate-200 rounded p-3 bg-white">
-                    <div className="text-[11px] text-slate-500">Perubahan Bersih</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.cf.netChange')}</div>
                     <div
                       className={`font-mono font-bold text-sm mt-0.5 tabular-nums ${
                         effectiveCashFlow.netCashChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -4547,7 +4677,7 @@ export function OdooAccountingView({
                     </div>
                   </div>
                   <div className="border border-slate-300 rounded p-3 bg-slate-900 text-white">
-                    <div className="text-[11px] text-slate-300">Saldo Kas Akhir</div>
+                    <div className="text-[11px] text-slate-300">{t('accounting.cf.endingCash')}</div>
                     <div className="font-mono font-bold text-sm mt-0.5 tabular-nums">
                       {formatIDR(effectiveCashFlow.endingCash)}
                     </div>
@@ -4558,14 +4688,14 @@ export function OdooAccountingView({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <th className="py-2 px-3">Tanggal</th>
-                        <th className="py-2 px-3">Jurnal</th>
-                        <th className="py-2 px-3">Akun Kas/Bank</th>
-                        <th className="py-2 px-3">Mitra &amp; Keterangan</th>
-                        <th className="py-2 px-3">Kategori</th>
-                        <th className="py-2 px-3 text-right">Kas Masuk</th>
-                        <th className="py-2 px-3 text-right">Kas Keluar</th>
-                        <th className="py-2 px-3 text-right">Net</th>
+                        <th className="py-2 px-3">{t('common.date')}</th>
+                        <th className="py-2 px-3">{t('accounting.export.csvCf.journal')}</th>
+                        <th className="py-2 px-3">{t('accounting.export.csvCf.cashAccount')}</th>
+                        <th className="py-2 px-3">{t('accounting.cf.colPartnerDesc')}</th>
+                        <th className="py-2 px-3">{t('accounting.export.csvBs.category')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvCf.inflow')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.export.csvCf.outflow')}</th>
+                        <th className="py-2 px-3 text-right">{t('accounting.cf.colNet')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -4607,7 +4737,7 @@ export function OdooAccountingView({
                       {effectiveCashFlow.rows.length === 0 && (
                         <tr>
                           <td colSpan={8} className="py-8 text-center text-slate-500">
-                            Belum ada mutasi kas/bank pada periode ini.
+                            {t('accounting.cf.empty')}
                           </td>
                         </tr>
                       )}
@@ -4622,19 +4752,19 @@ export function OdooAccountingView({
               <div className="space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
-                    <div className="text-[11px] text-slate-500">Kas &amp; Bank (GL)</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.dashboard.kpiCashBank')}</div>
                     <div className="font-mono font-bold text-base text-slate-900 mt-1 tabular-nums">
                       {formatIDR(netCash)}
                     </div>
                   </div>
                   <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
-                    <div className="text-[11px] text-slate-500">Pendapatan Periode</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.exec.periodRevenue')}</div>
                     <div className="font-mono font-bold text-base text-emerald-700 mt-1 tabular-nums">
                       {formatIDR(effectiveProfitAndLoss.totalRevenue)}
                     </div>
                   </div>
                   <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
-                    <div className="text-[11px] text-slate-500">Laba / (Rugi) Bersih</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.export.csvPnl.netProfit')}</div>
                     <div
                       className={`font-mono font-bold text-base mt-1 tabular-nums ${
                         effectiveProfitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -4644,7 +4774,7 @@ export function OdooAccountingView({
                     </div>
                   </div>
                   <div className="border border-slate-200 rounded p-3.5 bg-slate-50">
-                    <div className="text-[11px] text-slate-500">Valuasi Persediaan Pemilik</div>
+                    <div className="text-[11px] text-slate-500">{t('accounting.exec.ownedInventory')}</div>
                     <div className="font-mono font-bold text-base text-slate-900 mt-1 tabular-nums">
                       {formatIDR(inventoryValue)}
                     </div>
@@ -4654,46 +4784,46 @@ export function OdooAccountingView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="border border-slate-200 rounded p-4 space-y-2">
                     <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
-                      Posisi Piutang &amp; Utang Terbuka
+                      {t('accounting.exec.openArApTitle')}
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Piutang Dagang Eksternal</span>
+                      <span className="text-slate-600">{t('accounting.exec.extAr')}</span>
                       <span className="font-mono tabular-nums font-semibold">{formatIDR(tradeReceivableTotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Piutang Intercompany (Jasa Maklon)</span>
+                      <span className="text-slate-600">{t('accounting.exec.icAr')}</span>
                       <span className="font-mono tabular-nums font-semibold text-emerald-700">
                         {formatIDR(intercompanyReceivableTotal)}
                       </span>
                     </div>
                     <div className="flex justify-between border-t border-slate-100 pt-1.5">
-                      <span className="font-semibold text-slate-800">Total Sisa Piutang (AR)</span>
+                      <span className="font-semibold text-slate-800">{t('accounting.exec.totalAr')}</span>
                       <span className="font-mono tabular-nums font-bold">{formatIDR(receivableTotal)}</span>
                     </div>
                     <div className="flex justify-between pt-1">
-                      <span className="font-semibold text-slate-800">Total Sisa Utang Vendor (AP)</span>
+                      <span className="font-semibold text-slate-800">{t('accounting.exec.totalAp')}</span>
                       <span className="font-mono tabular-nums font-bold text-rose-700">{formatIDR(payableTotal)}</span>
                     </div>
                   </div>
 
                   <div className="border border-slate-200 rounded p-4 space-y-2">
                     <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
-                      Neraca &amp; Kewajiban PPN
+                      {t('accounting.exec.bsVatTitle')}
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Total Aset</span>
+                      <span className="text-slate-600">{t('accounting.bs.totalAssets')}</span>
                       <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalAssets)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Total Kewajiban</span>
+                      <span className="text-slate-600">{t('accounting.bs.totalLiabilities')}</span>
                       <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalLiabilities)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Total Ekuitas (incl. Laba Berjalan)</span>
+                      <span className="text-slate-600">{t('accounting.exec.totalEquity')}</span>
                       <span className="font-mono tabular-nums font-semibold">{formatIDR(balanceSheet.totalEquity)}</span>
                     </div>
                     <div className="flex justify-between border-t border-slate-100 pt-1.5">
-                      <span className="text-slate-600">PPN Keluaran - PPN Masukan</span>
+                      <span className="text-slate-600">{t('accounting.exec.vatDiff')}</span>
                       <span className="font-mono tabular-nums font-bold">{formatIDR(ppnKurangBayar)}</span>
                     </div>
                   </div>
@@ -4714,13 +4844,13 @@ export function OdooAccountingView({
                     const key = `${inv.moveType}:${inv.invoiceScope || 'standard'}`;
                     const label =
                       inv.invoiceScope === 'shi_maklon_service'
-                        ? 'SHI Service Invoice (Jasa Maklon ke Trading)'
+                        ? t('accounting.ia.shiService')
                         : inv.invoiceScope === 'trading_customer_sales'
-                          ? 'Trading Sales Invoice (Customer)'
+                          ? t('accounting.ia.tradingSales')
                           : inv.moveType === 'in_bill'
-                            ? 'Vendor Bill (Pembelian Bahan)'
+                            ? t('accounting.ia.vendorBill')
                             : inv.moveType === 'out_invoice'
-                              ? 'Faktur Penjualan Standar'
+                              ? t('accounting.ia.standardInvoice')
                               : inv.moveType;
                     const row = groups.get(key) || {
                       label,
@@ -4752,13 +4882,13 @@ export function OdooAccountingView({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                            <th className="py-2 px-3">Kategori &amp; Lingkup Dokumen</th>
-                            <th className="py-2 px-3 text-right">Jml Dokumen</th>
-                            <th className="py-2 px-3 text-right">DPP</th>
-                            <th className="py-2 px-3 text-right">PPN</th>
-                            <th className="py-2 px-3 text-right">Total Nilai</th>
-                            <th className="py-2 px-3 text-right">Terbayar</th>
-                            <th className="py-2 px-3 text-right">Sisa Terbuka</th>
+                            <th className="py-2 px-3">{t('accounting.ia.colCategory')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colDocCount')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colDpp')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colVat')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colTotal')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colPaid')}</th>
+                            <th className="py-2 px-3 text-right">{t('accounting.ia.colOpen')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -4782,7 +4912,7 @@ export function OdooAccountingView({
                           {summaryRows.length === 0 && (
                             <tr>
                               <td colSpan={7} className="py-8 text-center text-slate-500">
-                                Belum ada dokumen faktur atau tagihan aktif.
+                                {t('accounting.ia.empty')}
                               </td>
                             </tr>
                           )}
@@ -4803,7 +4933,7 @@ export function OdooAccountingView({
               <div className="space-y-4">
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    PENDAPATAN (4*)
+                    {t('accounting.pnl.revenueHeader')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveProfitAndLoss.revenueRows.map((r) => (
@@ -4818,10 +4948,10 @@ export function OdooAccountingView({
                       </div>
                     ))}
                     {effectiveProfitAndLoss.revenueRows.length === 0 && (
-                      <div className="py-2 text-slate-400">Belum ada pendapatan terposting pada periode ini.</div>
+                      <div className="py-2 text-slate-400">{t('accounting.pnl.emptyRevenue')}</div>
                     )}
                     <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
-                      <span>Total Pendapatan</span>
+                      <span>{t('accounting.pnl.totalRevenue')}</span>
                       <span className="font-mono tabular-nums text-emerald-700">
                         {formatIDR(effectiveProfitAndLoss.totalRevenue)}
                       </span>
@@ -4831,7 +4961,7 @@ export function OdooAccountingView({
 
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    HARGA POKOK PENJUALAN (5*)
+                    {t('accounting.pnl.cogsHeader')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveProfitAndLoss.cogsRows.map((r) => (
@@ -4846,7 +4976,7 @@ export function OdooAccountingView({
                       </div>
                     ))}
                     <div className="py-2 flex justify-between font-bold text-slate-900 border-t border-slate-200">
-                      <span>Laba Kotor</span>
+                      <span>{t('accounting.pnl.grossProfit')}</span>
                       <span className="font-mono tabular-nums">
                         {formatIDR(effectiveProfitAndLoss.grossProfit)}
                       </span>
@@ -4856,7 +4986,7 @@ export function OdooAccountingView({
 
                 <div>
                   <div className="font-bold text-slate-800 uppercase tracking-wider pb-1 border-b border-slate-200">
-                    BEBAN OPERASIONAL &amp; LAINNYA (6*, 8*)
+                    {t('accounting.pnl.opexHeader')}
                   </div>
                   <div className="pl-2 divide-y divide-slate-100">
                     {effectiveProfitAndLoss.expenseRows.map((r) => (
@@ -4896,7 +5026,7 @@ export function OdooAccountingView({
                 </div>
 
                 <div className="flex justify-between pt-3 border-t-2 border-slate-300 text-sm font-bold text-slate-900">
-                  <span>Laba / (Rugi) Bersih</span>
+                  <span>{t('accounting.export.csvPnl.netProfit')}</span>
                   <span
                     className={`font-mono tabular-nums ${
                       effectiveProfitAndLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -4945,13 +5075,13 @@ export function OdooAccountingView({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                 <Settings className="w-4 h-4 text-[#714B67]" />
-                {SUB_TITLES[subMenu]} — {data.activeCompany?.shortName}
+                {t(SUB_TITLE_KEYS[subMenu])} — {data.activeCompany?.shortName}
               </div>
               <button
                 onClick={() => onJumpToApp('settings')}
                 className="text-[#017E84] font-medium hover:underline"
               >
-                Buka Pengaturan Global
+                {t('accounting.toolbar.openGlobalSettings')}
               </button>
             </div>
 
@@ -4967,7 +5097,7 @@ export function OdooAccountingView({
                       <div key={tc.id} className="py-3 bg-slate-50/70 px-3 rounded space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-bold text-slate-800">
-                            [{tc.code}] · Scope: {tc.taxScope}
+                            {t('accounting.taxCfg.scope', { code: tc.code, scope: tc.taxScope })}
                           </span>
                           <label className="inline-flex items-center gap-1.5 cursor-pointer">
                             <input
@@ -4978,13 +5108,13 @@ export function OdooAccountingView({
                               }
                               className="accent-[#2E7D32]"
                             />
-                            <span className="font-semibold text-slate-700">Aktif</span>
+                            <span className="font-semibold text-slate-700">{t('common.active')}</span>
                           </label>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
-                              Nama Pajak
+                              {t('accounting.taxCfg.name')}
                             </label>
                             <input
                               type="text"
@@ -4997,7 +5127,7 @@ export function OdooAccountingView({
                           </div>
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
-                              Tarif (%)
+                              {t('accounting.taxCfg.rate')}
                             </label>
                             <input
                               type="number"
@@ -5013,7 +5143,7 @@ export function OdooAccountingView({
                           </div>
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
-                              Akun COA Pajak
+                              {t('accounting.taxCfg.coa')}
                             </label>
                             <select
                               value={editTaxForm.taxAccountId}
@@ -5025,7 +5155,7 @@ export function OdooAccountingView({
                               }
                               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
                             >
-                              <option value={0}>-- Tidak Ditautkan --</option>
+                              <option value={0}>{t('accounting.taxCfg.unlinked')}</option>
                               {data.accounts.map((a) => (
                                 <option key={a.id} value={a.id}>
                                   {a.code} — {a.name}
@@ -5040,7 +5170,7 @@ export function OdooAccountingView({
                             onClick={() => setEditingTaxId(null)}
                             className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
                           >
-                            Batal
+                            {t('common.cancel')}
                           </button>
                           {onUpdateTaxConfig && (
                             <button
@@ -5063,7 +5193,7 @@ export function OdooAccountingView({
                               ) : (
                                 <Save className="w-3 h-3" />
                               )}
-                              Simpan Pajak
+                              {t('accounting.taxCfg.save')}
                             </button>
                           )}
                         </div>
@@ -5076,7 +5206,7 @@ export function OdooAccountingView({
                       <div>
                         <span className="font-semibold text-slate-900">{tc.name}</span>
                         <span className="ml-2 font-mono text-[11px] text-slate-500">
-                          [{tc.code}] · Scope: {tc.taxScope}
+                          {t('accounting.taxCfg.scope', { code: tc.code, scope: tc.taxScope })}
                         </span>
                         <span
                           className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
@@ -5085,7 +5215,7 @@ export function OdooAccountingView({
                               : 'bg-slate-100 text-slate-500'
                           }`}
                         >
-                          {tc.isActive ? 'Aktif' : 'Nonaktif'}
+                          {tc.isActive ? t('common.active') : t('accounting.taxCfg.inactive')}
                         </span>
                       </div>
                       <div className="flex items-center gap-3">
@@ -5112,7 +5242,7 @@ export function OdooAccountingView({
                             className="px-2 py-1 border border-slate-200 hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
                           >
                             <Pencil className="w-3 h-3" />
-                            Edit
+                            {t('common.edit')}
                           </button>
                         )}
                       </div>
@@ -5121,7 +5251,7 @@ export function OdooAccountingView({
                 })}
                 {companyTaxConfigs.length === 0 && (
                   <div className="py-6 text-center text-slate-500">
-                    Belum ada konfigurasi pajak untuk perusahaan ini.
+                    {t('accounting.taxCfg.empty')}
                   </div>
                 )}
               </div>
@@ -5140,7 +5270,7 @@ export function OdooAccountingView({
                           </span>
                           {defAcc && (
                             <div className="text-[11px] font-mono text-slate-500">
-                              Akun Default: {defAcc.code} {defAcc.name}
+                              {t('accounting.bank.defaultAccount', { code: defAcc.code, name: defAcc.name })}
                             </div>
                           )}
                         </div>
@@ -5154,10 +5284,10 @@ export function OdooAccountingView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="font-bold text-slate-900 text-xs">
-                        Rekening Bank Perusahaan ({data.activeCompany?.code || 'ERP'})
+                        {t('accounting.bank.sectionTitle', { code: data.activeCompany?.code || 'ERP' })}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Kelola rekening bank perusahaan beserta tautan COA dan jurnal kas/bank.
+                        {t('accounting.bank.sectionDesc')}
                       </div>
                     </div>
                     {onCreateBankAccount && (
@@ -5168,7 +5298,7 @@ export function OdooAccountingView({
                         style={{ backgroundColor: accentColor }}
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        {showNewBank ? 'Tutup Form' : 'Tambah Rekening Bank'}
+                        {showNewBank ? t('accounting.bank.closeForm') : t('accounting.bank.addBtn')}
                       </button>
                     )}
                   </div>
@@ -5178,7 +5308,7 @@ export function OdooAccountingView({
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Nama Bank
+                            {t('accounting.bank.nameLabel')}
                           </label>
                           <input
                             type="text"
@@ -5186,13 +5316,13 @@ export function OdooAccountingView({
                             onChange={(e) =>
                               setNewBankForm((p) => ({ ...p, bankName: e.target.value }))
                             }
-                            placeholder="Contoh: BCA / Mandiri"
+                            placeholder={t('accounting.bank.namePlaceholder')}
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                           />
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Nomor Rekening
+                            {t('accounting.bank.numberLabel')}
                           </label>
                           <input
                             type="text"
@@ -5206,7 +5336,7 @@ export function OdooAccountingView({
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Atas Nama Rekening
+                            {t('accounting.bank.holderLabel')}
                           </label>
                           <input
                             type="text"
@@ -5214,13 +5344,13 @@ export function OdooAccountingView({
                             onChange={(e) =>
                               setNewBankForm((p) => ({ ...p, accountName: e.target.value }))
                             }
-                            placeholder={data.activeCompany?.legalName || 'Nama Pemilik Rekening'}
+                            placeholder={data.activeCompany?.legalName || t('accounting.bank.holderPlaceholder')}
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
                           />
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Tautan Akun COA
+                            {t('accounting.bank.coaLink')}
                           </label>
                           <select
                             value={newBankForm.coaAccountId}
@@ -5232,7 +5362,7 @@ export function OdooAccountingView({
                             }
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
                           >
-                            <option value={0}>-- Default Bank Perusahaan --</option>
+                            <option value={0}>{t('accounting.bank.defaultCompanyBank')}</option>
                             {data.accounts.map((a) => (
                               <option key={a.id} value={a.id}>
                                 {a.code} — {a.name}
@@ -5242,7 +5372,7 @@ export function OdooAccountingView({
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            Tautan Jurnal
+                            {t('accounting.bank.journalLink')}
                           </label>
                           <select
                             value={newBankForm.journalId}
@@ -5254,7 +5384,7 @@ export function OdooAccountingView({
                             }
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
                           >
-                            <option value={0}>-- Pilih Jurnal --</option>
+                            <option value={0}>{t('accounting.bank.selectJournal')}</option>
                             {companyJournals.map((j) => (
                               <option key={j.id} value={j.id}>
                                 {j.code} — {j.name}
@@ -5272,7 +5402,7 @@ export function OdooAccountingView({
                               }
                               className="accent-[#2E7D32]"
                             />
-                            <span className="font-semibold text-slate-700">Rekening Aktif</span>
+                            <span className="font-semibold text-slate-700">{t('accounting.bank.activeLabel')}</span>
                           </label>
                         </div>
                       </div>
@@ -5282,7 +5412,7 @@ export function OdooAccountingView({
                           onClick={() => setShowNewBank(false)}
                           className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
                         >
-                          Batal
+                          {t('common.cancel')}
                         </button>
                         <button
                           type="button"
@@ -5319,7 +5449,7 @@ export function OdooAccountingView({
                           ) : (
                             <Save className="w-3 h-3" />
                           )}
-                          Simpan Rekening
+                          {t('accounting.bank.saveAccount')}
                         </button>
                       </div>
                     </div>
@@ -5338,7 +5468,7 @@ export function OdooAccountingView({
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  Nama Bank
+                                  {t('accounting.bank.nameLabel')}
                                 </label>
                                 <input
                                   type="text"
@@ -5351,7 +5481,7 @@ export function OdooAccountingView({
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  Nomor Rekening
+                                  {t('accounting.bank.numberLabel')}
                                 </label>
                                 <input
                                   type="text"
@@ -5367,7 +5497,7 @@ export function OdooAccountingView({
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  Atas Nama
+                                  {t('accounting.bank.holderShort')}
                                 </label>
                                 <input
                                   type="text"
@@ -5383,7 +5513,7 @@ export function OdooAccountingView({
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  Akun COA
+                                  {t('accounting.journals.colCoa')}
                                 </label>
                                 <select
                                   value={editBankForm.coaAccountId}
@@ -5395,7 +5525,7 @@ export function OdooAccountingView({
                                   }
                                   className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
                                 >
-                                  <option value={0}>-- Tidak Ditautkan --</option>
+                                  <option value={0}>{t('accounting.taxCfg.unlinked')}</option>
                                   {data.accounts.map((a) => (
                                     <option key={a.id} value={a.id}>
                                       {a.code} — {a.name}
@@ -5405,7 +5535,7 @@ export function OdooAccountingView({
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  Jurnal
+                                  {t('accounting.journals.colJournal')}
                                 </label>
                                 <select
                                   value={editBankForm.journalId}
@@ -5417,7 +5547,7 @@ export function OdooAccountingView({
                                   }
                                   className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono text-[11px]"
                                 >
-                                  <option value={0}>-- Tidak Ditautkan --</option>
+                                  <option value={0}>{t('accounting.taxCfg.unlinked')}</option>
                                   {companyJournals.map((j) => (
                                     <option key={j.id} value={j.id}>
                                       {j.code} — {j.name}
@@ -5438,7 +5568,7 @@ export function OdooAccountingView({
                                     }
                                     className="accent-[#2E7D32]"
                                   />
-                                  <span className="font-semibold text-slate-700">Aktif</span>
+                                  <span className="font-semibold text-slate-700">{t('common.active')}</span>
                                 </label>
                               </div>
                             </div>
@@ -5448,7 +5578,7 @@ export function OdooAccountingView({
                                 onClick={() => setEditingBankId(null)}
                                 className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded"
                               >
-                                Batal
+                                {t('common.cancel')}
                               </button>
                               {onUpdateBankAccount && (
                                 <button
@@ -5478,7 +5608,7 @@ export function OdooAccountingView({
                                   ) : (
                                     <Save className="w-3 h-3" />
                                   )}
-                                  Simpan
+                                  {t('common.save')}
                                 </button>
                               )}
                             </div>
@@ -5501,13 +5631,13 @@ export function OdooAccountingView({
                                     : 'bg-slate-100 text-slate-500'
                                 }`}
                               >
-                                {ba.isActive ? 'Aktif' : 'Nonaktif'}
+                                {ba.isActive ? t('common.active') : t('accounting.taxCfg.inactive')}
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-500 font-mono">
-                              No. Rek: {ba.accountNumber}
+                              {t('accounting.bank.accNoMeta', { num: ba.accountNumber })}
                               {linkedCoa ? ` · COA: ${linkedCoa.code} ${linkedCoa.name}` : ''}
-                              {linkedJournal ? ` · Jurnal: ${linkedJournal.code}` : ''}
+                              {linkedJournal ? t('accounting.bank.journalMeta', { code: linkedJournal.code }) : ''}
                             </div>
                           </div>
                           {onUpdateBankAccount && (
@@ -5527,7 +5657,7 @@ export function OdooAccountingView({
                               className="px-2 py-1 border border-slate-200 hover:bg-slate-50 rounded text-slate-700 inline-flex items-center gap-1"
                             >
                               <Pencil className="w-3 h-3" />
-                              Edit
+                              {t('common.edit')}
                             </button>
                           )}
                         </div>
@@ -5535,7 +5665,7 @@ export function OdooAccountingView({
                     })}
                     {companyBankAccounts.length === 0 && (
                       <div className="py-5 text-center text-slate-500">
-                        Belum ada rekening bank terdaftar untuk perusahaan ini.
+                        {t('accounting.bank.empty')}
                       </div>
                     )}
                   </div>
@@ -5546,26 +5676,26 @@ export function OdooAccountingView({
             {subMenu === 'config_settings' && (
               <div className="space-y-4">
                 <p className="text-slate-600">
-                  Pemetaan akun otomatis Step 7 untuk entitas{' '}
-                  <span className="font-semibold text-slate-900">{data.activeCompany?.legalName}</span>.
-                  Setiap posting invoice, bill, dan pembayaran akan otomatis menjurnal ke akun COA milik perusahaan ini.
+                  {t('accounting.config.descPre')}{' '}
+                  <span className="font-semibold text-slate-900">{data.activeCompany?.legalName}</span>.{' '}
+                  {t('accounting.config.descPost')}
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {(
                     [
-                      ['arAccountId', 'Piutang Dagang (Customer AR)'],
-                      ['arIntercompanyAccountId', 'Piutang Intercompany (Jasa Maklon)'],
-                      ['apAccountId', 'Utang Usaha Vendor (AP)'],
-                      ['apIntercompanyAccountId', 'Utang Intercompany Maklon'],
-                      ['salesRevenueAccountId', 'Pendapatan Penjualan Trading'],
-                      ['maklonRevenueAccountId', 'Pendapatan Jasa Maklon SHI'],
-                      ['inventoryClearingAccountId', 'Pembelian / Persediaan Clearing'],
-                      ['cogsAccountId', 'Harga Pokok Penjualan (COGS / HPP)'],
-                      ['expenseDefaultAccountId', 'Beban Operasional Default'],
-                      ['ppnOutAccountId', 'PPN Keluaran (21210010)'],
-                      ['ppnInAccountId', 'PPN Masukan (11210030)'],
-                      ['bankDefaultAccountId', 'Bank Operasional Default'],
-                      ['cashDefaultAccountId', 'Kas Tunai Default'],
+                      ['arAccountId', t('accounting.config.arAccountId')],
+                      ['arIntercompanyAccountId', t('accounting.config.arIntercompanyAccountId')],
+                      ['apAccountId', t('accounting.config.apAccountId')],
+                      ['apIntercompanyAccountId', t('accounting.config.apIntercompanyAccountId')],
+                      ['salesRevenueAccountId', t('accounting.config.salesRevenueAccountId')],
+                      ['maklonRevenueAccountId', t('accounting.config.maklonRevenueAccountId')],
+                      ['inventoryClearingAccountId', t('accounting.config.inventoryClearingAccountId')],
+                      ['cogsAccountId', t('accounting.config.cogsAccountId')],
+                      ['expenseDefaultAccountId', t('accounting.config.expenseDefaultAccountId')],
+                      ['ppnOutAccountId', t('accounting.config.ppnOutAccountId')],
+                      ['ppnInAccountId', t('accounting.config.ppnInAccountId')],
+                      ['bankDefaultAccountId', t('accounting.config.bankDefaultAccountId')],
+                      ['cashDefaultAccountId', t('accounting.config.cashDefaultAccountId')],
                     ] as Array<[keyof CompanyAccountingConfig, string]>
                   ).map(([field, label]) => (
                     <div key={field} className="space-y-1">
@@ -5580,7 +5710,7 @@ export function OdooAccountingView({
                         }
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-[11px] bg-white"
                       >
-                        <option value={0}>-- Pilih Akun COA --</option>
+                        <option value={0}>{t('accounting.config.selectCoa')}</option>
                         {data.accounts.map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.code} — {a.name}
@@ -5600,7 +5730,7 @@ export function OdooAccountingView({
                       style={{ backgroundColor: accentColor }}
                     >
                       {busyId === 'save-acc-config' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Simpan Pemetaan Akun</span>
+                      <span>{t('accounting.config.saveMapping')}</span>
                     </button>
                   )}
                   {onBackfillJournals && (
@@ -5611,7 +5741,7 @@ export function OdooAccountingView({
                       className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded inline-flex items-center gap-1.5"
                     >
                       {busyId === 'backfill-journals' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Lengkapi Jurnal Histori</span>
+                      <span>{t('accounting.dashboard.backfillBtn')}</span>
                     </button>
                   )}
                 </div>
@@ -5621,20 +5751,21 @@ export function OdooAccountingView({
             {subMenu !== 'taxes' && subMenu !== 'journals' && subMenu !== 'config_settings' && (
               <div className="text-slate-600 space-y-2">
                 <p>
-                  Konfigurasi{' '}
-                  <span className="font-semibold text-slate-800">{SUB_TITLES[subMenu]}</span> aktif
-                  untuk pembukuan{' '}
+                  {t('accounting.config.genericPre')}{' '}
+                  <span className="font-semibold text-slate-800">{t(SUB_TITLE_KEYS[subMenu])}</span>{' '}
+                  {t('accounting.config.genericMid')}{' '}
                   <span className="font-semibold">{data.activeCompany?.legalName || data.user.companyName}</span>.
                 </p>
                 <p>
-                  Mata uang dasar: <span className="font-mono font-semibold">IDR (Rupiah Indonesia)</span>{' '}
-                  · Termin default:{' '}
+                  {t('accounting.config.baseCurrency')}{' '}
+                  <span className="font-mono font-semibold">{t('accounting.config.idrLabel')}</span>
+                  {t('accounting.config.defaultTerm')}{' '}
                   <span className="font-mono font-semibold">
-                    DP {data.appSettings?.defaultDpPercent ?? 50}% + Pelunasan
-                  </span>{' '}
-                  · Total Entri Jurnal aktif:{' '}
-                  <span className="font-mono font-semibold">{companyJournalEntries.length}</span> ·
-                  Pembayaran tercatat:{' '}
+                    {t('accounting.config.dpSettlement', { pct: data.appSettings?.defaultDpPercent ?? 50 })}
+                  </span>
+                  {t('accounting.config.activeJeCount')}{' '}
+                  <span className="font-mono font-semibold">{companyJournalEntries.length}</span>
+                  {t('accounting.config.recordedPayments')}{' '}
                   <span className="font-mono font-semibold">{companyPayments.length}</span>.
                 </p>
               </div>
@@ -5649,9 +5780,9 @@ export function OdooAccountingView({
           <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-md w-full p-5 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Catat Pembayaran (Payment Register)</h3>
+                <h3 className="text-sm font-bold text-slate-900">{t('accounting.paymentModal.title')}</h3>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  {paymentModalInv.invoiceNumber} · Sisa: {formatIDR(getInvoiceResidual(paymentModalInv))}
+                  {t('accounting.paymentModal.dueMeta', { num: paymentModalInv.invoiceNumber, amt: formatIDR(getInvoiceResidual(paymentModalInv)) })}
                 </p>
               </div>
               <button
@@ -5666,7 +5797,7 @@ export function OdooAccountingView({
             <div className="space-y-3">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Jurnal Kas / Bank
+                  {t('accounting.paymentModal.cashBankJournal')}
                 </label>
                 <select
                   value={payJournalIdInput}
@@ -5692,7 +5823,7 @@ export function OdooAccountingView({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Metode Pembayaran
+                    {t('accounting.paymentModal.method')}
                   </label>
                   <select
                     value={payMethodInput}
@@ -5701,15 +5832,15 @@ export function OdooAccountingView({
                     }
                     className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
                   >
-                    <option value="bank">Bank</option>
-                    <option value="transfer">Transfer</option>
-                    <option value="cash">Kas Tunai</option>
-                    <option value="giro">Giro</option>
+                    <option value="bank">{t('accounting.paymentModal.methodBank')}</option>
+                    <option value="transfer">{t('accounting.paymentModal.methodTransfer')}</option>
+                    <option value="cash">{t('accounting.paymentModal.methodCash')}</option>
+                    <option value="giro">{t('accounting.paymentModal.methodGiro')}</option>
                   </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Tanggal Pembayaran
+                    {t('accounting.paymentModal.date')}
                   </label>
                   <input
                     type="date"
@@ -5722,13 +5853,13 @@ export function OdooAccountingView({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-semibold text-slate-700">Nominal Pembayaran (IDR)</label>
+                  <label className="font-semibold text-slate-700">{t('accounting.paymentModal.amountLabel')}</label>
                   <button
                     type="button"
                     onClick={() => setPayAmountInput(getInvoiceResidual(paymentModalInv))}
                     className="text-[11px] text-[#017E84] hover:underline"
                   >
-                    Bayar Penuh ({formatIDR(getInvoiceResidual(paymentModalInv))})
+                    {t('accounting.paymentModal.payFull', { amt: formatIDR(getInvoiceResidual(paymentModalInv)) })}
                   </button>
                 </div>
                 <input
@@ -5742,7 +5873,7 @@ export function OdooAccountingView({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Referensi / Bukti</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.paymentModal.reference')}</label>
                 <input
                   type="text"
                   value={payRefInput}
@@ -5752,12 +5883,12 @@ export function OdooAccountingView({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Catatan (Opsional)</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.paymentModal.notesOptional')}</label>
                 <input
                   type="text"
                   value={payNotesInput}
                   onChange={(e) => setPayNotesInput(e.target.value)}
-                  placeholder="Contoh: Termin 1 / Pelunasan transfer BCA"
+                  placeholder={t('accounting.paymentModal.notesPlaceholder')}
                   className="w-full px-3 py-1.5 border border-slate-300 rounded"
                 />
               </div>
@@ -5769,7 +5900,7 @@ export function OdooAccountingView({
                 onClick={() => setPaymentModalInv(null)}
                 className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -5785,7 +5916,7 @@ export function OdooAccountingView({
                 {busyId === `pay-inv-${paymentModalInv.id}` && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Validasi Pembayaran &amp; Jurnal</span>
+                <span>{t('accounting.paymentModal.validateBtn')}</span>
               </button>
             </div>
           </div>
@@ -5799,10 +5930,10 @@ export function OdooAccountingView({
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Buat Entri Jurnal Manual ({data.activeCompany?.shortName})
+                  {t('accounting.manualJe.title', { company: data.activeCompany?.shortName || '' })}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Debit &amp; Kredit harus seimbang sebelum diposting ke Buku Besar.
+                  {t('accounting.manualJe.subtitle')}
                 </p>
               </div>
               <button
@@ -5816,7 +5947,7 @@ export function OdooAccountingView({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Jurnal</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.journals.colJournal')}</label>
                 <select
                   value={manualJeJournalId}
                   onChange={(e) => setManualJeJournalId(Number(e.target.value))}
@@ -5830,7 +5961,7 @@ export function OdooAccountingView({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Tanggal Entri</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.manualJe.entryDate')}</label>
                 <input
                   type="date"
                   value={manualJeDate}
@@ -5839,12 +5970,12 @@ export function OdooAccountingView({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Referensi</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('accounting.manualJe.reference')}</label>
                 <input
                   type="text"
                   value={manualJeRef}
                   onChange={(e) => setManualJeRef(e.target.value)}
-                  placeholder="Memorial / Penyesuaian"
+                  placeholder={t('accounting.manualJe.refPlaceholder')}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                 />
               </div>
@@ -5854,10 +5985,10 @@ export function OdooAccountingView({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2 px-2">Akun COA</th>
-                    <th className="py-2 px-2">Label</th>
-                    <th className="py-2 px-2 text-right">Debit</th>
-                    <th className="py-2 px-2 text-right">Kredit</th>
+                    <th className="py-2 px-2">{t('accounting.journals.colCoa')}</th>
+                    <th className="py-2 px-2">{t('accounting.export.csvGl.label')}</th>
+                    <th className="py-2 px-2 text-right">{t('accounting.export.csvGl.debit')}</th>
+                    <th className="py-2 px-2 text-right">{t('accounting.export.csvGl.credit')}</th>
                     <th className="py-2 px-2 w-8" />
                   </tr>
                 </thead>
@@ -5962,7 +6093,7 @@ export function OdooAccountingView({
                         }
                         className="text-[#017E84] font-semibold hover:underline"
                       >
-                        + Tambah Baris
+                        {t('accounting.manualJe.addLine')}
                       </button>
                     </td>
                     <td className="py-2 px-2 text-right font-mono">{formatIDR(manualJeTotalDebit)}</td>
@@ -5980,7 +6111,7 @@ export function OdooAccountingView({
                   checked={manualJeAutoPost}
                   onChange={(e) => setManualJeAutoPost(e.target.checked)}
                 />
-                <span>Langsung Posting ke Buku Besar</span>
+                <span>{t('accounting.manualJe.autoPost')}</span>
               </label>
               <div className="flex items-center gap-2">
                 <span
@@ -5988,14 +6119,14 @@ export function OdooAccountingView({
                     manualJeBalanced ? 'text-emerald-700' : 'text-rose-600'
                   }`}
                 >
-                  {manualJeBalanced ? 'Seimbang' : 'Debit ≠ Kredit'}
+                  {manualJeBalanced ? t('accounting.manualJe.balanced') : t('accounting.manualJe.unbalanced')}
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowManualJournalModal(false)}
                   className="px-3.5 py-1.5 border border-slate-300 rounded text-slate-700"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -6021,7 +6152,7 @@ export function OdooAccountingView({
                   className="px-4 py-1.5 text-white font-semibold rounded disabled:opacity-50"
                   style={{ backgroundColor: accentColor }}
                 >
-                  {manualJeAutoPost ? 'Simpan & Posting' : 'Simpan Draft'}
+                  {manualJeAutoPost ? t('accounting.manualJe.saveAndPost') : t('accounting.form.saveDraft')}
                 </button>
               </div>
             </div>
@@ -6037,7 +6168,7 @@ export function OdooAccountingView({
             onClick={() => setMoveExportNotice(null)}
             className="text-emerald-700 dark:text-emerald-300 font-semibold"
           >
-            Tutup
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -6045,9 +6176,9 @@ export function OdooAccountingView({
       <OdooExportDialog<Invoice>
         isOpen={showMoveExportModal}
         moduleKey="accounting"
-        moduleLabel="Dokumen Akuntansi"
+        moduleLabel={t('accounting.export.moduleLabel')}
         filePrefix="accounting_moves"
-        sheetName="Accounting"
+        sheetName={t('accounting.export.sheetName')}
         fields={accountingExportFields}
         rows={moveListForMenu}
         selectedRows={selectedMoves}
