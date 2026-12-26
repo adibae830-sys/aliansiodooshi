@@ -1,4 +1,7 @@
+import crypto from 'node:crypto';
+
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2MB
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5MB
 
 export class StorageUploadError extends Error {
   status: number;
@@ -199,4 +202,152 @@ export async function uploadCompanyLogoToSupabase(
     objectPath,
     bucket: cfg.bucket,
   };
+}
+
+export function detectAllowedReceiptFile(
+  buffer: Buffer,
+  declaredMime?: string
+): {
+  ext: 'png' | 'jpg' | 'webp' | 'pdf';
+  mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
+} {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new StorageUploadError('EMPTY_FILE', 400, 'File lampiran struk tidak boleh kosong.');
+  }
+  if (buffer.length > MAX_RECEIPT_BYTES) {
+    throw new StorageUploadError(
+      'FILE_TOO_LARGE',
+      413,
+      'Ukuran file lampiran melebihi batas maksimal 5MB.'
+    );
+  }
+
+  // PDF magic bytes: %PDF-
+  if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return { ext: 'pdf', mime: 'application/pdf' };
+  }
+
+  // PNG magic bytes
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+
+  // JPEG magic bytes
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+
+  // WEBP magic bytes
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+
+  const hint = declaredMime ? ` (${declaredMime})` : '';
+  throw new StorageUploadError(
+    'UNSUPPORTED_RECEIPT_TYPE',
+    400,
+    `Format file${hint} tidak didukung. Gunakan PDF, PNG, JPG/JPEG, atau WEBP (maks 5MB).`
+  );
+}
+
+export async function uploadExpenseReceiptToSupabase(
+  companyId: number,
+  expenseId: number,
+  fileBuffer: Buffer,
+  originalFileName?: string,
+  declaredMime?: string
+): Promise<{
+  publicUrl: string;
+  objectPath: string;
+  bucket: string;
+  mimeType: string;
+  fileSize: number;
+  fileName: string;
+}> {
+  const cfg = resolveSupabaseStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      'STORAGE_NOT_CONFIGURED',
+      503,
+      'Supabase Storage belum dikonfigurasi pada server.'
+    );
+  }
+
+  const detected = detectAllowedReceiptFile(fileBuffer, declaredMime);
+  const safeCompanyId = Math.max(1, Math.floor(companyId));
+  const safeExpenseId = Math.max(1, Math.floor(expenseId));
+  const objectPath = `expenses/${safeCompanyId}/${safeExpenseId}/${crypto.randomUUID()}.${detected.ext}`;
+  const encodedPath = objectPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+
+  const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
+  const resp = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      'Content-Type': detected.mime,
+      'x-upsert': 'false',
+      'cache-control': '3600',
+    },
+    body: new Uint8Array(fileBuffer),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new StorageUploadError(
+      'STORAGE_UPLOAD_FAILED',
+      502,
+      `Gagal mengunggah lampiran ke Supabase Storage (${resp.status}): ${errText || resp.statusText}`
+    );
+  }
+
+  const publicUrl = `${cfg.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
+  const cleanName = String(originalFileName || `struk.${detected.ext}`)
+    .replace(/[\r\n/\\]/g, '_')
+    .trim()
+    .slice(0, 180) || `struk.${detected.ext}`;
+
+  return {
+    publicUrl,
+    objectPath,
+    bucket: cfg.bucket,
+    mimeType: detected.mime,
+    fileSize: fileBuffer.length,
+    fileName: cleanName,
+  };
+}
+
+export async function deleteExpenseReceiptFromSupabase(
+  bucket: string,
+  objectPath: string
+): Promise<void> {
+  const cfg = resolveSupabaseStorageConfig();
+  if (!cfg || !objectPath) return;
+  const targetBucket = bucket || cfg.bucket;
+  await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(targetBucket)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ prefixes: [objectPath] }),
+  }).catch(() => {});
 }

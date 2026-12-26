@@ -4,6 +4,7 @@ import { desc, inArray, isNull, or } from 'drizzle-orm';
 import { db, pool, rawDb, runDbTasks } from '../db/index.ts';
 import { timeAsync } from './perfTiming.ts';
 import { apiErrorMiddleware, appError, sendErrorResponse } from './errors.ts';
+import { createExpensesRouter } from './expenses.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
   getInventoryOverviewTrends,
@@ -5706,6 +5707,8 @@ export function createApiApp(): express.Express {
       }
     })
   );
+
+  app.use('/api/expenses', createExpensesRouter());
 
   app.use(apiErrorMiddleware);
 

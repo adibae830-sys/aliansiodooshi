@@ -176,6 +176,7 @@ const ALL_MODULES = [
   { key: 'manufacturing', defaultLabel: 'Manufaktur' },
   { key: 'quality', defaultLabel: 'Kualitas' },
   { key: 'shopfloor', defaultLabel: 'Shop Floor' },
+  { key: 'expenses', defaultLabel: 'Biaya' },
   { key: 'contacts', defaultLabel: 'Kontak' },
 ];
 
@@ -245,6 +246,16 @@ const CLIENT_ACTION_CATALOG: Record<
     { key: 'view', label: 'Lihat Shop Floor' },
     { key: 'produce', label: 'Input Operator' },
   ],
+  expenses: [
+    { key: 'view_own', label: 'Lihat Biaya Saya' },
+    { key: 'create', label: 'Buat Klaim' },
+    { key: 'submit', label: 'Ajukan Biaya' },
+    { key: 'approve_team', label: 'Approve Tim' },
+    { key: 'approve_all', label: 'Approve Semua' },
+    { key: 'post', label: 'Posting Jurnal' },
+    { key: 'pay', label: 'Bayar / Reimburse' },
+    { key: 'configure', label: 'Konfigurasi Biaya' },
+  ],
   invoicing: [
     { key: 'view', label: 'Lihat Akuntansi' },
     { key: 'create_draft', label: 'Buat Draft' },
@@ -310,6 +321,7 @@ function getClientDefaultActionsForRole(
         contacts: ['view', 'create', 'edit'],
         inventory: ['view'],
         invoicing: ['view'],
+        expenses: ['view_own', 'create', 'submit'],
       };
     case 'purchasing':
       return {
@@ -325,10 +337,16 @@ function getClientDefaultActionsForRole(
         ],
         inventory: ['view'],
         contacts: ['view', 'create', 'edit'],
+        expenses: ['view_own', 'create', 'submit'],
       };
     case 'warehouse':
       return isTrading
-        ? { inventory: ['view'], purchase: ['view'], contacts: ['view'] }
+        ? {
+            inventory: ['view'],
+            purchase: ['view'],
+            contacts: ['view'],
+            expenses: ['view_own', 'create', 'submit'],
+          }
         : {
             inventory: [
               'view',
@@ -341,20 +359,22 @@ function getClientDefaultActionsForRole(
             ],
             purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po', 'receive'],
             contacts: ['view'],
+            expenses: ['view_own', 'create', 'submit'],
           };
     case 'manufacturing':
       return isTrading
-        ? {}
+        ? { expenses: ['view_own', 'create', 'submit'] }
         : {
             manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
             quality: ['view', 'inspect_ipc'],
             shopfloor: ['view', 'produce'],
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component'],
+            expenses: ['view_own', 'create', 'submit'],
           };
     case 'production_leader':
       return isTrading
-        ? {}
+        ? { expenses: ['view_own', 'create', 'submit', 'approve_team'] }
         : {
             manufacturing: [
               'view',
@@ -368,10 +388,11 @@ function getClientDefaultActionsForRole(
             shopfloor: ['view', 'produce'],
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component', 'receive_fg'],
+            expenses: ['view_own', 'create', 'submit', 'approve_team'],
           };
     case 'qc':
       return isTrading
-        ? {}
+        ? { expenses: ['view_own', 'create', 'submit'] }
         : {
             quality: [
               'view',
@@ -383,6 +404,7 @@ function getClientDefaultActionsForRole(
             ],
             inventory: ['view', 'qc_quarantine_move'],
             manufacturing: ['view'],
+            expenses: ['view_own', 'create', 'submit'],
           };
     case 'accounting':
       return {
@@ -394,12 +416,18 @@ function getClientDefaultActionsForRole(
           'manage_coa',
           'close_period',
         ],
+        expenses: ['view_own', 'create', 'submit', 'approve_all', 'post', 'pay'],
         contacts: ['view', 'create', 'edit'],
         sales: ['view'],
         purchase: ['view'],
       };
     default:
-      return { sales: ['view'], inventory: ['view'], contacts: ['view'] };
+      return {
+        sales: ['view'],
+        inventory: ['view'],
+        contacts: ['view'],
+        expenses: ['view_own', 'create', 'submit'],
+      };
   }
 }
 
@@ -410,49 +438,49 @@ const JOB_DESK_PRESETS: Record<
   sales: {
     label: 'Sales & Marketing',
     department: 'Sales & Maklon',
-    modules: ['sales', 'contacts', 'inventory', 'invoicing'],
+    modules: ['sales', 'contacts', 'inventory', 'invoicing', 'expenses'],
     defaultApprovalLevel: 1,
   },
   purchasing: {
     label: 'Purchasing / Pengadaan',
     department: 'Purchasing & Vendor',
-    modules: ['purchase', 'inventory', 'contacts'],
+    modules: ['purchase', 'inventory', 'contacts', 'expenses'],
     defaultApprovalLevel: 2,
   },
   manufacturing: {
     label: 'Operator / Staff Produksi',
     department: 'Produksi & Shop Floor',
-    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'],
+    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses'],
     defaultApprovalLevel: 0,
   },
   production_leader: {
     label: 'Leader Produksi (Validasi MO)',
     department: 'Produksi (Leader)',
-    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase'],
+    modules: ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses'],
     defaultApprovalLevel: 1,
   },
   qc: {
     label: 'Quality Control (QC / QA CPOBAB)',
     department: 'Quality Control / QA',
-    modules: ['quality', 'inventory', 'manufacturing'],
+    modules: ['quality', 'inventory', 'manufacturing', 'expenses'],
     defaultApprovalLevel: 1,
   },
   warehouse: {
     label: 'Gudang & Logistik',
     department: 'Gudang Fisik SHI',
-    modules: ['inventory', 'purchase', 'contacts'],
+    modules: ['inventory', 'purchase', 'contacts', 'expenses'],
     defaultApprovalLevel: 1,
   },
   accounting: {
     label: 'Akuntansi & Keuangan',
     department: 'Keuangan & Pajak',
-    modules: ['invoicing', 'contacts', 'sales', 'purchase'],
+    modules: ['invoicing', 'contacts', 'sales', 'purchase', 'expenses'],
     defaultApprovalLevel: 3,
   },
   staff: {
     label: 'Viewer / Pilih Modul Manual',
     department: 'Operasional',
-    modules: ['sales', 'inventory', 'contacts'],
+    modules: ['sales', 'inventory', 'contacts', 'expenses'],
     defaultApprovalLevel: 0,
   },
   admin: {

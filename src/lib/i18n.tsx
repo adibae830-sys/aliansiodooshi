@@ -8103,6 +8103,204 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Failed to save Quality configuration.',
   },
 
+  // Expenses module server error codes
+  'err.expenses.invalidId': {
+    id: 'ID biaya atau kategori tidak valid.',
+    en: 'Invalid expense or category ID.',
+  },
+  'err.expenses.notFound': {
+    id: 'Data biaya tidak ditemukan pada perusahaan aktif.',
+    en: 'Expense record was not found in the active company.',
+  },
+  'err.expenses.categoryNotFound': {
+    id: 'Kategori biaya tidak ditemukan pada perusahaan aktif.',
+    en: 'Expense category was not found in the active company.',
+  },
+  'err.expenses.categoryNameRequired': {
+    id: 'Nama kategori biaya wajib diisi.',
+    en: 'Expense category name is required.',
+  },
+  'err.expenses.categoryAccountInvalid': {
+    id: 'Akun COA beban tidak valid untuk perusahaan aktif.',
+    en: 'Expense COA account is invalid for the active company.',
+  },
+  'err.expenses.categoryTaxInvalid': {
+    id: 'Konfigurasi pajak tidak valid untuk perusahaan aktif.',
+    en: 'Tax configuration is invalid for the active company.',
+  },
+  'err.expenses.categoryDuplicate': {
+    id: 'Nama kategori biaya sudah terdaftar pada perusahaan ini.',
+    en: 'An expense category with this name already exists in this company.',
+  },
+  'err.expenses.categoryInUse': {
+    id: 'Kategori biaya tidak dapat dihapus karena sudah dipakai pada klaim biaya.',
+    en: 'Expense category cannot be deleted because it is used by existing expenses.',
+  },
+  'err.expenses.descriptionRequired': {
+    id: 'Deskripsi biaya wajib diisi.',
+    en: 'Expense description is required.',
+  },
+  'err.expenses.invalidDate': {
+    id: 'Format tanggal biaya tidak valid (gunakan YYYY-MM-DD).',
+    en: 'Invalid expense date format (use YYYY-MM-DD).',
+  },
+  'err.expenses.invalidQty': {
+    id: 'Kuantitas biaya harus lebih besar dari 0.',
+    en: 'Expense quantity must be greater than 0.',
+  },
+  'err.expenses.invalidAmount': {
+    id: 'Nominal biaya harus berupa bilangan rupiah yang valid (lebih dari 0).',
+    en: 'Expense amount must be a valid positive rupiah amount.',
+  },
+  'err.expenses.invalidPaymentMode': {
+    id: 'Metode pembayaran biaya harus "own_account" atau "company_account".',
+    en: 'Payment mode must be "own_account" or "company_account".',
+  },
+  'err.expenses.employeeNotInCompany': {
+    id: 'Karyawan tidak terdaftar aktif pada perusahaan ini.',
+    en: 'Employee is not an active member of this company.',
+  },
+  'err.expenses.approverNotInCompany': {
+    id: 'Approver tidak terdaftar aktif pada perusahaan ini.',
+    en: 'Approver is not an active member of this company.',
+  },
+  'err.expenses.onlyDraftEditable': {
+    id: 'Hanya biaya berstatus Draft yang dapat diubah.',
+    en: 'Only Draft expenses can be edited.',
+  },
+  'err.expenses.onlyDraftOrRefusedDeletable': {
+    id: 'Hanya biaya berstatus Draft atau Ditolak yang dapat dihapus.',
+    en: 'Only Draft or Refused expenses can be deleted.',
+  },
+  'err.expenses.cannotSubmitState': {
+    id: 'Biaya berstatus "{state}" tidak dapat diajukan.',
+    en: 'Expense in state "{state}" cannot be submitted.',
+  },
+  'err.expenses.cannotApproveState': {
+    id: 'Biaya berstatus "{state}" tidak dapat disetujui.',
+    en: 'Expense in state "{state}" cannot be approved.',
+  },
+  'err.expenses.cannotSelfApprove': {
+    id: 'Anda tidak dapat menyetujui klaim biaya milik Anda sendiri.',
+    en: 'You cannot approve your own expense claim.',
+  },
+  'err.expenses.notTeamApprover': {
+    id: 'Anda bukan approver yang ditugaskan untuk klaim biaya karyawan ini.',
+    en: 'You are not the assigned approver for this employee expense claim.',
+  },
+  'err.expenses.duplicateWarning': {
+    id: 'Terdeteksi {count} klaim biaya serupa (karyawan, tanggal, dan nominal sama). Konfirmasi untuk melanjutkan persetujuan.',
+    en: 'Detected {count} similar expense claim(s) (same employee, date, and amount). Confirm to continue approval.',
+  },
+  'err.expenses.refuseReasonRequired': {
+    id: 'Alasan penolakan wajib diisi.',
+    en: 'Refusal reason is required.',
+  },
+  'err.expenses.cannotRefuseState': {
+    id: 'Biaya berstatus "{state}" tidak dapat ditolak.',
+    en: 'Expense in state "{state}" cannot be refused.',
+  },
+  'err.expenses.cannotResetState': {
+    id: 'Biaya berstatus "{state}" tidak dapat direset ke Draft.',
+    en: 'Expense in state "{state}" cannot be reset to Draft.',
+  },
+  'err.expenses.noExpensesSelected': {
+    id: 'Pilih minimal satu klaim biaya.',
+    en: 'Select at least one expense claim.',
+  },
+  'err.expenses.cannotPostState': {
+    id: 'Biaya {number} berstatus "{state}" dan belum siap diposting (harus Disetujui).',
+    en: 'Expense {number} is in state "{state}" and must be Approved before posting.',
+  },
+  'err.expenses.missingCoaAccount': {
+    id: 'Akun COA "{code}" belum tersedia pada perusahaan aktif.',
+    en: 'COA account "{code}" is missing in the active company.',
+  },
+  'err.expenses.fiscalPeriodClosed': {
+    id: 'Periode fiskal untuk tanggal {date} sedang dikunci atau ditutup.',
+    en: 'The fiscal period for date {date} is locked or closed.',
+  },
+  'err.expenses.cannotPayState': {
+    id: 'Biaya {number} berstatus "{state}". Hanya biaya Diposting yang dapat dibayar.',
+    en: 'Expense {number} is in state "{state}". Only Posted expenses can be paid.',
+  },
+  'err.expenses.companyAccountPaidDirect': {
+    id: 'Biaya {number} menggunakan rekening perusahaan dan sudah lunas saat posting.',
+    en: 'Expense {number} uses company account and is already settled when posted.',
+  },
+  'err.expenses.paymentAmountInvalid': {
+    id: 'Nominal pembayaran biaya tidak valid.',
+    en: 'Invalid expense payment amount.',
+  },
+  'err.expenses.splitMinLines': {
+    id: 'Pemisahan biaya memerlukan minimal 2 baris.',
+    en: 'Splitting an expense requires at least 2 lines.',
+  },
+  'err.expenses.splitOnlyEditableState': {
+    id: 'Hanya biaya berstatus Draft atau Diajukan yang dapat dipisah.',
+    en: 'Only Draft or Submitted expenses can be split.',
+  },
+  'err.expenses.splitTotalMismatch': {
+    id: 'Total hasil pemisahan ({sum}) harus sama dengan total biaya awal ({original}).',
+    en: 'Split lines total ({sum}) must equal the original expense total ({original}).',
+  },
+  'err.expenses.splitLineInvalid': {
+    id: 'Setiap baris pemisahan biaya wajib memiliki deskripsi dan nominal lebih dari 0.',
+    en: 'Each split line must have a description and a positive amount.',
+  },
+  'err.expenses.messageBodyRequired': {
+    id: 'Isi pesan tidak boleh kosong.',
+    en: 'Message body cannot be empty.',
+  },
+  'err.expenses.invalidMessageType': {
+    id: 'Tipe pesan chatter tidak valid.',
+    en: 'Invalid chatter message type.',
+  },
+  'err.expenses.attachmentNotFound': {
+    id: 'Lampiran struk tidak ditemukan.',
+    en: 'Receipt attachment was not found.',
+  },
+  'err.expenses.storageNotConfigured': {
+    id: 'Penyimpanan file (Supabase Storage) belum dikonfigurasi pada server.',
+    en: 'File storage (Supabase Storage) is not configured on the server.',
+  },
+  'err.expenses.unsupportedAttachmentType': {
+    id: 'Format file lampiran tidak didukung. Gunakan PDF, PNG, JPG, atau WEBP.',
+    en: 'Unsupported attachment format. Use PDF, PNG, JPG, or WEBP.',
+  },
+  'err.expenses.attachmentTooLarge': {
+    id: 'Ukuran file lampiran melebihi batas maksimal 5MB.',
+    en: 'Attachment file size exceeds the 5MB limit.',
+  },
+  'err.expenses.attachmentEmpty': {
+    id: 'File lampiran tidak boleh kosong.',
+    en: 'Attachment file cannot be empty.',
+  },
+  'err.expenses.attachmentUploadFailed': {
+    id: 'Gagal mengunggah lampiran struk.',
+    en: 'Failed to upload receipt attachment.',
+  },
+  'err.expenses.forbiddenRecord': {
+    id: 'Anda tidak memiliki akses ke klaim biaya ini.',
+    en: 'You do not have access to this expense claim.',
+  },
+  'err.expenses.fetchFailed': {
+    id: 'Gagal memuat data biaya.',
+    en: 'Failed to load expenses data.',
+  },
+  'err.expenses.saveFailed': {
+    id: 'Gagal menyimpan data biaya.',
+    en: 'Failed to save expense data.',
+  },
+  'err.expenses.postFailed': {
+    id: 'Gagal memposting jurnal biaya.',
+    en: 'Failed to post expense journal entry.',
+  },
+  'err.expenses.payFailed': {
+    id: 'Gagal memproses pembayaran biaya.',
+    en: 'Failed to process expense payment.',
+  },
+
   // Print / PDF document language & preview controls
   'print.docLangLabel': { id: 'Bahasa Dokumen', en: 'Document Language' },
   'print.docLangShort': { id: 'Bahasa:', en: 'Lang:' },
