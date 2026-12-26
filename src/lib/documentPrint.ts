@@ -9,7 +9,8 @@ export type PrintableDocumentType =
   | 'customer_do'
   | 'invoice'
   | 'payment_receipt'
-  | 'shipping_label';
+  | 'shipping_label'
+  | 'expense_claim';
 
 function hasClientCompanyPermission(
   activeCompany: CompanyAccessInfo | null,
@@ -94,6 +95,15 @@ export function canViewPrintableDocument(params: {
       );
     case 'payment_receipt':
       return hasClientCompanyPermission(activeCompany, companies, role, 'invoicing', 'view', true);
+    case 'expense_claim':
+      return (
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'view_own') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'approve_team') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'approve_all') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'post') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'pay') ||
+        hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'configure')
+      );
     default:
       return false;
   }
@@ -193,6 +203,52 @@ export async function fetchTemplateTestPdfBlob(
     parseFilenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
     `TEST-${documentType}.pdf`;
   return { blob, filename };
+}
+
+export async function fetchCombinedExpensePdfBlob(
+  expenseIds: number[],
+  mode: 'per_claim' | 'by_journal',
+  getToken: () => Promise<string | null>,
+  options?: { download?: boolean; lang?: 'id' | 'en' }
+): Promise<{ blob: Blob; filename: string; docLang: 'id' | 'en'; count: number }> {
+  const token = await getToken();
+  const activeId = getActiveCompanyHeaderId();
+  const selectedIds = getSelectedCompanyHeaderIds();
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(activeId ? { 'X-Company-Id': String(activeId) } : {}),
+    ...(selectedIds.length > 0 ? { 'X-Company-Ids': selectedIds.join(',') } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const res = await fetch('/api/expenses/print-combined', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify({
+      expenseIds,
+      mode,
+      ...(options?.lang ? { docLang: options.lang } : {}),
+    }),
+  });
+
+  if (!res.ok) {
+    const errPayload = await res.json().catch(() => ({}));
+    throw new Error(
+      errPayload?.error || `Gagal memuat PDF bukti klaim biaya (${res.status}).`
+    );
+  }
+
+  const blob = await res.blob();
+  const filename =
+    parseFilenameFromContentDisposition(res.headers.get('Content-Disposition')) ||
+    `Bukti_Klaim_Biaya_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const docLang = res.headers.get('X-Document-Language') === 'en' ? 'en' : 'id';
+  const count = Number(res.headers.get('X-Document-Count') || expenseIds.length) || expenseIds.length;
+
+  return { blob, filename, docLang, count };
 }
 
 export function triggerPdfBlobDownload(blob: Blob, filename: string) {

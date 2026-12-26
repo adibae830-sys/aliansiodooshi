@@ -225,6 +225,7 @@ import {
 } from '../db/preferences.ts';
 import {
   DocumentPdfError,
+  generateCombinedExpenseClaimPdf,
   generateCombinedPurchaseOrderPdf,
   generateDocumentPdf,
   generateTemplateTestPdf,
@@ -3276,6 +3277,68 @@ export function createApiApp(): express.Express {
         }
         const msg =
           error instanceof Error ? error.message : 'Gagal membuat PDF gabungan PO.';
+        return res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.post(
+    '/api/expenses/print-combined',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const rawIds = Array.isArray(req.body?.expenseIds) ? req.body.expenseIds : [];
+        const expenseIds = rawIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0);
+        if (expenseIds.length === 0) {
+          return res
+            .status(400)
+            .json({ error: 'Pilih minimal satu klaim biaya untuk dicetak.' });
+        }
+        const mode = req.body?.mode === 'by_journal' ? 'by_journal' : 'per_claim';
+        const rawDocLang = req.body?.docLang ?? req.query?.lang;
+        const requestedDocLang =
+          rawDocLang === 'en' || rawDocLang === 'id' ? rawDocLang : undefined;
+        const prefs = await getUserPreferences(req.dbUser!.id);
+        const result = await generateCombinedExpenseClaimPdf(
+          expenseIds,
+          mode,
+          {
+            workspaceUserId: req.workspaceUserId!,
+            actorUserId: req.dbUser!.id,
+            activeCompany: req.activeCompany!,
+            allowedCompanies: req.allowedCompanies ?? [req.activeCompany!],
+            allowedCompanyIds: req.allowedCompanyIds ?? [req.activeCompany!.id],
+            userRole: req.dbUser!.role,
+            preferences: {
+              language: prefs.language,
+              numberFormat: prefs.numberFormat,
+              dateFormat: prefs.dateFormat,
+            },
+          },
+          requestedDocLang
+        );
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `inline; filename="${result.filename}"`
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Document-Count', String(result.count));
+        res.setHeader('X-Document-Owner-Company', result.ownerCompanyCode);
+        res.setHeader('X-Document-Language', result.docLang);
+        return res.status(200).send(result.buffer);
+      } catch (error: unknown) {
+        if (error instanceof DocumentPdfError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+          });
+        }
+        const msg =
+          error instanceof Error ? error.message : 'Gagal membuat PDF Bukti Klaim Biaya.';
         return res.status(500).json({ error: msg });
       }
     })

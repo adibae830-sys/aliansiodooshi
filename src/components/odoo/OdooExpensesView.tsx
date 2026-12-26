@@ -8,11 +8,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Globe,
+  Loader2,
   Paperclip,
   Plus,
+  Printer,
   Wallet,
+  X,
 } from 'lucide-react';
-import type { ErpWorkspace } from '../../types/erp';
+import type { ErpWorkspace, PreferenceLanguage } from '../../types/erp';
 import { apiRequest, apiUploadBinary } from '../../lib/api';
 import { translateApiError } from '../../lib/apiErrors';
 import {
@@ -22,6 +26,10 @@ import {
   formatIDR,
 } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import {
+  fetchCombinedExpensePdfBlob,
+  triggerPdfBlobDownload,
+} from '../../lib/documentPrint';
 import {
   type GroupDimensionSpec,
   useGroupedRows,
@@ -173,7 +181,25 @@ export function OdooExpensesView({
 
   // Selection & modals
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [printingCombined, setPrintingCombined] = useState(false);
+  const [combinedPdfPreview, setCombinedPdfPreview] = useState<{
+    blobUrl: string;
+    blob: Blob;
+    filename: string;
+    mode: 'per_claim' | 'by_journal';
+    lang: PreferenceLanguage;
+    expenseIds: number[];
+  } | null>(null);
+  const combinedIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (combinedPdfPreview?.blobUrl) {
+        URL.revokeObjectURL(combinedPdfPreview.blobUrl);
+      }
+    };
+  }, [combinedPdfPreview]);
   const [refuseOpen, setRefuseOpen] = useState(false);
   const [dupConfirmOpen, setDupConfirmOpen] = useState(false);
   const [postModalRows, setPostModalRows] = useState<ExpenseRow[] | null>(null);
@@ -556,11 +582,17 @@ export function OdooExpensesView({
       { id: 'categoryName', label: t('expenses.col.category'), getter: (r) => r.categoryName || '', group: t('expenses.export.grpMain'), defaultSelected: true },
       { id: 'employeeName', label: t('expenses.col.employee'), getter: (r) => r.employeeName || '', group: t('expenses.export.grpMain'), defaultSelected: true },
       { id: 'approverName', label: t('expenses.export.approver'), getter: (r) => r.approverName || '', group: t('expenses.export.grpMain') },
+      { id: 'approvedAt', label: t('expenses.export.approvedAt'), getter: (r) => (r.approvedAt ? formatDate(r.approvedAt) : ''), group: t('expenses.export.grpMain') },
       { id: 'state', label: t('expenses.col.state'), getter: (r) => t(`expenses.state.${r.state}`), group: t('expenses.export.grpMain'), defaultSelected: true },
       { id: 'paymentMode', label: t('expenses.col.paymentMode'), getter: (r) => t(`expenses.mode.${r.paymentMode}`), group: t('expenses.export.grpAmount'), defaultSelected: true },
+      { id: 'quantity', label: t('expenses.export.quantity'), getter: (r) => Number(r.quantity) || 1, group: t('expenses.export.grpAmount') },
+      { id: 'unitAmount', label: t('expenses.export.unitAmount'), getter: (r) => r.unitAmount, group: t('expenses.export.grpAmount') },
+      { id: 'untaxedAmount', label: t('expenses.export.untaxedAmount'), getter: (r) => r.totalAmount - r.taxAmount, group: t('expenses.export.grpAmount') },
       { id: 'taxAmount', label: t('expenses.export.taxAmount'), getter: (r) => r.taxAmount, group: t('expenses.export.grpAmount') },
       { id: 'totalAmount', label: t('expenses.col.total'), getter: (r) => r.totalAmount, group: t('expenses.export.grpAmount'), defaultSelected: true },
       { id: 'reference', label: t('expenses.export.reference'), getter: (r) => r.reference || '', group: t('expenses.export.grpAmount') },
+      { id: 'journalEntryId', label: t('expenses.export.journalRef'), getter: (r) => (r.journalEntryId ? `#${r.journalEntryId}` : ''), group: t('expenses.export.grpAmount') },
+      { id: 'paymentId', label: t('expenses.export.paymentRef'), getter: (r) => (r.paymentId ? `#${r.paymentId}` : ''), group: t('expenses.export.grpAmount') },
       { id: 'refuseReason', label: t('expenses.export.refuseReason'), getter: (r) => r.refuseReason || '', group: t('expenses.export.grpMain') },
     ],
     [t]
@@ -1141,7 +1173,63 @@ export function OdooExpensesView({
     });
   }
 
+  const handlePrintSelectedExpenses = async (
+    printMode: 'per_claim' | 'by_journal',
+    langOverride?: PreferenceLanguage,
+    idsOverride?: number[]
+  ) => {
+    const targetIds = idsOverride ?? selectedIds;
+    if (targetIds.length === 0) return;
+    const targetLang: PreferenceLanguage = langOverride ?? (language === 'en' ? 'en' : 'id');
+    setPrintingCombined(true);
+    try {
+      const { blob, filename, docLang } = await fetchCombinedExpensePdfBlob(
+        targetIds,
+        printMode,
+        getToken,
+        { lang: targetLang }
+      );
+      const blobUrl = URL.createObjectURL(blob);
+      setCombinedPdfPreview((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return {
+          blobUrl,
+          blob,
+          filename,
+          mode: printMode,
+          lang: docLang,
+          expenseIds: targetIds,
+        };
+      });
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('print.errPreparePdf')));
+    } finally {
+      setPrintingCombined(false);
+    }
+  };
+
+  const closeCombinedPdfPreview = () => {
+    setCombinedPdfPreview((prev) => {
+      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+      return null;
+    });
+  };
+
   const menuSelectionActions: SelectionActionItem[] = [
+    {
+      id: 'print-per-claim',
+      label: t('expenses.btn.printPerClaim'),
+      icon: <Printer className="w-3.5 h-3.5" />,
+      disabled: printingCombined,
+      onClick: () => void handlePrintSelectedExpenses('per_claim'),
+    },
+    {
+      id: 'print-by-journal',
+      label: t('expenses.btn.printByJournal'),
+      icon: <Printer className="w-3.5 h-3.5" />,
+      disabled: printingCombined,
+      onClick: () => void handlePrintSelectedExpenses('by_journal'),
+    },
     {
       id: 'export',
       label: t('expenses.btn.export'),
@@ -1482,6 +1570,108 @@ export function OdooExpensesView({
               onClose={() => setPayModalRows(null)}
               onConfirm={handlePayConfirm}
             />
+          )}
+          {combinedPdfPreview && (
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-3 sm:p-5"
+              onClick={closeCombinedPdfPreview}
+            >
+              <div
+                className="bg-white dark:bg-slate-900 rounded-md shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-4xl h-[88vh] flex flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/70">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {combinedPdfPreview.mode === 'by_journal'
+                        ? t('expenses.print.previewByJournal')
+                        : t('expenses.print.previewPerClaim')}
+                    </h3>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                      {combinedPdfPreview.filename}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-slate-700 dark:text-slate-200"
+                      title={t('print.docLangHint')}
+                    >
+                      <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <select
+                        value={combinedPdfPreview.lang}
+                        disabled={printingCombined}
+                        onChange={(e) =>
+                          void handlePrintSelectedExpenses(
+                            combinedPdfPreview.mode,
+                            e.target.value === 'en' ? 'en' : 'id',
+                            combinedPdfPreview.expenseIds
+                          )
+                        }
+                        aria-label={t('print.docLangLabel')}
+                        className="bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none cursor-pointer"
+                      >
+                        <option value="id">{t('print.docLangId')}</option>
+                        <option value="en">{t('print.docLangEn')}</option>
+                      </select>
+                      {printingCombined && (
+                        <Loader2 className="w-3 h-3 animate-spin text-slate-500" />
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerPdfBlobDownload(
+                          combinedPdfPreview.blob,
+                          combinedPdfPreview.filename
+                        )
+                      }
+                      className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{t('print.downloadPdf')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          const win = combinedIframeRef.current?.contentWindow;
+                          if (win) {
+                            win.focus();
+                            win.print();
+                          }
+                        } catch {
+                          triggerPdfBlobDownload(
+                            combinedPdfPreview.blob,
+                            combinedPdfPreview.filename
+                          );
+                        }
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>{t('print.printNow')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeCombinedPdfPreview}
+                      aria-label={t('common.close')}
+                      className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 bg-slate-200/70 dark:bg-slate-950 p-2 sm:p-3 overflow-hidden">
+                  <iframe
+                    ref={combinedIframeRef}
+                    src={combinedPdfPreview.blobUrl}
+                    title={combinedPdfPreview.filename}
+                    className="w-full h-full bg-white rounded border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+            </div>
           )}
         </>
       }

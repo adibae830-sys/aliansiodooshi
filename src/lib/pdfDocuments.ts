@@ -1,5 +1,5 @@
 import type PDFDocumentType from 'pdfkit';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { db, runDbTasks } from '../db/index.ts';
 import { getDocumentPrintTemplateForPdf } from '../db/documentPrintTemplates.ts';
 import {
@@ -21,10 +21,13 @@ import {
   customerDeliveryOrders,
   deliveryInstructionLines,
   deliveryInstructions,
+  expenseCategories,
+  expenses,
   internalWarehouseDoLines,
   internalWarehouseDos,
   invoiceLines,
   invoices,
+  journalEntries,
   partners,
   payments,
   products,
@@ -32,6 +35,8 @@ import {
   purchaseOrders,
   salesOrderLines,
   salesOrders,
+  userCompanies,
+  users,
 } from '../db/schema.ts';
 import type { CompanyAccessInfo } from '../db/companies.ts';
 import type {
@@ -63,6 +68,7 @@ export const VALID_PRINTABLE_DOCUMENT_TYPES = [
   'invoice',
   'payment_receipt',
   'shipping_label',
+  'expense_claim',
 ] as const;
 
 export type PrintableDocumentType = (typeof VALID_PRINTABLE_DOCUMENT_TYPES)[number];
@@ -2185,6 +2191,431 @@ async function buildShippingLabelPayload(
   };
 }
 
+function deriveExpenseComputedState(row: {
+  approvalState: string;
+  journalEntryId: number | null;
+  reversalEntryId: number | null;
+  paymentId: number | null;
+}): 'draft' | 'submitted' | 'approved' | 'posted' | 'paid' | 'refused' {
+  if (row.approvalState === 'refused') return 'refused';
+  if (row.reversalEntryId) return 'draft';
+  if (row.paymentId) return 'paid';
+  if (row.journalEntryId) return 'posted';
+  if (row.approvalState === 'approved') return 'approved';
+  if (row.approvalState === 'submitted') return 'submitted';
+  return 'draft';
+}
+
+function getExpenseStateDisplayLabel(
+  state: 'draft' | 'submitted' | 'approved' | 'posted' | 'paid' | 'refused',
+  lang: PreferenceLanguage
+): string {
+  const labels: Record<typeof state, { id: string; en: string }> = {
+    draft: { id: 'DRAFT', en: 'DRAFT' },
+    submitted: { id: 'DIAJUKAN', en: 'SUBMITTED' },
+    approved: { id: 'DISETUJUI', en: 'APPROVED' },
+    posted: { id: 'DIPOSTING', en: 'POSTED' },
+    paid: { id: 'DIBAYAR', en: 'PAID' },
+    refused: { id: 'DITOLAK', en: 'REFUSED' },
+  };
+  return lang === 'en' ? labels[state].en : labels[state].id;
+}
+
+function buildExpenseClaimTemplate(
+  baseTemplate: DocumentPrintTemplateConfig,
+  lang: PreferenceLanguage
+): DocumentPrintTemplateConfig {
+  return normalizeDocumentPrintTemplate(baseTemplate.companyId, 'payment_receipt', {
+    ...baseTemplate,
+    headerConfig: {
+      ...baseTemplate.headerConfig,
+      showExpeditionInfo: false,
+      showBpom: false,
+    },
+    footerConfig: {
+      ...baseTemplate.footerConfig,
+      showBankAccount: false,
+      showPaymentDueDate: false,
+      showTotalKoli: false,
+      customNotes: '',
+    },
+    tableConfig: {
+      columns: [
+        { key: 'no', label: 'No', visible: true },
+        { key: 'sku', label: labelText(lang, 'Kategori', 'Category'), visible: true },
+        { key: 'description', label: labelText(lang, 'Deskripsi Biaya', 'Description'), visible: true },
+        { key: 'batchNumber', label: 'Batch', visible: false },
+        { key: 'expiredDate', label: 'Exp', visible: false },
+        { key: 'qty', label: labelText(lang, 'Jml', 'Qty'), visible: true },
+        { key: 'uom', label: 'UoM', visible: false },
+        { key: 'unitPrice', label: labelText(lang, 'Harga Satuan', 'Unit Amount'), visible: true },
+        { key: 'discount', label: labelText(lang, 'Diskon', 'Disc'), visible: false },
+        { key: 'tax', label: labelText(lang, 'Pajak', 'Tax'), visible: true },
+        { key: 'subtotal', label: labelText(lang, 'Total', 'Total'), visible: true },
+        { key: 'notes', label: labelText(lang, 'Ref / Catatan', 'Ref / Notes'), visible: true },
+      ],
+    },
+    signatureConfig: {
+      enabled: true,
+      columns: [
+        { label: labelText(lang, 'Karyawan', 'Employee'), visible: true },
+        { label: labelText(lang, 'Approver', 'Approver'), visible: true },
+        { label: labelText(lang, 'Akuntan', 'Accountant'), visible: true },
+      ],
+    },
+  });
+}
+
+async function assertExpensePdfReadAccess(
+  ctx: DocumentPdfRequestContext,
+  row: typeof expenses.$inferSelect
+): Promise<void> {
+  if (row.companyId !== ctx.activeCompany.id) {
+    throw new DocumentPdfError(
+      'COMPANY_ISOLATION_DENIED',
+      403,
+      'Akses ditolak: Dokumen klaim biaya ini milik entitas perusahaan lain.'
+    );
+  }
+  const canSeeAll =
+    ctx.activeCompany.role === 'admin' ||
+    ctx.userRole === 'admin' ||
+    hasPerm(ctx, 'expenses', 'approve_all') ||
+    hasPerm(ctx, 'expenses', 'post') ||
+    hasPerm(ctx, 'expenses', 'pay') ||
+    hasPerm(ctx, 'expenses', 'configure');
+  if (canSeeAll) return;
+
+  if (row.employeeUserId === ctx.actorUserId) {
+    if (
+      hasPerm(ctx, 'expenses', 'view_own') ||
+      hasPerm(ctx, 'expenses', 'approve_team')
+    ) {
+      return;
+    }
+  }
+
+  if (hasPerm(ctx, 'expenses', 'approve_team')) {
+    if (row.approverUserId === ctx.actorUserId) return;
+    const [member] = await db
+      .select({ expenseApproverUserId: userCompanies.expenseApproverUserId })
+      .from(userCompanies)
+      .where(
+        and(
+          eq(userCompanies.companyId, row.companyId),
+          eq(userCompanies.userId, row.employeeUserId),
+          eq(userCompanies.isActive, true)
+        )
+      )
+      .limit(1);
+    if (member?.expenseApproverUserId === ctx.actorUserId) return;
+  }
+
+  throw new DocumentPdfError(
+    'PERMISSION_DENIED',
+    403,
+    'Anda tidak memiliki hak akses untuk mencetak Bukti Klaim Biaya ini.'
+  );
+}
+
+interface LoadedExpensePdfBundle {
+  row: typeof expenses.$inferSelect;
+  categoryName: string;
+  employeeName: string;
+  approverName: string | null;
+  journalEntryNumber: string | null;
+  paymentNumber: string | null;
+  state: 'draft' | 'submitted' | 'approved' | 'posted' | 'paid' | 'refused';
+}
+
+async function loadAuthorizedExpenseBundles(
+  expenseIds: number[],
+  ctx: DocumentPdfRequestContext
+): Promise<LoadedExpensePdfBundle[]> {
+  const rows = await db
+    .select()
+    .from(expenses)
+    .where(and(inArray(expenses.id, expenseIds), eq(expenses.companyId, ctx.activeCompany.id)));
+
+  const rowMap = new Map(rows.map((r) => [r.id, r]));
+  const orderedRows: Array<typeof expenses.$inferSelect> = [];
+  for (const id of expenseIds) {
+    const r = rowMap.get(id);
+    if (!r) {
+      throw new DocumentPdfError(
+        'DOCUMENT_NOT_FOUND',
+        404,
+        'Dokumen klaim biaya tidak ditemukan pada perusahaan aktif.'
+      );
+    }
+    await assertExpensePdfReadAccess(ctx, r);
+    orderedRows.push(r);
+  }
+
+  const catIds = Array.from(new Set(orderedRows.map((r) => r.categoryId)));
+  const userIds = Array.from(
+    new Set(
+      orderedRows.flatMap((r) =>
+        r.approverUserId ? [r.employeeUserId, r.approverUserId] : [r.employeeUserId]
+      )
+    )
+  );
+  const jeIds = Array.from(
+    new Set(orderedRows.map((r) => r.journalEntryId).filter((v): v is number => Boolean(v)))
+  );
+  const payIds = Array.from(
+    new Set(orderedRows.map((r) => r.paymentId).filter((v): v is number => Boolean(v)))
+  );
+
+  const [catRows, userRows, jeRows, payRows] = await runDbTasks([
+    () =>
+      catIds.length > 0
+        ? db.select().from(expenseCategories).where(inArray(expenseCategories.id, catIds))
+        : Promise.resolve([]),
+    () =>
+      userIds.length > 0
+        ? db
+            .select({ id: users.id, displayName: users.displayName, email: users.email })
+            .from(users)
+            .where(inArray(users.id, userIds))
+        : Promise.resolve([]),
+    () =>
+      jeIds.length > 0
+        ? db
+            .select({ id: journalEntries.id, entryNumber: journalEntries.entryNumber })
+            .from(journalEntries)
+            .where(and(inArray(journalEntries.id, jeIds), eq(journalEntries.companyId, ctx.activeCompany.id)))
+        : Promise.resolve([]),
+    () =>
+      payIds.length > 0
+        ? db
+            .select({ id: payments.id, paymentNumber: payments.paymentNumber })
+            .from(payments)
+            .where(and(inArray(payments.id, payIds), eq(payments.companyId, ctx.activeCompany.id)))
+        : Promise.resolve([]),
+  ]);
+
+  const catMap = new Map(catRows.map((c) => [c.id, c.name]));
+  const userMap = new Map(userRows.map((u) => [u.id, u.displayName || u.email]));
+  const jeMap = new Map(jeRows.map((j) => [j.id, j.entryNumber]));
+  const payMap = new Map(payRows.map((p) => [p.id, p.paymentNumber]));
+
+  return orderedRows.map((row) => ({
+    row,
+    categoryName: catMap.get(row.categoryId) || '-',
+    employeeName: userMap.get(row.employeeUserId) || `User #${row.employeeUserId}`,
+    approverName: row.approverUserId ? userMap.get(row.approverUserId) ?? null : null,
+    journalEntryNumber: row.journalEntryId ? jeMap.get(row.journalEntryId) ?? null : null,
+    paymentNumber: row.paymentId ? payMap.get(row.paymentId) ?? null : null,
+    state: deriveExpenseComputedState(row),
+  }));
+}
+
+function buildExpenseVoucherPayloadFromBundles(
+  items: LoadedExpensePdfBundle[],
+  bundle: Awaited<ReturnType<typeof loadCompanyContextBundle>>,
+  fmtCfg: ActiveFormattingConfig
+): PdfRenderPayload {
+  const lang = fmtCfg.language;
+  const first = items[0];
+  const isGrouped = items.length > 1;
+  const docNumber = isGrouped
+    ? first.journalEntryNumber || `${first.row.expenseNumber}+${items.length - 1}`
+    : first.row.expenseNumber;
+
+  const totalUntaxed = items.reduce((s, it) => s + (it.row.totalAmount - it.row.taxAmount), 0);
+  const totalTax = items.reduce((s, it) => s + it.row.taxAmount, 0);
+  const totalGrand = items.reduce((s, it) => s + it.row.totalAmount, 0);
+
+  const uniqueModes = Array.from(new Set(items.map((it) => it.row.paymentMode)));
+  const paymentModeText = uniqueModes
+    .map((m) =>
+      m === 'company_account'
+        ? labelText(lang, 'Kas / Kartu Perusahaan', 'Company Account')
+        : labelText(lang, 'Reimburse Karyawan (Talangan)', 'Employee Reimbursement')
+    )
+    .join(', ');
+
+  const uniqueApprovers = Array.from(
+    new Set(items.map((it) => it.approverName).filter((v): v is string => Boolean(v)))
+  );
+  const latestApprovedAt = items
+    .map((it) => it.row.approvedAt)
+    .filter((v): v is Date => v instanceof Date)
+    .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+
+  const allStates = Array.from(new Set(items.map((it) => it.state)));
+  const statusText = allStates.map((s) => getExpenseStateDisplayLabel(s, lang)).join(' / ');
+
+  const uniqueJournals = Array.from(
+    new Set(items.map((it) => it.journalEntryNumber).filter((v): v is string => Boolean(v)))
+  );
+  const uniquePayments = Array.from(
+    new Set(items.map((it) => it.paymentNumber).filter((v): v is string => Boolean(v)))
+  );
+
+  const notesList = items
+    .map((it) => {
+      const parts: string[] = [];
+      if (it.row.refuseReason) {
+        parts.push(`[${it.row.expenseNumber} ${labelText(lang, 'Ditolak', 'Refused')}: ${it.row.refuseReason}]`);
+      }
+      if (it.row.notes) {
+        parts.push(isGrouped ? `${it.row.expenseNumber}: ${it.row.notes}` : it.row.notes);
+      }
+      return parts.join(' ');
+    })
+    .filter(Boolean);
+
+  return {
+    templateDocType: 'payment_receipt',
+    filename: isGrouped
+      ? `Bukti_Klaim_Biaya_${sanitizeFilename(docNumber)}.pdf`
+      : `Bukti_Klaim_${sanitizeFilename(first.row.expenseNumber)}.pdf`,
+    docNumber,
+    docDateDisplay: formatDate(first.row.expenseDate, fmtCfg),
+    ownerCompany: bundle.company,
+    accentHex: getAccentHex(bundle.company.companyRole, bundle.settings?.accentColor),
+    categoryLabel: isGrouped
+      ? labelText(lang, 'REKAP BUKTI KLAIM BIAYA (PER JURNAL)', 'COMBINED EXPENSE CLAIM VOUCHER')
+      : labelText(lang, 'DOKUMEN INTERNAL KLAIM BIAYA', 'INTERNAL EXPENSE CLAIM VOUCHER'),
+    title: labelText(lang, 'BUKTI KLAIM BIAYA', 'EXPENSE CLAIM VOUCHER'),
+    statusText,
+    leftCardTitle: labelText(lang, 'INFORMASI KARYAWAN & KLAIM', 'EMPLOYEE & CLAIM INFO'),
+    leftCardLines: [
+      { label: labelText(lang, 'Karyawan', 'Employee'), value: first.employeeName, bold: true },
+      { label: labelText(lang, 'Perusahaan', 'Company'), value: bundle.company.legalName },
+      { label: labelText(lang, 'Cara Bayar', 'Payment Mode'), value: paymentModeText },
+      { label: labelText(lang, 'Jumlah Item', 'Line Count'), value: String(items.length), mono: true },
+    ],
+    rightCardTitle: labelText(lang, 'RINGKASAN & PERSETUJUAN', 'APPROVAL & POSTING'),
+    rightCardLines: [
+      {
+        label: isGrouped
+          ? labelText(lang, 'No. Referensi', 'Voucher Ref.')
+          : labelText(lang, 'No. Klaim', 'Claim No.'),
+        value: docNumber,
+        mono: true,
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Tanggal', 'Date'),
+        value: formatDate(first.row.expenseDate, fmtCfg),
+        mono: true,
+      },
+      {
+        label: labelText(lang, 'Status', 'Status'),
+        value: statusText,
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Approver', 'Approver'),
+        value:
+          uniqueApprovers.length > 0
+            ? uniqueApprovers.join(', ')
+            : labelText(lang, 'Auto-Approve', 'Auto-Approved'),
+      },
+      ...(latestApprovedAt
+        ? [
+            {
+              label: labelText(lang, 'Tgl. Approve', 'Approved At'),
+              value: formatDateTime(latestApprovedAt.toISOString(), fmtCfg),
+              mono: true,
+            },
+          ]
+        : []),
+      ...(uniqueJournals.length > 0
+        ? [
+            {
+              label: labelText(lang, 'No. Jurnal', 'Journal No.'),
+              value: uniqueJournals.join(', '),
+              mono: true,
+              bold: true,
+            },
+          ]
+        : []),
+      ...(uniquePayments.length > 0
+        ? [
+            {
+              label: labelText(lang, 'No. Bayar', 'Payment No.'),
+              value: uniquePayments.join(', '),
+              mono: true,
+            },
+          ]
+        : []),
+    ],
+    columns: [
+      { key: 'no', label: 'No', ...STANDARD_COLUMN_LAYOUT.no },
+      { key: 'sku', label: labelText(lang, 'Kategori', 'Category'), ...STANDARD_COLUMN_LAYOUT.sku },
+      { key: 'description', label: labelText(lang, 'Deskripsi Biaya', 'Description'), ...STANDARD_COLUMN_LAYOUT.description },
+      { key: 'batchNumber', label: 'Batch', ...STANDARD_COLUMN_LAYOUT.batchNumber },
+      { key: 'expiredDate', label: 'Exp', ...STANDARD_COLUMN_LAYOUT.expiredDate },
+      { key: 'qty', label: labelText(lang, 'Jml', 'Qty'), ...STANDARD_COLUMN_LAYOUT.qty },
+      { key: 'uom', label: 'UoM', ...STANDARD_COLUMN_LAYOUT.uom },
+      { key: 'unitPrice', label: labelText(lang, 'Harga Satuan', 'Unit Amount'), ...STANDARD_COLUMN_LAYOUT.unitPrice },
+      { key: 'discount', label: labelText(lang, 'Diskon', 'Disc'), ...STANDARD_COLUMN_LAYOUT.discount },
+      { key: 'tax', label: labelText(lang, 'Pajak', 'Tax'), ...STANDARD_COLUMN_LAYOUT.tax },
+      { key: 'subtotal', label: labelText(lang, 'Total', 'Total'), ...STANDARD_COLUMN_LAYOUT.subtotal },
+      { key: 'notes', label: labelText(lang, 'Ref / Catatan', 'Ref / Notes'), ...STANDARD_COLUMN_LAYOUT.notes },
+    ],
+    rows: items.map((it, idx) => ({
+      kind: 'item' as const,
+      cells: {
+        no: String(idx + 1),
+        sku: sanitizePdfText(it.categoryName),
+        description: sanitizePdfText(
+          isGrouped
+            ? `[${it.row.expenseNumber}] ${it.row.description}`
+            : it.row.description
+        ),
+        batchNumber: '-',
+        expiredDate: '-',
+        qty: formatQty(Number(it.row.quantity) || 1, fmtCfg),
+        uom: '-',
+        unitPrice: fmtMoney(it.row.unitAmount, lang),
+        discount: '0%',
+        tax: fmtMoney(it.row.taxAmount, lang),
+        subtotal: fmtMoney(it.row.totalAmount, lang),
+        notes: sanitizePdfText(it.row.reference || formatDate(it.row.expenseDate, fmtCfg)),
+      },
+    })),
+    summaryLines: [
+      {
+        label: labelText(lang, 'Subtotal (Sebelum Pajak)', 'Subtotal (Excl. Tax)'),
+        value: fmtMoney(totalUntaxed, lang),
+      },
+      {
+        label: labelText(lang, 'Pajak', 'Tax'),
+        value: fmtMoney(totalTax, lang),
+      },
+      {
+        label: labelText(lang, 'Total Klaim Biaya', 'Total Expense Claim'),
+        value: fmtMoney(totalGrand, lang),
+        bold: true,
+        highlight: true,
+      },
+    ],
+    notesTitle: labelText(lang, 'Catatan Klaim', 'Claim Notes'),
+    notesText: notesList.length > 0 ? notesList.join('\n') : null,
+    signatures: [
+      labelText(lang, 'Karyawan', 'Employee'),
+      labelText(lang, 'Approver', 'Approver'),
+      labelText(lang, 'Akuntan', 'Accountant'),
+    ],
+    lang,
+  };
+}
+
+async function buildExpenseClaimPayload(
+  expenseId: number,
+  ctx: DocumentPdfRequestContext,
+  fmtCfg: ActiveFormattingConfig
+): Promise<PdfRenderPayload> {
+  const [loaded] = await loadAuthorizedExpenseBundles([expenseId], ctx);
+  const companyBundle = await loadCompanyContextBundle(loaded.row.companyId);
+  return buildExpenseVoucherPayloadFromBundles([loaded], companyBundle, fmtCfg);
+}
+
 let pdfKitCtorPromise: Promise<typeof PDFDocumentType> | null = null;
 
 async function loadPdfKit(): Promise<typeof PDFDocumentType> {
@@ -3644,6 +4075,9 @@ export async function generateDocumentPdf(
     case 'shipping_label':
       payload = await buildShippingLabelPayload(id, ctx, fmtCfg);
       break;
+    case 'expense_claim':
+      payload = await buildExpenseClaimPayload(id, ctx, fmtCfg);
+      break;
     default:
       throw new DocumentPdfError(
         'UNSUPPORTED_DOCUMENT_TYPE',
@@ -3652,11 +4086,15 @@ export async function generateDocumentPdf(
       );
   }
 
-  const template = await getDocumentPrintTemplateForPdf(
+  const baseTemplate = await getDocumentPrintTemplateForPdf(
     payload.ownerCompany.id,
     ctx.activeCompany.id,
     payload.templateDocType
   );
+  const template =
+    type === 'expense_claim'
+      ? buildExpenseClaimTemplate(baseTemplate, docLang)
+      : baseTemplate;
   const logoBuf = template.headerConfig.showLogo
     ? await fetchCompanyLogoBuffer(payload.ownerCompany.logoUrl)
     : null;
@@ -3667,6 +4105,86 @@ export async function generateDocumentPdf(
     filename: payload.filename,
     docNumber: payload.docNumber,
     ownerCompanyCode: payload.ownerCompany.code,
+    docLang,
+  };
+}
+
+export async function generateCombinedExpenseClaimPdf(
+  expenseIds: number[],
+  mode: 'per_claim' | 'by_journal',
+  ctx: DocumentPdfRequestContext,
+  requestedDocLang?: PreferenceLanguage
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  count: number;
+  ownerCompanyCode: string;
+  docLang: PreferenceLanguage;
+}> {
+  const uniqueIds = Array.from(
+    new Set(expenseIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 100);
+  if (uniqueIds.length === 0) {
+    throw new DocumentPdfError(
+      'INVALID_DOCUMENT_ID',
+      400,
+      'Pilih minimal satu klaim biaya untuk dicetak.'
+    );
+  }
+
+  const docLang = resolveEffectiveDocLang('expense_claim', ctx, requestedDocLang);
+  const fmtCfg: ActiveFormattingConfig = getDocumentFormattingConfig(docLang);
+
+  const loaded = await loadAuthorizedExpenseBundles(uniqueIds, ctx);
+  const companyBundle = await loadCompanyContextBundle(ctx.activeCompany.id);
+
+  let payloads: PdfRenderPayload[];
+  if (mode === 'by_journal') {
+    const groups = new Map<string, LoadedExpensePdfBundle[]>();
+    for (const item of loaded) {
+      const key = item.row.journalEntryId
+        ? `JE-${item.row.journalEntryId}-EMP-${item.row.employeeUserId}`
+        : `EXP-${item.row.id}`;
+      const existing = groups.get(key) ?? [];
+      existing.push(item);
+      groups.set(key, existing);
+    }
+    payloads = Array.from(groups.values()).map((grp) =>
+      buildExpenseVoucherPayloadFromBundles(grp, companyBundle, fmtCfg)
+    );
+  } else {
+    payloads = loaded.map((it) =>
+      buildExpenseVoucherPayloadFromBundles([it], companyBundle, fmtCfg)
+    );
+  }
+
+  const baseTemplate = await getDocumentPrintTemplateForPdf(
+    companyBundle.company.id,
+    ctx.activeCompany.id,
+    'payment_receipt'
+  );
+  const template = buildExpenseClaimTemplate(baseTemplate, docLang);
+  const logoBuf = template.headerConfig.showLogo
+    ? await fetchCompanyLogoBuffer(companyBundle.company.logoUrl)
+    : null;
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename =
+    payloads.length === 1
+      ? payloads[0].filename
+      : `Bukti_Klaim_Biaya_${payloads.length}_Dok_${stamp}.pdf`;
+
+  const buffer = await renderStandardDocumentPayloads(
+    payloads.map((p) => ({ payload: p, logoBuf })),
+    template,
+    `Bukti Klaim Biaya (${payloads.length})`
+  );
+
+  return {
+    buffer,
+    filename,
+    count: payloads.length,
+    ownerCompanyCode: companyBundle.company.code,
     docLang,
   };
 }

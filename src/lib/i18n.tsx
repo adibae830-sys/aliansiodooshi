@@ -8549,7 +8549,17 @@ export const ERP_I18N: I18nDictionary = {
   'expenses.export.taxAmount': { id: 'Nilai Pajak', en: 'Tax Amount' },
   'expenses.export.reference': { id: 'Referensi', en: 'Reference' },
   'expenses.export.approver': { id: 'Approver', en: 'Approver' },
+  'expenses.export.approvedAt': { id: 'Tanggal Approve', en: 'Approved Date' },
+  'expenses.export.quantity': { id: 'Jumlah (Qty)', en: 'Quantity' },
+  'expenses.export.unitAmount': { id: 'Harga Satuan', en: 'Unit Amount' },
+  'expenses.export.untaxedAmount': { id: 'Subtotal (Sebelum Pajak)', en: 'Subtotal (Excl. Tax)' },
+  'expenses.export.journalRef': { id: 'ID Jurnal', en: 'Journal ID' },
+  'expenses.export.paymentRef': { id: 'ID Pembayaran', en: 'Payment ID' },
   'expenses.export.refuseReason': { id: 'Alasan Penolakan', en: 'Refusal Reason' },
+  'expenses.btn.printPerClaim': { id: 'Cetak Bukti Klaim (per Klaim)', en: 'Print Claim Voucher (per Claim)' },
+  'expenses.btn.printByJournal': { id: 'Cetak Gabungan per Jurnal', en: 'Print Combined by Journal' },
+  'expenses.print.previewPerClaim': { id: 'Pratinjau Bukti Klaim Biaya', en: 'Expense Claim Voucher Preview' },
+  'expenses.print.previewByJournal': { id: 'Pratinjau Bukti Klaim Gabungan (per Jurnal)', en: 'Combined Expense Voucher Preview (by Journal)' },
   'expenses.err.accessDenied': { id: 'Anda tidak memiliki hak akses untuk membuka bagian ini.', en: 'You do not have permission to open this section.' },
 
   // Print / PDF document language & preview controls

@@ -25,6 +25,7 @@ import type { ChartAccount, Partner, TaxConfiguration, WorkspaceMember } from '.
 import { formatDate, formatIDR } from '../../../lib/format';
 import { useI18n } from '../../../lib/i18n';
 import { SkeletonForm } from '../../ui/Skeleton';
+import { DocumentPdfActionGroup } from '../DocumentPdfActionGroup';
 import { OdooExpenseChatter } from './OdooExpenseChatter';
 import {
   ALLOWED_RECEIPT_MIME,
@@ -385,6 +386,15 @@ export function OdooExpenseFormSheet({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {!isNew && expense && (
+            <DocumentPdfActionGroup
+              docType="expense_claim"
+              docId={expense.id}
+              docNumber={expense.expenseNumber}
+              variant="toolbar"
+              accentColor={accentColor}
+            />
+          )}
           {isEditable && (isNew ? permissions.canCreate : permissions.canCreate && (isOwnRecord || permissions.canSeeAll)) && (
             <button
               type="button"
