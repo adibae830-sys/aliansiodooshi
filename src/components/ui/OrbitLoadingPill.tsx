@@ -38,7 +38,8 @@ export interface OrbitLoadingPillProps {
 const DEFAULT_EMERALD = '#10B981';
 const DEFAULT_TEAL = '#017E84';
 const DEFAULT_SHI_GREEN = '#2E7D32';
-const DEFAULT_SHI_LOGO = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
+const DEFAULT_SHI_LOGO = '/favicon-192.png';
+const FULL_SHI_LOGO_PATH = '/assets/aistudio/Logo_SHI_png_2ef5be9e.png';
 
 function normalizeHex(input?: string | null, fallback = DEFAULT_EMERALD): string {
   if (!input) return fallback;
@@ -118,8 +119,10 @@ export function OrbitLoadingPill({
   }, [accentColor, company?.accentColor, isTrading, isShiEntity]);
 
   const resolvedLogoUrl = useMemo(() => {
-    if (logoUrl !== undefined) return logoUrl || null;
-    if (company?.logoUrl) return company.logoUrl;
+    const raw = logoUrl !== undefined ? logoUrl || null : company?.logoUrl || null;
+    if (raw) {
+      return raw === FULL_SHI_LOGO_PATH ? DEFAULT_SHI_LOGO : raw;
+    }
     if (!isTrading && isShiEntity) return DEFAULT_SHI_LOGO;
     return null;
   }, [logoUrl, company?.logoUrl, isTrading, isShiEntity]);
@@ -261,7 +264,7 @@ export function OrbitLoadingPill({
 
           {/* Compact crisp company logo or monogram fallback */}
           <div
-            className={`relative w-7 h-7 rounded-full border flex items-center justify-center overflow-hidden shadow-xs ${logoWellClasses}`}
+            className={`relative w-7 h-7 aspect-square rounded-full border flex items-center justify-center overflow-hidden shadow-xs p-[3px] ${logoWellClasses}`}
           >
             {resolvedLogoUrl && !imgFailed ? (
               <img
@@ -273,7 +276,7 @@ export function OrbitLoadingPill({
                   t('common.companyLogoAlt')
                 }
                 onError={() => setImgFailed(true)}
-                className="w-[22px] h-[22px] object-contain"
+                className="w-full h-full object-contain"
               />
             ) : (
               <span

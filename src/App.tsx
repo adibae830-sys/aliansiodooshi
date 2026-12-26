@@ -21,6 +21,14 @@ import {
   logDebugPerf,
 } from './lib/api';
 import { applyPreferencesToDocument } from './lib/preferencesTheme';
+import {
+  applyCompanyFaviconAsync,
+  invalidateCompanyFaviconCache,
+  isDarkBrowserTab,
+  resetFaviconToDefault,
+  setErpTabTitle,
+  STATIC_SHI_FAVICON_ICON_SRC,
+} from './lib/dynamicFavicon';
 import { I18nProvider, translate, translateMenuText } from './lib/i18n';
 import { translateApiError } from './lib/apiErrors';
 import {
@@ -1022,6 +1030,21 @@ export default function App() {
     setHomeLogoFailed(false);
     setSwitcherLogoFailed(false);
   }, [currentCompany?.id, currentCompany?.logoUrl]);
+
+  // Keep prefersDarkTab listener before availableCompanies (moved effect below isAccountApproved)
+  const [prefersDarkTab, setPrefersDarkTab] = useState<boolean>(() => isDarkBrowserTab());
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setPrefersDarkTab(mq.matches);
+    setPrefersDarkTab(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
   const availableCompanies =
     (workspace?.companies && workspace.companies.length > 0
       ? workspace.companies
@@ -1045,6 +1068,74 @@ export default function App() {
     (user!.role === 'admin' ||
       (user!.allowedModules?.length ?? 0) > 0 ||
       (currentCompany?.allowedModules?.length ?? 0) > 0);
+
+  // Dynamic tab title & company favicon (respects login state, active module, and dark tabs)
+  const appAccentForFavicon = workspace?.appSettings?.accentColor || null;
+  let customLabelsForTitle: Record<string, string> = {};
+  try {
+    customLabelsForTitle =
+      JSON.parse(workspace?.appSettings?.appLabelsJson || '{}') || {};
+  } catch {
+    customLabelsForTitle = {};
+  }
+  const activeModuleTitleForTab =
+    user && isAccountApproved && activeApp !== 'home'
+      ? customLabelsForTitle[activeApp]?.trim() ||
+        (activeApp === 'settings' && !hasCompanySettingsAccess
+          ? translate(activePreferences.language, 'app.personalSettings')
+          : translate(activePreferences.language, `app.${activeApp}`, APP_TITLES[activeApp]))
+      : null;
+
+  useEffect(() => {
+    if (!user || !isAccountApproved) {
+      setErpTabTitle({ isLoggedIn: false });
+      resetFaviconToDefault();
+      return;
+    }
+
+    const shortLabel =
+      currentCompany?.shortName ||
+      currentCompany?.code ||
+      currentCompany?.legalName ||
+      workspace?.user?.companyName ||
+      '';
+
+    setErpTabTitle({
+      isLoggedIn: true,
+      companyShortName: shortLabel,
+      moduleLabel: activeModuleTitleForTab,
+    });
+
+    if (currentCompany) {
+      applyCompanyFaviconAsync(
+        {
+          id: currentCompany.id,
+          code: currentCompany.code,
+          shortName: currentCompany.shortName,
+          legalName: currentCompany.legalName,
+          companyRole: currentCompany.companyRole,
+          logoUrl: currentCompany.logoUrl,
+          accentColor: appAccentForFavicon,
+        },
+        prefersDarkTab
+      );
+    } else {
+      resetFaviconToDefault();
+    }
+  }, [
+    user,
+    isAccountApproved,
+    currentCompany?.id,
+    currentCompany?.code,
+    currentCompany?.shortName,
+    currentCompany?.legalName,
+    currentCompany?.companyRole,
+    currentCompany?.logoUrl,
+    workspace?.user?.companyName,
+    appAccentForFavicon,
+    activeModuleTitleForTab,
+    prefersDarkTab,
+  ]);
 
   const canAccessApp = useCallback(
     (app: OdooAppKey): boolean => {
@@ -2011,6 +2102,10 @@ export default function App() {
     (currentCompany?.companyRole !== 'trading'
       ? '/assets/aistudio/Logo_SHI_png_2ef5be9e.png'
       : null);
+  const navbarSquareLogoSrc =
+    navbarLogoSrc === '/assets/aistudio/Logo_SHI_png_2ef5be9e.png'
+      ? STATIC_SHI_FAVICON_ICON_SRC
+      : navbarLogoSrc;
   const userInitial = effectiveDisplayName.charAt(0).toUpperCase();
   const isHome = activeApp === 'home';
   const canViewDashIntercompany = Boolean(
@@ -2088,13 +2183,15 @@ export default function App() {
         <div className="flex items-center gap-2 min-w-0">
           {isHome ? (
             <div className="flex items-center gap-2.5">
-              {navbarLogoSrc && !homeLogoFailed ? (
-                <img
-                  src={navbarLogoSrc}
-                  alt={companyBrandName}
-                  onError={() => setHomeLogoFailed(true)}
-                  className="h-6 w-auto max-w-[110px] object-contain"
-                />
+              {navbarSquareLogoSrc && !homeLogoFailed ? (
+                <span className="h-7 w-7 rounded-md bg-white border border-slate-200/80 dark:border-slate-700 flex items-center justify-center p-0.5 shrink-0 overflow-hidden">
+                  <img
+                    src={navbarSquareLogoSrc}
+                    alt={companyBrandName}
+                    onError={() => setHomeLogoFailed(true)}
+                    className="w-full h-full object-contain"
+                  />
+                </span>
               ) : (
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
@@ -2235,13 +2332,15 @@ export default function App() {
                     : 'bg-emerald-50/90 border-emerald-300/90 text-[#17331C] hover:bg-emerald-100/80'
                 }`}
               >
-                {navbarLogoSrc && !switcherLogoFailed ? (
-                  <img
-                    src={navbarLogoSrc}
-                    alt={companyBrandName}
-                    onError={() => setSwitcherLogoFailed(true)}
-                    className="h-4 w-auto max-w-[36px] object-contain shrink-0"
-                  />
+                {navbarSquareLogoSrc && !switcherLogoFailed ? (
+                  <span className="h-5 w-5 rounded bg-white border border-slate-200/80 dark:border-slate-600 flex items-center justify-center p-[1px] shrink-0 overflow-hidden">
+                    <img
+                      src={navbarSquareLogoSrc}
+                      alt={companyBrandName}
+                      onError={() => setSwitcherLogoFailed(true)}
+                      className="w-full h-full object-contain"
+                    />
+                  </span>
                 ) : (
                   <Building2
                     className={`w-3.5 h-3.5 shrink-0 ${
@@ -2469,7 +2568,7 @@ export default function App() {
           </div>
           <OrbitLoadingPill
             company={currentCompany}
-            logoUrl={navbarLogoSrc}
+            logoUrl={navbarSquareLogoSrc}
             accentColor={accentColor}
             label={tApp('common.processing')}
             subtitle={companyBrandName}
@@ -5315,6 +5414,7 @@ export default function App() {
                       getToken,
                       file
                     );
+                    invalidateCompanyFaviconCache(companyId);
                     await refreshSession();
                   },
                   'Logo perusahaan berhasil diunggah.'
@@ -5327,6 +5427,7 @@ export default function App() {
                     await apiRequest(`/api/companies/${companyId}/logo`, getToken, {
                       method: 'DELETE',
                     });
+                    invalidateCompanyFaviconCache(companyId);
                     await refreshSession();
                   },
                   'Logo kustom perusahaan dihapus.'

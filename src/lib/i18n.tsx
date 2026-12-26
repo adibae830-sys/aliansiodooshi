@@ -614,12 +614,34 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Active Company Logo ({code})',
   },
   'settings.companyLogo.hint': {
-    id: 'Format PNG, JPG, atau WEBP (maks. 2MB). Ditampilkan di Navbar & App Switcher.',
-    en: 'PNG, JPG, or WEBP (max 2MB). Displayed in Navbar & App Switcher.',
+    id: 'PNG, JPG, atau WEBP (maks. 2MB). Disarankan persegi (1:1), minimal 256×256 px agar tajam di header dan tab browser.',
+    en: 'PNG, JPG, or WEBP (max 2MB). Square (1:1), minimum 256×256 px recommended for crisp header and browser tab icons.',
   },
   'settings.companyLogo.uploading': { id: 'Mengunggah...', en: 'Uploading...' },
   'settings.companyLogo.change': { id: 'Ganti Logo', en: 'Change Logo' },
   'settings.companyLogo.upload': { id: 'Upload Logo', en: 'Upload Logo' },
+  'settings.companyLogo.faviconPreviewLabel': {
+    id: 'Pratinjau favicon tab browser',
+    en: 'Browser tab favicon preview',
+  },
+  'settings.companyLogo.tabLight': { id: 'Tab terang', en: 'Light tab' },
+  'settings.companyLogo.tabDark': { id: 'Tab gelap', en: 'Dark tab' },
+  'settings.companyLogo.warnSmall': {
+    id: 'Resolusi logo ({w}×{h} px) di bawah 256×256 px. Gunakan minimal 256×256 px agar tidak buram.',
+    en: 'Logo resolution ({w}×{h} px) is below 256×256 px. Use at least 256×256 px for sharpness.',
+  },
+  'settings.companyLogo.warnAspect': {
+    id: 'Rasio logo ({w}×{h} px) tidak persegi. Disarankan persegi (1:1) agar tidak terlihat kecil di kotak ikon.',
+    en: 'Logo aspect ratio ({w}×{h} px) is not square. A square (1:1) image is recommended so it fills the icon box cleanly.',
+  },
+  'settings.companyLogo.errInvalidImage': {
+    id: 'File gambar logo tidak dapat dibaca atau rusak.',
+    en: 'Logo image file could not be read or is corrupted.',
+  },
+  'settings.companyLogo.cardHint': {
+    id: 'PNG / JPG / WEBP (maks. 2MB). Disarankan persegi (1:1), minimal 256×256 px.',
+    en: 'PNG / JPG / WEBP (max 2MB). Square (1:1), minimum 256×256 px recommended.',
+  },
   'settings.field.legalName': { id: 'Nama Badan Hukum Perusahaan', en: 'Legal Company Name' },
   'settings.field.factoryName': { id: 'Nama Perusahaan / Pabrik', en: 'Company / Factory Name' },
   'settings.field.bpomCode': { id: 'Kode Fasilitas CPOBAB / BPOM', en: 'CPOBAB / BPOM Facility Code' },
