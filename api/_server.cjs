@@ -11023,8 +11023,8 @@ async function createExpenseInTx(tx, actor, input) {
     expenseId: created.id,
     userId: actor.userId,
     type: "tracking",
-    body: `Klaim biaya ${created.expenseNumber} dibuat (Draft).`,
-    tracking: { field: "state", from: null, to: "draft" }
+    body: created.expenseNumber,
+    tracking: { code: "exp.msg.created", number: created.expenseNumber, field: "state", from: null, to: "draft" }
   });
   await writeAuditLog(tx, {
     companyId: actor.companyId,
@@ -11072,8 +11072,14 @@ async function submitExpenseInTx(tx, actor, expenseId) {
     expenseId: row.id,
     userId: actor.userId,
     type: "tracking",
-    body: shouldAutoApprove ? `Status berubah: Draft -> Disetujui (otomatis karena belum ada approver).` : `Status berubah: Draft -> Diajukan.`,
-    tracking: { field: "state", from: "draft", to: shouldAutoApprove ? "approved" : "submitted", autoApproved: shouldAutoApprove }
+    body: shouldAutoApprove ? "draft -> approved (auto)" : "draft -> submitted",
+    tracking: {
+      code: shouldAutoApprove ? "exp.msg.autoApproved" : "exp.msg.stateChanged",
+      field: "state",
+      from: "draft",
+      to: shouldAutoApprove ? "approved" : "submitted",
+      autoApproved: shouldAutoApprove
+    }
   });
   return { expense: updated, state: computeExpenseState(updated), autoApproved: shouldAutoApprove };
 }
@@ -11123,8 +11129,15 @@ async function approveExpenseInTx(tx, actor, expenseId, options) {
     expenseId: row.id,
     userId: actor.userId,
     type: "tracking",
-    body: duplicates.length > 0 ? `Status berubah: Diajukan -> Disetujui (dengan konfirmasi duplikat: ${duplicates.length}).` : `Status berubah: Diajukan -> Disetujui.`,
-    tracking: { field: "state", from: "submitted", to: "approved", confirmedDuplicateCount: duplicates.length }
+    body: duplicates.length > 0 ? `submitted -> approved (duplicate:${duplicates.length})` : "submitted -> approved",
+    tracking: {
+      code: duplicates.length > 0 ? "exp.msg.approvedDuplicate" : "exp.msg.stateChanged",
+      count: duplicates.length,
+      field: "state",
+      from: "submitted",
+      to: "approved",
+      confirmedDuplicateCount: duplicates.length
+    }
   });
   await writeAuditLog(tx, {
     companyId: actor.companyId,
@@ -11173,8 +11186,8 @@ async function refuseExpenseInTx(tx, actor, expenseId, reasonRaw) {
     expenseId: row.id,
     userId: actor.userId,
     type: "tracking",
-    body: `Status berubah: ${currentState} -> Ditolak. Alasan: ${reason}`,
-    tracking: { field: "state", from: currentState, to: "refused", reason }
+    body: `${currentState} -> refused`,
+    tracking: { code: "exp.msg.refused", field: "state", from: currentState, to: "refused", reason }
   });
   await writeAuditLog(tx, {
     companyId: actor.companyId,
@@ -11280,8 +11293,15 @@ async function resetExpenseInTx(tx, actor, expenseId, options) {
               expenseId: sib.id,
               userId: actor.userId,
               type: "tracking",
-              body: `Direset ke Draft karena jurnal gabungan dibalik melalui ${row.expenseNumber}.`,
-              tracking: { field: "state", from: currentState, to: "draft", reversalEntryId: revExp.reversalEntry.id }
+              body: `${currentState} -> draft (${row.expenseNumber})`,
+              tracking: {
+                code: "exp.msg.resetSibling",
+                ref: row.expenseNumber,
+                field: "state",
+                from: currentState,
+                to: "draft",
+                reversalEntryId: revExp.reversalEntry.id
+              }
             });
           }
         }
@@ -11302,8 +11322,9 @@ async function resetExpenseInTx(tx, actor, expenseId, options) {
     expenseId: row.id,
     userId: actor.userId,
     type: "tracking",
-    body: reversedEntryIds.length > 0 ? `Status berubah: ${currentState} -> Draft (jurnal reversal dibuat).` : `Status berubah: ${currentState} -> Draft.`,
+    body: reversedEntryIds.length > 0 ? `${currentState} -> draft (reversed)` : `${currentState} -> draft`,
     tracking: {
+      code: reversedEntryIds.length > 0 ? "exp.msg.resetReversed" : "exp.msg.stateChanged",
       field: "state",
       from: currentState,
       to: "draft",
@@ -11461,8 +11482,15 @@ async function postExpensesBulkInTx(tx, actor, input) {
         expenseId: exp.id,
         userId: actor.userId,
         type: "tracking",
-        body: `Status berubah: Disetujui -> Diposting (${jeRes.entry.entryNumber}).`,
-        tracking: { field: "state", from: "approved", to: "posted", journalEntryId: jeRes.entry.id }
+        body: `approved -> posted (${jeRes.entry.entryNumber})`,
+        tracking: {
+          code: "exp.msg.stateChanged",
+          ref: jeRes.entry.entryNumber,
+          field: "state",
+          from: "approved",
+          to: "posted",
+          journalEntryId: jeRes.entry.id
+        }
       });
     }
   }
@@ -11581,8 +11609,11 @@ async function postExpensesBulkInTx(tx, actor, input) {
       expenseId: exp.id,
       userId: actor.userId,
       type: "tracking",
-      body: `Status berubah: Disetujui -> Dibayar langsung (${paymentNumber} / ${jeRes.entry.entryNumber}).`,
+      body: `approved -> paid (${paymentNumber} / ${jeRes.entry.entryNumber})`,
       tracking: {
+        code: "exp.msg.paidDirect",
+        paymentNumber,
+        journalNumber: jeRes.entry.entryNumber,
         field: "state",
         from: "approved",
         to: "paid",
@@ -11746,8 +11777,11 @@ async function payExpensesInTx(tx, actor, input) {
         expenseId: exp.id,
         userId: actor.userId,
         type: "tracking",
-        body: `Status berubah: Diposting -> Dibayar (${paymentNumber} / ${jeRes.entry.entryNumber}).`,
+        body: `posted -> paid (${paymentNumber} / ${jeRes.entry.entryNumber})`,
         tracking: {
+          code: "exp.msg.paid",
+          paymentNumber,
+          journalNumber: jeRes.entry.entryNumber,
           field: "state",
           from: "posted",
           to: "paid",
@@ -11899,8 +11933,13 @@ async function splitExpenseInTx(tx, actor, expenseId, lines) {
       expenseId: inserted.id,
       userId: actor.userId,
       type: "tracking",
-      body: `Dibuat dari pemisahan klaim biaya ${orig.expenseNumber}.`,
-      tracking: { field: "split_from", parentExpenseId: orig.id }
+      body: `split_from ${orig.expenseNumber}`,
+      tracking: {
+        code: "exp.msg.splitChild",
+        ref: orig.expenseNumber,
+        field: "split_from",
+        parentExpenseId: orig.id
+      }
     });
   }
   await logExpenseMessage(tx, {
@@ -11908,8 +11947,14 @@ async function splitExpenseInTx(tx, actor, expenseId, lines) {
     expenseId: orig.id,
     userId: actor.userId,
     type: "tracking",
-    body: `Klaim biaya dipisah menjadi ${prepared.length} baris (${createdChildren.map((c) => c.expenseNumber).join(", ")}).`,
-    tracking: { field: "split", childExpenseIds: createdChildren.map((c) => c.id) }
+    body: `split:${prepared.length} (${createdChildren.map((c) => c.expenseNumber).join(", ")})`,
+    tracking: {
+      code: "exp.msg.splitParent",
+      count: prepared.length,
+      refs: createdChildren.map((c) => c.expenseNumber).join(", "),
+      field: "split",
+      childExpenseIds: createdChildren.map((c) => c.id)
+    }
   });
   return {
     original: updatedOrig,
@@ -12857,8 +12902,12 @@ function createExpensesRouter() {
           expenseId: id,
           userId: actor.userId,
           type: "attachment",
-          body: `Melampirkan struk: ${uploaded.fileName}`,
-          trackingJson: JSON.stringify({ attachmentId: attachment.id, fileName: uploaded.fileName })
+          body: uploaded.fileName,
+          trackingJson: JSON.stringify({
+            code: "exp.msg.attachmentUploaded",
+            attachmentId: attachment.id,
+            fileName: uploaded.fileName
+          })
         });
         return res.status(201).json({ attachment: toSafeAttachmentDto(attachment) });
       } catch (error) {
@@ -30466,7 +30515,7 @@ function getExpenseStateDisplayLabel(state, lang) {
   return lang === "en" ? labels[state].en : labels[state].id;
 }
 function buildExpenseClaimTemplate(baseTemplate, lang) {
-  return normalizeDocumentPrintTemplate({
+  return normalizeDocumentPrintTemplate(baseTemplate.companyId, "payment_receipt", {
     ...baseTemplate,
     headerConfig: {
       ...baseTemplate.headerConfig,

@@ -51,6 +51,126 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
+
+function translateExpenseStateLabel(state: unknown, t: TranslateFn): string {
+  const raw = typeof state === 'string' ? state : '';
+  switch (raw) {
+    case 'draft':
+      return t('expenses.state.draft');
+    case 'submitted':
+      return t('expenses.state.submitted');
+    case 'approved':
+      return t('expenses.state.approved');
+    case 'posted':
+      return t('expenses.state.posted');
+    case 'paid':
+      return t('expenses.state.paid');
+    case 'refused':
+      return t('expenses.state.refused');
+    default:
+      return raw || '-';
+  }
+}
+
+function resolveExpenseTrackingText(msg: ExpenseMessageRow, t: TranslateFn): string {
+  if (!msg.trackingJson) return msg.body;
+  let data: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(msg.trackingJson);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      data = parsed as Record<string, unknown>;
+    }
+  } catch {
+    return msg.body;
+  }
+
+  const code = typeof data?.code === 'string' ? data.code : '';
+  if (!code || !data) {
+    return msg.body;
+  }
+
+  switch (code) {
+    case 'exp.msg.created':
+      return t('exp.msg.created', {
+        number: typeof data.number === 'string' ? data.number : msg.body,
+      });
+    case 'exp.msg.stateChanged': {
+      const fromLabel = translateExpenseStateLabel(data.from, t);
+      const toLabel = translateExpenseStateLabel(data.to, t);
+      if (typeof data.ref === 'string' && data.ref.trim()) {
+        return t('exp.msg.stateChangedRef', {
+          from: fromLabel,
+          to: toLabel,
+          ref: data.ref,
+        });
+      }
+      return t('exp.msg.stateChanged', { from: fromLabel, to: toLabel });
+    }
+    case 'exp.msg.stateChangedRef':
+      return t('exp.msg.stateChangedRef', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to, t),
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'exp.msg.autoApproved':
+      return t('exp.msg.autoApproved', {
+        from: translateExpenseStateLabel(data.from ?? 'draft', t),
+        to: translateExpenseStateLabel(data.to ?? 'approved', t),
+      });
+    case 'exp.msg.approvedDuplicate':
+      return t('exp.msg.approvedDuplicate', {
+        from: translateExpenseStateLabel(data.from ?? 'submitted', t),
+        to: translateExpenseStateLabel(data.to ?? 'approved', t),
+        count: Number(data.count ?? data.confirmedDuplicateCount ?? 0),
+      });
+    case 'exp.msg.refused':
+      return t('exp.msg.refused', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to ?? 'refused', t),
+        reason: typeof data.reason === 'string' ? data.reason : '-',
+      });
+    case 'exp.msg.resetReversed':
+      return t('exp.msg.resetReversed', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to ?? 'draft', t),
+      });
+    case 'exp.msg.resetSibling':
+      return t('exp.msg.resetSibling', {
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'exp.msg.paidDirect':
+      return t('exp.msg.paidDirect', {
+        from: translateExpenseStateLabel(data.from ?? 'approved', t),
+        to: translateExpenseStateLabel(data.to ?? 'paid', t),
+        paymentNumber: typeof data.paymentNumber === 'string' ? data.paymentNumber : '-',
+        journalNumber: typeof data.journalNumber === 'string' ? data.journalNumber : '-',
+      });
+    case 'exp.msg.paid':
+      return t('exp.msg.paid', {
+        from: translateExpenseStateLabel(data.from ?? 'posted', t),
+        to: translateExpenseStateLabel(data.to ?? 'paid', t),
+        paymentNumber: typeof data.paymentNumber === 'string' ? data.paymentNumber : '-',
+        journalNumber: typeof data.journalNumber === 'string' ? data.journalNumber : '-',
+      });
+    case 'exp.msg.splitChild':
+      return t('exp.msg.splitChild', {
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'exp.msg.splitParent':
+      return t('exp.msg.splitParent', {
+        count: Number(data.count ?? 0),
+        refs: typeof data.refs === 'string' ? data.refs : '-',
+      });
+    case 'exp.msg.attachmentUploaded':
+      return t('exp.msg.attachmentUploaded', {
+        fileName: typeof data.fileName === 'string' ? data.fileName : msg.body,
+      });
+    default:
+      return msg.body;
+  }
+}
+
 /**
  * Expense chatter sidebar styled after OdooPurchaseChatter.
  * Uses GET/POST /api/expenses/:id/messages with tracking history, notes, messages, and activity logs.
@@ -324,7 +444,7 @@ export function OdooExpenseChatter({
                       </div>
                       <div className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                         <span className="inline-block w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0" />
-                        <span className="break-words">{msg.body}</span>
+                        <span className="break-words">{resolveExpenseTrackingText(msg, t)}</span>
                       </div>
                     </div>
                   </div>
