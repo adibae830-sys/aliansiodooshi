@@ -6,6 +6,7 @@ import { db, pool, runWithCompanyDbContext } from './src/db/index.ts';
 import {
   chartOfAccounts,
   companies,
+  expenseAttachments,
   expenseCategories,
   expenses,
   journalEntries,
@@ -19,12 +20,14 @@ import {
   computeExpenseState,
   createExpenseInTx,
   type ExpenseActor,
+  getExpenseAttachmentSignedUrlInTx,
   payExpensesInTx,
   postExpensesBulkInTx,
   refuseExpenseInTx,
   resetExpenseInTx,
   submitExpenseInTx,
 } from './src/server/expenses.ts';
+import { detectAllowedReceiptFile, StorageUploadError } from './src/lib/supabaseStorage.ts';
 import { AppError } from './src/server/errors.ts';
 
 function read(rel: string): string {
@@ -149,6 +152,193 @@ async function runStaticChecks() {
     settingsSrc.includes("key: 'expenses'") &&
       requiredActions.every((a) => settingsSrc.includes(`key: '${a}'`)),
     'EXP-S7 OdooSettingsView registers expenses module and all 8 actions'
+  );
+
+  // Private receipt storage & signed URL security checks
+  const mig026 = read('src/db/migrations/026_expense_attachments_private.sql');
+  assert(
+    mig026.includes('DROP NOT NULL') && !mig026.toUpperCase().includes('DROP COLUMN'),
+    'EXP-SEC-S1 026_expense_attachments_private.sql makes public_url nullable without dropping it'
+  );
+
+  const bootstrapSrc = read('src/db/bootstrap.ts');
+  assert(
+    bootstrapSrc.includes('026_expense_attachments_private.sql'),
+    'EXP-SEC-S2 bootstrap.ts registers 026_expense_attachments_private.sql'
+  );
+
+  const storageSrc = read('src/lib/supabaseStorage.ts');
+  assert(
+    storageSrc.includes("DEFAULT_EXPENSE_BUCKET = 'expense-receipts'") &&
+      storageSrc.includes('SUPABASE_EXPENSE_BUCKET') &&
+      storageSrc.includes('public: false') &&
+      storageSrc.includes('createExpenseReceiptSignedUrl') &&
+      storageSrc.includes('ensurePrivateExpenseBucket') &&
+      !storageSrc.includes('uploaded.publicUrl'),
+    'EXP-SEC-S3 supabaseStorage.ts isolates receipts in private expense-receipts bucket with signed URLs'
+  );
+
+  const formSrc = read('src/components/odoo/expenses/OdooExpenseFormSheet.tsx');
+  const typesSrc = read('src/components/odoo/expenses/expenseTypes.ts');
+  assert(
+    routerSrc.includes("'/:id/attachments/:attachmentId/url'") &&
+      routerSrc.includes('publicUrl: null') &&
+      !routerSrc.includes('uploaded.publicUrl') &&
+      routerSrc.includes("res.setHeader('Cache-Control', 'no-store')") &&
+      !formSrc.includes('publicUrl') &&
+      !typesSrc.includes('publicUrl'),
+    'EXP-SEC-S4 server and UI never persist/expose publicUrl and use signed URL endpoint'
+  );
+
+  // Receipt magic-byte validation tests (separate from logo validation)
+  const expectStorageReject = (fn: () => unknown, expectedCode: string, label: string) => {
+    try {
+      fn();
+      assert(false, label, `Expected StorageUploadError(${expectedCode}) but succeeded`);
+    } catch (err) {
+      if (err instanceof StorageUploadError && err.code === expectedCode) {
+        assert(true, label);
+      } else {
+        assert(false, label, `Got ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+
+  expectStorageReject(
+    () => detectAllowedReceiptFile(Buffer.alloc(0), 'application/pdf'),
+    'EMPTY_FILE',
+    'EXP-SEC-U1 Rejects empty receipt file'
+  );
+  expectStorageReject(
+    () => detectAllowedReceiptFile(Buffer.from('<html><script>alert(1)</script></html>'), 'image/png'),
+    'UNSUPPORTED_RECEIPT_TYPE',
+    'EXP-SEC-U2 Rejects HTML disguised as image/png'
+  );
+  expectStorageReject(
+    () => detectAllowedReceiptFile(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'image/svg+xml'),
+    'UNSUPPORTED_RECEIPT_TYPE',
+    'EXP-SEC-U3 Rejects SVG receipt file'
+  );
+  expectStorageReject(
+    () => detectAllowedReceiptFile(Buffer.from('plain text masquerading as pdf'), 'application/pdf'),
+    'UNSUPPORTED_RECEIPT_TYPE',
+    'EXP-SEC-U4 Rejects plain text disguised as PDF'
+  );
+  expectStorageReject(
+    () => {
+      const big = Buffer.alloc(5 * 1024 * 1024 + 1);
+      Buffer.from('%PDF-1.7').copy(big, 0);
+      detectAllowedReceiptFile(big, 'application/pdf');
+    },
+    'FILE_TOO_LARGE',
+    'EXP-SEC-U5 Rejects PDF receipt exceeding 5MB'
+  );
+
+  const validPdf = detectAllowedReceiptFile(Buffer.from('%PDF-1.4\n%test'), 'application/octet-stream');
+  const validPng = detectAllowedReceiptFile(
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+    'application/octet-stream'
+  );
+  const validJpg = detectAllowedReceiptFile(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'application/octet-stream');
+  const validWebp = detectAllowedReceiptFile(Buffer.from('RIFF\x00\x00\x00\x00WEBP'), 'application/octet-stream');
+  assert(
+    validPdf.mime === 'application/pdf' &&
+      validPng.mime === 'image/png' &&
+      validJpg.mime === 'image/jpeg' &&
+      validWebp.mime === 'image/webp',
+    'EXP-SEC-U6 Accepts valid PDF, PNG, JPEG, and WEBP magic bytes'
+  );
+
+  // Unit-level cross-company & RBAC signed URL access checks (runs even without live DATABASE_URL)
+  const sampleExp = {
+    id: 101,
+    companyId: 1,
+    employeeUserId: 10,
+    approverUserId: 20,
+  };
+  const sampleAtt = {
+    id: 202,
+    companyId: 1,
+    expenseId: 101,
+    fileName: 'struk.pdf',
+    mimeType: 'application/pdf',
+    fileSize: 1234,
+    storageBucket: 'expense-receipts',
+    storagePath: 'expenses/1/101/receipt-uuid.pdf',
+  };
+
+  const makeMockDb = (expCompanyId: number) => {
+    let callIdx = 0;
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => {
+              callIdx += 1;
+              if (callIdx === 1) {
+                return expCompanyId === sampleExp.companyId ? [sampleExp] : [];
+              }
+              return expCompanyId === sampleAtt.companyId ? [sampleAtt] : [];
+            },
+          }),
+        }),
+      }),
+    };
+    return mockDb as unknown as Parameters<typeof getExpenseAttachmentSignedUrlInTx>[0];
+  };
+
+  const baseUnitActor: ExpenseActor = {
+    userId: 99,
+    companyId: 2, // Different company
+    companyCode: 'TRD',
+    companyRole: 'trading',
+    isAdmin: false,
+    canViewOwn: true,
+    canCreate: true,
+    canSubmit: true,
+    canApproveTeam: false,
+    canApproveAll: false,
+    canPost: false,
+    canPay: false,
+    canConfigure: false,
+  };
+
+  const fakeSigner = async (bucket: string, objectPath: string, expiresIn: number) => ({
+    signedUrl: `https://example.supabase.co/storage/v1/object/sign/${bucket}/${objectPath}?token=test`,
+    expiresIn,
+  });
+
+  await expectAppError(
+    () => getExpenseAttachmentSignedUrlInTx(makeMockDb(2), baseUnitActor, 101, 202, 300, fakeSigner),
+    'err.expenses.notFound',
+    'EXP-SEC-U7 Cross-company user cannot obtain signed URL for another company receipt'
+  );
+
+  await expectAppError(
+    () =>
+      getExpenseAttachmentSignedUrlInTx(
+        makeMockDb(1),
+        { ...baseUnitActor, userId: 30, companyId: 1 },
+        101,
+        202,
+        300,
+        fakeSigner
+      ),
+    'err.expenses.forbiddenRecord',
+    'EXP-SEC-U8 Same-company unrelated employee cannot obtain signed URL'
+  );
+
+  const ownerUrlRes = await getExpenseAttachmentSignedUrlInTx(
+    makeMockDb(1),
+    { ...baseUnitActor, userId: 10, companyId: 1 },
+    101,
+    202,
+    300,
+    fakeSigner
+  );
+  assert(
+    ownerUrlRes.expiresIn === 300 && ownerUrlRes.url.includes('/object/sign/expense-receipts/'),
+    'EXP-SEC-U9 Expense owner obtains 5-minute signed URL'
   );
 }
 
@@ -465,8 +655,51 @@ async function runLiveDbScenarios() {
         visibleInB.length === 0,
         'EXP-8 RLS isolation: compA expenses are invisible from compB context'
       );
+
+      // Scenario 10: Cross-company signed URL denial (live DB)
+      const [liveAtt] = await db
+        .insert(expenseAttachments)
+        .values({
+          companyId: compA.id,
+          expenseId: e1.id,
+          fileName: 'verify-receipt.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 512,
+          storageBucket: 'expense-receipts',
+          storagePath: `expenses/${compA.id}/${e1.id}/verify-test.pdf`,
+          publicUrl: null,
+          uploadedByUserId: empMember.userId,
+        })
+        .returning();
+
+      const compBActor = makeActor(adminMember.userId, compB, {
+        isAdmin: true,
+        canApproveAll: true,
+        canPost: true,
+        canPay: true,
+        canConfigure: true,
+      });
+
+      await runWithCompanyDbContext(
+        { userId: compBActor.userId, activeCompanyId: compB.id, allowedCompanyIds: [compB.id], selectedCompanyIds: [compB.id] },
+        async () => {
+          await expectAppError(
+            () =>
+              getExpenseAttachmentSignedUrlInTx(
+                db,
+                compBActor,
+                e1.id,
+                liveAtt.id,
+                300,
+                async (b, p, exp) => ({ signedUrl: `https://example.supabase.co/storage/v1/object/sign/${b}/${p}?token=x`, expiresIn: exp })
+              ),
+            'err.expenses.notFound',
+            'EXP-10 Live DB: compB user cannot obtain signed URL for compA receipt'
+          );
+        }
+      );
     } else {
-      console.log('[SKIP] EXP-8 RLS multi-company test skipped (only 1 company in DB).');
+      console.log('[SKIP] EXP-8 & EXP-10 multi-company tests skipped (only 1 company in DB).');
     }
   } finally {
     // Cleanup test records in reverse FK order

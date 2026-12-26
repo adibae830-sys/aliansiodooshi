@@ -1649,7 +1649,7 @@ var init_schema = __esm({
       fileSize: (0, import_pg_core.integer)("file_size").notNull().default(0),
       storageBucket: (0, import_pg_core.text)("storage_bucket").notNull(),
       storagePath: (0, import_pg_core.text)("storage_path").notNull(),
-      publicUrl: (0, import_pg_core.text)("public_url").notNull(),
+      publicUrl: (0, import_pg_core.text)("public_url"),
       uploadedByUserId: (0, import_pg_core.integer)("uploaded_by_user_id").references(() => users.id, {
         onDelete: "set null"
       }),
@@ -2197,7 +2197,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   const hasMissingPoPriority = !poCols.has("priority");
   const hasMissingPoMessages = !existingTables.has("po_messages");
   const hasMissingExpenses = !existingTables.has("expense_categories") || !existingTables.has("expenses") || !existingTables.has("expense_attachments") || !existingTables.has("expense_messages") || !ucCols.has("expense_approver_user_id");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses) {
+  let hasNonNullableExpensePublicUrl = false;
+  if (!hasMissingExpenses) {
+    try {
+      const nullRes = await pool.query(
+        `SELECT is_nullable
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'expense_attachments'
+           AND column_name = 'public_url'
+         LIMIT 1`
+      );
+      hasNonNullableExpensePublicUrl = nullRes.rows[0]?.is_nullable === "NO";
+    } catch {
+    }
+  }
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2373,12 +2388,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlExpenses);
     }
+    if (hasMissingExpenses || hasNonNullableExpensePublicUrl) {
+      const sqlExpPrivate = await readMigrationSqlFile("026_expense_attachments_private.sql");
+      if (!sqlExpPrivate) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 026_expense_attachments_private.sql belum diterapkan di database. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlExpPrivate);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -3013,13 +3038,21 @@ async function runFastSchemaProbe() {
            WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
              AND a.attname = 'date_format' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS user_prefs_ready`,
+       ) AS user_prefs_ready,
+       NOT EXISTS (
+         SELECT 1 FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relname = 'expense_attachments'
+           AND a.attname = 'public_url' AND a.attnum > 0 AND NOT a.attisdropped
+           AND a.attnotnull = true
+       ) AS expense_attachments_private_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
   return {
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
-    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
+    allColumnsPresent: (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT && (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT && Boolean(row?.expense_attachments_private_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready)
@@ -10230,6 +10263,15 @@ var requireAdmin = (req, res, next) => {
 var import_node_crypto2 = __toESM(require("node:crypto"), 1);
 var MAX_LOGO_BYTES = 2 * 1024 * 1024;
 var MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+var DEFAULT_LOGO_BUCKET = "company-logos";
+var DEFAULT_EXPENSE_BUCKET = "expense-receipts";
+var ALLOWED_RECEIPT_MIMES = [
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp"
+];
+var ensuredPrivateBuckets = /* @__PURE__ */ new Set();
 var StorageUploadError = class extends Error {
   constructor(code, status, message) {
     super(message);
@@ -10245,10 +10287,9 @@ function cleanEnv(val) {
   }
   return trimmed;
 }
-function resolveSupabaseStorageConfig() {
+function resolveSupabaseBaseConfig(bucket) {
   const rawUrl = cleanEnv(process.env.SUPABASE_URL) || cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const serviceRoleKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY) || cleanEnv(process.env.SUPABASE_SECRET_KEY);
-  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || "company-logos";
   if (!rawUrl || !serviceRoleKey) {
     return null;
   }
@@ -10267,13 +10308,21 @@ function resolveSupabaseStorageConfig() {
     bucket
   };
 }
+function resolveSupabaseStorageConfig() {
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || DEFAULT_LOGO_BUCKET;
+  return resolveSupabaseBaseConfig(bucket);
+}
 function getSupabaseStorageStatus() {
   const cfg = resolveSupabaseStorageConfig();
-  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || "company-logos";
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || DEFAULT_LOGO_BUCKET;
   return {
     configured: Boolean(cfg),
     bucket: cfg?.bucket || bucket
   };
+}
+function resolveSupabaseExpenseStorageConfig() {
+  const bucket = cleanEnv(process.env.SUPABASE_EXPENSE_BUCKET) || DEFAULT_EXPENSE_BUCKET;
+  return resolveSupabaseBaseConfig(bucket);
 }
 function detectAllowedLogoImage(buffer, declaredMime) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -10398,8 +10447,107 @@ function detectAllowedReceiptFile(buffer, declaredMime) {
     `Format file${hint} tidak didukung. Gunakan PDF, PNG, JPG/JPEG, atau WEBP (maks 5MB).`
   );
 }
+function validateExpenseObjectPath(objectPath) {
+  const clean = String(objectPath || "").trim();
+  if (!clean || clean.startsWith("/") || clean.includes("\\") || /[\u0000-\u001F\u007F]/.test(clean)) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      400,
+      "Path lampiran struk tidak valid."
+    );
+  }
+  const segments = clean.split("/");
+  if (segments[0] !== "expenses" || segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      400,
+      "Path lampiran struk di luar direktori yang diizinkan."
+    );
+  }
+  return segments.map((seg) => encodeURIComponent(seg)).join("/");
+}
+async function ensurePrivateExpenseBucket(cfg) {
+  const cacheKey = `${cfg.supabaseUrl}|${cfg.bucket}`;
+  if (ensuredPrivateBuckets.has(cacheKey)) {
+    return;
+  }
+  const encodedBucket = encodeURIComponent(cfg.bucket);
+  const getResp = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket/${encodedBucket}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey
+    }
+  });
+  if (getResp.ok) {
+    const info = await getResp.json().catch(() => null);
+    if (info && info.public === true) {
+      throw new StorageUploadError(
+        "BUCKET_NOT_PRIVATE",
+        503,
+        `Bucket Supabase Storage "${cfg.bucket}" bersifat publik. Ubah menjadi privat di Supabase Dashboard \u2192 Storage atau arahkan SUPABASE_EXPENSE_BUCKET ke bucket privat.`
+      );
+    }
+    ensuredPrivateBuckets.add(cacheKey);
+    return;
+  }
+  const getErrText = await getResp.text().catch(() => "");
+  const isMissing = getResp.status === 404 || getErrText.toLowerCase().includes("not found") || getErrText.toLowerCase().includes("does not exist");
+  if (!isMissing) {
+    throw new StorageUploadError(
+      "BUCKET_NOT_FOUND",
+      503,
+      `Bucket privat Supabase Storage "${cfg.bucket}" belum dapat diakses (${getResp.status}). Pastikan bucket privat "${cfg.bucket}" sudah dibuat di Supabase Dashboard \u2192 Storage.`
+    );
+  }
+  const createResp = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      id: cfg.bucket,
+      name: cfg.bucket,
+      public: false,
+      file_size_limit: MAX_RECEIPT_BYTES,
+      allowed_mime_types: [...ALLOWED_RECEIPT_MIMES]
+    })
+  });
+  if (!createResp.ok) {
+    const createErrText = await createResp.text().catch(() => "");
+    if (createResp.status === 409 || createErrText.toLowerCase().includes("already exists")) {
+      const recheck = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket/${encodedBucket}`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${cfg.serviceRoleKey}`,
+          apikey: cfg.serviceRoleKey
+        }
+      });
+      if (recheck.ok) {
+        const info = await recheck.json().catch(() => null);
+        if (info && info.public === true) {
+          throw new StorageUploadError(
+            "BUCKET_NOT_PRIVATE",
+            503,
+            `Bucket Supabase Storage "${cfg.bucket}" bersifat publik. Ubah menjadi privat terlebih dahulu.`
+          );
+        }
+        ensuredPrivateBuckets.add(cacheKey);
+        return;
+      }
+    }
+    throw new StorageUploadError(
+      "BUCKET_NOT_FOUND",
+      503,
+      `Bucket privat Supabase Storage "${cfg.bucket}" belum dibuat dan gagal dibuat otomatis (${createResp.status}). Buat bucket privat bernama "${cfg.bucket}" di Supabase Dashboard \u2192 Storage.`
+    );
+  }
+  ensuredPrivateBuckets.add(cacheKey);
+}
 async function uploadExpenseReceiptToSupabase(companyId, expenseId, fileBuffer, originalFileName, declaredMime) {
-  const cfg = resolveSupabaseStorageConfig();
+  const cfg = resolveSupabaseExpenseStorageConfig();
   if (!cfg) {
     throw new StorageUploadError(
       "STORAGE_NOT_CONFIGURED",
@@ -10408,10 +10556,11 @@ async function uploadExpenseReceiptToSupabase(companyId, expenseId, fileBuffer, 
     );
   }
   const detected = detectAllowedReceiptFile(fileBuffer, declaredMime);
+  await ensurePrivateExpenseBucket(cfg);
   const safeCompanyId = Math.max(1, Math.floor(companyId));
   const safeExpenseId = Math.max(1, Math.floor(expenseId));
   const objectPath = `expenses/${safeCompanyId}/${safeExpenseId}/${import_node_crypto2.default.randomUUID()}.${detected.ext}`;
-  const encodedPath = objectPath.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  const encodedPath = validateExpenseObjectPath(objectPath);
   const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
   const resp = await fetch(uploadUrl, {
     method: "POST",
@@ -10420,22 +10569,29 @@ async function uploadExpenseReceiptToSupabase(companyId, expenseId, fileBuffer, 
       apikey: cfg.serviceRoleKey,
       "Content-Type": detected.mime,
       "x-upsert": "false",
-      "cache-control": "3600"
+      "cache-control": "private, max-age=0"
     },
     body: new Uint8Array(fileBuffer)
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
+    const lower = errText.toLowerCase();
+    if (lower.includes("bucket") && lower.includes("not found")) {
+      ensuredPrivateBuckets.delete(`${cfg.supabaseUrl}|${cfg.bucket}`);
+      throw new StorageUploadError(
+        "BUCKET_NOT_FOUND",
+        503,
+        `Bucket privat Supabase Storage "${cfg.bucket}" belum dibuat. Buat bucket privat bernama "${cfg.bucket}" di Supabase Dashboard \u2192 Storage.`
+      );
+    }
     throw new StorageUploadError(
       "STORAGE_UPLOAD_FAILED",
       502,
       `Gagal mengunggah lampiran ke Supabase Storage (${resp.status}): ${errText || resp.statusText}`
     );
   }
-  const publicUrl = `${cfg.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
   const cleanName = String(originalFileName || `struk.${detected.ext}`).replace(/[\r\n/\\]/g, "_").trim().slice(0, 180) || `struk.${detected.ext}`;
   return {
-    publicUrl,
     objectPath,
     bucket: cfg.bucket,
     mimeType: detected.mime,
@@ -10443,10 +10599,63 @@ async function uploadExpenseReceiptToSupabase(companyId, expenseId, fileBuffer, 
     fileName: cleanName
   };
 }
+async function createExpenseReceiptSignedUrl(bucket, objectPath, expiresInSeconds = 300) {
+  const cfg = resolveSupabaseExpenseStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      "STORAGE_NOT_CONFIGURED",
+      503,
+      "Supabase Storage belum dikonfigurasi pada server."
+    );
+  }
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
+  const encodedPath = validateExpenseObjectPath(objectPath);
+  const safeExpiresIn = Math.max(60, Math.min(300, Math.floor(expiresInSeconds) || 300));
+  const signEndpoint = `${cfg.supabaseUrl}/storage/v1/object/sign/${encodeURIComponent(targetBucket)}/${encodedPath}`;
+  const resp = await fetch(signEndpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ expiresIn: safeExpiresIn })
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    const lower = errText.toLowerCase();
+    if (lower.includes("bucket") && lower.includes("not found")) {
+      throw new StorageUploadError(
+        "BUCKET_NOT_FOUND",
+        503,
+        `Bucket privat Supabase Storage "${targetBucket}" tidak ditemukan.`
+      );
+    }
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      502,
+      `Gagal membuat tautan akses sementara struk (${resp.status}).`
+    );
+  }
+  const data = await resp.json().catch(() => null);
+  const rawSigned = data?.signedURL || data?.signedUrl || "";
+  if (!rawSigned) {
+    throw new StorageUploadError(
+      "SIGNED_URL_FAILED",
+      502,
+      "Supabase Storage tidak mengembalikan tautan akses sementara."
+    );
+  }
+  const fullSignedUrl = /^https?:\/\//i.test(rawSigned) ? rawSigned : `${cfg.supabaseUrl}/storage/v1${rawSigned.startsWith("/") ? "" : "/"}${rawSigned}`;
+  return {
+    signedUrl: fullSignedUrl,
+    expiresIn: safeExpiresIn
+  };
+}
 async function deleteExpenseReceiptFromSupabase(bucket, objectPath) {
-  const cfg = resolveSupabaseStorageConfig();
+  const cfg = resolveSupabaseExpenseStorageConfig();
   if (!cfg || !objectPath) return;
-  const targetBucket = bucket || cfg.bucket;
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
   await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(targetBucket)}`, {
     method: "DELETE",
     headers: {
@@ -11707,6 +11916,69 @@ async function splitExpenseInTx(tx, actor, expenseId, lines) {
     children: createdChildren
   };
 }
+function toSafeAttachmentDto(att) {
+  return {
+    id: att.id,
+    companyId: att.companyId,
+    expenseId: att.expenseId,
+    fileName: att.fileName,
+    mimeType: att.mimeType,
+    fileSize: att.fileSize,
+    storageBucket: att.storageBucket,
+    storagePath: att.storagePath,
+    uploadedByUserId: att.uploadedByUserId,
+    createdAt: att.createdAt
+  };
+}
+async function getExpenseAttachmentSignedUrlInTx(txOrDb, actor, expenseId, attachmentId, expiresInSeconds = 300, signedUrlGenerator = createExpenseReceiptSignedUrl) {
+  const [row] = await txOrDb.select().from(expenses).where((0, import_drizzle_orm7.and)((0, import_drizzle_orm7.eq)(expenses.id, expenseId), (0, import_drizzle_orm7.eq)(expenses.companyId, actor.companyId))).limit(1);
+  if (!row) {
+    throw appError(
+      "err.expenses.notFound",
+      void 0,
+      "Data biaya tidak ditemukan pada perusahaan aktif.",
+      { status: 404 }
+    );
+  }
+  const teamIds = actor.canApproveTeam ? new Set(await getTeamEmployeeIdsForApprover(txOrDb, actor.companyId, actor.userId)) : /* @__PURE__ */ new Set();
+  assertRecordReadAccess(actor, row, teamIds);
+  const [att] = await txOrDb.select().from(expenseAttachments).where(
+    (0, import_drizzle_orm7.and)(
+      (0, import_drizzle_orm7.eq)(expenseAttachments.id, attachmentId),
+      (0, import_drizzle_orm7.eq)(expenseAttachments.expenseId, expenseId),
+      (0, import_drizzle_orm7.eq)(expenseAttachments.companyId, actor.companyId)
+    )
+  ).limit(1);
+  if (!att) {
+    throw appError(
+      "err.expenses.attachmentNotFound",
+      void 0,
+      "Lampiran struk tidak ditemukan.",
+      { status: 404 }
+    );
+  }
+  const expectedPrefix = `expenses/${actor.companyId}/${expenseId}/`;
+  if (!att.storagePath || !att.storagePath.startsWith(expectedPrefix) || att.storagePath.includes("..")) {
+    throw appError(
+      "err.expenses.forbiddenRecord",
+      void 0,
+      "Anda tidak memiliki akses ke lampiran struk ini.",
+      { status: 403 }
+    );
+  }
+  const { signedUrl, expiresIn } = await signedUrlGenerator(
+    att.storageBucket,
+    att.storagePath,
+    expiresInSeconds
+  );
+  return {
+    url: signedUrl,
+    expiresIn,
+    fileName: att.fileName,
+    mimeType: att.mimeType,
+    fileSize: att.fileSize
+  };
+}
 function handleExpenseError(res, error, fallbackCode, fallbackMsg) {
   if (error instanceof AppError) {
     return sendErrorResponse(res, error, error.status ?? 400, fallbackMsg);
@@ -11714,11 +11986,14 @@ function handleExpenseError(res, error, fallbackCode, fallbackMsg) {
   if (error instanceof StorageUploadError) {
     const codeMap = {
       STORAGE_NOT_CONFIGURED: "err.expenses.storageNotConfigured",
+      BUCKET_NOT_FOUND: "err.expenses.bucketNotFound",
+      BUCKET_NOT_PRIVATE: "err.expenses.bucketNotPrivate",
+      SIGNED_URL_FAILED: "err.expenses.signedUrlFailed",
       UNSUPPORTED_RECEIPT_TYPE: "err.expenses.unsupportedAttachmentType",
       FILE_TOO_LARGE: "err.expenses.attachmentTooLarge",
       EMPTY_FILE: "err.expenses.attachmentEmpty"
     };
-    const mappedCode = codeMap[error.code] ?? "err.expenses.attachmentUploadFailed";
+    const mappedCode = codeMap[error.code] ?? fallbackCode;
     return res.status(error.status).json({
       code: mappedCode,
       error: error.message
@@ -12242,7 +12517,7 @@ function createExpensesRouter() {
             employeeName: empMap.get(row.employeeUserId) ?? `User #${row.employeeUserId}`,
             approverName: row.approverUserId ? empMap.get(row.approverUserId) ?? null : null
           },
-          attachments,
+          attachments: attachments.map(toSafeAttachmentDto),
           messages,
           duplicates,
           journalEntry: journalEntry ? { ...journalEntry, items: jeItems } : null,
@@ -12553,9 +12828,8 @@ function createExpensesRouter() {
         if (!id) throw appError("err.expenses.invalidId", void 0, "ID biaya atau kategori tidak valid.", { status: 400 });
         const [row] = await db.select().from(expenses).where((0, import_drizzle_orm7.and)((0, import_drizzle_orm7.eq)(expenses.id, id), (0, import_drizzle_orm7.eq)(expenses.companyId, actor.companyId))).limit(1);
         if (!row) throw appError("err.expenses.notFound", void 0, "Data biaya tidak ditemukan pada perusahaan aktif.", { status: 404 });
-        if (row.employeeUserId !== actor.userId && !canActorSeeAllExpenses(actor) && !actor.canApproveTeam) {
-          throw appError("err.expenses.forbiddenRecord", void 0, "Anda tidak memiliki akses ke klaim biaya ini.", { status: 403 });
-        }
+        const teamIds = actor.canApproveTeam ? new Set(await getTeamEmployeeIdsForApprover(db, actor.companyId, actor.userId)) : /* @__PURE__ */ new Set();
+        assertRecordReadAccess(actor, row, teamIds);
         const rawReq = req;
         const fileBuffer = Buffer.isBuffer(rawReq.body) ? rawReq.body : Buffer.alloc(0);
         const declaredMime = String(req.headers["content-type"] || "");
@@ -12575,7 +12849,7 @@ function createExpensesRouter() {
           fileSize: uploaded.fileSize,
           storageBucket: uploaded.bucket,
           storagePath: uploaded.objectPath,
-          publicUrl: uploaded.publicUrl,
+          publicUrl: null,
           uploadedByUserId: actor.userId
         }).returning();
         await db.insert(expenseMessages).values({
@@ -12586,9 +12860,28 @@ function createExpensesRouter() {
           body: `Melampirkan struk: ${uploaded.fileName}`,
           trackingJson: JSON.stringify({ attachmentId: attachment.id, fileName: uploaded.fileName })
         });
-        return res.status(201).json({ attachment });
+        return res.status(201).json({ attachment: toSafeAttachmentDto(attachment) });
       } catch (error) {
         return handleExpenseError(res, error, "err.expenses.attachmentUploadFailed", "Gagal mengunggah lampiran struk.");
+      }
+    })
+  );
+  router.get(
+    "/:id/attachments/:attachmentId/url",
+    ANY_EXPENSE_READ,
+    withCompanyContext(async (req, res) => {
+      try {
+        const actor = buildActor(req);
+        const id = parsePositiveInt(req.params.id);
+        const attachmentId = parsePositiveInt(req.params.attachmentId);
+        if (!id || !attachmentId) {
+          throw appError("err.expenses.invalidId", void 0, "ID biaya atau kategori tidak valid.", { status: 400 });
+        }
+        const result = await getExpenseAttachmentSignedUrlInTx(db, actor, id, attachmentId, 300);
+        res.setHeader("Cache-Control", "no-store");
+        return res.json(result);
+      } catch (error) {
+        return handleExpenseError(res, error, "err.expenses.signedUrlFailed", "Gagal membuat tautan akses sementara struk.");
       }
     })
   );
@@ -14700,6 +14993,7 @@ var VALID_WORKSPACE_MODULES = /* @__PURE__ */ new Set([
   "quality",
   "shopfloor",
   "invoicing",
+  "expenses",
   "contacts",
   "settings",
   "all"
@@ -14788,7 +15082,7 @@ function resolveWorkspaceDataNeeds(modules, tables) {
     useTables,
     loadedTables: useTables ? validTables : [],
     normalizedModules: useTables ? [] : full ? ["all"] : Array.from(modSet),
-    partners: needTable("partners", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing", "contacts"),
+    partners: needTable("partners", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing", "expenses", "contacts"),
     products: needTable("products", "sales", "purchase", "inventory", "manufacturing", "quality", "shopfloor", "invoicing"),
     stockLots: needTable("stockLots", "purchase", "inventory", "manufacturing", "quality", "invoicing"),
     boms: needTable("boms", "sales", "inventory", "manufacturing", "quality", "shopfloor"),
@@ -14807,10 +15101,10 @@ function resolveWorkspaceDataNeeds(modules, tables) {
     clientMaterialReceipts: needTable("clientMaterialReceipts", "sales", "purchase", "inventory", "manufacturing", "quality"),
     invoices: needTable("invoices", "sales", "purchase", "invoicing", "manufacturing"),
     invoiceLines: needTable("invoiceLines", "sales", "purchase", "invoicing", "manufacturing"),
-    accounts: needTable("accounts", "sales", "purchase", "inventory", "manufacturing", "invoicing"),
-    registeredUsers: needTable("registeredUsers", "home", "settings", "manufacturing"),
+    accounts: needTable("accounts", "sales", "purchase", "inventory", "manufacturing", "invoicing", "expenses"),
+    registeredUsers: needTable("registeredUsers", "home", "settings", "manufacturing", "expenses"),
     userCompanyMatrix: needTable("userCompanyMatrix", "settings"),
-    workspaceMembers: needTable("workspaceMembers", "settings", "manufacturing"),
+    workspaceMembers: needTable("workspaceMembers", "settings", "manufacturing", "expenses"),
     externalIntegrations: needTable("externalIntegrations", "settings", "quality"),
     quality: needTable("quality", "quality"),
     purchaseRequests: needTable("purchaseRequests", "purchase", "manufacturing"),
@@ -14841,8 +15135,8 @@ function resolveWorkspaceDataNeeds(modules, tables) {
     rejectRecords: needTable("rejectRecords", "purchase", "inventory"),
     vendorReturns: needTable("vendorReturns", "purchase", "inventory"),
     vendorReturnLines: needTable("vendorReturnLines", "purchase", "inventory"),
-    journals: needTable("journals", "invoicing"),
-    taxConfigurations: needTable("taxConfigurations", "invoicing"),
+    journals: needTable("journals", "invoicing", "expenses"),
+    taxConfigurations: needTable("taxConfigurations", "invoicing", "expenses"),
     fiscalPeriods: needTable("fiscalPeriods", "invoicing"),
     bankAccounts: needTable("bankAccounts", "invoicing"),
     accountingConfig: needTable("accountingConfig", "invoicing"),

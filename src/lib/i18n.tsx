@@ -8265,6 +8265,18 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Penyimpanan file (Supabase Storage) belum dikonfigurasi pada server.',
     en: 'File storage (Supabase Storage) is not configured on the server.',
   },
+  'err.expenses.bucketNotFound': {
+    id: 'Bucket privat penyimpanan struk (expense-receipts) belum dibuat di Supabase Storage.',
+    en: 'Private receipt storage bucket (expense-receipts) has not been created in Supabase Storage.',
+  },
+  'err.expenses.bucketNotPrivate': {
+    id: 'Bucket penyimpanan struk wajib bersifat privat, bukan publik.',
+    en: 'The receipt storage bucket must be private, not public.',
+  },
+  'err.expenses.signedUrlFailed': {
+    id: 'Gagal membuat tautan akses sementara untuk melihat struk.',
+    en: 'Failed to generate a temporary link to view this receipt.',
+  },
   'err.expenses.unsupportedAttachmentType': {
     id: 'Format file lampiran tidak didukung. Gunakan PDF, PNG, JPG, atau WEBP.',
     en: 'Unsupported attachment format. Use PDF, PNG, JPG, or WEBP.',
@@ -8416,6 +8428,12 @@ export const ERP_I18N: I18nDictionary = {
   'expenses.receipt.deleteConfirm': { id: 'Hapus lampiran struk "{name}"?', en: 'Delete receipt attachment "{name}"?' },
   'expenses.receipt.typeInvalid': { id: 'Format file "{name}" tidak didukung. Gunakan PDF, PNG, JPG, atau WEBP.', en: 'File format for "{name}" is not supported. Use PDF, PNG, JPG, or WEBP.' },
   'expenses.receipt.tooLarge': { id: 'Ukuran file "{name}" melebihi batas 5MB.', en: 'File "{name}" exceeds the 5MB limit.' },
+  'expenses.receipt.previewBtn': { id: 'Lihat Struk', en: 'View Receipt' },
+  'expenses.receipt.previewTitle': { id: 'Pratinjau Struk', en: 'Receipt Preview' },
+  'expenses.receipt.loadingUrl': { id: 'Memuat tautan aman...', en: 'Loading secure link...' },
+  'expenses.receipt.signedExpiryHint': { id: 'Tautan privat ini berlaku selama 5 menit.', en: 'This private link expires in 5 minutes.' },
+  'expenses.receipt.openNewTab': { id: 'Buka di Tab Baru', en: 'Open in New Tab' },
+  'expenses.receipt.closePreview': { id: 'Tutup Pratinjau', en: 'Close Preview' },
   'expenses.modal.refuseTitle': { id: 'Alasan Penolakan Klaim', en: 'Refusal Reason' },
   'expenses.modal.refuseDesc': { id: 'Masukkan alasan penolakan untuk klaim {number}. Alasan wajib diisi.', en: 'Enter the refusal reason for {number}. A reason is required.' },
   'expenses.modal.refuseLabel': { id: 'Alasan Penolakan', en: 'Reason' },

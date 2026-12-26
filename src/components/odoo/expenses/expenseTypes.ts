@@ -138,7 +138,6 @@ export interface ExpenseAttachmentRow {
   fileSize: number;
   storageBucket: string;
   storagePath: string;
-  publicUrl: string;
   uploadedByUserId: number;
   createdAt: string;
 }

@@ -1856,7 +1856,7 @@ export const expenseAttachments = pgTable('expense_attachments', {
   fileSize: integer('file_size').notNull().default(0),
   storageBucket: text('storage_bucket').notNull(),
   storagePath: text('storage_path').notNull(),
-  publicUrl: text('public_url').notNull(),
+  publicUrl: text('public_url'),
   uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),

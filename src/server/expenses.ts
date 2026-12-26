@@ -36,6 +36,7 @@ import {
   withCompanyContext,
 } from '../middleware/auth.ts';
 import {
+  createExpenseReceiptSignedUrl,
   deleteExpenseReceiptFromSupabase,
   StorageUploadError,
   uploadExpenseReceiptToSupabase,
@@ -1810,18 +1811,134 @@ export async function splitExpenseInTx(
   };
 }
 
-function handleExpenseError(res: Response, error: unknown, fallbackCode: 'err.expenses.fetchFailed' | 'err.expenses.saveFailed' | 'err.expenses.postFailed' | 'err.expenses.payFailed' | 'err.expenses.attachmentUploadFailed', fallbackMsg: string) {
+function toSafeAttachmentDto(att: typeof expenseAttachments.$inferSelect) {
+  return {
+    id: att.id,
+    companyId: att.companyId,
+    expenseId: att.expenseId,
+    fileName: att.fileName,
+    mimeType: att.mimeType,
+    fileSize: att.fileSize,
+    storageBucket: att.storageBucket,
+    storagePath: att.storagePath,
+    uploadedByUserId: att.uploadedByUserId,
+    createdAt: att.createdAt,
+  };
+}
+
+/**
+ * Resolves a short-lived signed URL (default 5 min) for a private expense receipt attachment.
+ * Enforces company scoping, record access (owner / assigned or team approver / post / pay / configure / admin),
+ * and path confinement under `expenses/{companyId}/{expenseId}/`.
+ */
+export async function getExpenseAttachmentSignedUrlInTx(
+  txOrDb: DbOrTx,
+  actor: ExpenseActor,
+  expenseId: number,
+  attachmentId: number,
+  expiresInSeconds = 300,
+  signedUrlGenerator: (
+    bucket: string,
+    objectPath: string,
+    expiresIn: number
+  ) => Promise<{ signedUrl: string; expiresIn: number }> = createExpenseReceiptSignedUrl
+): Promise<{
+  url: string;
+  expiresIn: number;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+}> {
+  const [row] = await txOrDb
+    .select()
+    .from(expenses)
+    .where(and(eq(expenses.id, expenseId), eq(expenses.companyId, actor.companyId)))
+    .limit(1);
+  if (!row) {
+    throw appError(
+      'err.expenses.notFound',
+      undefined,
+      'Data biaya tidak ditemukan pada perusahaan aktif.',
+      { status: 404 }
+    );
+  }
+
+  const teamIds = actor.canApproveTeam
+    ? new Set(await getTeamEmployeeIdsForApprover(txOrDb, actor.companyId, actor.userId))
+    : new Set<number>();
+  assertRecordReadAccess(actor, row, teamIds);
+
+  const [att] = await txOrDb
+    .select()
+    .from(expenseAttachments)
+    .where(
+      and(
+        eq(expenseAttachments.id, attachmentId),
+        eq(expenseAttachments.expenseId, expenseId),
+        eq(expenseAttachments.companyId, actor.companyId)
+      )
+    )
+    .limit(1);
+  if (!att) {
+    throw appError(
+      'err.expenses.attachmentNotFound',
+      undefined,
+      'Lampiran struk tidak ditemukan.',
+      { status: 404 }
+    );
+  }
+
+  const expectedPrefix = `expenses/${actor.companyId}/${expenseId}/`;
+  if (!att.storagePath || !att.storagePath.startsWith(expectedPrefix) || att.storagePath.includes('..')) {
+    throw appError(
+      'err.expenses.forbiddenRecord',
+      undefined,
+      'Anda tidak memiliki akses ke lampiran struk ini.',
+      { status: 403 }
+    );
+  }
+
+  const { signedUrl, expiresIn } = await signedUrlGenerator(
+    att.storageBucket,
+    att.storagePath,
+    expiresInSeconds
+  );
+
+  return {
+    url: signedUrl,
+    expiresIn,
+    fileName: att.fileName,
+    mimeType: att.mimeType,
+    fileSize: att.fileSize,
+  };
+}
+
+function handleExpenseError(
+  res: Response,
+  error: unknown,
+  fallbackCode:
+    | 'err.expenses.fetchFailed'
+    | 'err.expenses.saveFailed'
+    | 'err.expenses.postFailed'
+    | 'err.expenses.payFailed'
+    | 'err.expenses.attachmentUploadFailed'
+    | 'err.expenses.signedUrlFailed',
+  fallbackMsg: string
+) {
   if (error instanceof AppError) {
     return sendErrorResponse(res, error, error.status ?? 400, fallbackMsg);
   }
   if (error instanceof StorageUploadError) {
     const codeMap: Record<string, string> = {
       STORAGE_NOT_CONFIGURED: 'err.expenses.storageNotConfigured',
+      BUCKET_NOT_FOUND: 'err.expenses.bucketNotFound',
+      BUCKET_NOT_PRIVATE: 'err.expenses.bucketNotPrivate',
+      SIGNED_URL_FAILED: 'err.expenses.signedUrlFailed',
       UNSUPPORTED_RECEIPT_TYPE: 'err.expenses.unsupportedAttachmentType',
       FILE_TOO_LARGE: 'err.expenses.attachmentTooLarge',
       EMPTY_FILE: 'err.expenses.attachmentEmpty',
     };
-    const mappedCode = codeMap[error.code] ?? 'err.expenses.attachmentUploadFailed';
+    const mappedCode = codeMap[error.code] ?? fallbackCode;
     return res.status(error.status).json({
       code: mappedCode,
       error: error.message,
@@ -2595,7 +2712,7 @@ export function createExpensesRouter(): Router {
             employeeName: empMap.get(row.employeeUserId) ?? `User #${row.employeeUserId}`,
             approverName: row.approverUserId ? empMap.get(row.approverUserId) ?? null : null,
           },
-          attachments,
+          attachments: attachments.map(toSafeAttachmentDto),
           messages,
           duplicates,
           journalEntry: journalEntry ? { ...journalEntry, items: jeItems } : null,
@@ -2986,7 +3103,7 @@ export function createExpensesRouter(): Router {
   );
 
   // --------------------------------------------------------------------------
-  // RECEIPT ATTACHMENTS (multi-file upload to Supabase Storage)
+  // RECEIPT ATTACHMENTS (private Supabase Storage bucket + signed URLs)
   // --------------------------------------------------------------------------
   router.post(
     '/:id/attachments',
@@ -3007,9 +3124,10 @@ export function createExpensesRouter(): Router {
           .where(and(eq(expenses.id, id), eq(expenses.companyId, actor.companyId)))
           .limit(1);
         if (!row) throw appError('err.expenses.notFound', undefined, 'Data biaya tidak ditemukan pada perusahaan aktif.', { status: 404 });
-        if (row.employeeUserId !== actor.userId && !canActorSeeAllExpenses(actor) && !actor.canApproveTeam) {
-          throw appError('err.expenses.forbiddenRecord', undefined, 'Anda tidak memiliki akses ke klaim biaya ini.', { status: 403 });
-        }
+        const teamIds = actor.canApproveTeam
+          ? new Set(await getTeamEmployeeIdsForApprover(db, actor.companyId, actor.userId))
+          : new Set<number>();
+        assertRecordReadAccess(actor, row, teamIds);
 
         const rawReq = req as Request;
         const fileBuffer = Buffer.isBuffer(rawReq.body) ? rawReq.body : Buffer.alloc(0);
@@ -3034,7 +3152,7 @@ export function createExpensesRouter(): Router {
             fileSize: uploaded.fileSize,
             storageBucket: uploaded.bucket,
             storagePath: uploaded.objectPath,
-            publicUrl: uploaded.publicUrl,
+            publicUrl: null,
             uploadedByUserId: actor.userId,
           })
           .returning();
@@ -3048,9 +3166,30 @@ export function createExpensesRouter(): Router {
           trackingJson: JSON.stringify({ attachmentId: attachment.id, fileName: uploaded.fileName }),
         });
 
-        return res.status(201).json({ attachment });
+        return res.status(201).json({ attachment: toSafeAttachmentDto(attachment) });
       } catch (error) {
         return handleExpenseError(res, error, 'err.expenses.attachmentUploadFailed', 'Gagal mengunggah lampiran struk.');
+      }
+    })
+  );
+
+  router.get(
+    '/:id/attachments/:attachmentId/url',
+    ANY_EXPENSE_READ,
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const actor = buildActor(req);
+        const id = parsePositiveInt(req.params.id);
+        const attachmentId = parsePositiveInt(req.params.attachmentId);
+        if (!id || !attachmentId) {
+          throw appError('err.expenses.invalidId', undefined, 'ID biaya atau kategori tidak valid.', { status: 400 });
+        }
+
+        const result = await getExpenseAttachmentSignedUrlInTx(db, actor, id, attachmentId, 300);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleExpenseError(res, error, 'err.expenses.signedUrlFailed', 'Gagal membuat tautan akses sementara struk.');
       }
     })
   );

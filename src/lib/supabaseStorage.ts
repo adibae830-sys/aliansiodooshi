@@ -2,6 +2,16 @@ import crypto from 'node:crypto';
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2MB
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5MB
+const DEFAULT_LOGO_BUCKET = 'company-logos';
+const DEFAULT_EXPENSE_BUCKET = 'expense-receipts';
+const ALLOWED_RECEIPT_MIMES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+] as const;
+
+const ensuredPrivateBuckets = new Set<string>();
 
 export class StorageUploadError extends Error {
   status: number;
@@ -32,11 +42,10 @@ function cleanEnv(val?: string): string {
   return trimmed;
 }
 
-export function resolveSupabaseStorageConfig(): SupabaseStorageConfig | null {
+function resolveSupabaseBaseConfig(bucket: string): SupabaseStorageConfig | null {
   const rawUrl = cleanEnv(process.env.SUPABASE_URL) || cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const serviceRoleKey =
     cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY) || cleanEnv(process.env.SUPABASE_SECRET_KEY);
-  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || 'company-logos';
 
   if (!rawUrl || !serviceRoleKey) {
     return null;
@@ -59,9 +68,28 @@ export function resolveSupabaseStorageConfig(): SupabaseStorageConfig | null {
   };
 }
 
+export function resolveSupabaseStorageConfig(): SupabaseStorageConfig | null {
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || DEFAULT_LOGO_BUCKET;
+  return resolveSupabaseBaseConfig(bucket);
+}
+
 export function getSupabaseStorageStatus(): { configured: boolean; bucket: string } {
   const cfg = resolveSupabaseStorageConfig();
-  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || 'company-logos';
+  const bucket = cleanEnv(process.env.SUPABASE_STORAGE_BUCKET) || DEFAULT_LOGO_BUCKET;
+  return {
+    configured: Boolean(cfg),
+    bucket: cfg?.bucket || bucket,
+  };
+}
+
+export function resolveSupabaseExpenseStorageConfig(): SupabaseStorageConfig | null {
+  const bucket = cleanEnv(process.env.SUPABASE_EXPENSE_BUCKET) || DEFAULT_EXPENSE_BUCKET;
+  return resolveSupabaseBaseConfig(bucket);
+}
+
+export function getSupabaseExpenseStorageStatus(): { configured: boolean; bucket: string } {
+  const cfg = resolveSupabaseExpenseStorageConfig();
+  const bucket = cleanEnv(process.env.SUPABASE_EXPENSE_BUCKET) || DEFAULT_EXPENSE_BUCKET;
   return {
     configured: Boolean(cfg),
     bucket: cfg?.bucket || bucket,
@@ -264,6 +292,133 @@ export function detectAllowedReceiptFile(
   );
 }
 
+function validateExpenseObjectPath(objectPath: string): string {
+  const clean = String(objectPath || '').trim();
+  if (
+    !clean ||
+    clean.startsWith('/') ||
+    clean.includes('\\') ||
+    /[\u0000-\u001F\u007F]/.test(clean)
+  ) {
+    throw new StorageUploadError(
+      'SIGNED_URL_FAILED',
+      400,
+      'Path lampiran struk tidak valid.'
+    );
+  }
+  const segments = clean.split('/');
+  if (
+    segments[0] !== 'expenses' ||
+    segments.some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    throw new StorageUploadError(
+      'SIGNED_URL_FAILED',
+      400,
+      'Path lampiran struk di luar direktori yang diizinkan.'
+    );
+  }
+  return segments.map((seg) => encodeURIComponent(seg)).join('/');
+}
+
+/**
+ * Ensures the dedicated expense receipts bucket exists and is strictly PRIVATE.
+ * Automatically creates a private bucket (public: false) if it does not yet exist.
+ * Refuses to store receipts in a public bucket.
+ */
+export async function ensurePrivateExpenseBucket(
+  cfg: SupabaseStorageConfig
+): Promise<void> {
+  const cacheKey = `${cfg.supabaseUrl}|${cfg.bucket}`;
+  if (ensuredPrivateBuckets.has(cacheKey)) {
+    return;
+  }
+
+  const encodedBucket = encodeURIComponent(cfg.bucket);
+  const getResp = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket/${encodedBucket}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+    },
+  });
+
+  if (getResp.ok) {
+    const info = (await getResp.json().catch(() => null)) as { public?: boolean } | null;
+    if (info && info.public === true) {
+      throw new StorageUploadError(
+        'BUCKET_NOT_PRIVATE',
+        503,
+        `Bucket Supabase Storage "${cfg.bucket}" bersifat publik. Ubah menjadi privat di Supabase Dashboard → Storage atau arahkan SUPABASE_EXPENSE_BUCKET ke bucket privat.`
+      );
+    }
+    ensuredPrivateBuckets.add(cacheKey);
+    return;
+  }
+
+  const getErrText = await getResp.text().catch(() => '');
+  const isMissing =
+    getResp.status === 404 ||
+    getErrText.toLowerCase().includes('not found') ||
+    getErrText.toLowerCase().includes('does not exist');
+
+  if (!isMissing) {
+    throw new StorageUploadError(
+      'BUCKET_NOT_FOUND',
+      503,
+      `Bucket privat Supabase Storage "${cfg.bucket}" belum dapat diakses (${getResp.status}). Pastikan bucket privat "${cfg.bucket}" sudah dibuat di Supabase Dashboard → Storage.`
+    );
+  }
+
+  const createResp = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      id: cfg.bucket,
+      name: cfg.bucket,
+      public: false,
+      file_size_limit: MAX_RECEIPT_BYTES,
+      allowed_mime_types: [...ALLOWED_RECEIPT_MIMES],
+    }),
+  });
+
+  if (!createResp.ok) {
+    const createErrText = await createResp.text().catch(() => '');
+    // Handle benign race where another request created the bucket concurrently
+    if (createResp.status === 409 || createErrText.toLowerCase().includes('already exists')) {
+      const recheck = await fetch(`${cfg.supabaseUrl}/storage/v1/bucket/${encodedBucket}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${cfg.serviceRoleKey}`,
+          apikey: cfg.serviceRoleKey,
+        },
+      });
+      if (recheck.ok) {
+        const info = (await recheck.json().catch(() => null)) as { public?: boolean } | null;
+        if (info && info.public === true) {
+          throw new StorageUploadError(
+            'BUCKET_NOT_PRIVATE',
+            503,
+            `Bucket Supabase Storage "${cfg.bucket}" bersifat publik. Ubah menjadi privat terlebih dahulu.`
+          );
+        }
+        ensuredPrivateBuckets.add(cacheKey);
+        return;
+      }
+    }
+    throw new StorageUploadError(
+      'BUCKET_NOT_FOUND',
+      503,
+      `Bucket privat Supabase Storage "${cfg.bucket}" belum dibuat dan gagal dibuat otomatis (${createResp.status}). Buat bucket privat bernama "${cfg.bucket}" di Supabase Dashboard → Storage.`
+    );
+  }
+
+  ensuredPrivateBuckets.add(cacheKey);
+}
+
 export async function uploadExpenseReceiptToSupabase(
   companyId: number,
   expenseId: number,
@@ -271,14 +426,13 @@ export async function uploadExpenseReceiptToSupabase(
   originalFileName?: string,
   declaredMime?: string
 ): Promise<{
-  publicUrl: string;
   objectPath: string;
   bucket: string;
   mimeType: string;
   fileSize: number;
   fileName: string;
 }> {
-  const cfg = resolveSupabaseStorageConfig();
+  const cfg = resolveSupabaseExpenseStorageConfig();
   if (!cfg) {
     throw new StorageUploadError(
       'STORAGE_NOT_CONFIGURED',
@@ -287,14 +441,14 @@ export async function uploadExpenseReceiptToSupabase(
     );
   }
 
+  // Strictly validate receipt magic bytes & 5MB size before touching storage
   const detected = detectAllowedReceiptFile(fileBuffer, declaredMime);
+  await ensurePrivateExpenseBucket(cfg);
+
   const safeCompanyId = Math.max(1, Math.floor(companyId));
   const safeExpenseId = Math.max(1, Math.floor(expenseId));
   const objectPath = `expenses/${safeCompanyId}/${safeExpenseId}/${crypto.randomUUID()}.${detected.ext}`;
-  const encodedPath = objectPath
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
+  const encodedPath = validateExpenseObjectPath(objectPath);
 
   const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
   const resp = await fetch(uploadUrl, {
@@ -304,13 +458,22 @@ export async function uploadExpenseReceiptToSupabase(
       apikey: cfg.serviceRoleKey,
       'Content-Type': detected.mime,
       'x-upsert': 'false',
-      'cache-control': '3600',
+      'cache-control': 'private, max-age=0',
     },
     body: new Uint8Array(fileBuffer),
   });
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
+    const lower = errText.toLowerCase();
+    if (lower.includes('bucket') && lower.includes('not found')) {
+      ensuredPrivateBuckets.delete(`${cfg.supabaseUrl}|${cfg.bucket}`);
+      throw new StorageUploadError(
+        'BUCKET_NOT_FOUND',
+        503,
+        `Bucket privat Supabase Storage "${cfg.bucket}" belum dibuat. Buat bucket privat bernama "${cfg.bucket}" di Supabase Dashboard → Storage.`
+      );
+    }
     throw new StorageUploadError(
       'STORAGE_UPLOAD_FAILED',
       502,
@@ -318,14 +481,12 @@ export async function uploadExpenseReceiptToSupabase(
     );
   }
 
-  const publicUrl = `${cfg.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
   const cleanName = String(originalFileName || `struk.${detected.ext}`)
     .replace(/[\r\n/\\]/g, '_')
     .trim()
     .slice(0, 180) || `struk.${detected.ext}`;
 
   return {
-    publicUrl,
     objectPath,
     bucket: cfg.bucket,
     mimeType: detected.mime,
@@ -334,13 +495,82 @@ export async function uploadExpenseReceiptToSupabase(
   };
 }
 
+export async function createExpenseReceiptSignedUrl(
+  bucket: string,
+  objectPath: string,
+  expiresInSeconds = 300
+): Promise<{ signedUrl: string; expiresIn: number }> {
+  const cfg = resolveSupabaseExpenseStorageConfig();
+  if (!cfg) {
+    throw new StorageUploadError(
+      'STORAGE_NOT_CONFIGURED',
+      503,
+      'Supabase Storage belum dikonfigurasi pada server.'
+    );
+  }
+
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
+  const encodedPath = validateExpenseObjectPath(objectPath);
+  const safeExpiresIn = Math.max(60, Math.min(300, Math.floor(expiresInSeconds) || 300));
+
+  const signEndpoint = `${cfg.supabaseUrl}/storage/v1/object/sign/${encodeURIComponent(targetBucket)}/${encodedPath}`;
+  const resp = await fetch(signEndpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.serviceRoleKey}`,
+      apikey: cfg.serviceRoleKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ expiresIn: safeExpiresIn }),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    const lower = errText.toLowerCase();
+    if (lower.includes('bucket') && lower.includes('not found')) {
+      throw new StorageUploadError(
+        'BUCKET_NOT_FOUND',
+        503,
+        `Bucket privat Supabase Storage "${targetBucket}" tidak ditemukan.`
+      );
+    }
+    throw new StorageUploadError(
+      'SIGNED_URL_FAILED',
+      502,
+      `Gagal membuat tautan akses sementara struk (${resp.status}).`
+    );
+  }
+
+  const data = (await resp.json().catch(() => null)) as {
+    signedURL?: string;
+    signedUrl?: string;
+  } | null;
+  const rawSigned = data?.signedURL || data?.signedUrl || '';
+  if (!rawSigned) {
+    throw new StorageUploadError(
+      'SIGNED_URL_FAILED',
+      502,
+      'Supabase Storage tidak mengembalikan tautan akses sementara.'
+    );
+  }
+
+  const fullSignedUrl = /^https?:\/\//i.test(rawSigned)
+    ? rawSigned
+    : `${cfg.supabaseUrl}/storage/v1${rawSigned.startsWith('/') ? '' : '/'}${rawSigned}`;
+
+  return {
+    signedUrl: fullSignedUrl,
+    expiresIn: safeExpiresIn,
+  };
+}
+
 export async function deleteExpenseReceiptFromSupabase(
   bucket: string,
   objectPath: string
 ): Promise<void> {
-  const cfg = resolveSupabaseStorageConfig();
+  const cfg = resolveSupabaseExpenseStorageConfig();
   if (!cfg || !objectPath) return;
-  const targetBucket = bucket || cfg.bucket;
+  const targetBucket = cleanEnv(bucket) || cfg.bucket;
   await fetch(`${cfg.supabaseUrl}/storage/v1/object/${encodeURIComponent(targetBucket)}`, {
     method: 'DELETE',
     headers: {

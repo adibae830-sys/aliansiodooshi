@@ -770,6 +770,22 @@ export function OdooExpensesView({
     }
   };
 
+  const handleGetAttachmentUrl = useCallback(
+    async (expenseId: number, attachmentId: number): Promise<string | null> => {
+      try {
+        const res = await apiRequest<{ url: string; expiresIn: number }>(
+          `/api/expenses/${expenseId}/attachments/${attachmentId}/url`,
+          getToken
+        );
+        return res?.url ?? null;
+      } catch (err) {
+        onToast('err', translateApiError(err, t, t('err.expenses.signedUrlFailed')));
+        return null;
+      }
+    },
+    [getToken, onToast, t]
+  );
+
   const handlePostConfirm = async (payload: {
     entryDate: string;
     paymentMethod: 'bank' | 'cash' | 'transfer' | 'giro';
@@ -1013,6 +1029,7 @@ export function OdooExpensesView({
           onDelete={handleDeleteExpense}
           onUploadFiles={uploadFilesToExpense}
           onDeleteAttachment={handleDeleteAttachment}
+          onGetAttachmentUrl={handleGetAttachmentUrl}
           onLoadMessages={handleLoadMessages}
           onCreateMessage={handleCreateMessage}
           onNotifyError={(msg) => onToast('err', msg)}

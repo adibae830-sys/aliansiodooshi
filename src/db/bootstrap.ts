@@ -468,6 +468,23 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !existingTables.has('expense_messages') ||
     !ucCols.has('expense_approver_user_id');
 
+  let hasNonNullableExpensePublicUrl = false;
+  if (!hasMissingExpenses) {
+    try {
+      const nullRes = await pool.query<{ is_nullable: string }>(
+        `SELECT is_nullable
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'expense_attachments'
+           AND column_name = 'public_url'
+         LIMIT 1`
+      );
+      hasNonNullableExpensePublicUrl = nullRes.rows[0]?.is_nullable === 'NO';
+    } catch {
+      // Ignore if information_schema check isn't readable
+    }
+  }
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -485,7 +502,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap8SplitMo &&
     !hasMissingPoPriority &&
     !hasMissingPoMessages &&
-    !hasMissingExpenses
+    !hasMissingExpenses &&
+    !hasNonNullableExpensePublicUrl
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -680,6 +698,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlExpenses);
     }
+    if (hasMissingExpenses || hasNonNullableExpensePublicUrl) {
+      const sqlExpPrivate = await readMigrationSqlFile('026_expense_attachments_private.sql');
+      if (!sqlExpPrivate) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 026_expense_attachments_private.sql belum diterapkan di database. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlExpPrivate);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -717,7 +746,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                     ? 'Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.'
                                     : hasMissingPoMessages
                                       ? 'Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.'
-                                      : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                      : hasNonNullableExpensePublicUrl
+                                        ? 'Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda.'
+                                        : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1438,6 +1469,7 @@ async function runFastSchemaProbe(): Promise<{
     perf_ready: boolean;
     step8_perf_ready: boolean;
     user_prefs_ready: boolean;
+    expense_attachments_private_ready: boolean;
   }>(
     `SELECT
        (
@@ -1506,7 +1538,15 @@ async function runFastSchemaProbe(): Promise<{
            WHERE n.nspname = 'public' AND c.relname = 'user_preferences'
              AND a.attname = 'date_format' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS user_prefs_ready`,
+       ) AS user_prefs_ready,
+       NOT EXISTS (
+         SELECT 1 FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relname = 'expense_attachments'
+           AND a.attname = 'public_url' AND a.attnum > 0 AND NOT a.attisdropped
+           AND a.attnotnull = true
+       ) AS expense_attachments_private_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1514,7 +1554,8 @@ async function runFastSchemaProbe(): Promise<{
     allTablesPresent: (row?.table_count ?? 0) === FAST_PROBE_TABLES.length,
     allColumnsPresent:
       (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT &&
-      (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT,
+      (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT &&
+      Boolean(row?.expense_attachments_private_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),
