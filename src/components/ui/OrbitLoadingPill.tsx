@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useI18n } from '../../lib/i18n';
+import { CompanyLogoImg } from './CompanyLogoImg';
 
 export interface OrbitLoadingCompany {
+  id?: number | string | null;
   code?: string | null;
   shortName?: string | null;
   legalName?: string | null;
@@ -263,22 +265,39 @@ export function OrbitLoadingPill({
           </svg>
 
           {/* Compact crisp company logo or monogram fallback */}
-          <div
-            className={`relative w-7 h-7 aspect-square rounded-full border flex items-center justify-center overflow-hidden shadow-xs p-[3px] ${logoWellClasses}`}
-          >
-            {resolvedLogoUrl && !imgFailed ? (
-              <img
-                src={resolvedLogoUrl}
-                alt={
-                  company?.shortName ||
-                  company?.legalName ||
-                  resolvedCode ||
-                  t('common.companyLogoAlt')
-                }
-                onError={() => setImgFailed(true)}
-                className="w-full h-full object-contain"
-              />
-            ) : (
+          {resolvedLogoUrl && !imgFailed ? (
+            <CompanyLogoImg
+              src={resolvedLogoUrl}
+              companyId={company?.id ?? resolvedCode}
+              alt={
+                company?.shortName ||
+                company?.legalName ||
+                resolvedCode ||
+                t('common.companyLogoAlt')
+              }
+              surface="pill"
+              forceDarkSurface={variant === 'dark'}
+              className={`relative border shadow-xs ${
+                variant === 'dark'
+                  ? 'border-white/20'
+                  : 'border-slate-200/80 bg-white'
+              }`}
+              fallback={
+                <span
+                  className="w-full h-full flex items-center justify-center text-[10px] font-bold tracking-tight rounded-full"
+                  style={{
+                    backgroundColor: hexToRgba(resolvedAccent, 0.14),
+                    color: resolvedAccent,
+                  }}
+                >
+                  {initials}
+                </span>
+              }
+            />
+          ) : (
+            <div
+              className={`relative w-7 h-7 aspect-square rounded-full border flex items-center justify-center overflow-hidden shadow-xs ${logoWellClasses}`}
+            >
               <span
                 className="w-full h-full flex items-center justify-center text-[10px] font-bold tracking-tight"
                 style={{
@@ -288,8 +307,8 @@ export function OrbitLoadingPill({
               >
                 {initials}
               </span>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Text content & thin horizontal progress bar */}

@@ -1,3 +1,8 @@
+import {
+  invalidateProcessedLogoCache,
+  resolveProcessedLegacyLogo,
+} from './logoProcessor';
+
 export interface FaviconCompanyInput {
   id?: number | string | null;
   code?: string | null;
@@ -217,7 +222,9 @@ export async function buildCompanyFaviconDataUrl(
   if (cached) return cached;
 
   try {
-    const img = await loadImage(src);
+    // Reuse processed transparent/trimmed logo so legacy white backgrounds don't spoil favicons
+    const processedSrc = await resolveProcessedLegacyLogo(src, company?.id);
+    const img = await loadImage(processedSrc || src);
     const natW = img.naturalWidth || img.width;
     const natH = img.naturalHeight || img.height;
     if (!natW || !natH) {
@@ -359,6 +366,7 @@ export function setErpTabTitle(opts: {
 }
 
 export function invalidateCompanyFaviconCache(companyId?: number | string | null) {
+  invalidateProcessedLogoCache(companyId);
   if (companyId === undefined || companyId === null) {
     faviconDataUrlCache.clear();
     return;

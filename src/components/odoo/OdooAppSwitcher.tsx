@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ErpWorkspace } from '../../types/erp';
 import { useI18n } from '../../lib/i18n';
+import { CompanyLogoImg } from '../ui/CompanyLogoImg';
 
 export type OdooAppKey =
   | 'home'
@@ -233,19 +234,31 @@ export function OdooAppSwitcher({
         {/* Corporate Identity Header */}
         <div className="mb-10 flex flex-col items-center text-center">
           {resolvedLogoSrc && !logoFailed ? (
-            <img
+            <CompanyLogoImg
               src={resolvedLogoSrc}
+              companyId={activeCompany?.id}
               alt={companyTitle}
-              onError={() => setLogoFailed(true)}
-              className="h-14 sm:h-16 w-auto max-w-[180px] object-contain mb-3 drop-shadow-[0_2px_6px_rgba(46,125,50,0.08)]"
+              surface="launcher"
+              className="mb-3"
+              fallback={
+                <div
+                  className={`h-14 w-14 rounded-2xl text-white font-bold text-lg flex items-center justify-center shadow-sm ${
+                    isTradingContext ? 'bg-[#0F766E]' : 'bg-[#2E7D32]'
+                  }`}
+                >
+                  {activeCompany?.code || 'ERP'}
+                </div>
+              }
             />
           ) : (
-            <div
-              className={`h-14 w-14 rounded-2xl text-white font-bold text-lg flex items-center justify-center mb-3 shadow-sm ${
-                isTradingContext ? 'bg-[#0F766E]' : 'bg-[#2E7D32]'
-              }`}
-            >
-              {activeCompany?.code || 'ERP'}
+            <div className="w-[220px] h-[96px] flex items-center justify-center mb-3">
+              <div
+                className={`h-14 w-14 rounded-2xl text-white font-bold text-lg flex items-center justify-center shadow-sm ${
+                  isTradingContext ? 'bg-[#0F766E]' : 'bg-[#2E7D32]'
+                }`}
+              >
+                {activeCompany?.code || 'ERP'}
+              </div>
             </div>
           )}
           <div className="inline-flex items-center gap-2 mb-1">

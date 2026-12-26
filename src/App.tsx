@@ -81,6 +81,7 @@ import { ErpModals, ModalKind } from './components/ErpModals';
 import { ErpActionsProvider } from './context/ErpActionsContext';
 import { SkeletonAppShell, SkeletonStat, SkeletonTable } from './components/ui/Skeleton';
 import { OrbitLoadingPill } from './components/ui/OrbitLoadingPill';
+import { CompanyLogoImg } from './components/ui/CompanyLogoImg';
 
 const APP_TITLES: Record<OdooAppKey, string> = {
   home: 'Aplikasi',
@@ -2183,15 +2184,24 @@ export default function App() {
         <div className="flex items-center gap-2 min-w-0">
           {isHome ? (
             <div className="flex items-center gap-2.5">
-              {navbarSquareLogoSrc && !homeLogoFailed ? (
-                <span className="h-7 w-7 rounded-md bg-white border border-slate-200/80 dark:border-slate-700 flex items-center justify-center p-0.5 shrink-0 overflow-hidden">
-                  <img
-                    src={navbarSquareLogoSrc}
-                    alt={companyBrandName}
-                    onError={() => setHomeLogoFailed(true)}
-                    className="w-full h-full object-contain"
-                  />
-                </span>
+              {navbarLogoSrc && !homeLogoFailed ? (
+                <CompanyLogoImg
+                  src={navbarLogoSrc}
+                  companyId={currentCompany?.id}
+                  alt={companyBrandName}
+                  surface="header"
+                  fallback={
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                        currentCompany?.companyRole === 'trading'
+                          ? 'bg-[#0F766E] text-white'
+                          : 'bg-[#2E7D32] text-white'
+                      }`}
+                    >
+                      {currentCompany?.code || 'ERP'}
+                    </span>
+                  }
+                />
               ) : (
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
@@ -2333,14 +2343,21 @@ export default function App() {
                 }`}
               >
                 {navbarSquareLogoSrc && !switcherLogoFailed ? (
-                  <span className="h-5 w-5 rounded bg-white border border-slate-200/80 dark:border-slate-600 flex items-center justify-center p-[1px] shrink-0 overflow-hidden">
-                    <img
-                      src={navbarSquareLogoSrc}
-                      alt={companyBrandName}
-                      onError={() => setSwitcherLogoFailed(true)}
-                      className="w-full h-full object-contain"
-                    />
-                  </span>
+                  <CompanyLogoImg
+                    src={navbarSquareLogoSrc}
+                    companyId={currentCompany?.id}
+                    alt={companyBrandName}
+                    surface="switcher"
+                    fallback={
+                      <Building2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          currentCompany?.companyRole === 'trading'
+                            ? 'text-teal-700'
+                            : 'text-[#2E7D32]'
+                        }`}
+                      />
+                    }
+                  />
                 ) : (
                   <Building2
                     className={`w-3.5 h-3.5 shrink-0 ${

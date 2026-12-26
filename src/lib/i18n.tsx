@@ -642,6 +642,52 @@ export const ERP_I18N: I18nDictionary = {
     id: 'PNG / JPG / WEBP (maks. 2MB). Disarankan persegi (1:1), minimal 256×256 px.',
     en: 'PNG / JPG / WEBP (max 2MB). Square (1:1), minimum 256×256 px recommended.',
   },
+  'settings.companyLogo.warnExtremeAspect': {
+    id: 'Rasio logo ({w}×{h} px) sangat ekstrem (> 5:1 atau < 1:5). Logo akan terlihat sangat kecil di wadah persegi dan header.',
+    en: 'Logo aspect ratio ({w}×{h} px) is extreme (> 5:1 or < 1:5). It will appear very small in square icons and headers.',
+  },
+  'settings.companyLogo.procTitle': {
+    id: 'Olahan Logo Sebelum Disimpan',
+    en: 'Prepare Logo Before Saving',
+  },
+  'settings.companyLogo.procSubtitle': {
+    id: 'Latar polos dihapus hanya dari tepi (bagian putih di dalam logo tetap aman), ruang kosong dipotong dengan padding 4%, lalu disimpan sebagai PNG transparan (maks. 1024 px).',
+    en: 'Solid background is removed only from the outer edges (interior white stays intact), empty space is trimmed with 4% padding, and saved as transparent PNG (max 1024 px).',
+  },
+  'settings.companyLogo.procBefore': { id: 'Sebelum (Asli)', en: 'Before (Original)' },
+  'settings.companyLogo.procAfter': { id: 'Sesudah (Hasil Olahan)', en: 'After (Processed)' },
+  'settings.companyLogo.procRemoveBg': {
+    id: 'Hapus latar putih / polos',
+    en: 'Remove white / solid background',
+  },
+  'settings.companyLogo.procRemoveBgNoteTransparent': {
+    id: 'PNG ini sudah memiliki transparansi, opsi dimatikan otomatis.',
+    en: 'This PNG already has transparency, so this option is off by default.',
+  },
+  'settings.companyLogo.procTolerance': {
+    id: 'Toleransi warna latar (±{n})',
+    en: 'Background color tolerance (±{n})',
+  },
+  'settings.companyLogo.procAutoTrim': {
+    id: 'Potong ruang kosong (padding 4%)',
+    en: 'Trim empty space (4% padding)',
+  },
+  'settings.companyLogo.procUseOriginal': {
+    id: 'Pakai file asli',
+    en: 'Use original file',
+  },
+  'settings.companyLogo.procSaveProcessed': {
+    id: 'Simpan hasil olahan',
+    en: 'Save processed logo',
+  },
+  'settings.companyLogo.procDarkCheck': {
+    id: 'Tampilan di latar gelap',
+    en: 'Preview on dark background',
+  },
+  'settings.companyLogo.procProcessing': {
+    id: 'Memproses logo...',
+    en: 'Processing logo...',
+  },
   'settings.field.legalName': { id: 'Nama Badan Hukum Perusahaan', en: 'Legal Company Name' },
   'settings.field.factoryName': { id: 'Nama Perusahaan / Pabrik', en: 'Company / Factory Name' },
   'settings.field.bpomCode': { id: 'Kode Fasilitas CPOBAB / BPOM', en: 'CPOBAB / BPOM Facility Code' },

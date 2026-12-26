@@ -40,6 +40,12 @@ import {
   buildErpTabTitle,
   FaviconCompanyInput,
 } from '../../lib/dynamicFavicon';
+import {
+  inspectLogoFile,
+  LogoInspectionResult,
+} from '../../lib/logoProcessor';
+import { CompanyLogoImg } from '../ui/CompanyLogoImg';
+import { LogoUploadProcessorModal } from './LogoUploadProcessorModal';
 
 export type SettingsSubMenu =
   | 'general'
@@ -502,42 +508,6 @@ function validateClientLogoFile(file: File): string | null {
   return null;
 }
 
-const RECOMMENDED_LOGO_MIN_PX = 256;
-
-async function inspectClientLogoDimensions(
-  file: File,
-  t: (key: string, params?: Record<string, string | number>) => string
-): Promise<{ error?: string; warning?: string }> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const { width, height } = await new Promise<{ width: number; height: number }>(
-      (resolve, reject) => {
-        const img = new Image();
-        img.onload = () =>
-          resolve({ width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
-        img.onerror = () => reject(new Error('invalid_image'));
-        img.src = objectUrl;
-      }
-    );
-    if (!width || !height) {
-      return { error: t('settings.companyLogo.errInvalidImage') };
-    }
-    const warnings: string[] = [];
-    if (width < RECOMMENDED_LOGO_MIN_PX || height < RECOMMENDED_LOGO_MIN_PX) {
-      warnings.push(t('settings.companyLogo.warnSmall', { w: width, h: height }));
-    }
-    const ratio = width / height;
-    if (ratio > 1.8 || ratio < 0.55) {
-      warnings.push(t('settings.companyLogo.warnAspect', { w: width, h: height }));
-    }
-    return warnings.length > 0 ? { warning: warnings.join(' ') } : {};
-  } catch {
-    return { error: t('settings.companyLogo.errInvalidImage') };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 function CompanyFaviconPreview({
   company,
   tabLightLabel,
@@ -760,6 +730,28 @@ export function OdooSettingsView({
   const [newCoLogoPreviewUrl, setNewCoLogoPreviewUrl] = useState<string | null>(null);
   const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
   const [logoUploadWarning, setLogoUploadWarning] = useState<string | null>(null);
+  const [pendingLogoUpload, setPendingLogoUpload] = useState<{
+    file: File;
+    inspection: LogoInspectionResult;
+    target: 'new' | number;
+  } | null>(null);
+
+  const openLogoProcessor = async (file: File, target: 'new' | number) => {
+    const invalid = validateClientLogoFile(file);
+    if (invalid) {
+      setLogoUploadError(invalid);
+      setLogoUploadWarning(null);
+      return;
+    }
+    try {
+      const inspection = await inspectLogoFile(file);
+      setLogoUploadError(null);
+      setPendingLogoUpload({ file, inspection, target });
+    } catch {
+      setLogoUploadError(t('settings.companyLogo.errInvalidImage'));
+      setLogoUploadWarning(null);
+    }
+  };
   const [logoPreviewFailedIds, setLogoPreviewFailedIds] = useState<Record<number, boolean>>({});
   const [storageStatus, setStorageStatus] = useState<{
     configured: boolean;
@@ -1229,19 +1221,17 @@ export function OdooSettingsView({
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
                           {activeCompany.logoUrl && !logoPreviewFailedIds[activeCompany.id] ? (
-                            <span className="h-12 w-12 rounded-md border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                              <img
-                                src={activeCompany.logoUrl}
-                                alt={activeCompany.shortName || activeCompany.code}
-                                onError={() =>
-                                  setLogoPreviewFailedIds((prev) => ({
-                                    ...prev,
-                                    [activeCompany.id]: true,
-                                  }))
-                                }
-                                className="w-full h-full object-contain"
-                              />
-                            </span>
+                            <CompanyLogoImg
+                              src={activeCompany.logoUrl}
+                              companyId={activeCompany.id}
+                              alt={activeCompany.shortName || activeCompany.code}
+                              surface="settings"
+                              fallback={
+                                <span className="text-[10px] font-bold uppercase text-slate-600">
+                                  {activeCompany.code}
+                                </span>
+                              }
+                            />
                           ) : (
                             <div className="h-12 w-12 rounded-md border border-slate-200 bg-slate-50 flex flex-col items-center justify-center text-slate-600 font-bold uppercase shrink-0 text-[10px]">
                               <ImageIcon className="w-4 h-4 text-slate-400" />
@@ -1288,21 +1278,7 @@ export function OdooSettingsView({
                                   const file = e.target.files?.[0];
                                   e.target.value = '';
                                   if (!file) return;
-                                  const invalid = validateClientLogoFile(file);
-                                  if (invalid) {
-                                    setLogoUploadError(invalid);
-                                    setLogoUploadWarning(null);
-                                    return;
-                                  }
-                                  const dimCheck = await inspectClientLogoDimensions(file, t);
-                                  if (dimCheck.error) {
-                                    setLogoUploadError(dimCheck.error);
-                                    setLogoUploadWarning(null);
-                                    return;
-                                  }
-                                  setLogoUploadError(null);
-                                  setLogoUploadWarning(dimCheck.warning || null);
-                                  await onUploadCompanyLogo(activeCompany.id, file);
+                                  await openLogoProcessor(file, activeCompany.id);
                                 }}
                               />
                             </label>
@@ -1646,21 +1622,7 @@ export function OdooSettingsView({
                                   const file = e.target.files?.[0];
                                   e.target.value = '';
                                   if (!file) return;
-                                  const invalid = validateClientLogoFile(file);
-                                  if (invalid) {
-                                    setLogoUploadError(invalid);
-                                    setLogoUploadWarning(null);
-                                    return;
-                                  }
-                                  const dimCheck = await inspectClientLogoDimensions(file, t);
-                                  if (dimCheck.error) {
-                                    setLogoUploadError(dimCheck.error);
-                                    setLogoUploadWarning(null);
-                                    return;
-                                  }
-                                  setLogoUploadError(null);
-                                  setLogoUploadWarning(dimCheck.warning || null);
-                                  setNewCoLogoFile(file);
+                                  await openLogoProcessor(file, 'new');
                                 }}
                               />
                             </label>
@@ -1959,16 +1921,18 @@ export function OdooSettingsView({
                               </label>
                               <div className="flex flex-wrap items-center gap-2.5 bg-white border border-slate-200 rounded p-2">
                                 {c.logoUrl && !logoPreviewFailedIds[c.id] ? (
-                                  <span className="h-10 w-10 rounded border border-slate-200 bg-white p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
-                                    <img
-                                      src={c.logoUrl}
-                                      alt={draft.shortName || draft.code}
-                                      onError={() =>
-                                        setLogoPreviewFailedIds((prev) => ({ ...prev, [c.id]: true }))
-                                      }
-                                      className="w-full h-full object-contain"
-                                    />
-                                  </span>
+                                  <CompanyLogoImg
+                                    src={c.logoUrl}
+                                    companyId={c.id}
+                                    alt={draft.shortName || draft.code}
+                                    surface="settings"
+                                    className="w-10 h-10"
+                                    fallback={
+                                      <span className="text-[10px] font-bold uppercase text-slate-600">
+                                        {draft.code || c.code}
+                                      </span>
+                                    }
+                                  />
                                 ) : (
                                   <span
                                     className={`h-10 w-10 rounded text-[10px] font-bold uppercase shrink-0 flex items-center justify-center ${
@@ -2015,21 +1979,7 @@ export function OdooSettingsView({
                                           const file = e.target.files?.[0];
                                           e.target.value = '';
                                           if (!file) return;
-                                          const invalid = validateClientLogoFile(file);
-                                          if (invalid) {
-                                            setLogoUploadError(invalid);
-                                            setLogoUploadWarning(null);
-                                            return;
-                                          }
-                                          const dimCheck = await inspectClientLogoDimensions(file, t);
-                                          if (dimCheck.error) {
-                                            setLogoUploadError(dimCheck.error);
-                                            setLogoUploadWarning(null);
-                                            return;
-                                          }
-                                          setLogoUploadError(null);
-                                          setLogoUploadWarning(dimCheck.warning || null);
-                                          await onUploadCompanyLogo(c.id, file);
+                                          await openLogoProcessor(file, c.id);
                                         }}
                                       />
                                     </label>
@@ -3139,6 +3089,24 @@ export function OdooSettingsView({
           )}
         </main>
       </div>
+      {pendingLogoUpload && (
+        <LogoUploadProcessorModal
+          file={pendingLogoUpload.file}
+          inspection={pendingLogoUpload.inspection}
+          accentColor={accentColor}
+          onCancel={() => setPendingLogoUpload(null)}
+          onConfirm={async (finalFile, warnings) => {
+            const target = pendingLogoUpload.target;
+            setPendingLogoUpload(null);
+            setLogoUploadWarning(warnings.length > 0 ? warnings.join(' ') : null);
+            if (target === 'new') {
+              setNewCoLogoFile(finalFile);
+            } else if (onUploadCompanyLogo) {
+              await onUploadCompanyLogo(target, finalFile);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
