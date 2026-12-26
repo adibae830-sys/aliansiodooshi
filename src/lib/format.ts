@@ -385,6 +385,26 @@ export function formatShortDateLabel(
   return `${pad2(parts.day)} ${getShortMonthLabel(parts.month, cfg.language)}`;
 }
 
+export function formatGroupDayLabel(
+  val: string | Date | number | null | undefined,
+  language?: PreferenceLanguage
+): string {
+  const parts = parseDateParts(val);
+  if (!parts) return '';
+  const lang = language ?? activeFormattingConfig.language;
+  return `${pad2(parts.day)} ${getShortMonthLabel(parts.month, lang)} ${parts.year}`;
+}
+
+export function formatGroupMonthLabel(
+  val: string | Date | number | null | undefined,
+  language?: PreferenceLanguage
+): string {
+  const parts = parseDateParts(val);
+  if (!parts) return '';
+  const lang = language ?? activeFormattingConfig.language;
+  return `${getShortMonthLabel(parts.month, lang)} ${parts.year}`;
+}
+
 export function formatDateTime(
   val: string | Date | number | null | undefined,
   configOverride?: Partial<ActiveFormattingConfig>

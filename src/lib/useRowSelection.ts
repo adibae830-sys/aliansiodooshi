@@ -6,6 +6,7 @@ export interface RowSelectionState<TId extends number | string> {
   isSelected: (id: TId) => boolean;
   toggle: (id: TId) => void;
   togglePage: () => void;
+  toggleMany: (ids: readonly TId[]) => void;
   clear: () => void;
   isAllOnPage: boolean;
   isSomeOnPage: boolean;
@@ -80,12 +81,27 @@ export function useRowSelection<TId extends number | string>(
     });
   }, [pageIds]);
 
+  const toggleMany = useCallback((ids: readonly TId[]) => {
+    if (ids.length === 0) return;
+    setSelectedIds((prev) => {
+      const allSelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of ids) next.delete(id);
+      } else {
+        for (const id of ids) next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
   return {
     selectedIds,
     count: selectedIds.size,
     isSelected,
     toggle,
     togglePage,
+    toggleMany,
     clear,
     isAllOnPage: pageStats.isAllOnPage,
     isSomeOnPage: pageStats.isSomeOnPage,

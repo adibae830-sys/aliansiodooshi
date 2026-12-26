@@ -39,7 +39,15 @@ import {
   X,
 } from 'lucide-react';
 import { ErpWorkspace, SalesOrder } from '../../types/erp';
-import { formatDate, formatIDR, formatQty, getStateLabel, SO_STATE_LABEL } from '../../lib/format';
+import {
+  formatDate,
+  formatGroupDayLabel,
+  formatGroupMonthLabel,
+  formatIDR,
+  formatQty,
+  getStateLabel,
+  SO_STATE_LABEL,
+} from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
@@ -260,6 +268,9 @@ type SalesGroupByKey =
   | 'orderDate_year'
   | 'orderDate_month'
   | 'orderDate_day'
+  | 'commitmentDate_year'
+  | 'commitmentDate_month'
+  | 'commitmentDate_day'
   | 'paymentMethod'
   | 'status'
   | 'invoiceStatus'
@@ -382,11 +393,11 @@ export function OdooSalesView({
   const [subFilters, setSubFilters] = useState<string[]>([]);
   const [subCustomFilters, setSubCustomFilters] = useState<SharedCustomFilterRule[]>([]);
   const [subGroupBy, setSubGroupBy] = useState('');
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(0);
 
-  // KPI Date Period Selector (stats default to 7d; list filters only after explicit selection)
-  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  // KPI Date Period Selector (defaults to All time; list filters only after explicit selection)
+  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('all');
   const [kpiRangeAppliedToList, setKpiRangeAppliedToList] = useState(false);
   const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
 
@@ -1014,36 +1025,140 @@ export function OdooSalesView({
   const rangeStart = totalFiltered === 0 ? 0 : safePage * PAGE_SIZE + 1;
   const rangeEnd = Math.min(totalFiltered, (safePage + 1) * PAGE_SIZE);
 
+  useEffect(() => {
+    setExpandedGroups({});
+  }, [groupBy]);
+
   // Grouped rows for table
   const groupedOrders = useMemo(() => {
-    if (!groupBy) return [{ groupLabel: '', rows: pagedOrders }];
-    const map = new Map<string, SalesOrder[]>();
+    if (!groupBy) return [{ key: 'all', groupLabel: '', rows: pagedOrders }];
+    const isDateGroup =
+      groupBy === 'orderDate_year' ||
+      groupBy === 'orderDate_month' ||
+      groupBy === 'orderDate_day' ||
+      groupBy === 'commitmentDate_year' ||
+      groupBy === 'commitmentDate_month' ||
+      groupBy === 'commitmentDate_day';
+    const map = new Map<
+      string,
+      { key: string; groupLabel: string; sortKey: string; hasValue: boolean; rows: SalesOrder[] }
+    >();
+    const noDateKey = '__no_date__';
+
     pagedOrders.forEach((so) => {
-      const clientName = partnerMap.get(so.clientId)?.name || t('sales.view.lblNoCustomer');
+      const clientName = partnerMap.get(so.clientId)?.name || '';
       const prodName = so.productId
         ? productMap.get(so.productId)?.name || t('sales.view.lblHerbalProduct')
         : t('sales.view.lblMultiItemProduct');
-      let label = t('sales.view.lblOther');
-      if (groupBy === 'salesperson') label = salespersonName;
-      else if (groupBy === 'client') label = clientName;
-      else if (groupBy === 'orderDate_year') label = so.orderDate.slice(0, 4);
-      else if (groupBy === 'orderDate_month') label = so.orderDate.slice(0, 7);
-      else if (groupBy === 'orderDate_day') label = so.orderDate;
-      else if (groupBy === 'paymentMethod') {
-        label = so.dpPercent > 0 ? t('sales.view.dpPlusSettlement', { n: so.dpPercent }) : t('sales.form.immediate');
-      } else if (groupBy === 'status') label = getStatusBadge(so).label;
-      else if (groupBy === 'invoiceStatus') label = getInvoiceStatus(so).label;
-      else if (groupBy === 'product') label = prodName;
-      else if (groupBy === 'dpPercent') label = t('sales.form.dpPctLabel', { n: so.dpPercent });
-      else if (groupBy.startsWith('custom:')) {
+      let key = '__other__';
+      let groupLabel = t('sales.view.lblOther');
+      let sortKey = '';
+      let hasValue = true;
+
+      if (groupBy === 'salesperson') {
+        groupLabel = salespersonName;
+        key = groupLabel || '__empty__';
+        hasValue = Boolean(groupLabel);
+        sortKey = groupLabel;
+      } else if (groupBy === 'client') {
+        hasValue = Boolean(clientName);
+        key = hasValue ? clientName : '__empty__';
+        groupLabel = hasValue ? clientName : t('sales.view.lblNoCustomer');
+        sortKey = groupLabel;
+      } else if (
+        groupBy === 'orderDate_year' ||
+        groupBy === 'orderDate_month' ||
+        groupBy === 'orderDate_day'
+      ) {
+        const odIso = so.orderDate ? String(so.orderDate).trim().slice(0, 10) : '';
+        if (!odIso || !/^\d{4}-\d{2}-\d{2}$/.test(odIso)) {
+          hasValue = false;
+          key = noDateKey;
+          groupLabel = t('sales.view.grpNoDate');
+        } else if (groupBy === 'orderDate_year') {
+          key = odIso.slice(0, 4);
+          groupLabel = key;
+          sortKey = key;
+        } else if (groupBy === 'orderDate_month') {
+          key = odIso.slice(0, 7);
+          groupLabel = formatGroupMonthLabel(odIso, language) || key;
+          sortKey = key;
+        } else {
+          key = odIso;
+          groupLabel = formatGroupDayLabel(odIso, language) || key;
+          sortKey = key;
+        }
+      } else if (
+        groupBy === 'commitmentDate_year' ||
+        groupBy === 'commitmentDate_month' ||
+        groupBy === 'commitmentDate_day'
+      ) {
+        const cdIso = so.commitmentDate ? String(so.commitmentDate).trim().slice(0, 10) : '';
+        if (!cdIso || !/^\d{4}-\d{2}-\d{2}$/.test(cdIso)) {
+          hasValue = false;
+          key = noDateKey;
+          groupLabel = t('sales.view.grpNoDate');
+        } else if (groupBy === 'commitmentDate_year') {
+          key = cdIso.slice(0, 4);
+          groupLabel = key;
+          sortKey = key;
+        } else if (groupBy === 'commitmentDate_month') {
+          key = cdIso.slice(0, 7);
+          groupLabel = formatGroupMonthLabel(cdIso, language) || key;
+          sortKey = key;
+        } else {
+          key = cdIso;
+          groupLabel = formatGroupDayLabel(cdIso, language) || key;
+          sortKey = key;
+        }
+      } else if (groupBy === 'paymentMethod') {
+        groupLabel =
+          so.dpPercent > 0
+            ? t('sales.view.dpPlusSettlement', { n: so.dpPercent })
+            : t('sales.form.immediate');
+        key = groupLabel;
+        sortKey = groupLabel;
+      } else if (groupBy === 'status') {
+        groupLabel = getStatusBadge(so).label;
+        key = so.state || groupLabel;
+        sortKey = groupLabel;
+      } else if (groupBy === 'invoiceStatus') {
+        groupLabel = getInvoiceStatus(so).label;
+        key = groupLabel;
+        sortKey = groupLabel;
+      } else if (groupBy === 'product') {
+        groupLabel = prodName;
+        key = groupLabel;
+        sortKey = groupLabel;
+      } else if (groupBy === 'dpPercent') {
+        groupLabel = t('sales.form.dpPctLabel', { n: so.dpPercent });
+        key = String(so.dpPercent);
+        sortKey = groupLabel;
+      } else if (groupBy.startsWith('custom:')) {
         const fname = groupBy.replace('custom:', '');
-        label = customValues[so.id]?.[fname] || t('sales.view.lblEmptyParens');
+        const val = customValues[so.id]?.[fname] || '';
+        hasValue = Boolean(val);
+        key = hasValue ? val : '__empty__';
+        groupLabel = hasValue ? val : t('sales.view.lblEmptyParens');
+        sortKey = groupLabel;
       }
-      const list = map.get(label) || [];
-      list.push(so);
-      map.set(label, list);
+
+      const existing = map.get(key);
+      if (existing) {
+        existing.rows.push(so);
+      } else {
+        map.set(key, { key, groupLabel, sortKey, hasValue, rows: [so] });
+      }
     });
-    return Array.from(map.entries()).map(([groupLabel, rows]) => ({ groupLabel, rows }));
+
+    const groups = Array.from(map.values());
+    const locale = language === 'en' ? 'en' : 'id';
+    groups.sort((a, b) => {
+      if (a.hasValue !== b.hasValue) return a.hasValue ? -1 : 1;
+      if (isDateGroup) return b.sortKey.localeCompare(a.sortKey);
+      return a.groupLabel.localeCompare(b.groupLabel, locale);
+    });
+    return groups.map(({ key, groupLabel, rows }) => ({ key, groupLabel, rows }));
   }, [pagedOrders, groupBy, partnerMap, productMap, salespersonName, customValues, t, language]);
 
   const filteredTotalSum = useMemo(
@@ -2215,6 +2330,15 @@ export function OdooSalesView({
                       { key: 'orderDate_day', label: t('sales.view.lblDay') },
                     ],
                   },
+                  {
+                    key: 'commitment_date_grp',
+                    label: t('sales.view.colCommitmentDate'),
+                    children: [
+                      { key: 'commitmentDate_year', label: t('sales.view.lblYear') },
+                      { key: 'commitmentDate_month', label: t('sales.view.lblMonth') },
+                      { key: 'commitmentDate_day', label: t('sales.view.lblDay') },
+                    ],
+                  },
                   { key: 'paymentMethod', label: t('sales.view.grpPaymentMethod') },
                   { key: 'status', label: t('common.status'), section: 'custom' },
                   { key: 'invoiceStatus', label: t('sales.view.colInvoiceStatus'), section: 'custom' },
@@ -2227,7 +2351,10 @@ export function OdooSalesView({
                   })),
                 ]}
                 groupBy={groupBy}
-                onChangeGroupBy={(g) => setGroupBy(g as SalesGroupByKey)}
+                onChangeGroupBy={(g) => {
+                  setPage(0);
+                  setGroupBy(g as SalesGroupByKey);
+                }}
                 onApplyAll={({ filters, groupBy: g, query }) => {
                   setPage(0);
                   setActiveFilters(filters as SalesFilterKey[]);
@@ -2308,6 +2435,30 @@ export function OdooSalesView({
         rightContent:
           isOrderListMenu && viewMode !== 'form' ? (
             <div className="flex items-center gap-3 shrink-0">
+              {viewMode === 'list' && groupBy && groupedOrders.length > 0 && (
+                <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      groupedOrders.forEach((g) => {
+                        next[g.key] = true;
+                      });
+                      setExpandedGroups(next);
+                    }}
+                    className="px-2 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    {t('sales.view.expandAllGroups')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups({})}
+                    className="px-2 py-1 border-l border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    {t('sales.view.collapseAllGroups')}
+                  </button>
+                </div>
+              )}
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                 <span className="font-mono tabular-nums whitespace-nowrap">
                   {rangeStart}-{rangeEnd} / {totalFiltered}
@@ -2579,37 +2730,57 @@ export function OdooSalesView({
                         ) : (
                         <>
                         {groupedOrders.map((grp) => {
-                          const isCollapsed = Boolean(collapsedGroups[grp.groupLabel]);
+                          const isExpanded = !groupBy || Boolean(expandedGroups[grp.key]);
                           const grpSum = grp.rows.reduce((acc, s) => acc + s.totalAmount, 0);
+                          const grpIds = grp.rows.map((s) => s.id);
+                          const allGrpSelected =
+                            grpIds.length > 0 && grpIds.every((id) => soSelection.isSelected(id));
+                          const someGrpSelected =
+                            grpIds.some((id) => soSelection.isSelected(id)) && !allGrpSelected;
                           return (
-                            <FragmentGroup key={grp.groupLabel || 'all'}>
+                            <FragmentGroup key={grp.key}>
                               {groupBy && (
                                 <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
                                   <td
                                     colSpan={visibleColCount + 1}
                                     className="py-2 px-3.5"
                                   >
-                                    <div className="flex items-center justify-between">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCollapsedGroups((prev) => ({
-                                            ...prev,
-                                            [grp.groupLabel]: !prev[grp.groupLabel],
-                                          }))
-                                        }
-                                        className="flex items-center gap-2 hover:text-[#2E7D32]"
-                                      >
-                                        <ChevronDown
-                                          className={`w-3.5 h-3.5 transition-transform ${
-                                            isCollapsed ? '-rotate-90' : ''
-                                          }`}
+                                    <div className="flex items-center justify-between gap-3">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={allGrpSelected}
+                                          ref={(el) => {
+                                            if (el) el.indeterminate = someGrpSelected;
+                                          }}
+                                          onChange={() => soSelection.toggleMany(grpIds)}
+                                          onClick={(e) => e.stopPropagation()}
+                                          aria-label={t('sales.view.selectGroupAria', {
+                                            label: grp.groupLabel,
+                                          })}
+                                          className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-[#017E84] shrink-0"
                                         />
-                                        <span>
-                                          {grp.groupLabel} ({grp.rows.length})
-                                        </span>
-                                      </button>
-                                      <span className="font-mono tabular-nums text-slate-700">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedGroups((prev) => ({
+                                              ...prev,
+                                              [grp.key]: !prev[grp.key],
+                                            }))
+                                          }
+                                          className="flex items-center gap-2 hover:text-[#2E7D32] dark:hover:text-emerald-300 min-w-0 text-left"
+                                        >
+                                          <ChevronDown
+                                            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                                              isExpanded ? '' : '-rotate-90'
+                                            }`}
+                                          />
+                                          <span className="truncate">
+                                            {grp.groupLabel} ({grp.rows.length})
+                                          </span>
+                                        </button>
+                                      </div>
+                                      <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0">
                                         {formatIDR(grpSum)}
                                       </span>
                                     </div>
@@ -2617,7 +2788,7 @@ export function OdooSalesView({
                                 </tr>
                               )}
 
-                              {!isCollapsed &&
+                              {isExpanded &&
                                 grp.rows.map((so) => (
                                   <tr
                                     key={so.id}
@@ -2668,38 +2839,56 @@ export function OdooSalesView({
                         )}
                       </tbody>
 
-                      {/* Bottom Total Sum Footer Row matching image_a5a229b2.png */}
-                      {filteredOrders.length > 0 && visibleCols.total && (
+                      {/* Bottom Sticky Total Sum Footer Row */}
+                      {filteredOrders.length > 0 && (
                         <tfoot className="erp-sticky-tfoot">
                           <tr className={UI_CONTRAST.tableFooter.row}>
-                            <td className="py-2.5 px-3.5" />
-                            <td className="py-2.5 px-3.5" />
-                            {visibleCols.orderDate && <td className="py-2.5 px-3.5" />}
-                            {visibleCols.shippingDate && <td className="py-2.5 px-3.5" />}
-                            {visibleCols.commitmentDate && <td className="py-2.5 px-3.5" />}
-                            <td className="py-2.5 px-3.5" />
-                            {allColumnDefs
-                              .filter(
+                            {(() => {
+                              const orderedExtraCols = allColumnDefs.filter(
                                 (col) =>
                                   col.key !== 'orderDate' &&
                                   col.key !== 'shippingDate' &&
                                   col.key !== 'commitmentDate'
-                              )
-                              .map((col) => {
-                                if (!visibleCols[col.key]) return null;
-                                if (col.key === 'total') {
-                                  return (
-                                    <td
-                                      key={col.key}
-                                      className={UI_CONTRAST.tableFooter.totalCell}
-                                    >
-                                      {formatIDR(filteredTotalSum)}
-                                    </td>
-                                  );
-                                }
-                                return <td key={col.key} className="py-2.5 px-3.5" />;
-                              })}
-                            <td className="py-2.5 px-2" />
+                              );
+                              const totalColIdx = orderedExtraCols.findIndex((c) => c.key === 'total');
+                              if (!visibleCols.total || totalColIdx < 0) {
+                                return (
+                                  <td
+                                    colSpan={visibleColCount + 1}
+                                    className="py-2.5 px-3.5 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                  >
+                                    {t('sales.view.totalCount', { n: filteredOrders.length })}
+                                  </td>
+                                );
+                              }
+                              const leadingCols =
+                                3 +
+                                (visibleCols.orderDate ? 1 : 0) +
+                                (visibleCols.shippingDate ? 1 : 0) +
+                                (visibleCols.commitmentDate ? 1 : 0) +
+                                orderedExtraCols
+                                  .slice(0, totalColIdx)
+                                  .filter((c) => visibleCols[c.key]).length;
+                              return (
+                                <>
+                                  <td
+                                    colSpan={leadingCols}
+                                    className="py-2.5 px-3.5 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                  >
+                                    {t('sales.view.totalCount', { n: filteredOrders.length })}
+                                  </td>
+                                  <td className={UI_CONTRAST.tableFooter.totalCell}>
+                                    {formatIDR(filteredTotalSum)}
+                                  </td>
+                                  {orderedExtraCols.slice(totalColIdx + 1).map((col) =>
+                                    visibleCols[col.key] ? (
+                                      <td key={col.key} className="py-2.5 px-3.5" />
+                                    ) : null
+                                  )}
+                                  <td className="py-2.5 px-2" />
+                                </>
+                              );
+                            })()}
                           </tr>
                         </tfoot>
                       )}

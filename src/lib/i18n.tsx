@@ -1753,6 +1753,14 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Hapus filter periode {label}',
     en: 'Remove period filter {label}',
   },
+  'sales.view.expandAllGroups': { id: 'Buka semua', en: 'Expand all' },
+  'sales.view.collapseAllGroups': { id: 'Tutup semua', en: 'Collapse all' },
+  'sales.view.grpNoDate': { id: 'Tanpa tanggal', en: 'No date' },
+  'sales.view.totalCount': { id: 'Total ({n})', en: 'Total ({n})' },
+  'sales.view.selectGroupAria': {
+    id: 'Pilih semua baris dalam grup {label}',
+    en: 'Select all rows in group {label}',
+  },
   'sales.view.kpiOrderUnit': { id: 'order', en: 'orders' },
   'sales.view.kpiRevenue': { id: 'Pendapatan Penjualan', en: 'Sales Revenue' },
   'sales.view.kpiIncomingMaklon': { id: 'PO Maklon Masuk', en: 'Incoming Maklon POs' },
@@ -2812,6 +2820,13 @@ export const ERP_I18N: I18nDictionary = {
   'purchase.view.actionReceiveShort': { id: 'Terima', en: 'Receive' },
   'purchase.view.createBillShort': { id: 'Buat Bill', en: 'Create Bill' },
   'purchase.view.totalCount': { id: 'Total ({n})', en: 'Total ({n})' },
+  'purchase.view.expandAllGroups': { id: 'Buka semua', en: 'Expand all' },
+  'purchase.view.collapseAllGroups': { id: 'Tutup semua', en: 'Collapse all' },
+  'purchase.view.grpNoDate': { id: 'Tanpa tanggal', en: 'No date' },
+  'purchase.view.selectGroupAria': {
+    id: 'Pilih semua baris dalam grup {label}',
+    en: 'Select all rows in group {label}',
+  },
   'purchase.view.emptyRfqTitle': {
     id: 'Tidak ada permintaan penawaran yang ditemukan. Ayo kita buat!',
     en: 'No requests for quotation found. Let’s create one!',

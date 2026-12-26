@@ -49,6 +49,8 @@ import {
 import {
   CMR_STATE_LABEL,
   formatDate,
+  formatGroupDayLabel,
+  formatGroupMonthLabel,
   formatIDR,
   formatQty,
   getStateLabel,
@@ -335,12 +337,12 @@ export function OdooPurchaseView({
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState('');
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [kpiFilter, setKpiFilter] = useState<
     'all' | 'rfq' | 'sent' | 'late_rfq' | 'unacked' | 'late_receipt'
   >('all');
   const [kpiScope, setKpiScope] = useState<'all' | 'mine'>('all');
-  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('all');
   const [kpiRangeAppliedToList, setKpiRangeAppliedToList] = useState(false);
   const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
   const kpiMenuRef = useRef<HTMLDivElement>(null);
@@ -459,6 +461,10 @@ export function OdooPurchaseView({
   useEffect(() => {
     setPage(1);
   }, [search, activeFilters, customFilters, groupBy, kpiFilter, kpiScope, rfqDateSort]);
+
+  useEffect(() => {
+    setExpandedGroups({});
+  }, [groupBy]);
 
   useEffect(() => {
     setSelectedPrIds([]);
@@ -1453,41 +1459,118 @@ export function OdooPurchaseView({
     2 + PO_COL_OPTIONS.reduce((count, opt) => count + (colVisibility[opt.key] ? 1 : 0), 0);
 
   const groupedPos = useMemo(() => {
-    if (!groupBy) return [{ label: '', rows: pagedPos }];
-    const map = new Map<string, PurchaseOrder[]>();
+    if (!groupBy) return [{ key: 'all', label: '', rows: pagedPos }];
+    const isDateGroup =
+      groupBy === 'rfq_year' ||
+      groupBy === 'rfq_month' ||
+      groupBy === 'rfq_day' ||
+      groupBy === 'date_year' ||
+      groupBy === 'date_month' ||
+      groupBy === 'date_day';
+    const map = new Map<
+      string,
+      { key: string; label: string; sortKey: string; hasValue: boolean; rows: PurchaseOrder[] }
+    >();
+    const noDateKey = '__no_date__';
     pagedPos.forEach((po) => {
       const poLines = poLinesByPoId.get(po.id) || [];
+      let key = '__other__';
       let label = t('purchase.view.grpOther');
+      let sortKey = '';
+      let hasValue = true;
+
       if (groupBy === 'vendor') {
-        label = partnerMap.get(po.supplierId)?.name || t('purchase.view.colVendor');
+        const name = partnerMap.get(po.supplierId)?.name || '';
+        hasValue = Boolean(name);
+        key = hasValue ? name : '__empty__';
+        label = hasValue ? name : t('purchase.view.colVendor');
+        sortKey = label;
       } else if (groupBy === 'buyer') {
         const co = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
-        label = co ? co.shortName : buyerName;
-      } else if (groupBy === 'rfq_month') {
-        label = getPoRfqDateIso(po)?.slice(0, 7) || t('purchase.view.grpNoRfqDate');
-      } else if (groupBy === 'date_year') {
-        label = po.expectedDate.slice(0, 4);
-      } else if (groupBy === 'date_month') {
-        label = po.expectedDate.slice(0, 7);
-      } else if (groupBy === 'date_day') {
-        label = po.expectedDate;
+        const name = co ? co.shortName : buyerName;
+        hasValue = Boolean(name);
+        key = hasValue ? name : '__empty__';
+        label = hasValue ? name : t('purchase.view.colBuyer');
+        sortKey = label;
+      } else if (groupBy === 'rfq_year' || groupBy === 'rfq_month' || groupBy === 'rfq_day') {
+        const rfqIso = getPoRfqDateIso(po);
+        if (!rfqIso) {
+          hasValue = false;
+          key = noDateKey;
+          label = t('purchase.view.grpNoDate');
+          sortKey = '';
+        } else if (groupBy === 'rfq_year') {
+          key = rfqIso.slice(0, 4);
+          label = key;
+          sortKey = key;
+        } else if (groupBy === 'rfq_month') {
+          key = rfqIso.slice(0, 7);
+          label = formatGroupMonthLabel(rfqIso, language) || key;
+          sortKey = key;
+        } else {
+          key = rfqIso.slice(0, 10);
+          label = formatGroupDayLabel(rfqIso, language) || key;
+          sortKey = key;
+        }
+      } else if (groupBy === 'date_year' || groupBy === 'date_month' || groupBy === 'date_day') {
+        const dlIso = po.expectedDate ? String(po.expectedDate).trim().slice(0, 10) : '';
+        if (!dlIso || !/^\d{4}-\d{2}-\d{2}$/.test(dlIso)) {
+          hasValue = false;
+          key = noDateKey;
+          label = t('purchase.view.grpNoDate');
+          sortKey = '';
+        } else if (groupBy === 'date_year') {
+          key = dlIso.slice(0, 4);
+          label = key;
+          sortKey = key;
+        } else if (groupBy === 'date_month') {
+          key = dlIso.slice(0, 7);
+          label = formatGroupMonthLabel(dlIso, language) || key;
+          sortKey = key;
+        } else {
+          key = dlIso;
+          label = formatGroupDayLabel(dlIso, language) || key;
+          sortKey = key;
+        }
       } else if (groupBy === 'status') {
         label = getStateLabel(PO_STATE_LABEL, po.state, language).label;
+        key = po.state || '__empty__';
+        hasValue = Boolean(po.state);
+        sortKey = label;
       } else if (groupBy === 'product') {
-        label =
+        const name =
           (po.productId ? productMap.get(po.productId)?.name : undefined) ||
           poLines[0]?.description ||
-          t('purchase.view.grpProduct');
+          '';
+        hasValue = Boolean(name);
+        key = hasValue ? name : '__empty__';
+        label = hasValue ? name : t('purchase.view.grpProduct');
+        sortKey = label;
       } else if (groupBy === 'sourceMo') {
         label = po.sourceMoId
           ? moMap.get(po.sourceMoId)?.moNumber || t('purchase.view.grpRelatedMo')
           : t('purchase.view.grpManualProc');
+        key = label;
+        sortKey = label;
+        hasValue = Boolean(po.sourceMoId);
       }
-      const list = map.get(label) || [];
-      list.push(po);
-      map.set(label, list);
+
+      const existing = map.get(key);
+      if (existing) {
+        existing.rows.push(po);
+      } else {
+        map.set(key, { key, label, sortKey, hasValue, rows: [po] });
+      }
     });
-    return Array.from(map.entries()).map(([label, rows]) => ({ label, rows }));
+
+    const groups = Array.from(map.values());
+    const locale = language === 'en' ? 'en' : 'id';
+    groups.sort((a, b) => {
+      if (a.hasValue !== b.hasValue) return a.hasValue ? -1 : 1;
+      if (isDateGroup) return b.sortKey.localeCompare(a.sortKey);
+      return a.label.localeCompare(b.label, locale);
+    });
+    return groups.map(({ key, label, rows }) => ({ key, label, rows }));
   }, [
     pagedPos,
     groupBy,
@@ -2260,10 +2343,18 @@ export function OdooPurchaseView({
                       { key: 'vendor', label: t('purchase.view.colVendor') },
                       { key: 'buyer', label: t('purchase.view.colBuyer') },
                       { key: 'status', label: t('common.status') },
-                      { key: 'rfq_month', label: t('purchase.view.grpRfqMonth') },
                       {
-                        key: 'order_date_grp',
-                        label: t('purchase.view.fltOrderDate'),
+                        key: 'rfq_date_grp',
+                        label: t('purchase.view.fltRfqDate'),
+                        children: [
+                          { key: 'rfq_year', label: t('purchase.view.grpYear') },
+                          { key: 'rfq_month', label: t('purchase.view.grpMonth') },
+                          { key: 'rfq_day', label: t('purchase.view.grpDay') },
+                        ],
+                      },
+                      {
+                        key: 'deadline_date_grp',
+                        label: t('purchase.view.colDeadline'),
                         children: [
                           { key: 'date_year', label: t('purchase.view.grpYear') },
                           { key: 'date_month', label: t('purchase.view.grpMonth') },
@@ -2301,6 +2392,30 @@ export function OdooPurchaseView({
         rightContent:
           isOrderMenu && viewMode !== 'form' ? (
             <div className="flex items-center gap-2 shrink-0">
+              {viewMode === 'list' && groupBy && groupedPos.length > 0 && (
+                <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      groupedPos.forEach((g) => {
+                        next[g.key] = true;
+                      });
+                      setExpandedGroups(next);
+                    }}
+                    className="px-2 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    {t('purchase.view.expandAllGroups')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups({})}
+                    className="px-2 py-1 border-l border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    {t('purchase.view.collapseAllGroups')}
+                  </button>
+                </div>
+              )}
               {viewMode === 'list' && (
                 <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span className="font-mono tabular-nums whitespace-nowrap">
@@ -2569,41 +2684,61 @@ export function OdooPurchaseView({
                       {isLoading ? (
                         <SkeletonTable bodyOnly rows={6} cols={visiblePoColCount} />
                       ) : groupedPos.map((grp) => {
-                        const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                        const isExpanded = !groupBy || Boolean(expandedGroups[grp.key]);
                         const grpSum = grp.rows.reduce((s, p) => s + p.totalCost, 0);
+                        const grpIds = grp.rows.map((p) => p.id);
+                        const allGrpSelected =
+                          grpIds.length > 0 && grpIds.every((id) => selectedPoIds.has(id));
+                        const someGrpSelected =
+                          grpIds.some((id) => selectedPoIds.has(id)) && !allGrpSelected;
                         return (
-                          <Fragment key={grp.label || 'all'}>
+                          <Fragment key={grp.key}>
                             {groupBy && (
                               <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
                                 <td colSpan={visiblePoColCount} className="py-2 px-3">
-                                  <div className="flex items-center justify-between">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setCollapsedGroups((prev) => ({
-                                          ...prev,
-                                          [grp.label]: !prev[grp.label],
-                                        }))
-                                      }
-                                      className="flex items-center gap-2 hover:text-[#2E7D32]"
-                                    >
-                                      <ChevronDown
-                                        className={`w-3.5 h-3.5 transition-transform ${
-                                          isCollapsed ? '-rotate-90' : ''
-                                        }`}
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={allGrpSelected}
+                                        ref={(el) => {
+                                          if (el) el.indeterminate = someGrpSelected;
+                                        }}
+                                        onChange={() => poSelection.toggleMany(grpIds)}
+                                        onClick={(e) => e.stopPropagation()}
+                                        aria-label={t('purchase.view.selectGroupAria', {
+                                          label: grp.label,
+                                        })}
+                                        className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600 shrink-0"
                                       />
-                                      <span>
-                                        {grp.label} ({grp.rows.length})
-                                      </span>
-                                    </button>
-                                    <span className="font-mono tabular-nums text-slate-700">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedGroups((prev) => ({
+                                            ...prev,
+                                            [grp.key]: !prev[grp.key],
+                                          }))
+                                        }
+                                        className="flex items-center gap-2 hover:text-[#2E7D32] dark:hover:text-emerald-300 min-w-0 text-left"
+                                      >
+                                        <ChevronDown
+                                          className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                                            isExpanded ? '' : '-rotate-90'
+                                          }`}
+                                        />
+                                        <span className="truncate">
+                                          {grp.label} ({grp.rows.length})
+                                        </span>
+                                      </button>
+                                    </div>
+                                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0">
                                       {formatIDR(grpSum)}
                                     </span>
                                   </div>
                                 </td>
                               </tr>
                             )}
-                            {!isCollapsed &&
+                            {isExpanded &&
                               grp.rows.map((po) => {
                                 const supplier = partnerMap.get(po.supplierId);
                                 const prod = po.productId ? productMap.get(po.productId) : undefined;
@@ -2952,43 +3087,44 @@ export function OdooPurchaseView({
                     </tbody>
 
                     {/* Sticky Total Sum Footer Row matching Sales > Orders */}
-                    {!isLoading &&
-                      filteredPos.length > 0 &&
-                      (colVisibility.total || colVisibility.untaxed) && (
-                        <tfoot className="erp-sticky-tfoot">
-                          <tr className={UI_CONTRAST.tableFooter.row}>
-                            <td className="py-2.5 px-3" />
-                            {colVisibility.priority && <td className="py-2.5 px-2" />}
-                            {colVisibility.reference && (
-                              <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                                {t('purchase.view.totalCount', { n: filteredPos.length })}
-                              </td>
-                            )}
-                            {colVisibility.vendor && <td className="py-2.5 px-3" />}
-                            {colVisibility.company && <td className="py-2.5 px-3" />}
-                            {colVisibility.buyer && <td className="py-2.5 px-3" />}
-                            {colVisibility.rfqDate && <td className="py-2.5 px-3" />}
-                            {colVisibility.deadline && <td className="py-2.5 px-3" />}
-                            {colVisibility.activity && <td className="py-2.5 px-3" />}
-                            {colVisibility.sourceDoc && <td className="py-2.5 px-3" />}
-                            {colVisibility.vendorRef && <td className="py-2.5 px-3" />}
-                            {colVisibility.untaxed && (
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                                {formatIDR(filteredUntaxedSum)}
-                              </td>
-                            )}
-                            {colVisibility.total && (
-                              <td className={UI_CONTRAST.tableFooter.totalCell}>
-                                {formatIDR(filteredTotalSum)}
-                              </td>
-                            )}
-                            {colVisibility.hasBackorder && <td className="py-2.5 px-3" />}
-                            {colVisibility.billingStatus && <td className="py-2.5 px-3" />}
-                            {colVisibility.status && <td className="py-2.5 px-3" />}
-                            <td className="py-2.5 px-3 sticky right-0 z-[14] border-l border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
-                          </tr>
-                        </tfoot>
-                      )}
+                    {!isLoading && filteredPos.length > 0 && (
+                      <tfoot className="erp-sticky-tfoot">
+                        <tr className={UI_CONTRAST.tableFooter.row}>
+                          <td
+                            colSpan={
+                              1 +
+                              (colVisibility.priority ? 1 : 0) +
+                              (colVisibility.reference ? 1 : 0) +
+                              (colVisibility.vendor ? 1 : 0) +
+                              (colVisibility.company ? 1 : 0) +
+                              (colVisibility.buyer ? 1 : 0) +
+                              (colVisibility.rfqDate ? 1 : 0) +
+                              (colVisibility.deadline ? 1 : 0) +
+                              (colVisibility.activity ? 1 : 0) +
+                              (colVisibility.sourceDoc ? 1 : 0) +
+                              (colVisibility.vendorRef ? 1 : 0)
+                            }
+                            className="py-2.5 px-3.5 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                          >
+                            {t('purchase.view.totalCount', { n: filteredPos.length })}
+                          </td>
+                          {colVisibility.untaxed && (
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {formatIDR(filteredUntaxedSum)}
+                            </td>
+                          )}
+                          {colVisibility.total && (
+                            <td className={UI_CONTRAST.tableFooter.totalCell}>
+                              {formatIDR(filteredTotalSum)}
+                            </td>
+                          )}
+                          {colVisibility.hasBackorder && <td className="py-2.5 px-3" />}
+                          {colVisibility.billingStatus && <td className="py-2.5 px-3" />}
+                          {colVisibility.status && <td className="py-2.5 px-3" />}
+                          <td className="py-2.5 px-3 sticky right-0 z-[14] border-l border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
 
                   {!isLoading && filteredPos.length === 0 && (
