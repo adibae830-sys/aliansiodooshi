@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -33,6 +33,17 @@ import {
   PR_STATUS_LABEL,
 } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
+import { useAuth } from '../../context/AuthContext';
+import {
+  fetchInventoryOverviewTrends,
+  getCachedOverviewTrends,
+  getSavedOverviewTrendDays,
+  InventoryOverviewTrendsResponse,
+  OverviewChipKey,
+  OverviewTrendDays,
+  saveOverviewTrendDays,
+} from '../../lib/inventoryOverviewTrends';
+import { InventoryOverviewCard, InventoryOverviewChipDef } from './InventoryOverviewCard';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooInventoryReceiptsView } from './OdooInventoryReceiptsView';
@@ -284,6 +295,7 @@ export function OdooInventoryView({
   onJumpToApp,
 }: OdooInventoryViewProps) {
   const { t, language } = useI18n();
+  const { getToken, selectedCompanyIds } = useAuth();
   const [locFilter, setLocFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
@@ -317,6 +329,93 @@ export function OdooInventoryView({
   });
   const [convertState, setConvertState] = useState<'rfq' | 'ordered'>('rfq');
   const [convertNotes, setConvertNotes] = useState('');
+  const [overviewStatusFilter, setOverviewStatusFilter] = useState<'all' | 'action' | 'late'>('all');
+  const [trendDays, setTrendDays] = useState<OverviewTrendDays>(() => getSavedOverviewTrendDays());
+  const [selectedChipByCard, setSelectedChipByCard] = useState<Record<string, OverviewChipKey>>({
+    qc_reject_warehouse: 'gr',
+    picking_fg: 'pick',
+    receipts: 'waiting',
+    deliveries: 'active',
+    manufacturing: 'batch',
+    subcontract: 'client_mat',
+  });
+  const [trendsData, setTrendsData] = useState<InventoryOverviewTrendsResponse | null>(null);
+  const [trendsLoading, setTrendsLoading] = useState(false);
+  const [trendError, setTrendError] = useState(false);
+  const [qcFocusSection, setQcFocusSection] = useState<'gr' | 'qc' | 'pickup' | null>(null);
+  const [pickingFocusSection, setPickingFocusSection] = useState<'pick' | 'fg' | 'return' | null>(null);
+  const [highlightedPickingSection, setHighlightedPickingSection] = useState<
+    'pick' | 'fg' | 'return' | null
+  >(null);
+  const pickPanelRef = useRef<HTMLDivElement | null>(null);
+  const fgPanelRef = useRef<HTMLDivElement | null>(null);
+  const returnPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const activeCompanyIdsKey = useMemo(() => {
+    const ids =
+      selectedCompanyIds.length > 0
+        ? selectedCompanyIds
+        : data.activeCompany?.id
+          ? [data.activeCompany.id]
+          : [];
+    return Array.from(new Set(ids)).sort((a, b) => a - b).join(',');
+  }, [selectedCompanyIds, data.activeCompany?.id]);
+
+  useEffect(() => {
+    if (subMenu !== 'overview' || isLoading || !activeCompanyIdsKey) {
+      return;
+    }
+    const cached = getCachedOverviewTrends(activeCompanyIdsKey, trendDays);
+    if (cached) {
+      setTrendsData(cached);
+      setTrendsLoading(false);
+      setTrendError(false);
+      return;
+    }
+    let cancelled = false;
+    setTrendsLoading(true);
+    setTrendError(false);
+    // Defer so initial chip counts paint immediately before fetching trends
+    const timer = window.setTimeout(() => {
+      fetchInventoryOverviewTrends(activeCompanyIdsKey, trendDays, getToken)
+        .then((res) => {
+          if (cancelled) return;
+          setTrendsData(res);
+          setTrendsLoading(false);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setTrendError(true);
+          setTrendsLoading(false);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [subMenu, isLoading, activeCompanyIdsKey, trendDays, getToken]);
+
+  useEffect(() => {
+    if (subMenu !== 'picking_fg' || !pickingFocusSection) return;
+    const targetRef =
+      pickingFocusSection === 'pick'
+        ? pickPanelRef
+        : pickingFocusSection === 'fg'
+          ? fgPanelRef
+          : returnPanelRef;
+    const scrollTimer = window.setTimeout(() => {
+      targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setHighlightedPickingSection(pickingFocusSection);
+      setPickingFocusSection(null);
+    }, 60);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedPickingSection(null);
+    }, 2200);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [subMenu, pickingFocusSection]);
 
   useEffect(() => {
     setSearch('');
@@ -498,79 +597,167 @@ export function OdooInventoryView({
     (m) => m.stage !== 'done' && m.stage !== 'cancelled'
   );
 
-  const overviewCards = [
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const qcLateCount = (data.vendorReturns || []).filter(
+    (v) =>
+      (v.status === 'waiting_pickup' || v.status === 'partially_returned') &&
+      Boolean(v.pickupScheduledDate) &&
+      String(v.pickupScheduledDate).slice(0, 10) < todayIso
+  ).length;
+  const pickingLateCount = componentPickings.filter((p) => {
+    if (p.status !== 'waiting_warehouse' && p.status !== 'partially_picked') return false;
+    const sched = moMap.get(p.moId)?.scheduledDate;
+    return Boolean(sched) && String(sched).slice(0, 10) < todayIso;
+  }).length;
+  const receiptsLateCount = pendingPoReceipts.filter(
+    (p) => Boolean(p.expectedDate) && String(p.expectedDate).slice(0, 10) < todayIso
+  ).length;
+  const deliveriesLateCount = openDeliveries.filter(
+    (s) => Boolean(s.commitmentDate) && String(s.commitmentDate).slice(0, 10) < todayIso
+  ).length;
+  const mfgLateCount = activeMos.filter(
+    (m) => Boolean(m.scheduledDate) && String(m.scheduledDate).slice(0, 10) < todayIso
+  ).length;
+  const subcontractLateCount = pendingCmrReceipts.filter((c) => {
+    if (!c.sourceMoId) return false;
+    const sched = moMap.get(c.sourceMoId)?.scheduledDate;
+    return Boolean(sched) && String(sched).slice(0, 10) < todayIso;
+  }).length;
+
+  const handleChangeTrendDays = (nextDays: OverviewTrendDays) => {
+    setTrendDays(nextDays);
+    saveOverviewTrendDays(nextDays);
+  };
+
+  const rawOverviewCards: Array<{
+    key: string;
+    category: string;
+    title: string;
+    pendingCount: number;
+    lateCount: number;
+    badIfUp: boolean;
+    defaultChip: OverviewChipKey;
+    chips: InventoryOverviewChipDef[];
+    countText: string;
+    onOpenQueue: (chipKey: OverviewChipKey) => void;
+  }> = [
     {
       key: 'qc_reject_warehouse',
       category: t('inventory.view.cardCatShi'),
       title: t('inventory.view.subQcReject'),
-      buttonLabel: t('inventory.view.cardBtnQueue'),
       pendingCount:
         pendingQuarantineCount + pendingQcStockValidateCount + pendingVendorPickupCount,
+      lateCount: qcLateCount,
+      badIfUp: true,
+      defaultChip: 'gr',
+      chips: [
+        { key: 'gr', label: t('inventory.overview.chipGr'), count: pendingQuarantineCount },
+        { key: 'qc', label: t('inventory.overview.chipQc'), count: pendingQcStockValidateCount },
+        { key: 'pickup', label: t('inventory.overview.chipPickup'), count: pendingVendorPickupCount },
+      ],
       countText: t('inventory.view.cardCntQc', {
         gr: pendingQuarantineCount,
         qc: pendingQcStockValidateCount,
         pickup: pendingVendorPickupCount,
       }),
-      bars: [58, 42, 74, 30, 62, 48],
-      action: () => onChangeSubMenu('qc_reject_warehouse'),
+      onOpenQueue: (chipKey: OverviewChipKey) => {
+        setQcFocusSection(chipKey === 'qc' || chipKey === 'pickup' ? chipKey : 'gr');
+        onChangeSubMenu('qc_reject_warehouse');
+      },
     },
     {
       key: 'picking_fg',
       category: t('inventory.view.cardCatShi'),
       title: t('inventory.view.cardTitlePicking'),
-      buttonLabel: t('inventory.view.cardBtnQueue'),
       pendingCount: pendingPickingsCount + pendingFgCount + pendingReturnsCount,
+      lateCount: pickingLateCount,
+      badIfUp: true,
+      defaultChip: 'pick',
+      chips: [
+        { key: 'pick', label: t('inventory.overview.chipPick'), count: pendingPickingsCount },
+        { key: 'fg', label: t('inventory.overview.chipFg'), count: pendingFgCount },
+        { key: 'return', label: t('inventory.overview.chipReturn'), count: pendingReturnsCount },
+      ],
       countText: t('inventory.view.cardCntPick', {
         pick: pendingPickingsCount,
         fg: pendingFgCount,
         ret: pendingReturnsCount,
       }),
-      bars: [48, 72, 36, 68, 52, 40],
-      action: () => onChangeSubMenu('picking_fg'),
+      onOpenQueue: (chipKey: OverviewChipKey) => {
+        setPickingFocusSection(chipKey === 'fg' || chipKey === 'return' ? chipKey : 'pick');
+        onChangeSubMenu('picking_fg');
+      },
     },
     {
       key: 'receipts',
       category: t('inventory.view.cardCatIn'),
       title: t('inventory.view.subReceipts'),
-      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: pendingPoReceipts.length + pendingCmrReceipts.length,
+      lateCount: receiptsLateCount,
+      badIfUp: true,
+      defaultChip: 'waiting',
+      chips: [
+        {
+          key: 'waiting',
+          label: t('inventory.overview.chipWaiting'),
+          count: pendingPoReceipts.length + pendingCmrReceipts.length,
+        },
+      ],
       countText: t('inventory.view.cardCntWaiting', {
         n: pendingPoReceipts.length + pendingCmrReceipts.length,
       }),
-      bars: [24, 68, 16, 56, 56, 16],
-      action: () => onChangeSubMenu('receipts'),
+      onOpenQueue: () => onChangeSubMenu('receipts'),
     },
     {
       key: 'deliveries',
       category: t('inventory.view.cardCatOut'),
       title: t('inventory.view.subDeliveries'),
-      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: openDeliveries.length,
+      lateCount: deliveriesLateCount,
+      badIfUp: false,
+      defaultChip: 'active',
+      chips: [
+        { key: 'active', label: t('inventory.overview.chipActive'), count: openDeliveries.length },
+      ],
       countText: t('inventory.view.cardCntActive', { n: openDeliveries.length }),
-      bars: [64, 24, 64, 24, 10, 10],
-      action: () => onChangeSubMenu('deliveries'),
+      onOpenQueue: () => onChangeSubMenu('deliveries'),
     },
     {
       key: 'manufacturing',
       category: t('inventory.view.cardCatMfg'),
       title: t('inventory.view.cardTitleMfg'),
-      buttonLabel: t('common.open'),
       pendingCount: activeMos.length,
+      lateCount: mfgLateCount,
+      badIfUp: false,
+      defaultChip: 'batch',
+      chips: [
+        { key: 'batch', label: t('inventory.overview.chipBatch'), count: activeMos.length },
+      ],
       countText: t('inventory.view.cardCntBatch', { n: activeMos.length }),
-      bars: [64, 54, 22, 64, 12, 22],
-      action: () => onJumpToApp('manufacturing'),
+      onOpenQueue: () => onJumpToApp('manufacturing'),
     },
     {
       key: 'subcontract',
       category: t('inventory.view.cardCatIn'),
       title: t('inventory.view.cardTitleSubcontract'),
-      buttonLabel: t('inventory.view.cardBtnOpen'),
       pendingCount: pendingCmrReceipts.length,
+      lateCount: subcontractLateCount,
+      badIfUp: true,
+      defaultChip: 'client_mat',
+      chips: [
+        {
+          key: 'client_mat',
+          label: t('inventory.overview.chipClientMat'),
+          count: pendingCmrReceipts.length,
+        },
+      ],
       countText: t('inventory.view.cardCntClientMat', { n: pendingCmrReceipts.length }),
-      bars: [34, 26, 26, 66, 26, 46],
-      action: () => onChangeSubMenu('receipts'),
+      onOpenQueue: () => onChangeSubMenu('receipts'),
     },
-  ].filter((c) => {
+  ];
+  const overviewCards = rawOverviewCards.filter((c) => {
+    if (overviewStatusFilter === 'action' && c.pendingCount <= 0) return false;
+    if (overviewStatusFilter === 'late' && c.lateCount <= 0) return false;
     for (const fk of activeFilters) {
       if (fk === 'has_waiting' && c.pendingCount <= 0) return false;
       if (fk === 'op_receipt' && c.key !== 'receipts' && c.key !== 'subcontract') return false;
@@ -1036,47 +1223,93 @@ export function OdooInventoryView({
 
         {/* 1. GAMBARAN UMUM INVENTARIS */}
         {subMenu === 'overview' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {overviewCards.map((card) => (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div
-                key={card.key}
-                className="bg-white border border-slate-200 hover:border-slate-300 rounded p-4 flex flex-col justify-between min-h-[210px] transition-colors"
+                className="inline-flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label={t('inventory.view.subOverview')}
               >
-                <div>
-                  <div className="flex items-center justify-between">
+                {(
+                  [
+                    { key: 'all', label: t('inventory.overview.filterAll') },
+                    { key: 'action', label: t('inventory.overview.filterActionNeeded') },
+                    { key: 'late', label: t('inventory.overview.filterLate') },
+                  ] as const
+                ).map((item) => {
+                  const active = overviewStatusFilter === item.key;
+                  return (
                     <button
-                      onClick={card.action}
-                      className="text-sm font-semibold text-[#017E84] hover:underline text-left"
+                      key={item.key}
+                      type="button"
+                      onClick={() => setOverviewStatusFilter(item.key)}
+                      className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600 dark:text-white dark:border-teal-500'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-800'
+                      }`}
                     >
-                      {card.title}
+                      {item.label}
                     </button>
-                    <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
-                  </div>
+                  );
+                })}
+              </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      onClick={card.action}
-                      className="px-3 py-1 text-xs font-semibold text-white rounded"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      {card.buttonLabel}
-                    </button>
-                    <span className="text-[11px] font-mono text-slate-500">{card.countText}</span>
-                  </div>
-                </div>
-
-                {/* 6-Bar Subtle Activity Graph matching Odoo Overview Cards */}
-                <div className="mt-6 h-24 grid grid-cols-6 gap-2.5 items-end px-1 pt-2">
-                  {card.bars.map((heightPct, idx) => (
-                    <div
-                      key={idx}
-                      className="bg-[#E5E7EB] hover:bg-[#714B67]/30 transition-colors rounded-xs w-full"
-                      style={{ height: `${heightPct}%` }}
-                    />
-                  ))}
+              <div className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <span>{t('inventory.overview.periodLabel')}</span>
+                <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900">
+                  {([7, 30] as const).map((daysOpt) => {
+                    const active = trendDays === daysOpt;
+                    return (
+                      <button
+                        key={daysOpt}
+                        type="button"
+                        onClick={() => handleChangeTrendDays(daysOpt)}
+                        className={`px-2.5 py-1 text-xs font-medium transition-colors ${
+                          daysOpt === 30 ? 'border-l border-slate-200 dark:border-slate-700' : ''
+                        } ${
+                          active
+                            ? 'bg-slate-900 text-white dark:bg-teal-600 dark:text-white'
+                            : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {daysOpt === 7
+                          ? t('inventory.overview.period7')
+                          : t('inventory.overview.period30')}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+            </div>
+
+            {overviewCards.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('inventory.overview.emptyFiltered')}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {overviewCards.map((card) => (
+                  <InventoryOverviewCard
+                    key={card.key}
+                    title={card.title}
+                    chips={card.chips}
+                    selectedChipKey={selectedChipByCard[card.key] || card.defaultChip}
+                    onSelectChip={(chipKey) =>
+                      setSelectedChipByCard((prev) => ({ ...prev, [card.key]: chipKey }))
+                    }
+                    badIfUp={card.badIfUp}
+                    hasLate={card.lateCount > 0}
+                    lateCount={card.lateCount}
+                    trendsLoading={trendsLoading}
+                    trendError={trendError}
+                    trendByChip={trendsData?.chips || {}}
+                    accentColor={accentColor}
+                    onOpenQueue={card.onOpenQueue}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1099,6 +1332,8 @@ export function OdooInventoryView({
               onValidateVendorPickup={onValidateVendorReturnPickup}
               onCreateManualReject={onCreateRejectManual}
               onJumpToApp={onJumpToApp}
+              initialFocusSection={qcFocusSection}
+              onConsumeInitialFocus={() => setQcFocusSection(null)}
             />
           )}
 
@@ -1220,7 +1455,14 @@ export function OdooInventoryView({
             </div>
 
             {/* Panel 1: Component Picking Requests */}
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div
+              ref={pickPanelRef}
+              className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+                highlightedPickingSection === 'pick'
+                  ? 'border-teal-500 ring-2 ring-teal-500/30'
+                  : 'border-slate-200'
+              }`}
+            >
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <ArrowRightLeft className="w-4 h-4 text-amber-700" />
@@ -1379,7 +1621,14 @@ export function OdooInventoryView({
             </div>
 
             {/* Panel 2: FG Receipt Transfers */}
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div
+              ref={fgPanelRef}
+              className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+                highlightedPickingSection === 'fg'
+                  ? 'border-teal-500 ring-2 ring-teal-500/30'
+                  : 'border-slate-200'
+              }`}
+            >
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <PackageCheck className="w-4 h-4 text-emerald-700" />
@@ -1553,7 +1802,14 @@ export function OdooInventoryView({
             </div>
 
             {/* Panel 3: Material Returns */}
-            <div className="bg-white border border-slate-200 rounded overflow-hidden">
+            <div
+              ref={returnPanelRef}
+              className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+                highlightedPickingSection === 'return'
+                  ? 'border-teal-500 ring-2 ring-teal-500/30'
+                  : 'border-slate-200'
+              }`}
+            >
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800">
                 <span className="inline-flex items-center gap-2">
                   <RotateCcw className="w-4 h-4 text-sky-700" />

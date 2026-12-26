@@ -6,6 +6,10 @@ import { timeAsync } from './perfTiming.ts';
 import { apiErrorMiddleware, appError, sendErrorResponse } from './errors.ts';
 import { auditLogs, purchaseRequests, stockMoves } from '../db/schema.ts';
 import {
+  getInventoryOverviewTrends,
+  parseOverviewTrendDays,
+} from '../db/inventoryOverviewTrends.ts';
+import {
   ensureDatabaseTables,
   getMultiCompanySchemaNotice,
   isMultiCompanySchemaReady,
@@ -936,6 +940,42 @@ export function createApiApp(): express.Express {
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memuat data ERP.';
         res.status(500).json({ error: msg });
+      }
+    })
+  );
+
+  app.get(
+    '/api/inventory/overview-trends',
+    requireAuth,
+    requireCompanyContext(),
+    withCompanyContext(async (req: AuthRequest, res) => {
+      try {
+        const days = parseOverviewTrendDays(req.query.days);
+        if (!days) {
+          return res.status(400).json({
+            code: 'INVALID_TREND_DAYS',
+            error: 'Parameter days hanya boleh bernilai 7 atau 30.',
+          });
+        }
+        const scopedCompanyIds =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : req.activeCompanyId
+              ? [req.activeCompanyId]
+              : [];
+        const result = await getInventoryOverviewTrends({
+          workspaceUserId: req.workspaceUserId!,
+          companyIds: scopedCompanyIds,
+          days,
+        });
+        res.setHeader('Cache-Control', 'private, max-age=30');
+        return res.json(result);
+      } catch (error: unknown) {
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Gagal memuat tren gambaran umum inventaris.';
+        return res.status(500).json({ error: msg });
       }
     })
   );

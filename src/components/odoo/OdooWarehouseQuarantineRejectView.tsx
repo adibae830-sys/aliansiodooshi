@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -71,6 +71,8 @@ interface OdooWarehouseQuarantineRejectViewProps {
     reason?: string;
   }) => Promise<void>;
   onJumpToApp: (app: OdooAppKey) => void;
+  initialFocusSection?: 'gr' | 'qc' | 'pickup' | null;
+  onConsumeInitialFocus?: () => void;
 }
 
 interface GrLineDraft {
@@ -95,10 +97,38 @@ export function OdooWarehouseQuarantineRejectView({
   onValidateVendorPickup,
   onCreateManualReject,
   onJumpToApp,
+  initialFocusSection = null,
+  onConsumeInitialFocus,
 }: OdooWarehouseQuarantineRejectViewProps) {
   const { t, language } = useI18n();
   const accentColor = data.appSettings?.accentColor || '#2E7D32';
   const isTradingCompany = data.activeCompany?.companyRole === 'trading';
+  const grSectionRef = useRef<HTMLDivElement | null>(null);
+  const qcSectionRef = useRef<HTMLDivElement | null>(null);
+  const pickupSectionRef = useRef<HTMLDivElement | null>(null);
+  const [highlightedSection, setHighlightedSection] = useState<'gr' | 'qc' | 'pickup' | null>(null);
+
+  useEffect(() => {
+    if (!initialFocusSection) return;
+    const targetRef =
+      initialFocusSection === 'gr'
+        ? grSectionRef
+        : initialFocusSection === 'qc'
+          ? qcSectionRef
+          : pickupSectionRef;
+    const scrollTimer = window.setTimeout(() => {
+      targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setHighlightedSection(initialFocusSection);
+      onConsumeInitialFocus?.();
+    }, 60);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedSection(null);
+    }, 2200);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [initialFocusSection, onConsumeInitialFocus]);
 
   const productMap = useMemo(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
   const partnerMap = useMemo(() => new Map(data.partners.map((p) => [p.id, p])), [data.partners]);
@@ -443,7 +473,14 @@ export function OdooWarehouseQuarantineRejectView({
       </div>
 
       {/* 1. GOODS RECEIPT -> WH-SHI/Quarantine */}
-      <div className="bg-white border border-slate-200 rounded overflow-hidden">
+      <div
+        ref={grSectionRef}
+        className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+          highlightedSection === 'gr'
+            ? 'border-teal-500 ring-2 ring-teal-500/30'
+            : 'border-slate-200'
+        }`}
+      >
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800">
           <span className="inline-flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-amber-700" />
@@ -753,7 +790,14 @@ export function OdooWarehouseQuarantineRejectView({
       </div>
 
       {/* 3. VALIDASI PERPINDAHAN STOK HASIL QC (LOCKED QC -> AVAILABLE RM / REJECT) */}
-      <div className="bg-white border border-slate-200 rounded overflow-hidden">
+      <div
+        ref={qcSectionRef}
+        className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+          highlightedSection === 'qc'
+            ? 'border-teal-500 ring-2 ring-teal-500/30'
+            : 'border-slate-200'
+        }`}
+      >
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800">
           <span className="inline-flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-emerald-700" />
@@ -985,7 +1029,14 @@ export function OdooWarehouseQuarantineRejectView({
         </div>
 
         {/* Right: Physical Pickup Vendor Return (Partial / Full) */}
-        <div className="bg-white border border-slate-200 rounded overflow-hidden">
+        <div
+          ref={pickupSectionRef}
+          className={`bg-white border rounded overflow-hidden scroll-mt-4 transition-shadow ${
+            highlightedSection === 'pickup'
+              ? 'border-teal-500 ring-2 ring-teal-500/30'
+              : 'border-slate-200'
+          }`}
+        >
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-800 inline-flex items-center gap-2">
               <Truck className="w-4 h-4 text-[#017E84]" />

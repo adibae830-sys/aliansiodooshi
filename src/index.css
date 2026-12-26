@@ -5,6 +5,18 @@
 :root {
   --erp-navbar-h: 48px;
   --erp-controlbar-h: 52px;
+  --chart-primary: #017e84;
+  --chart-primary-area: rgba(1, 126, 132, 0.14);
+  --chart-bad: #dc2626;
+  --chart-bad-area: rgba(220, 38, 38, 0.12);
+  --chart-good: #16a34a;
+  --chart-good-area: rgba(22, 163, 74, 0.12);
+  --chart-warning: #d97706;
+  --chart-grid: rgba(100, 116, 139, 0.38);
+  --chart-surface: #ffffff;
+  --chart-border: #cbd5e1;
+  --chart-text: #0f172a;
+  --chart-muted: #64748b;
 }
 
 @theme {
@@ -159,6 +171,18 @@ html[data-table-density="comfortable"] table:not(.preview-table-compact) tbody t
 
 html[data-resolved-theme="dark"] {
   color-scheme: dark;
+  --chart-primary: #2dd4bf;
+  --chart-primary-area: rgba(45, 212, 191, 0.16);
+  --chart-bad: #fb7185;
+  --chart-bad-area: rgba(251, 113, 133, 0.16);
+  --chart-good: #34d399;
+  --chart-good-area: rgba(52, 211, 153, 0.16);
+  --chart-warning: #fbbf24;
+  --chart-grid: rgba(148, 163, 184, 0.35);
+  --chart-surface: #0f172a;
+  --chart-border: #334155;
+  --chart-text: #f1f5f9;
+  --chart-muted: #94a3b8;
 }
 
 html[data-resolved-theme="dark"] body {
@@ -639,12 +663,29 @@ html[data-resolved-theme="dark"] .orbit-pill-auto .orbit-pill-logo-well {
   border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
+@keyframes smart-line-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.smart-line-stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: smart-line-draw 0.55s ease-out 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orbit-swoosh-spin,
   .orbit-swoosh-dash,
   .orbit-logo-pulse,
-  .orbit-progress-indeterminate {
+  .orbit-progress-indeterminate,
+  .smart-line-stroke {
     animation: none !important;
+    transition: none !important;
   }
 }
 
