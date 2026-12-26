@@ -76,6 +76,9 @@ interface OdooSearchBarProps {
   groupOptions?: SearchGroupOption[];
   groupBy?: string;
   onChangeGroupBy?: (key: string) => void;
+  groupByKeys?: string[];
+  onChangeGroupByKeys?: (keys: string[]) => void;
+  maxGroupLevels?: number;
   customGroupEmptyHint?: string;
   saveFavoriteLabel?: string;
   onApplyAll?: (next: { filters: string[]; groupBy: string; query: string }) => void;
@@ -113,6 +116,9 @@ export function OdooSearchBar({
   groupOptions = EMPTY_GROUP_OPTIONS,
   groupBy = '',
   onChangeGroupBy = NOOP,
+  groupByKeys,
+  onChangeGroupByKeys,
+  maxGroupLevels = 1,
   customGroupEmptyHint,
   saveFavoriteLabel,
   onApplyAll,
@@ -224,6 +230,36 @@ export function OdooSearchBar({
     setShowCustomFilterForm(false);
   };
 
+  const isMultiGroup = Boolean(groupByKeys && onChangeGroupByKeys);
+  const activeGroupKeys = isMultiGroup
+    ? groupByKeys!
+    : groupBy
+      ? [groupBy]
+      : [];
+  const effectiveMaxLevels = isMultiGroup ? Math.max(1, maxGroupLevels) : 1;
+
+  const handleToggleGroupKey = (key: string) => {
+    if (!isMultiGroup) {
+      onChangeGroupBy(groupBy === key ? '' : key);
+      return;
+    }
+    const existingIdx = activeGroupKeys.indexOf(key);
+    if (existingIdx >= 0) {
+      onChangeGroupByKeys!(activeGroupKeys.filter((k) => k !== key));
+      return;
+    }
+    if (activeGroupKeys.length >= effectiveMaxLevels) return;
+    onChangeGroupByKeys!([...activeGroupKeys, key]);
+  };
+
+  const handleClearGroups = () => {
+    if (isMultiGroup) {
+      onChangeGroupByKeys!([]);
+    } else {
+      onChangeGroupBy('');
+    }
+  };
+
   const handleSaveFavorite = () => {
     const name = favName.trim();
     if (!name) return;
@@ -233,7 +269,7 @@ export function OdooSearchBar({
         id: `fav-${Date.now()}`,
         name,
         filters: [...activeFilters],
-        groupBy,
+        groupBy: isMultiGroup ? '' : groupBy,
         query: search,
       },
     ]);
@@ -250,7 +286,9 @@ export function OdooSearchBar({
       });
     } else {
       onSearchChange(fav.query);
-      onChangeGroupBy(fav.groupBy);
+      if (!isMultiGroup) {
+        onChangeGroupBy(fav.groupBy);
+      }
       activeFilters.forEach((f) => {
         if (!fav.filters.includes(f)) onToggleFilter(f);
       });
@@ -362,19 +400,25 @@ export function OdooSearchBar({
             </span>
           ))}
 
-        {hasGroupColumn && groupBy && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 dark:border-teal-400/40 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 text-[11px] font-medium whitespace-nowrap">
-            <Layers className="w-2.5 h-2.5" />
-            {groupLabelMap.get(groupBy) || groupBy}
-            <button
-              type="button"
-              onClick={() => onChangeGroupBy('')}
-              className="hover:text-rose-700 dark:hover:text-rose-400"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        )}
+        {hasGroupColumn && activeGroupKeys.length > 0 && (() => {
+          const pathLabel = activeGroupKeys
+            .map((k) => groupLabelMap.get(k) || k)
+            .join(' > ');
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-teal-600/30 dark:border-teal-400/40 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 text-[11px] font-medium whitespace-nowrap">
+              <Layers className="w-2.5 h-2.5 shrink-0" />
+              <span>{pathLabel}</span>
+              <button
+                type="button"
+                onClick={handleClearGroups}
+                aria-label={t('search.clearGroupAria', { label: pathLabel })}
+                className="hover:text-rose-700 dark:hover:text-rose-400"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          );
+        })()}
 
         <input
           type="text"
@@ -540,15 +584,25 @@ export function OdooSearchBar({
           {/* COLUMN 2: DIKELOMPOKKAN BERDASARKAN */}
           {hasGroupColumn && (
           <div className="py-2.5 max-h-[75vh] overflow-y-auto">
-            <div className="px-3.5 pb-2 font-semibold text-slate-800 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-[#017E84]" />
-              <span>{t('search.groupByHeading')}</span>
+            <div className="px-3.5 pb-2 font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-[#017E84] dark:text-teal-300" />
+                <span>{t('search.groupByHeading')}</span>
+              </div>
+              {isMultiGroup && effectiveMaxLevels > 1 && (
+                <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                  {activeGroupKeys.length}/{effectiveMaxLevels}
+                </span>
+              )}
             </div>
 
             <div className="space-y-0.5">
               {mainGroups.map((opt) => {
                 if (opt.children && opt.children.length > 0) {
                   const isExpanded = Boolean(expandedGroupSub[opt.key]);
+                  const hasSelectedChild = opt.children.some((ch) =>
+                    activeGroupKeys.includes(ch.key)
+                  );
                   return (
                     <div key={opt.key}>
                       <button
@@ -559,7 +613,11 @@ export function OdooSearchBar({
                             [opt.key]: !prev[opt.key],
                           }))
                         }
-                        className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                        className={`w-full px-3.5 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between ${
+                          hasSelectedChild
+                            ? 'text-[#017E84] dark:text-teal-300 font-medium'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
                       >
                         <span>{opt.label}</span>
                         <span className="text-[10px] text-slate-500">
@@ -567,38 +625,79 @@ export function OdooSearchBar({
                         </span>
                       </button>
                       {isExpanded && (
-                        <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
-                          {opt.children.map((ch) => (
-                            <button
-                              key={ch.key}
-                              type="button"
-                              onClick={() =>
-                                onChangeGroupBy(groupBy === ch.key ? '' : ch.key)
-                              }
-                              className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                            >
-                              <span>{ch.label}</span>
-                              {groupBy === ch.key && (
-                                <Check className="w-3 h-3 text-[#017E84]" />
-                              )}
-                            </button>
-                          ))}
+                        <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70 dark:bg-slate-800/40">
+                          {opt.children.map((ch) => {
+                            const orderIdx = activeGroupKeys.indexOf(ch.key);
+                            const selected = orderIdx >= 0;
+                            const blocked =
+                              !selected && activeGroupKeys.length >= effectiveMaxLevels;
+                            return (
+                              <button
+                                key={ch.key}
+                                type="button"
+                                disabled={blocked}
+                                title={
+                                  blocked
+                                    ? t('search.groupMaxHint', { max: effectiveMaxLevels })
+                                    : undefined
+                                }
+                                onClick={() => handleToggleGroupKey(ch.key)}
+                                className={`w-full py-0.5 text-left flex items-center justify-between ${
+                                  blocked
+                                    ? 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+                                    : 'hover:text-[#017E84] dark:hover:text-teal-300 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <span>{ch.label}</span>
+                                {selected && (
+                                  <span className="inline-flex items-center gap-1 text-[#017E84] dark:text-teal-300">
+                                    {isMultiGroup && effectiveMaxLevels > 1 && (
+                                      <span className="text-[10px] font-bold leading-none px-1 py-0.5 rounded bg-teal-100 dark:bg-teal-900/60">
+                                        {orderIdx + 1}
+                                      </span>
+                                    )}
+                                    <Check className="w-3 h-3" />
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
                   );
                 }
 
+                const orderIdx = activeGroupKeys.indexOf(opt.key);
+                const selected = orderIdx >= 0;
+                const blocked = !selected && activeGroupKeys.length >= effectiveMaxLevels;
                 return (
                   <button
                     key={opt.key}
                     type="button"
-                    onClick={() => onChangeGroupBy(groupBy === opt.key ? '' : opt.key)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    disabled={blocked}
+                    title={
+                      blocked
+                        ? t('search.groupMaxHint', { max: effectiveMaxLevels })
+                        : undefined
+                    }
+                    onClick={() => handleToggleGroupKey(opt.key)}
+                    className={`w-full px-3.5 py-1 text-left flex items-center justify-between ${
+                      blocked
+                        ? 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
                   >
                     <span>{opt.label}</span>
-                    {groupBy === opt.key && (
-                      <Check className="w-3.5 h-3.5 text-[#017E84]" />
+                    {selected && (
+                      <span className="inline-flex items-center gap-1 text-[#017E84] dark:text-teal-300">
+                        {isMultiGroup && effectiveMaxLevels > 1 && (
+                          <span className="text-[10px] font-bold leading-none px-1 py-0.5 rounded bg-teal-100 dark:bg-teal-900/60">
+                            {orderIdx + 1}
+                          </span>
+                        )}
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
                     )}
                   </button>
                 );
@@ -607,12 +706,12 @@ export function OdooSearchBar({
 
             {(customGroups.length > 0 || customGroupEmptyHint) && (
               <>
-                <div className="my-1.5 border-t border-slate-100" />
+                <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
                 <div>
                   <button
                     type="button"
                     onClick={() => setShowCustomGroupSub((s) => !s)}
-                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 flex items-center justify-between text-slate-700"
+                    className="w-full px-3.5 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between text-slate-700 dark:text-slate-200"
                   >
                     <span>{t('search.customGroupHeading')}</span>
                     <span className="text-[10px] text-slate-500">
@@ -620,27 +719,48 @@ export function OdooSearchBar({
                     </span>
                   </button>
                   {showCustomGroupSub && (
-                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70">
+                    <div className="pl-6 pr-3 py-1 space-y-0.5 bg-slate-50/70 dark:bg-slate-800/40">
                       {customGroups.length === 0 ? (
                         <div className="text-[11px] text-slate-400">
                           {customGroupEmptyHint}
                         </div>
                       ) : (
-                        customGroups.map((opt) => (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            onClick={() =>
-                              onChangeGroupBy(groupBy === opt.key ? '' : opt.key)
-                            }
-                            className="w-full py-0.5 text-left hover:text-[#017E84] flex items-center justify-between text-slate-600"
-                          >
-                            <span>{opt.label}</span>
-                            {groupBy === opt.key && (
-                              <Check className="w-3 h-3 text-[#017E84]" />
-                            )}
-                          </button>
-                        ))
+                        customGroups.map((opt) => {
+                          const orderIdx = activeGroupKeys.indexOf(opt.key);
+                          const selected = orderIdx >= 0;
+                          const blocked =
+                            !selected && activeGroupKeys.length >= effectiveMaxLevels;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              disabled={blocked}
+                              title={
+                                blocked
+                                  ? t('search.groupMaxHint', { max: effectiveMaxLevels })
+                                  : undefined
+                              }
+                              onClick={() => handleToggleGroupKey(opt.key)}
+                              className={`w-full py-0.5 text-left flex items-center justify-between ${
+                                blocked
+                                  ? 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+                                  : 'hover:text-[#017E84] dark:hover:text-teal-300 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {selected && (
+                                <span className="inline-flex items-center gap-1 text-[#017E84] dark:text-teal-300">
+                                  {isMultiGroup && effectiveMaxLevels > 1 && (
+                                    <span className="text-[10px] font-bold leading-none px-1 py-0.5 rounded bg-teal-100 dark:bg-teal-900/60">
+                                      {orderIdx + 1}
+                                    </span>
+                                  )}
+                                  <Check className="w-3 h-3" />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   )}

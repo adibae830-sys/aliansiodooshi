@@ -78,7 +78,6 @@ import { OdooExportDialog, ExportDialogField } from './OdooExportDialog';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
 import {
   getOdooListRowPad,
-  ODOO_LIST_GROUP_ROW_CLASS,
   ODOO_LIST_ROW_HOVER_CLASS,
   ODOO_LIST_STICKY_BODY_CELL_CLASS,
   ODOO_LIST_STICKY_HEADER_CELL_CLASS,
@@ -87,8 +86,17 @@ import {
   OdooListPage,
 } from './OdooListPage';
 import { useRowSelection } from '../../lib/useRowSelection';
+import {
+  GroupDimensionSpec,
+  MAX_GROUP_LEVELS,
+  useGroupedRows,
+} from '../../lib/useGroupedRows';
+import { OdooGroupExpandControls, OdooGroupedRows } from './OdooGroupedTable';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
+
+const getPoId = (po: PurchaseOrder) => po.id;
+const getPoSubtotal = (po: PurchaseOrder) => Number(po.totalCost || 0);
 
 export type PurchaseSubMenu =
   | 'rfq'
@@ -337,7 +345,7 @@ export function OdooPurchaseView({
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [customFilters, setCustomFilters] = useState<CustomFilterRule[]>([]);
   const [groupBy, setGroupBy] = useState('');
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [orderGroupKeys, setOrderGroupKeys] = useState<string[]>([]);
   const [kpiFilter, setKpiFilter] = useState<
     'all' | 'rfq' | 'sent' | 'late_rfq' | 'unacked' | 'late_receipt'
   >('all');
@@ -453,6 +461,7 @@ export function OdooPurchaseView({
     setActiveFilters(subMenu === 'po' ? ['ordered_or_done'] : []);
     setCustomFilters([]);
     setGroupBy('');
+    setOrderGroupKeys([]);
     setSearch('');
     setRfqDateSort('none');
     setPage(1);
@@ -460,11 +469,7 @@ export function OdooPurchaseView({
 
   useEffect(() => {
     setPage(1);
-  }, [search, activeFilters, customFilters, groupBy, kpiFilter, kpiScope, rfqDateSort]);
-
-  useEffect(() => {
-    setExpandedGroups({});
-  }, [groupBy]);
+  }, [search, activeFilters, customFilters, groupBy, orderGroupKeys, kpiFilter, kpiScope, rfqDateSort]);
 
   useEffect(() => {
     setSelectedPrIds([]);
@@ -943,20 +948,165 @@ export function OdooPurchaseView({
     [filteredPos, pageStartIdx, pageEndIdx]
   );
 
-  const pagePoIds = useMemo(() => pagedPos.map((po) => po.id), [pagedPos]);
-  const poSelection = useRowSelection<number>(pagePoIds, [
-    search,
-    activeFilters,
-    customFilters,
-    kpiScope,
-    kpiFilter,
-    kpiRange,
-    kpiRangeAppliedToList,
-    rfqDateSort,
-    groupBy,
-    safePage,
-    subMenu,
+  const poGroupDimensions = useMemo<Record<string, GroupDimensionSpec<PurchaseOrder>>>(() => {
+    const pMap = new Map(data.partners.map((p) => [p.id, p]));
+    const prodMap = new Map(data.products.map((p) => [p.id, p]));
+    const mMap = new Map(data.manufacturingOrders.map((m) => [m.id, m]));
+    const noDateKey = '__no_date__';
+    const noDateLabel = t('purchase.view.grpNoDate');
+
+    const makeDateDim = (
+      key: string,
+      granularity: 'year' | 'month' | 'day',
+      getIso: (po: PurchaseOrder) => string | null
+    ): GroupDimensionSpec<PurchaseOrder> => ({
+      key,
+      isDate: true,
+      getValue: (po) => {
+        const raw = getIso(po);
+        if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+          return { key: noDateKey, label: noDateLabel, sortKey: '', hasValue: false };
+        }
+        if (granularity === 'year') {
+          const y = raw.slice(0, 4);
+          return { key: y, label: y, sortKey: y, hasValue: true };
+        }
+        if (granularity === 'month') {
+          const m = raw.slice(0, 7);
+          return {
+            key: m,
+            label: formatGroupMonthLabel(raw, language) || m,
+            sortKey: m,
+            hasValue: true,
+          };
+        }
+        return {
+          key: raw,
+          label: formatGroupDayLabel(raw, language) || raw,
+          sortKey: raw,
+          hasValue: true,
+        };
+      },
+    });
+
+    const getDeadlineIso = (po: PurchaseOrder) =>
+      po.expectedDate ? String(po.expectedDate).trim().slice(0, 10) : null;
+
+    return {
+      vendor: {
+        key: 'vendor',
+        getValue: (po) => {
+          const name = pMap.get(po.supplierId)?.name || '';
+          return name
+            ? { key: name, label: name, hasValue: true }
+            : { key: '__empty__', label: t('purchase.view.colVendor'), hasValue: false };
+        },
+      },
+      buyer: {
+        key: 'buyer',
+        getValue: (po) => {
+          const co = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
+          const name = co ? co.shortName : buyerName;
+          return name
+            ? { key: name, label: name, hasValue: true }
+            : { key: '__empty__', label: t('purchase.view.colBuyer'), hasValue: false };
+        },
+      },
+      company: {
+        key: 'company',
+        getValue: (po) => {
+          const co = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
+          const name = co?.shortName || co?.code || '';
+          return name
+            ? { key: name, label: name, hasValue: true }
+            : { key: '__empty__', label: t('purchase.view.colCompany'), hasValue: false };
+        },
+      },
+      status: {
+        key: 'status',
+        getValue: (po) => {
+          const label = getStateLabel(PO_STATE_LABEL, po.state, language).label;
+          return {
+            key: po.state || '__empty__',
+            label,
+            hasValue: Boolean(po.state),
+          };
+        },
+      },
+      rfq_year: makeDateDim('rfq_year', 'year', getPoRfqDateIso),
+      rfq_month: makeDateDim('rfq_month', 'month', getPoRfqDateIso),
+      rfq_day: makeDateDim('rfq_day', 'day', getPoRfqDateIso),
+      date_year: makeDateDim('date_year', 'year', getDeadlineIso),
+      date_month: makeDateDim('date_month', 'month', getDeadlineIso),
+      date_day: makeDateDim('date_day', 'day', getDeadlineIso),
+      product: {
+        key: 'product',
+        getValue: (po) => {
+          const poLines = poLinesByPoId.get(po.id) || [];
+          const name =
+            (po.productId ? prodMap.get(po.productId)?.name : undefined) ||
+            poLines[0]?.description ||
+            '';
+          return name
+            ? { key: name, label: name, hasValue: true }
+            : { key: '__empty__', label: t('purchase.view.grpProduct'), hasValue: false };
+        },
+      },
+      sourceMo: {
+        key: 'sourceMo',
+        getValue: (po) => {
+          const label = po.sourceMoId
+            ? mMap.get(po.sourceMoId)?.moNumber || t('purchase.view.grpRelatedMo')
+            : t('purchase.view.grpManualProc');
+          return {
+            key: label,
+            label,
+            hasValue: Boolean(po.sourceMoId),
+          };
+        },
+      },
+    };
+  }, [
+    data.partners,
+    data.products,
+    data.manufacturingOrders,
+    companyMap,
+    poLinesByPoId,
+    buyerName,
+    language,
+    t,
   ]);
+
+  const isPoOrderList = subMenu === 'rfq' || subMenu === 'po';
+  const poGrouping = useGroupedRows<PurchaseOrder, number>({
+    items: filteredPos,
+    groupByKeys: isPoOrderList ? orderGroupKeys : [],
+    dimensions: poGroupDimensions,
+    getId: getPoId,
+    getSubtotal: getPoSubtotal,
+    language,
+    maxLevels: MAX_GROUP_LEVELS,
+  });
+
+  const allFilteredPoIds = useMemo(() => filteredPos.map((po) => po.id), [filteredPos]);
+  const pagePoIds = useMemo(() => pagedPos.map((po) => po.id), [pagedPos]);
+  const poSelection = useRowSelection<number>(
+    poGrouping.isGrouped ? allFilteredPoIds : pagePoIds,
+    [
+      search,
+      activeFilters,
+      customFilters,
+      kpiScope,
+      kpiFilter,
+      kpiRange,
+      kpiRangeAppliedToList,
+      rfqDateSort,
+      groupBy,
+      orderGroupKeys,
+      safePage,
+      subMenu,
+    ]
+  );
   const selectedPoIds = poSelection.selectedIds;
   const allOnPageSelected = poSelection.isAllOnPage;
   const someOnPageSelected = poSelection.isSomeOnPage;
@@ -1457,132 +1607,6 @@ export function OdooPurchaseView({
 
   const visiblePoColCount =
     2 + PO_COL_OPTIONS.reduce((count, opt) => count + (colVisibility[opt.key] ? 1 : 0), 0);
-
-  const groupedPos = useMemo(() => {
-    if (!groupBy) return [{ key: 'all', label: '', rows: pagedPos }];
-    const isDateGroup =
-      groupBy === 'rfq_year' ||
-      groupBy === 'rfq_month' ||
-      groupBy === 'rfq_day' ||
-      groupBy === 'date_year' ||
-      groupBy === 'date_month' ||
-      groupBy === 'date_day';
-    const map = new Map<
-      string,
-      { key: string; label: string; sortKey: string; hasValue: boolean; rows: PurchaseOrder[] }
-    >();
-    const noDateKey = '__no_date__';
-    pagedPos.forEach((po) => {
-      const poLines = poLinesByPoId.get(po.id) || [];
-      let key = '__other__';
-      let label = t('purchase.view.grpOther');
-      let sortKey = '';
-      let hasValue = true;
-
-      if (groupBy === 'vendor') {
-        const name = partnerMap.get(po.supplierId)?.name || '';
-        hasValue = Boolean(name);
-        key = hasValue ? name : '__empty__';
-        label = hasValue ? name : t('purchase.view.colVendor');
-        sortKey = label;
-      } else if (groupBy === 'buyer') {
-        const co = companyMap.get(po.buyerCompanyId ?? po.companyId ?? 0);
-        const name = co ? co.shortName : buyerName;
-        hasValue = Boolean(name);
-        key = hasValue ? name : '__empty__';
-        label = hasValue ? name : t('purchase.view.colBuyer');
-        sortKey = label;
-      } else if (groupBy === 'rfq_year' || groupBy === 'rfq_month' || groupBy === 'rfq_day') {
-        const rfqIso = getPoRfqDateIso(po);
-        if (!rfqIso) {
-          hasValue = false;
-          key = noDateKey;
-          label = t('purchase.view.grpNoDate');
-          sortKey = '';
-        } else if (groupBy === 'rfq_year') {
-          key = rfqIso.slice(0, 4);
-          label = key;
-          sortKey = key;
-        } else if (groupBy === 'rfq_month') {
-          key = rfqIso.slice(0, 7);
-          label = formatGroupMonthLabel(rfqIso, language) || key;
-          sortKey = key;
-        } else {
-          key = rfqIso.slice(0, 10);
-          label = formatGroupDayLabel(rfqIso, language) || key;
-          sortKey = key;
-        }
-      } else if (groupBy === 'date_year' || groupBy === 'date_month' || groupBy === 'date_day') {
-        const dlIso = po.expectedDate ? String(po.expectedDate).trim().slice(0, 10) : '';
-        if (!dlIso || !/^\d{4}-\d{2}-\d{2}$/.test(dlIso)) {
-          hasValue = false;
-          key = noDateKey;
-          label = t('purchase.view.grpNoDate');
-          sortKey = '';
-        } else if (groupBy === 'date_year') {
-          key = dlIso.slice(0, 4);
-          label = key;
-          sortKey = key;
-        } else if (groupBy === 'date_month') {
-          key = dlIso.slice(0, 7);
-          label = formatGroupMonthLabel(dlIso, language) || key;
-          sortKey = key;
-        } else {
-          key = dlIso;
-          label = formatGroupDayLabel(dlIso, language) || key;
-          sortKey = key;
-        }
-      } else if (groupBy === 'status') {
-        label = getStateLabel(PO_STATE_LABEL, po.state, language).label;
-        key = po.state || '__empty__';
-        hasValue = Boolean(po.state);
-        sortKey = label;
-      } else if (groupBy === 'product') {
-        const name =
-          (po.productId ? productMap.get(po.productId)?.name : undefined) ||
-          poLines[0]?.description ||
-          '';
-        hasValue = Boolean(name);
-        key = hasValue ? name : '__empty__';
-        label = hasValue ? name : t('purchase.view.grpProduct');
-        sortKey = label;
-      } else if (groupBy === 'sourceMo') {
-        label = po.sourceMoId
-          ? moMap.get(po.sourceMoId)?.moNumber || t('purchase.view.grpRelatedMo')
-          : t('purchase.view.grpManualProc');
-        key = label;
-        sortKey = label;
-        hasValue = Boolean(po.sourceMoId);
-      }
-
-      const existing = map.get(key);
-      if (existing) {
-        existing.rows.push(po);
-      } else {
-        map.set(key, { key, label, sortKey, hasValue, rows: [po] });
-      }
-    });
-
-    const groups = Array.from(map.values());
-    const locale = language === 'en' ? 'en' : 'id';
-    groups.sort((a, b) => {
-      if (a.hasValue !== b.hasValue) return a.hasValue ? -1 : 1;
-      if (isDateGroup) return b.sortKey.localeCompare(a.sortKey);
-      return a.label.localeCompare(b.label, locale);
-    });
-    return groups.map(({ key, label, rows }) => ({ key, label, rows }));
-  }, [
-    pagedPos,
-    groupBy,
-    buyerName,
-    data.partners,
-    data.products,
-    data.manufacturingOrders,
-    poLinesByPoId,
-    companyMap,
-    t,
-    language,
-  ]);
 
   const vendors = data.partners.filter((p) => {
     if (p.partnerType !== 'supplier' && p.partnerType !== 'both') return false;
@@ -2342,6 +2366,7 @@ export function OdooPurchaseView({
                   ? [
                       { key: 'vendor', label: t('purchase.view.colVendor') },
                       { key: 'buyer', label: t('purchase.view.colBuyer') },
+                      { key: 'company', label: t('purchase.view.colCompany') },
                       { key: 'status', label: t('common.status') },
                       {
                         key: 'rfq_date_grp',
@@ -2379,12 +2404,19 @@ export function OdooPurchaseView({
                           { key: 'ownership', label: t('purchase.view.grpOwnership') },
                         ]
               }
-              groupBy={groupBy}
-              onChangeGroupBy={setGroupBy}
+              groupBy={isOrderMenu ? '' : groupBy}
+              onChangeGroupBy={isOrderMenu ? () => {} : setGroupBy}
+              groupByKeys={isOrderMenu ? orderGroupKeys : undefined}
+              onChangeGroupByKeys={isOrderMenu ? setOrderGroupKeys : undefined}
+              maxGroupLevels={isOrderMenu ? MAX_GROUP_LEVELS : 1}
               onApplyAll={({ filters, groupBy: g, query }) => {
                 setKpiFilter('all');
                 setActiveFilters(filters);
-                setGroupBy(g);
+                if (isOrderMenu) {
+                  if (g) setOrderGroupKeys([g]);
+                } else {
+                  setGroupBy(g);
+                }
                 setSearch(query);
               }}
             />
@@ -2392,41 +2424,27 @@ export function OdooPurchaseView({
         rightContent:
           isOrderMenu && viewMode !== 'form' ? (
             <div className="flex items-center gap-2 shrink-0">
-              {viewMode === 'list' && groupBy && groupedPos.length > 0 && (
-                <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800 text-[11px] font-medium">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next: Record<string, boolean> = {};
-                      groupedPos.forEach((g) => {
-                        next[g.key] = true;
-                      });
-                      setExpandedGroups(next);
-                    }}
-                    className="px-2 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
-                  >
-                    {t('purchase.view.expandAllGroups')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExpandedGroups({})}
-                    className="px-2 py-1 border-l border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
-                  >
-                    {t('purchase.view.collapseAllGroups')}
-                  </button>
-                </div>
+              {viewMode === 'list' && poGrouping.isGrouped && poGrouping.tree.length > 0 && (
+                <OdooGroupExpandControls
+                  expandLabel={t('purchase.view.expandAllGroups')}
+                  collapseLabel={t('purchase.view.collapseAllGroups')}
+                  onExpandAll={poGrouping.expandAll}
+                  onCollapseAll={poGrouping.collapseAll}
+                />
               )}
               {viewMode === 'list' && (
                 <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span className="font-mono tabular-nums whitespace-nowrap">
                     {totalPoCount === 0
                       ? '0 / 0'
-                      : `${pageStartIdx + 1}-${pageEndIdx} / ${totalPoCount}`}
+                      : poGrouping.isGrouped
+                        ? `1-${totalPoCount} / ${totalPoCount}`
+                        : `${pageStartIdx + 1}-${pageEndIdx} / ${totalPoCount}`}
                   </span>
                   <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
                     <button
                       type="button"
-                      disabled={safePage <= 1}
+                      disabled={poGrouping.isGrouped || safePage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
                       title={t('purchase.view.prevPage')}
                       className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
@@ -2435,7 +2453,7 @@ export function OdooPurchaseView({
                     </button>
                     <button
                       type="button"
-                      disabled={safePage >= totalPages}
+                      disabled={poGrouping.isGrouped || safePage >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                       title={t('purchase.view.nextPage')}
                       className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
@@ -2683,63 +2701,8 @@ export function OdooPurchaseView({
                     <tbody className={ODOO_LIST_TBODY_CLASS}>
                       {isLoading ? (
                         <SkeletonTable bodyOnly rows={6} cols={visiblePoColCount} />
-                      ) : groupedPos.map((grp) => {
-                        const isExpanded = !groupBy || Boolean(expandedGroups[grp.key]);
-                        const grpSum = grp.rows.reduce((s, p) => s + p.totalCost, 0);
-                        const grpIds = grp.rows.map((p) => p.id);
-                        const allGrpSelected =
-                          grpIds.length > 0 && grpIds.every((id) => selectedPoIds.has(id));
-                        const someGrpSelected =
-                          grpIds.some((id) => selectedPoIds.has(id)) && !allGrpSelected;
-                        return (
-                          <Fragment key={grp.key}>
-                            {groupBy && (
-                              <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
-                                <td colSpan={visiblePoColCount} className="py-2 px-3">
-                                  <div className="flex items-center justify-between gap-3">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <input
-                                        type="checkbox"
-                                        checked={allGrpSelected}
-                                        ref={(el) => {
-                                          if (el) el.indeterminate = someGrpSelected;
-                                        }}
-                                        onChange={() => poSelection.toggleMany(grpIds)}
-                                        onClick={(e) => e.stopPropagation()}
-                                        aria-label={t('purchase.view.selectGroupAria', {
-                                          label: grp.label,
-                                        })}
-                                        className="rounded border-slate-300 dark:border-slate-600 cursor-pointer accent-emerald-600 shrink-0"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedGroups((prev) => ({
-                                            ...prev,
-                                            [grp.key]: !prev[grp.key],
-                                          }))
-                                        }
-                                        className="flex items-center gap-2 hover:text-[#2E7D32] dark:hover:text-emerald-300 min-w-0 text-left"
-                                      >
-                                        <ChevronDown
-                                          className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                                            isExpanded ? '' : '-rotate-90'
-                                          }`}
-                                        />
-                                        <span className="truncate">
-                                          {grp.label} ({grp.rows.length})
-                                        </span>
-                                      </button>
-                                    </div>
-                                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0">
-                                      {formatIDR(grpSum)}
-                                    </span>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                            {isExpanded &&
-                              grp.rows.map((po) => {
+                      ) : (() => {
+                        const renderPoRow = (po: PurchaseOrder) => {
                                 const supplier = partnerMap.get(po.supplierId);
                                 const prod = po.productId ? productMap.get(po.productId) : undefined;
                                 const poLines = poLinesByPoId.get(po.id) || [];
@@ -3080,10 +3043,25 @@ export function OdooPurchaseView({
                                     </td>
                                   </tr>
                                 );
-                              })}
-                          </Fragment>
+                        };
+                        return poGrouping.isGrouped ? (
+                          <OdooGroupedRows
+                            nodes={poGrouping.tree}
+                            colSpan={visiblePoColCount}
+                            isExpanded={poGrouping.isExpanded}
+                            onToggleGroup={poGrouping.toggleGroup}
+                            isSelected={poSelection.isSelected}
+                            onToggleMany={poSelection.toggleMany}
+                            selectGroupAriaLabel={(label) =>
+                              t('purchase.view.selectGroupAria', { label })
+                            }
+                            checkboxAccentClass="accent-emerald-600"
+                            renderRow={renderPoRow}
+                          />
+                        ) : (
+                          pagedPos.map(renderPoRow)
                         );
-                      })}
+                      })()}
                     </tbody>
 
                     {/* Sticky Total Sum Footer Row matching Sales > Orders */}

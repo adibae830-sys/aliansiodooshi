@@ -722,6 +722,8 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Open Filters, Group By & Favorites (or double-click the search box)',
   },
   'search.removeFilterAria': { id: 'Hapus filter {label}', en: 'Remove filter {label}' },
+  'search.clearGroupAria': { id: 'Hapus pengelompokan {label}', en: 'Clear grouping {label}' },
+  'search.groupMaxHint': { id: 'Maks. {max} tingkat', en: 'Max {max} levels' },
   'search.clear': { id: 'Hapus pencarian', en: 'Clear search' },
   'search.filterHeading': { id: 'Filter', en: 'Filters' },
   'search.customFilterBtn': { id: 'Filter Kustom...', en: 'Add Custom Filter...' },
