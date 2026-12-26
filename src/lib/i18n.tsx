@@ -8313,6 +8313,66 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Gagal memproses pembayaran biaya.',
     en: 'Failed to process expense payment.',
   },
+  'err.expenses.reportNotFound': {
+    id: 'Laporan biaya tidak ditemukan pada perusahaan aktif.',
+    en: 'Expense report not found in the active company.',
+  },
+  'err.expenses.reportNameRequired': {
+    id: 'Nama laporan biaya wajib diisi.',
+    en: 'Expense report name is required.',
+  },
+  'err.expenses.mixedPaymentMode': {
+    id: 'Satu laporan biaya hanya boleh berisi satu metode pembayaran (karyawan atau perusahaan).',
+    en: 'An expense report can only contain one payment mode (employee or company account).',
+  },
+  'err.expenses.mixedEmployee': {
+    id: 'Semua baris biaya dalam satu laporan harus milik karyawan yang sama.',
+    en: 'All expense lines in a report must belong to the same employee.',
+  },
+  'err.expenses.expenseAlreadyInReport': {
+    id: 'Biaya {number} sudah terdaftar dalam laporan biaya lain.',
+    en: 'Expense {number} is already assigned to another expense report.',
+  },
+  'err.expenses.expenseNotDraftForReport': {
+    id: 'Biaya {number} berstatus "{state}" dan hanya biaya Draft yang dapat dimasukkan ke laporan.',
+    en: 'Expense {number} has status "{state}" and only Draft expenses can be added to a report.',
+  },
+  'err.expenses.reportEmpty': {
+    id: 'Laporan biaya tidak memiliki baris biaya.',
+    en: 'Expense report has no expense lines.',
+  },
+  'err.expenses.reportOnlyDraftEditable': {
+    id: 'Hanya laporan biaya berstatus Draft yang dapat diubah.',
+    en: 'Only Draft expense reports can be edited.',
+  },
+  'err.expenses.reportOnlyDraftOrRefusedDeletable': {
+    id: 'Hanya laporan biaya berstatus Draft atau Ditolak yang dapat dihapus.',
+    en: 'Only Draft or Refused expense reports can be deleted.',
+  },
+  'err.expenses.cannotOverpayReport': {
+    id: 'Nominal pembayaran ({amount}) melebihi sisa tagihan laporan ({remaining}).',
+    en: 'Payment amount ({amount}) exceeds the remaining report balance ({remaining}).',
+  },
+  'err.expenses.reportNumberDuplicate': {
+    id: 'Nomor laporan biaya "{number}" sudah digunakan pada perusahaan ini.',
+    en: 'Expense report number "{number}" is already used in this company.',
+  },
+  'err.expenses.importMissingCoaAccount': {
+    id: 'Akun COA "{code}" tidak ditemukan pada perusahaan aktif (impor tidak membuat akun secara otomatis).',
+    en: 'COA account "{code}" does not exist in the active company (import does not auto-create accounts).',
+  },
+  'err.expenses.importEmployeeUnmapped': {
+    id: 'Karyawan eksternal "{externalId}" belum dipetakan pada perusahaan aktif.',
+    en: 'External employee "{externalId}" is not mapped in the active company.',
+  },
+  'err.expenses.importCategoryUnmapped': {
+    id: 'Kategori biaya eksternal "{externalId}" belum dipetakan pada perusahaan aktif.',
+    en: 'External expense category "{externalId}" is not mapped in the active company.',
+  },
+  'err.expenses.importInvalidState': {
+    id: 'Status impor laporan biaya "{state}" tidak valid.',
+    en: 'Invalid expense report import state "{state}".',
+  },
 
   // Expenses module (Odoo 19 hr_expense)
   'expenses.title.my': { id: 'Biaya Saya', en: 'My Expenses' },
@@ -8509,6 +8569,16 @@ export const ERP_I18N: I18nDictionary = {
   'exp.msg.splitChild': { id: 'Dibuat dari pemisahan klaim biaya {ref}.', en: 'Created from splitting expense claim {ref}.' },
   'exp.msg.splitParent': { id: 'Klaim biaya dipisah menjadi {count} baris ({refs}).', en: 'Expense claim split into {count} lines ({refs}).' },
   'exp.msg.attachmentUploaded': { id: 'Melampirkan struk: {fileName}', en: 'Attached receipt: {fileName}' },
+  'exp.rpt.msg.created': { id: 'Laporan biaya {number} dibuat dengan {count} baris biaya.', en: 'Expense report {number} created with {count} expense line(s).' },
+  'exp.rpt.msg.imported': { id: 'Laporan biaya {number} diimpor dari {source} ({externalId}).', en: 'Expense report {number} imported from {source} ({externalId}).' },
+  'exp.rpt.msg.stateChanged': { id: 'Status laporan berubah: {from} → {to}.', en: 'Report status changed: {from} → {to}.' },
+  'exp.rpt.msg.stateChangedRef': { id: 'Status laporan berubah: {from} → {to} ({ref}).', en: 'Report status changed: {from} → {to} ({ref}).' },
+  'exp.rpt.msg.autoApproved': { id: 'Status laporan berubah: {from} → {to} (otomatis karena belum ada approver).', en: 'Report status changed: {from} → {to} (auto-approved, no approver assigned).' },
+  'exp.rpt.msg.approvedDuplicate': { id: 'Status laporan berubah: {from} → {to} (dengan konfirmasi duplikat: {count}).', en: 'Report status changed: {from} → {to} (duplicate confirmed: {count}).' },
+  'exp.rpt.msg.refused': { id: 'Status laporan berubah: {from} → {to}. Alasan: {reason}', en: 'Report status changed: {from} → {to}. Reason: {reason}' },
+  'exp.rpt.msg.resetReversed': { id: 'Status laporan berubah: {from} → {to} (jurnal reversal dibuat).', en: 'Report status changed: {from} → {to} (reversal journal created).' },
+  'exp.rpt.msg.paidDirect': { id: 'Status laporan berubah: {from} → {to} langsung ({paymentNumber} / {journalNumber}).', en: 'Report status changed: {from} → {to} directly ({paymentNumber} / {journalNumber}).' },
+  'exp.rpt.msg.paid': { id: 'Pembayaran dicatat ({paymentNumber} / {journalNumber}): {amount}. Status bayar: {paymentStatus}.', en: 'Payment recorded ({paymentNumber} / {journalNumber}): {amount}. Payment status: {paymentStatus}.' },
   'expenses.cat.searchPh': { id: 'Cari nama kategori atau akun COA...', en: 'Search category name or COA account...' },
   'expenses.cat.colName': { id: 'Nama Kategori', en: 'Category Name' },
   'expenses.cat.colAccount': { id: 'Akun Beban (COA)', en: 'Expense Account (COA)' },

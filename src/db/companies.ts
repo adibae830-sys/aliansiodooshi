@@ -140,6 +140,7 @@ export const MODULE_ACTION_CATALOG: Record<
   expenses: [
     { key: 'view_own', label: 'Lihat Biaya Saya' },
     { key: 'create', label: 'Buat Klaim Biaya' },
+    { key: 'create_report', label: 'Buat Laporan Biaya' },
     { key: 'submit', label: 'Ajukan Biaya' },
     { key: 'approve_team', label: 'Setujui Biaya Tim' },
     { key: 'approve_all', label: 'Setujui Semua Biaya' },
@@ -280,6 +281,7 @@ export function defaultActionsForRole(
         expenses: [
           'view_own',
           'create',
+          'create_report',
           'submit',
           'approve_team',
           'approve_all',
@@ -318,7 +320,7 @@ export function defaultActionsForRole(
         contacts: ['view', 'create', 'edit'],
         inventory: ['view'],
         invoicing: ['view'],
-        expenses: ['view_own', 'create', 'submit'],
+        expenses: ['view_own', 'create', 'create_report', 'submit'],
       };
     case 'purchasing':
       return {
@@ -335,7 +337,7 @@ export function defaultActionsForRole(
         ],
         inventory: ['view'],
         contacts: ['view', 'create', 'edit'],
-        expenses: ['view_own', 'create', 'submit'],
+        expenses: ['view_own', 'create', 'create_report', 'submit'],
       };
     case 'warehouse':
       return isTrading
@@ -343,7 +345,7 @@ export function defaultActionsForRole(
             inventory: ['view'],
             purchase: ['view'],
             contacts: ['view'],
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           }
         : {
             inventory: [
@@ -357,12 +359,12 @@ export function defaultActionsForRole(
             ],
             purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po', 'receive'],
             contacts: ['view'],
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           };
     case 'manufacturing':
       return isTrading
         ? {
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           }
         : {
             manufacturing: ['view', 'create_mo', 'produce', 'complete_output'],
@@ -370,12 +372,12 @@ export function defaultActionsForRole(
             shopfloor: ['view', 'produce'],
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component'],
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           };
     case 'production_leader':
       return isTrading
         ? {
-            expenses: ['view_own', 'create', 'submit', 'approve_team'],
+            expenses: ['view_own', 'create', 'create_report', 'submit', 'approve_team'],
           }
         : {
             manufacturing: [
@@ -390,12 +392,12 @@ export function defaultActionsForRole(
             shopfloor: ['view', 'produce'],
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component', 'receive_fg'],
-            expenses: ['view_own', 'create', 'submit', 'approve_team'],
+            expenses: ['view_own', 'create', 'create_report', 'submit', 'approve_team'],
           };
     case 'qc':
       return isTrading
         ? {
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           }
         : {
             quality: [
@@ -408,7 +410,7 @@ export function defaultActionsForRole(
             ],
             inventory: ['view', 'qc_quarantine_move'],
             manufacturing: ['view'],
-            expenses: ['view_own', 'create', 'submit'],
+            expenses: ['view_own', 'create', 'create_report', 'submit'],
           };
     case 'accounting':
       return {
@@ -420,7 +422,7 @@ export function defaultActionsForRole(
           'manage_coa',
           'close_period',
         ],
-        expenses: ['view_own', 'create', 'submit', 'approve_all', 'post', 'pay'],
+        expenses: ['view_own', 'create', 'create_report', 'submit', 'approve_all', 'post', 'pay'],
         contacts: ['view', 'create', 'edit'],
         sales: ['view'],
         purchase: ['view'],
@@ -430,7 +432,7 @@ export function defaultActionsForRole(
         sales: ['view'],
         inventory: ['view'],
         contacts: ['view'],
-        expenses: ['view_own', 'create', 'submit'],
+        expenses: ['view_own', 'create', 'create_report', 'submit'],
       };
   }
 }

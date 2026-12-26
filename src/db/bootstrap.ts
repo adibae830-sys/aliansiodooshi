@@ -485,6 +485,11 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     }
   }
 
+  const hasMissingExpenseReports =
+    !existingTables.has('expense_reports') ||
+    !existingTables.has('expense_report_messages') ||
+    !payCols.has('expense_report_id');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -503,7 +508,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingPoPriority &&
     !hasMissingPoMessages &&
     !hasMissingExpenses &&
-    !hasNonNullableExpensePublicUrl
+    !hasNonNullableExpensePublicUrl &&
+    !hasMissingExpenseReports
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -709,6 +715,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlExpPrivate);
     }
+    if (hasMissingExpenses || hasMissingExpenseReports) {
+      const sqlExpReports = await readMigrationSqlFile('027_expense_reports.sql');
+      if (!sqlExpReports) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 027_expense_reports.sql belum diterapkan di database. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlExpReports);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -748,7 +765,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                       ? 'Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.'
                                       : hasNonNullableExpensePublicUrl
                                         ? 'Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda.'
-                                        : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                        : hasMissingExpenseReports
+                                          ? 'Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda.'
+                                          : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1446,9 +1465,11 @@ const FAST_PROBE_TABLES = Array.from(
     'bom_operations',
     'mo_workorders',
     'expense_categories',
+    'expense_reports',
     'expenses',
     'expense_attachments',
     'expense_messages',
+    'expense_report_messages',
   ])
 );
 
@@ -1470,6 +1491,7 @@ async function runFastSchemaProbe(): Promise<{
     step8_perf_ready: boolean;
     user_prefs_ready: boolean;
     expense_attachments_private_ready: boolean;
+    expense_reports_ready: boolean;
   }>(
     `SELECT
        (
@@ -1546,7 +1568,30 @@ async function runFastSchemaProbe(): Promise<{
          WHERE n.nspname = 'public' AND c.relname = 'expense_attachments'
            AND a.attname = 'public_url' AND a.attnum > 0 AND NOT a.attisdropped
            AND a.attnotnull = true
-       ) AS expense_attachments_private_ready`,
+       ) AS expense_attachments_private_ready,
+       (
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'payments'
+             AND a.attname = 'expense_report_id' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'tax_configurations'
+             AND a.attname = 'price_include' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'expenses'
+             AND a.attname = 'report_id' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS expense_reports_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1555,7 +1600,8 @@ async function runFastSchemaProbe(): Promise<{
     allColumnsPresent:
       (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT &&
       (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT &&
-      Boolean(row?.expense_attachments_private_ready),
+      Boolean(row?.expense_attachments_private_ready) &&
+      Boolean(row?.expense_reports_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),

@@ -98,6 +98,8 @@ export const userCompanies = pgTable('user_companies', {
   expenseApproverUserId: integer('expense_approver_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   isDefault: boolean('is_default').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow(),
@@ -1508,6 +1510,7 @@ export const taxConfigurations = pgTable('tax_configurations', {
   taxAccountId: integer('tax_account_id').references(() => chartOfAccounts.id, {
     onDelete: 'set null',
   }),
+  priceInclude: boolean('price_include').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),
 });
 
@@ -1765,6 +1768,10 @@ export const payments = pgTable('payments', {
     onDelete: 'set null',
   }),
   state: text('state').notNull().default('posted'),
+  expenseReportId: integer('expense_report_id').references(
+    (): AnyPgColumn => expenseReports.id,
+    { onDelete: 'set null' }
+  ),
   reversedAt: timestamp('reversed_at'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
     onDelete: 'set null',
@@ -1789,7 +1796,44 @@ export const expenseCategories = pgTable('expense_categories', {
     onDelete: 'set null',
   }),
   isActive: boolean('is_active').notNull().default(true),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const expenseReports = pgTable('expense_reports', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  reportNumber: text('report_number').notNull(),
+  name: text('name').notNull(),
+  employeeUserId: integer('employee_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  accountingDate: text('accounting_date'),
+  approverUserId: integer('approver_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  approvalState: text('approval_state').notNull().default('draft'), // 'draft' | 'submitted' | 'approved' | 'refused'
+  refuseReason: text('refuse_reason'),
+  submittedAt: timestamp('submitted_at'),
+  approvedAt: timestamp('approved_at'),
+  refusedAt: timestamp('refused_at'),
+  journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  reversalEntryId: integer('reversal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  paymentId: integer('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });
 
 export const expenses = pgTable('expenses', {
@@ -1832,10 +1876,13 @@ export const expenses = pgTable('expenses', {
     onDelete: 'set null',
   }),
   paymentId: integer('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+  reportId: integer('report_id').references(() => expenseReports.id, { onDelete: 'set null' }),
   splitFromExpenseId: integer('split_from_expense_id').references(
     (): AnyPgColumn => expenses.id,
     { onDelete: 'set null' }
   ),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
@@ -1857,6 +1904,8 @@ export const expenseAttachments = pgTable('expense_attachments', {
   storageBucket: text('storage_bucket').notNull(),
   storagePath: text('storage_path').notNull(),
   publicUrl: text('public_url'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
   uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
@@ -1870,6 +1919,21 @@ export const expenseMessages = pgTable('expense_messages', {
     .notNull(),
   expenseId: integer('expense_id')
     .references(() => expenses.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  type: text('type').notNull().default('note'), // 'message' | 'note' | 'activity' | 'tracking' | 'attachment'
+  body: text('body').notNull().default(''),
+  trackingJson: text('tracking_json'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const expenseReportMessages = pgTable('expense_report_messages', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  reportId: integer('report_id')
+    .references(() => expenseReports.id, { onDelete: 'cascade' })
     .notNull(),
   userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   type: text('type').notNull().default('note'), // 'message' | 'note' | 'activity' | 'tracking' | 'attachment'

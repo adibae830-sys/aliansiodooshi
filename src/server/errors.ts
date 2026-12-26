@@ -276,6 +276,21 @@ export const ERROR_CODES = [
   'err.expenses.saveFailed',
   'err.expenses.postFailed',
   'err.expenses.payFailed',
+  'err.expenses.reportNotFound',
+  'err.expenses.reportNameRequired',
+  'err.expenses.mixedPaymentMode',
+  'err.expenses.mixedEmployee',
+  'err.expenses.expenseAlreadyInReport',
+  'err.expenses.expenseNotDraftForReport',
+  'err.expenses.reportEmpty',
+  'err.expenses.reportOnlyDraftEditable',
+  'err.expenses.reportOnlyDraftOrRefusedDeletable',
+  'err.expenses.cannotOverpayReport',
+  'err.expenses.reportNumberDuplicate',
+  'err.expenses.importMissingCoaAccount',
+  'err.expenses.importEmployeeUnmapped',
+  'err.expenses.importCategoryUnmapped',
+  'err.expenses.importInvalidState',
 ] as const;
 
 export type AppErrorCode = (typeof ERROR_CODES)[number];

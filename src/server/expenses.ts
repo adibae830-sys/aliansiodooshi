@@ -61,6 +61,7 @@ export interface ExpenseActor {
   isAdmin: boolean;
   canViewOwn: boolean;
   canCreate: boolean;
+  canCreateReport: boolean;
   canSubmit: boolean;
   canApproveTeam: boolean;
   canApproveAll: boolean;
@@ -69,20 +70,20 @@ export interface ExpenseActor {
   canConfigure: boolean;
 }
 
-const EXPENSE_PAYABLE_COA_CODE = '21410030'; // Hutang ke Karyawan
-const DEFAULT_EXPENSE_COA_CODE = '61700010'; // Biaya Perjalanan/Operasional
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const EXPENSE_PAYABLE_COA_CODE = '21410030'; // Hutang ke Karyawan
+export const DEFAULT_EXPENSE_COA_CODE = '61700010'; // Biaya Perjalanan/Operasional
+export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function todayDate(): string {
+export function todayDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function parsePositiveInt(raw: unknown): number | null {
+export function parsePositiveInt(raw: unknown): number | null {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-function buildActor(req: AuthRequest): ExpenseActor {
+export function buildActor(req: AuthRequest): ExpenseActor {
   const isAdmin = req.dbUser?.role === 'admin' || req.activeCompany?.role === 'admin';
   const has = (action: string) =>
     isAdmin || hasCompanyPermission(req, { module: 'expenses', action });
@@ -94,6 +95,7 @@ function buildActor(req: AuthRequest): ExpenseActor {
     isAdmin,
     canViewOwn: has('view_own'),
     canCreate: has('create'),
+    canCreateReport: has('create_report'),
     canSubmit: has('submit'),
     canApproveTeam: has('approve_team'),
     canApproveAll: has('approve_all'),
@@ -121,7 +123,7 @@ export function computeExpenseState(row: {
   return 'draft';
 }
 
-function parseValidDate(raw: unknown, fallbackToday = false): string {
+export function parseValidDate(raw: unknown, fallbackToday = false): string {
   const s = typeof raw === 'string' ? raw.trim().slice(0, 10) : '';
   if (!s && fallbackToday) return todayDate();
   if (!DATE_RE.test(s)) {
@@ -144,10 +146,19 @@ function parseValidDate(raw: unknown, fallbackToday = false): string {
   return s;
 }
 
-function computeLineAmounts(
+/**
+ * Computes integer Rupiah amounts for an expense line.
+ * When `priceInclude` is true (ONLY for taxes explicitly marked inclusive),
+ * treats `quantity * unitAmount` as the final total and computes:
+ *   untaxedAmount = round(totalAmount / (1 + rate/100))
+ *   taxAmount     = totalAmount - untaxedAmount
+ * so `untaxedAmount + taxAmount === totalAmount` always holds.
+ */
+export function computeLineAmounts(
   quantityRaw: number,
   unitAmountRaw: number,
-  taxRatePercent: number
+  taxRatePercent: number,
+  priceInclude = false
 ): { quantityStr: string; unitAmount: number; untaxedAmount: number; taxAmount: number; totalAmount: number } {
   if (!Number.isFinite(quantityRaw) || quantityRaw <= 0) {
     throw appError(
@@ -166,10 +177,22 @@ function computeLineAmounts(
       { status: 400 }
     );
   }
-  const untaxedAmount = Math.round(quantityRaw * unitAmount);
+  const gross = Math.round(quantityRaw * unitAmount);
   const safeTaxRate = Number.isFinite(taxRatePercent) && taxRatePercent > 0 ? taxRatePercent : 0;
-  const taxAmount = Math.round((untaxedAmount * safeTaxRate) / 100);
-  const totalAmount = untaxedAmount + taxAmount;
+  let untaxedAmount: number;
+  let taxAmount: number;
+  let totalAmount: number;
+
+  if (priceInclude && safeTaxRate > 0) {
+    totalAmount = gross;
+    untaxedAmount = Math.round(totalAmount / (1 + safeTaxRate / 100));
+    taxAmount = totalAmount - untaxedAmount;
+  } else {
+    untaxedAmount = gross;
+    taxAmount = Math.round((untaxedAmount * safeTaxRate) / 100);
+    totalAmount = untaxedAmount + taxAmount;
+  }
+
   return {
     quantityStr: quantityRaw.toFixed(3),
     unitAmount,
@@ -179,7 +202,7 @@ function computeLineAmounts(
   };
 }
 
-async function assertFiscalPeriodOrAppError(
+export async function assertFiscalPeriodOrAppError(
   txOrDb: DbOrTx,
   companyId: number,
   entryDate: string
@@ -196,7 +219,7 @@ async function assertFiscalPeriodOrAppError(
   }
 }
 
-async function getNextExpenseNumber(
+export async function getNextExpenseNumber(
   tx: DbTx,
   companyId: number,
   expenseDate: string
@@ -224,6 +247,17 @@ async function getNextExpenseNumber(
       padding: 4,
     });
   }
+
+  // Advance past any externally imported expense numbers so sequences never collide
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const candidate = await getNextCompanySequence(tx, companyId, 'EXP', year);
+    const [clash] = await tx
+      .select({ id: expenses.id })
+      .from(expenses)
+      .where(and(eq(expenses.companyId, companyId), eq(expenses.expenseNumber, candidate)))
+      .limit(1);
+    if (!clash) return candidate;
+  }
   return getNextCompanySequence(tx, companyId, 'EXP', year);
 }
 
@@ -248,7 +282,7 @@ async function logExpenseMessage(
   });
 }
 
-async function assertActiveCompanyMember(
+export async function assertActiveCompanyMember(
   tx: DbOrTx,
   companyId: number,
   userId: number,
@@ -281,7 +315,7 @@ async function assertActiveCompanyMember(
   return row;
 }
 
-async function resolveCategoryAndTax(
+export async function resolveCategoryAndTax(
   tx: DbOrTx,
   companyId: number,
   categoryId: number,
@@ -364,7 +398,7 @@ export async function findDuplicateExpenses(
     .limit(10);
 }
 
-async function resolveAssignedApproverId(
+export async function resolveAssignedApproverId(
   txOrDb: DbOrTx,
   companyId: number,
   employeeUserId: number
@@ -383,7 +417,7 @@ async function resolveAssignedApproverId(
   return uc?.expenseApproverUserId ?? null;
 }
 
-async function ensureExpenseCoaAccounts(
+export async function ensureExpenseCoaAccounts(
   tx: DbTx,
   actorUserId: number,
   companyId: number,
@@ -412,11 +446,11 @@ async function ensureExpenseCoaAccounts(
   };
 }
 
-function canActorSeeAllExpenses(actor: ExpenseActor): boolean {
+export function canActorSeeAllExpenses(actor: ExpenseActor): boolean {
   return actor.isAdmin || actor.canApproveAll || actor.canPost || actor.canPay || actor.canConfigure;
 }
 
-async function getTeamEmployeeIdsForApprover(
+export async function getTeamEmployeeIdsForApprover(
   txOrDb: DbOrTx,
   companyId: number,
   approverUserId: number
@@ -558,7 +592,8 @@ export async function createExpenseInTx(
   const amounts = computeLineAmounts(
     qty,
     Number(input.unitAmount),
-    taxRow ? Number(taxRow.rate) : 0
+    taxRow ? Number(taxRow.rate) : 0,
+    Boolean(taxRow?.priceInclude)
   );
   const expenseNumber = await getNextExpenseNumber(tx, actor.companyId, expenseDate);
 
@@ -1956,7 +1991,7 @@ export async function getExpenseAttachmentSignedUrlInTx(
   };
 }
 
-function handleExpenseError(
+export function handleExpenseError(
   res: Response,
   error: unknown,
   fallbackCode:
@@ -1990,8 +2025,9 @@ function handleExpenseError(
   return sendErrorResponse(res, error, 500, fallbackMsg, fallbackCode);
 }
 
-const ANY_EXPENSE_READ = requireAnyPermission([
+export const ANY_EXPENSE_READ = requireAnyPermission([
   { module: 'expenses', action: 'view_own' },
+  { module: 'expenses', action: 'create_report' },
   { module: 'expenses', action: 'approve_team' },
   { module: 'expenses', action: 'approve_all' },
   { module: 'expenses', action: 'post' },
@@ -2633,14 +2669,24 @@ export function createExpensesRouter(): Router {
         if (!categoryId) {
           throw appError('err.expenses.categoryNotFound', undefined, 'Kategori biaya tidak ditemukan pada perusahaan aktif.', { status: 400 });
         }
+        const rawTotalAmount =
+          req.body?.totalAmount !== undefined && req.body?.totalAmount !== '' && req.body?.totalAmount !== null
+            ? Number(req.body.totalAmount)
+            : undefined;
         const created = await db.transaction((tx) =>
           createExpenseInTx(tx, actor, {
             description: req.body?.description,
             categoryId,
             employeeUserId: parsePositiveInt(req.body?.employeeUserId) ?? undefined,
             expenseDate: req.body?.expenseDate,
-            quantity: req.body?.quantity !== undefined ? Number(req.body.quantity) : 1,
-            unitAmount: Number(req.body?.unitAmount),
+            quantity:
+              rawTotalAmount !== undefined
+                ? 1
+                : req.body?.quantity !== undefined
+                  ? Number(req.body.quantity)
+                  : 1,
+            unitAmount:
+              rawTotalAmount !== undefined ? rawTotalAmount : Number(req.body?.unitAmount),
             taxId:
               req.body?.taxId === undefined
                 ? undefined
@@ -2814,11 +2860,28 @@ export function createExpensesRouter(): Router {
 
           const nextDate =
             req.body?.expenseDate !== undefined ? parseValidDate(req.body.expenseDate) : row.expenseDate;
+          const rawTotalPatch =
+            req.body?.totalAmount !== undefined && req.body?.totalAmount !== '' && req.body?.totalAmount !== null
+              ? Number(req.body.totalAmount)
+              : undefined;
           const nextQty =
-            req.body?.quantity !== undefined ? Number(req.body.quantity) : Number(row.quantity);
+            rawTotalPatch !== undefined
+              ? 1
+              : req.body?.quantity !== undefined
+                ? Number(req.body.quantity)
+                : Number(row.quantity);
           const nextUnit =
-            req.body?.unitAmount !== undefined ? Number(req.body.unitAmount) : row.unitAmount;
-          const amounts = computeLineAmounts(nextQty, nextUnit, taxRow ? Number(taxRow.rate) : 0);
+            rawTotalPatch !== undefined
+              ? rawTotalPatch
+              : req.body?.unitAmount !== undefined
+                ? Number(req.body.unitAmount)
+                : row.unitAmount;
+          const amounts = computeLineAmounts(
+            nextQty,
+            nextUnit,
+            taxRow ? Number(taxRow.rate) : 0,
+            Boolean(taxRow?.priceInclude)
+          );
 
           const nextPaymentMode =
             req.body?.paymentMode !== undefined ? req.body.paymentMode : row.paymentMode;
