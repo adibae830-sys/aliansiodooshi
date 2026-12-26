@@ -74,7 +74,16 @@ import {
 import type { CreatePoMessagePayload } from './OdooPurchaseChatter';
 import { OdooExportDialog, ExportDialogField } from './OdooExportDialog';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
-import { OdooListToolbar } from './OdooListToolbar';
+import {
+  getOdooListRowPad,
+  ODOO_LIST_GROUP_ROW_CLASS,
+  ODOO_LIST_ROW_HOVER_CLASS,
+  ODOO_LIST_STICKY_BODY_CELL_CLASS,
+  ODOO_LIST_STICKY_HEADER_CELL_CLASS,
+  ODOO_LIST_TBODY_CLASS,
+  ODOO_LIST_THEAD_ROW_CLASS,
+  OdooListPage,
+} from './OdooListPage';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
@@ -202,14 +211,14 @@ type PoColKey =
   | 'hasBackorder'
   | 'billingStatus';
 
-const PO_COL_STORAGE_KEY = 'shi_purchase_orders_cols_v1';
+const PO_COL_STORAGE_KEY = 'shi_purchase_orders_cols_v2';
 const PO_PAGE_SIZE = 80;
 
 const DEFAULT_PO_COLS: Record<PoColKey, boolean> = {
   priority: true,
   reference: true,
   vendor: true,
-  company: true,
+  company: false,
   buyer: true,
   rfqDate: true,
   deadline: true,
@@ -1652,11 +1661,209 @@ export function OdooPurchaseView({
     );
   }
 
+  const rowPad = getOdooListRowPad(data.appSettings?.uiDensity);
+  const purchaseKpiStrip = (
+    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* Left Matrix: Untuk Dikirim / Menunggu / Terlambat × Semua RFQ / RFQ Saya */}
+      <div className="overflow-x-auto">
+        <div className="grid grid-cols-[88px_repeat(3,minmax(108px,1fr))] gap-1.5 min-w-[420px] items-center">
+          <div />
+          <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+            {t('purchase.view.kpiToSend')}
+          </div>
+          <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+            {t('purchase.view.kpiWaiting')}
+          </div>
+          <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
+            {t('purchase.view.kpiLate')}
+          </div>
+
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
+            {t('purchase.view.kpiAllRfqs')}
+          </div>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('all', 'rfq')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'all' && kpiFilter === 'rfq'
+                ? UI_CONTRAST.kpiCard.amber.active
+                : UI_CONTRAST.kpiCard.amber.idle
+            }`}
+          >
+            <div className={UI_CONTRAST.kpiCard.amber.value}>{countAllToSend}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('all', 'sent')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'all' && kpiFilter === 'sent'
+                ? UI_CONTRAST.kpiCard.indigo.active
+                : UI_CONTRAST.kpiCard.indigo.idle
+            }`}
+          >
+            <div className={UI_CONTRAST.kpiCard.indigo.value}>{countAllWaiting}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('all', 'late_rfq')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'all' && kpiFilter === 'late_rfq'
+                ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
+                : 'bg-[#FDECEF] border-rose-200/80 hover:border-rose-300 dark:bg-slate-800/90 dark:border-slate-700 dark:hover:border-rose-400/50'
+            }`}
+          >
+            <div
+              className={`text-sm font-bold font-mono tabular-nums ${
+                countAllLate > 0
+                  ? 'text-red-600 dark:text-rose-400'
+                  : 'text-slate-900 dark:text-slate-100'
+              }`}
+            >
+              {countAllLate}
+            </div>
+          </button>
+
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
+            {t('purchase.view.kpiMyRfqs')}
+          </div>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('mine', 'rfq')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'mine' && kpiFilter === 'rfq'
+                ? UI_CONTRAST.kpiCard.amber.active
+                : 'bg-slate-50 border-slate-200 hover:border-orange-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-amber-500/50'
+            }`}
+          >
+            <div className="text-sm font-bold font-mono tabular-nums text-amber-900 dark:text-amber-300">
+              {countMyToSend}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('mine', 'sent')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'mine' && kpiFilter === 'sent'
+                ? UI_CONTRAST.kpiCard.indigo.active
+                : 'bg-slate-50 border-slate-200 hover:border-violet-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-indigo-400/50'
+            }`}
+          >
+            <div className="text-sm font-bold font-mono tabular-nums text-violet-900 dark:text-indigo-300">
+              {countMyWaiting}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleKpiCell('mine', 'late_rfq')}
+            className={`px-4 py-1.5 rounded border text-center transition-colors ${
+              kpiScope === 'mine' && kpiFilter === 'late_rfq'
+                ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
+                : 'bg-slate-50 border-slate-200 hover:border-rose-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-rose-400/50'
+            }`}
+          >
+            <div
+              className={`text-sm font-bold font-mono tabular-nums ${
+                countMyLate > 0
+                  ? 'text-red-600 dark:text-rose-400'
+                  : 'text-slate-900 dark:text-slate-100'
+              }`}
+            >
+              {countMyLate}
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {/* Right KPI Box matching Sales > Orders with Period Filter */}
+      <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex flex-wrap items-center gap-4 text-xs`}>
+        <div
+          ref={kpiMenuRef}
+          className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
+        >
+          <button
+            type="button"
+            onClick={() => setShowKpiRangeMenu((o) => !o)}
+            className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300 whitespace-nowrap"
+          >
+            <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>{kpiRangeLabel}</span>
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+          {showKpiRangeMenu && (
+            <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
+              {(
+                [
+                  { id: '7d', label: t('purchase.view.kpiRange7d') },
+                  { id: '30d', label: t('purchase.view.kpiRange30d') },
+                  { id: 'month', label: t('purchase.view.kpiRangeMonth') },
+                  { id: 'all', label: t('purchase.view.kpiRangeAll') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setKpiRange(opt.id);
+                    setShowKpiRangeMenu(false);
+                  }}
+                  className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
+                    kpiRange === opt.id
+                      ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
+                      : 'text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {kpiRange === opt.id && <Check className="w-3 h-3" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <div className={UI_CONTRAST.kpiCard.neutral.label}>
+            {t('purchase.view.kpiAvgOrderValue')}
+          </div>
+          <div className={UI_CONTRAST.kpiCard.neutral.value}>
+            {avgOrderBase.length > 0 ? formatIDR(avgOrderValue) : '-'}
+          </div>
+        </div>
+        <div>
+          <div className={UI_CONTRAST.kpiCard.neutral.label}>
+            {t('purchase.view.kpiPurchasedPeriod', { period: kpiPeriodSuffix })}
+          </div>
+          <div className={UI_CONTRAST.kpiCard.neutral.value}>
+            {formatIDR(purchasedLast7Days)}
+          </div>
+        </div>
+        <div>
+          <div className={UI_CONTRAST.kpiCard.neutral.label}>
+            {t('purchase.view.kpiLeadTime')}
+          </div>
+          <div className={UI_CONTRAST.kpiCard.neutral.value}>
+            {avgLeadTimeDays !== null
+              ? t('purchase.view.kpiDays', { n: avgLeadTimeDays.toFixed(1) })
+              : '-'}
+          </div>
+        </div>
+        <div>
+          <div className={UI_CONTRAST.kpiCard.neutral.label}>
+            {t('purchase.view.kpiRfqsSentPeriod', { period: kpiPeriodSuffix })}
+          </div>
+          <div className={UI_CONTRAST.kpiCard.neutral.value}>{rfqsSentLast7Days}</div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Control Panel (unified OdooListToolbar matching Sales > Orders) */}
-      <OdooListToolbar
-        leftContent={
+    <OdooListPage
+      rawBody={!(isOrderMenu && viewMode === 'list')}
+      bodyClassName="flex-1 w-full min-w-0"
+      tableScrollClassName="max-h-[calc(100vh-175px)]"
+      kpiStrip={isOrderMenu && viewMode === 'list' ? purchaseKpiStrip : undefined}
+      toolbar={{
+        leftContent: (
           <div className="flex flex-wrap items-center gap-2">
             {(isOrderMenu || subMenu === 'products' || subMenu === 'vendors') && (
               <button
@@ -1730,8 +1937,8 @@ export function OdooPurchaseView({
               </div>
             )}
           </div>
-        }
-        selection={
+        ),
+        selection:
           isOrderMenu && viewMode === 'list' && selectedCount > 0
             ? {
                 count: selectedCount,
@@ -1888,9 +2095,8 @@ export function OdooPurchaseView({
                   },
                 ],
               }
-            : undefined
-        }
-        searchBar={
+            : undefined,
+        searchBar:
           viewMode !== 'form' && subMenu !== 'reporting' && !subMenu.startsWith('config_') ? (
             <OdooSearchBar
               storageKey={`herbamaklon_purchase_${subMenu}`}
@@ -2061,9 +2267,8 @@ export function OdooPurchaseView({
                 setSearch(query);
               }}
             />
-          ) : undefined
-        }
-        rightContent={
+          ) : undefined,
+        rightContent:
           isOrderMenu && viewMode !== 'form' ? (
             <div className="flex items-center gap-2 shrink-0">
               {viewMode === 'list' && (
@@ -2184,222 +2389,21 @@ export function OdooPurchaseView({
                 </button>
               </div>
             </div>
-          ) : undefined
-        }
-      />
+          ) : undefined,
+      }}
+    >
 
       {/* BODY */}
-      <div className="flex-1">
+      <>
         {/* 1. PERMINTAAN PENAWARAN & ORDER PEMBELIAN */}
         {isOrderMenu && (
           <>
             {viewMode === 'list' && (
-              <div className="bg-transparent min-h-[calc(100vh-96px)] flex flex-col">
-                {/* Purchase KPI Strip aligned visually with Sales > Orders */}
-                <div className="px-4 py-2.5 bg-white dark:bg-slate-900/75 border-b border-slate-200/70 dark:border-slate-700/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                  {/* Left Matrix: Untuk Dikirim / Menunggu / Terlambat × Semua RFQ / RFQ Saya */}
-                  <div className="overflow-x-auto">
-                    <div className="grid grid-cols-[88px_repeat(3,minmax(108px,1fr))] gap-1.5 min-w-[420px] items-center">
-                      <div />
-                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        {t('purchase.view.kpiToSend')}
-                      </div>
-                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        {t('purchase.view.kpiWaiting')}
-                      </div>
-                      <div className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-300 px-1">
-                        {t('purchase.view.kpiLate')}
-                      </div>
-
-                      <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        {t('purchase.view.kpiAllRfqs')}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('all', 'rfq')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'all' && kpiFilter === 'rfq'
-                            ? UI_CONTRAST.kpiCard.amber.active
-                            : UI_CONTRAST.kpiCard.amber.idle
-                        }`}
-                      >
-                        <div className={UI_CONTRAST.kpiCard.amber.value}>
-                          {countAllToSend}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('all', 'sent')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'all' && kpiFilter === 'sent'
-                            ? UI_CONTRAST.kpiCard.indigo.active
-                            : UI_CONTRAST.kpiCard.indigo.idle
-                        }`}
-                      >
-                        <div className={UI_CONTRAST.kpiCard.indigo.value}>
-                          {countAllWaiting}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('all', 'late_rfq')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'all' && kpiFilter === 'late_rfq'
-                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
-                            : 'bg-[#FDECEF] border-rose-200/80 hover:border-rose-300 dark:bg-slate-800/90 dark:border-slate-700 dark:hover:border-rose-400/50'
-                        }`}
-                      >
-                        <div
-                          className={`text-sm font-bold font-mono tabular-nums ${
-                            countAllLate > 0
-                              ? 'text-red-600 dark:text-rose-400'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {countAllLate}
-                        </div>
-                      </button>
-
-                      <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 pr-2 whitespace-nowrap">
-                        {t('purchase.view.kpiMyRfqs')}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('mine', 'rfq')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'mine' && kpiFilter === 'rfq'
-                            ? UI_CONTRAST.kpiCard.amber.active
-                            : 'bg-slate-50 border-slate-200 hover:border-orange-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-amber-500/50'
-                        }`}
-                      >
-                        <div className="text-sm font-bold font-mono tabular-nums text-amber-900 dark:text-amber-300">
-                          {countMyToSend}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('mine', 'sent')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'mine' && kpiFilter === 'sent'
-                            ? UI_CONTRAST.kpiCard.indigo.active
-                            : 'bg-slate-50 border-slate-200 hover:border-violet-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-indigo-400/50'
-                        }`}
-                      >
-                        <div className="text-sm font-bold font-mono tabular-nums text-violet-900 dark:text-indigo-300">
-                          {countMyWaiting}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleKpiCell('mine', 'late_rfq')}
-                        className={`px-4 py-1.5 rounded border text-center transition-colors ${
-                          kpiScope === 'mine' && kpiFilter === 'late_rfq'
-                            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
-                            : 'bg-slate-50 border-slate-200 hover:border-rose-300 dark:bg-slate-800/75 dark:border-slate-700 dark:hover:border-rose-400/50'
-                        }`}
-                      >
-                        <div
-                          className={`text-sm font-bold font-mono tabular-nums ${
-                            countMyLate > 0
-                              ? 'text-red-600 dark:text-rose-400'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {countMyLate}
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Right KPI Box matching Sales > Orders with Period Filter */}
-                  <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex flex-wrap items-center gap-4 text-xs`}>
-                    <div
-                      ref={kpiMenuRef}
-                      className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setShowKpiRangeMenu((o) => !o)}
-                        className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300 whitespace-nowrap"
-                      >
-                        <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                        <span>{kpiRangeLabel}</span>
-                        <ChevronDown className="w-3 h-3 text-slate-400" />
-                      </button>
-                      {showKpiRangeMenu && (
-                        <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
-                          {(
-                            [
-                              { id: '7d', label: t('purchase.view.kpiRange7d') },
-                              { id: '30d', label: t('purchase.view.kpiRange30d') },
-                              { id: 'month', label: t('purchase.view.kpiRangeMonth') },
-                              { id: 'all', label: t('purchase.view.kpiRangeAll') },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setKpiRange(opt.id);
-                                setShowKpiRangeMenu(false);
-                              }}
-                              className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
-                                kpiRange === opt.id
-                                  ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
-                                  : 'text-slate-700 dark:text-slate-200'
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              {kpiRange === opt.id && <Check className="w-3 h-3" />}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        {t('purchase.view.kpiAvgOrderValue')}
-                      </div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                        {avgOrderBase.length > 0 ? formatIDR(avgOrderValue) : '-'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        {t('purchase.view.kpiPurchasedPeriod', { period: kpiPeriodSuffix })}
-                      </div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                        {formatIDR(purchasedLast7Days)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        {t('purchase.view.kpiLeadTime')}
-                      </div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                        {avgLeadTimeDays !== null
-                          ? t('purchase.view.kpiDays', { n: avgLeadTimeDays.toFixed(1) })
-                          : '-'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                        {t('purchase.view.kpiRfqsSentPeriod', { period: kpiPeriodSuffix })}
-                      </div>
-                      <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                        {rfqsSentLast7Days}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Purchase Table matching Odoo 19 Requests for Quotation columns */}
-                <div className="erp-table-scroll flex-1 max-h-[calc(100vh-225px)]">
-                  <table className="w-full text-left border-collapse text-xs">
+              <>
+                <table className="w-full text-left border-collapse">
                     <thead className="erp-sticky-thead">
-                      <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[12px] font-semibold text-slate-800 dark:text-slate-100">
-                        <th className="w-10 py-2.5 px-3 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
+                      <tr className={ODOO_LIST_THEAD_ROW_CLASS}>
+                        <th className={`w-10 py-2.5 px-3 sticky left-0 z-20 ${ODOO_LIST_STICKY_HEADER_CELL_CLASS}`}>
                           <input
                             ref={headerCheckboxRef}
                             type="checkbox"
@@ -2415,10 +2419,10 @@ export function OdooPurchaseView({
                           </th>
                         )}
                         {colVisibility.reference && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colReference')}</th>
+                          <th className="py-2.5 px-3.5 whitespace-nowrap">{t('purchase.view.colReference')}</th>
                         )}
                         {colVisibility.vendor && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colVendor')}</th>
+                          <th className="py-2.5 px-3.5 min-w-[170px] max-w-[230px] whitespace-nowrap">{t('purchase.view.colVendor')}</th>
                         )}
                         {colVisibility.company && (
                           <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colCompany')}</th>
@@ -2455,7 +2459,7 @@ export function OdooPurchaseView({
                           <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colDeadline')}</th>
                         )}
                         {colVisibility.activity && (
-                          <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colActivity')}</th>
+                          <th className="py-2.5 px-3.5 min-w-[210px] max-w-[300px] whitespace-nowrap">{t('purchase.view.colActivity')}</th>
                         )}
                         {colVisibility.sourceDoc && (
                           <th className="py-2.5 px-3 whitespace-nowrap">{t('purchase.view.colSourceDoc')}</th>
@@ -2478,18 +2482,23 @@ export function OdooPurchaseView({
                         {colVisibility.status && (
                           <th className="py-2.5 px-3 whitespace-nowrap">{t('common.status')}</th>
                         )}
-                        <th className="w-10 py-2.5 px-3 text-right relative">
-                          <button
-                            type="button"
-                            onClick={() => setShowColMenu((p) => !p)}
-                            className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                            title={t('purchase.view.configureColumns')}
-                          >
-                            <SlidersHorizontal className="w-3.5 h-3.5" />
-                          </button>
+                        <th
+                          className={`min-w-[128px] py-2.5 px-3 text-right whitespace-nowrap sticky right-0 z-20 border-l border-slate-200 dark:border-slate-700 ${ODOO_LIST_STICKY_HEADER_CELL_CLASS}`}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <span>{t('purchase.view.colAction')}</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowColMenu((p) => !p)}
+                              className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                              title={t('purchase.view.configureColumns')}
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
 
                           {showColMenu && (
-                            <div className="absolute right-3 top-full mt-1 w-56 max-h-96 overflow-y-auto bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg p-2 z-30 text-left font-normal text-slate-700 dark:text-slate-200">
+                            <div className="absolute right-2 top-full mt-1 w-56 max-h-96 overflow-y-auto bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg p-2 z-40 text-left font-normal text-slate-700 dark:text-slate-200">
                               <div className="flex items-center justify-between px-2 pb-1.5 mb-1 border-b border-slate-100 dark:border-slate-700">
                                 <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                                   {t('purchase.view.colConfigTitle')}
@@ -2526,7 +2535,7 @@ export function OdooPurchaseView({
                       </tr>
                     </thead>
 
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className={ODOO_LIST_TBODY_CLASS}>
                       {isLoading ? (
                         <SkeletonTable bodyOnly rows={6} cols={visiblePoColCount} />
                       ) : groupedPos.map((grp) => {
@@ -2535,7 +2544,7 @@ export function OdooPurchaseView({
                         return (
                           <Fragment key={grp.label || 'all'}>
                             {groupBy && (
-                              <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                              <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
                                 <td colSpan={visiblePoColCount} className="py-2 px-3">
                                   <div className="flex items-center justify-between">
                                     <button
@@ -2590,14 +2599,14 @@ export function OdooPurchaseView({
                                     className={`group cursor-pointer transition-colors ${
                                       isSelected
                                         ? SELECTED_ROW_CLASS
-                                        : 'hover:bg-[#E6F2F3]/40 dark:hover:bg-slate-800/70'
+                                        : ODOO_LIST_ROW_HOVER_CLASS
                                     }`}
                                   >
                                     <td
-                                      className={`py-2.5 px-3 sticky left-0 z-10 ${
+                                      className={`${rowPad} sticky left-0 z-10 ${
                                         isSelected
                                           ? SELECTED_STICKY_CELL_CLASS
-                                          : 'bg-white dark:bg-slate-900/95'
+                                          : ODOO_LIST_STICKY_BODY_CELL_CLASS
                                       }`}
                                       onClick={(e) => e.stopPropagation()}
                                     >
@@ -2644,8 +2653,8 @@ export function OdooPurchaseView({
                                       </td>
                                     )}
                                     {colVisibility.reference && (
-                                      <td className="py-2.5 px-3 font-mono font-semibold text-emerald-700 dark:text-emerald-400 hover:dark:text-emerald-300 whitespace-nowrap">
-                                        <div className="flex flex-wrap items-center gap-1.5">
+                                      <td className={`${rowPad} font-mono font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap`}>
+                                        <div className="inline-flex items-center gap-1.5">
                                           <span>{po.poNumber}</span>
                                           {isIcMaklon && (
                                             <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 dark:bg-amber-500/20 dark:border-amber-500/35 text-[10px] font-sans font-semibold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
@@ -2657,27 +2666,42 @@ export function OdooPurchaseView({
                                       </td>
                                     )}
                                     {colVisibility.vendor && (
-                                      <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100">
-                                        {supplier?.name || '-'}
+                                      <td
+                                        className={`${rowPad} font-medium text-slate-900 dark:text-slate-100 min-w-[170px] max-w-[230px]`}
+                                        title={supplier?.name || '-'}
+                                      >
+                                        <div className="truncate">{supplier?.name || '-'}</div>
                                       </td>
                                     )}
                                     {colVisibility.company && (
-                                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                      <td className={`${rowPad} text-slate-700 dark:text-slate-300 whitespace-nowrap`}>
                                         {buyerCo?.shortName || buyerCo?.code || '-'}
                                       </td>
                                     )}
-                                    {colVisibility.buyer && (
-                                      <td className="py-2.5 px-3">
-                                        <div className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                                          <span className="w-5 h-5 rounded bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
-                                            {buyerCo ? buyerCo.shortName.charAt(0) : buyerInitial}
-                                          </span>
-                                          <span className="truncate max-w-[140px]">
-                                            {buyerCo ? buyerCo.shortName : buyerName}
-                                          </span>
-                                        </div>
-                                      </td>
-                                    )}
+                                    {colVisibility.buyer && (() => {
+                                      const buyerLabel = buyerCo ? buyerCo.shortName : buyerName;
+                                      const buyerTitle = buyerCo?.code
+                                        ? `${buyerCo.code} · ${buyerCo.shortName}`
+                                        : buyerLabel;
+                                      return (
+                                        <td
+                                          className={`${rowPad} max-w-[190px]`}
+                                          title={buyerTitle}
+                                        >
+                                          <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 min-w-0">
+                                            <span className="w-5 h-5 rounded-xs bg-[#6B4423] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+                                              {buyerCo ? (buyerCo.shortName || buyerCo.code || 'B').charAt(0).toUpperCase() : buyerInitial}
+                                            </span>
+                                            {buyerCo?.code && (
+                                              <span className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                                                {buyerCo.code}
+                                              </span>
+                                            )}
+                                            <span className="truncate">{buyerLabel}</span>
+                                          </div>
+                                        </td>
+                                      );
+                                    })()}
                                     {colVisibility.rfqDate && (
                                       <td className="py-2.5 px-3 font-mono whitespace-nowrap text-slate-600 dark:text-slate-300">
                                         {po.createdAt ? formatDate(po.createdAt) : '-'}
@@ -2694,27 +2718,41 @@ export function OdooPurchaseView({
                                         {formatDate(po.expectedDate)}
                                       </td>
                                     )}
-                                    {colVisibility.activity && (
-                                      <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
-                                        {poLines.length > 1 ? (
-                                          <span>
-                                            {poLines[0].description}{' '}
-                                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                              {t('purchase.view.moreItems', { n: poLines.length - 1 })} ({formatQty(po.qty)})
-                                            </span>
-                                          </span>
-                                        ) : (
-                                          <span>
-                                            {firstLineDesc} ({formatQty(po.qty)} {firstLineUom})
-                                          </span>
-                                        )}
-                                        {mo ? (
-                                          <span className="ml-1.5 font-mono text-[11px] text-teal-700 dark:text-teal-400">
-                                            · {mo.moNumber}
-                                          </span>
-                                        ) : null}
-                                      </td>
-                                    )}
+                                    {colVisibility.activity && (() => {
+                                      const activitySummary =
+                                        poLines.length > 1
+                                          ? `${poLines[0].description} ${t('purchase.view.moreItems', { n: poLines.length - 1 })} (${formatQty(po.qty)})`
+                                          : `${firstLineDesc} (${formatQty(po.qty)} ${firstLineUom})`;
+                                      const fullActivityTitle = mo
+                                        ? `${activitySummary} · ${mo.moNumber}`
+                                        : activitySummary;
+                                      return (
+                                        <td
+                                          className={`${rowPad} text-slate-700 dark:text-slate-300 min-w-[210px] max-w-[300px]`}
+                                          title={fullActivityTitle}
+                                        >
+                                          <div className="truncate">
+                                            {poLines.length > 1 ? (
+                                              <span>
+                                                {poLines[0].description}{' '}
+                                                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                                  {t('purchase.view.moreItems', { n: poLines.length - 1 })} ({formatQty(po.qty)})
+                                                </span>
+                                              </span>
+                                            ) : (
+                                              <span>
+                                                {firstLineDesc} ({formatQty(po.qty)} {firstLineUom})
+                                              </span>
+                                            )}
+                                            {mo ? (
+                                              <span className="ml-1.5 font-mono text-[11px] text-teal-700 dark:text-teal-400">
+                                                · {mo.moNumber}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        </td>
+                                      );
+                                    })()}
                                     {colVisibility.sourceDoc && (
                                       <td className="py-2.5 px-3 font-mono text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap">
                                         {getPoSourceDocs(po)}
@@ -2784,7 +2822,11 @@ export function OdooPurchaseView({
                                       </td>
                                     )}
                                     <td
-                                      className="py-2.5 px-3 text-right whitespace-nowrap"
+                                      className={`${rowPad} text-right whitespace-nowrap sticky right-0 z-10 border-l border-slate-100 dark:border-slate-800 ${
+                                        isSelected
+                                          ? SELECTED_STICKY_CELL_CLASS
+                                          : ODOO_LIST_STICKY_BODY_CELL_CLASS
+                                      }`}
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {isShiCompany && isIcMaklon ? (
@@ -2913,7 +2955,7 @@ export function OdooPurchaseView({
                             {colVisibility.hasBackorder && <td className="py-2.5 px-3" />}
                             {colVisibility.billingStatus && <td className="py-2.5 px-3" />}
                             {colVisibility.status && <td className="py-2.5 px-3" />}
-                            <td className="py-2.5 px-3" />
+                            <td className="py-2.5 px-3 sticky right-0 z-[14] border-l border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
                           </tr>
                         </tfoot>
                       )}
@@ -2937,8 +2979,7 @@ export function OdooPurchaseView({
                       </button>
                     </div>
                   )}
-                </div>
-              </div>
+              </>
             )}
 
             {viewMode === 'kanban' && (
@@ -4141,7 +4182,7 @@ export function OdooPurchaseView({
             </div>
           </div>
         )}
-      </div>
+      </>
 
       {/* UNGGAH QUOTATION MODAL */}
       {showUploadModal && (
@@ -4596,6 +4637,6 @@ export function OdooPurchaseView({
           </div>
         </div>
       )}
-    </div>
+    </OdooListPage>
   );
 }

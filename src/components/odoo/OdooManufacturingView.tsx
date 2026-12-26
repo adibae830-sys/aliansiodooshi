@@ -2,6 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Columns3,
   Download,
@@ -48,8 +50,19 @@ import {
   NewManufacturingOrderModal,
 } from './ManufacturingSubViews';
 import { useRowSelection } from '../../lib/useRowSelection';
-import { OdooSelectionBar, SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
+import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
 import { ExportDialogField, OdooExportDialog } from './OdooExportDialog';
+import {
+  getOdooListRowPad,
+  ODOO_LIST_GROUP_ROW_CLASS,
+  ODOO_LIST_ROW_HOVER_CLASS,
+  ODOO_LIST_STICKY_BODY_CELL_CLASS,
+  ODOO_LIST_STICKY_HEADER_CELL_CLASS,
+  ODOO_LIST_TBODY_CLASS,
+  ODOO_LIST_THEAD_ROW_CLASS,
+  OdooListPage,
+} from './OdooListPage';
+import { UI_CONTRAST } from '../../lib/uiContrastTokens';
 
 export type ManufacturingSubMenu =
   | 'operations'
@@ -652,6 +665,12 @@ export function OdooManufacturingView({
       if (fk === 'todo' && (mo.stage === 'done' || mo.stage === 'cancelled')) return false;
       if (fk === 'starred' && !starredMoIds[mo.id]) return false;
       if (
+        fk === 'in_progress' &&
+        !['weighing_mixing', 'filling_packaging', 'qc_passed'].includes(mo.stage)
+      ) {
+        return false;
+      }
+      if (
         [
           'draft',
           'material_check',
@@ -669,7 +688,7 @@ export function OdooManufacturingView({
       if (fk === 'waiting_material' && mo.materialStatus === 'ready') return false;
       if (
         fk === 'late' &&
-        !(mo.stage !== 'done' && mo.stage !== 'cancelled' && mo.scheduledDate < todayIso)
+        !(mo.stage !== 'done' && mo.stage !== 'cancelled' && Boolean(mo.scheduledDate) && mo.scheduledDate < todayIso)
       )
         return false;
       if (fk === 'date_today' && mo.scheduledDate !== todayIso) return false;
@@ -717,6 +736,53 @@ export function OdooManufacturingView({
     () => filteredMos.reduce((acc, m) => acc + Number(m.qtyToProduce || 0), 0),
     [filteredMos]
   );
+
+  const countMoDraft = useMemo(
+    () => data.manufacturingOrders.filter((m) => m.stage === 'draft').length,
+    [data.manufacturingOrders]
+  );
+  const countMoConfirmed = useMemo(
+    () => data.manufacturingOrders.filter((m) => m.stage === 'material_check').length,
+    [data.manufacturingOrders]
+  );
+  const countMoInProgress = useMemo(
+    () =>
+      data.manufacturingOrders.filter((m) =>
+        ['weighing_mixing', 'filling_packaging', 'qc_passed'].includes(m.stage)
+      ).length,
+    [data.manufacturingOrders]
+  );
+  const countMoLate = useMemo(
+    () =>
+      data.manufacturingOrders.filter(
+        (m) =>
+          m.stage !== 'done' &&
+          m.stage !== 'cancelled' &&
+          Boolean(m.scheduledDate) &&
+          m.scheduledDate < todayIso
+      ).length,
+    [data.manufacturingOrders, todayIso]
+  );
+
+  const toggleMoKpiCard = (key: 'draft' | 'material_check' | 'in_progress' | 'late') => {
+    const exclusive = new Set([
+      'todo',
+      'draft',
+      'material_check',
+      'in_progress',
+      'weighing_mixing',
+      'filling_packaging',
+      'qc_passed',
+      'done',
+      'cancelled',
+      'late',
+    ]);
+    setActiveFilters((prev) =>
+      prev.includes(key)
+        ? prev.filter((x) => x !== key)
+        : [...prev.filter((x) => !exclusive.has(x)), key]
+    );
+  };
 
   const visibleMoIds = useMemo(() => paginatedMos.map((m) => m.id), [paginatedMos]);
   const moSelection = useRowSelection<number>(visibleMoIds, [
@@ -986,6 +1052,7 @@ export function OdooManufacturingView({
     viewMode !== 'form' &&
     (subMenu === 'operations' || subMenu === 'bom' || subMenu === 'products');
 
+  const rowPad = getOdooListRowPad(data.appSettings?.uiDensity);
   const activeColumnCount =
     3 + MO_OPTIONAL_COLUMNS.filter((c) => visibleCols[c.key]).length;
   const pageStartItem = filteredMos.length === 0 ? 0 : (safePage - 1) * MO_PAGE_SIZE + 1;
@@ -1081,196 +1148,304 @@ export function OdooManufacturingView({
     );
   }
 
-  return (
-    <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
-      {/* Control Panel */}
-      <div className="erp-sticky-controlbar w-full min-w-0 border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          {canCreateMo && (subMenu === 'operations' || subMenu === 'planning') && (
-            <button
-              type="button"
-              onClick={() => setNewMoModalOpen(true)}
-              style={{ backgroundColor: accentColor }}
-              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
-            >
-              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
-            </button>
-          )}
-          {subMenu === 'operations' && viewMode === 'list' && selectedCount > 0 && (
-            <OdooSelectionBar
-              count={selectedCount}
-              onClear={moSelection.clear}
-              menuActions={[
-                {
-                  id: 'export',
-                  label: t('manufacturing.view.exportAction'),
-                  icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
-                  onClick: () => setShowExportModal(true),
-                },
-              ]}
-            />
-          )}
-          {canCreateMo && subMenu === 'bom' && (
-            <button
-              type="button"
-              onClick={onOpenNewBom}
-              style={{ backgroundColor: accentColor }}
-              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
-            >
-              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
-            </button>
-          )}
-          {!isTradingCompany && subMenu === 'products' && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedProductId(null);
-                setProductFormMode('new');
-              }}
-              style={{ backgroundColor: accentColor }}
-              className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
-            >
-              <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
-            </button>
-          )}
-          {isTradingCompany && (
-            <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold inline-flex items-center gap-1.5">
-              <Lock className="w-3 h-3" /> {t('manufacturing.view.readOnlyTrading')}
-            </span>
-          )}
-
-          <div className="flex items-center gap-1.5 text-sm min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('list');
-                setSelectedMoId(null);
-                setSelectedBomId(null);
-              }}
-              className={`font-semibold truncate ${
-                viewMode === 'form'
-                  ? 'text-[#017E84] hover:underline'
-                  : 'text-slate-900 text-[15px]'
-              }`}
-            >
-              {subTitleMap[subMenu]}
-            </button>
-            {viewMode === 'form' && subMenu === 'operations' && selectedMo && (
-              <>
-                <span className="text-slate-400">/</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {selectedMo.moNumber}
-                </span>
-              </>
-            )}
-            {viewMode === 'form' && subMenu === 'bom' && selectedBom && (
-              <>
-                <span className="text-slate-400">/</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {selectedBom.code}
-                </span>
-              </>
-            )}
-
-            {subMenu === 'operations' && viewMode !== 'form' && (
-              <div ref={optionsMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOptionsMenuOpen((prev) => !prev)}
-                  aria-label={t('manufacturing.view.optionsAria')}
-                  title={t('manufacturing.view.optionsTitle')}
-                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
-                {optionsMenuOpen && (
-                  <div className="absolute left-0 top-full mt-1 w-56 bg-white border border-slate-200 rounded-md shadow-xl py-1 z-40 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOptionsMenuOpen(false);
-                        setShowExportModal(true);
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
-                    >
-                      <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>
-                        {t('manufacturing.view.exportDataCount', {
-                          label:
-                            selectedCount > 0
-                              ? t('selection.countSelected', { count: selectedCount })
-                              : `${filteredMos.length} MO`,
-                        })}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOptionsMenuOpen(false);
-                        setActiveFilters((prev) =>
-                          prev.includes('todo')
-                            ? prev.filter((x) => x !== 'todo')
-                            : ['todo', ...prev]
-                        );
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                    >
-                      {activeFilters.includes('todo')
-                        ? t('manufacturing.view.optShowAllTodo')
-                        : t('manufacturing.view.optEnableTodo')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOptionsMenuOpen(false);
-                        setActiveFilters([]);
-                        setCustomFilters([]);
-                        setGroupBy('');
-                        setSearch('');
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                    >
-                      {t('manufacturing.view.optResetFilters')}
-                    </button>
-                    {onChangeSubMenu && (
-                      <>
-                        <div className="my-1 border-t border-slate-100" />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOptionsMenuOpen(false);
-                            onChangeSubMenu('bom');
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                        >
-                          {t('manufacturing.view.optOpenBom')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOptionsMenuOpen(false);
-                            onChangeSubMenu('reporting');
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
-                        >
-                          {t('manufacturing.view.optOpenReporting')}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+  const moKpiStrip = (
+    <div className="flex flex-wrap items-center gap-2.5">
+      <button
+        type="button"
+        onClick={() => toggleMoKpiCard('draft')}
+        className={`${UI_CONTRAST.kpiCard.base} ${
+          activeFilters.includes('draft')
+            ? UI_CONTRAST.kpiCard.amber.active
+            : UI_CONTRAST.kpiCard.amber.idle
+        }`}
+      >
+        <div className={UI_CONTRAST.kpiCard.amber.value}>{countMoDraft}</div>
+        <div className={UI_CONTRAST.kpiCard.amber.label}>
+          {t('manufacturing.view.kpiDraft')}
         </div>
+      </button>
 
-        {showSearchBar && (
+      <button
+        type="button"
+        onClick={() => toggleMoKpiCard('material_check')}
+        className={`${UI_CONTRAST.kpiCard.base} ${
+          activeFilters.includes('material_check')
+            ? UI_CONTRAST.kpiCard.indigo.active
+            : UI_CONTRAST.kpiCard.indigo.idle
+        }`}
+      >
+        <div className={UI_CONTRAST.kpiCard.indigo.value}>{countMoConfirmed}</div>
+        <div className={UI_CONTRAST.kpiCard.indigo.label}>
+          {t('manufacturing.view.kpiConfirmed')}
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => toggleMoKpiCard('in_progress')}
+        className={`${UI_CONTRAST.kpiCard.base} ${
+          activeFilters.includes('in_progress')
+            ? UI_CONTRAST.kpiCard.emerald.active
+            : UI_CONTRAST.kpiCard.emerald.idle
+        }`}
+      >
+        <div className={UI_CONTRAST.kpiCard.emerald.value}>{countMoInProgress}</div>
+        <div className={UI_CONTRAST.kpiCard.emerald.label}>
+          {t('manufacturing.view.kpiInProgress')}
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => toggleMoKpiCard('late')}
+        className={`${UI_CONTRAST.kpiCard.base} ${
+          activeFilters.includes('late')
+            ? 'bg-rose-100 border-rose-400 dark:bg-rose-500/20 dark:border-rose-400/70'
+            : 'bg-rose-50 border-rose-200/80 hover:border-rose-300 dark:bg-slate-800/90 dark:border-slate-700 dark:hover:border-rose-500/50'
+        }`}
+      >
+        <div className="text-sm font-bold font-mono tabular-nums text-rose-800 dark:text-rose-300">
+          {countMoLate}
+        </div>
+        <div className="text-[11px] font-medium text-rose-900 dark:text-rose-200/90">
+          {t('manufacturing.view.kpiLate')}
+        </div>
+      </button>
+    </div>
+  );
+
+  return (
+    <OdooListPage
+      rawBody={!(subMenu === 'operations' && viewMode === 'list')}
+      bodyClassName="p-4 sm:p-5 flex-1 w-full min-w-0 flex flex-col"
+      tableScrollClassName="max-h-[calc(100vh-175px)]"
+      kpiStrip={subMenu === 'operations' && viewMode === 'list' ? moKpiStrip : undefined}
+      afterTable={
+        <>
+          <NewManufacturingOrderModal
+            open={newMoModalOpen}
+            data={data}
+            productMap={productMap}
+            onClose={() => setNewMoModalOpen(false)}
+            onOpenNewBom={onOpenNewBom}
+          />
+
+          {exportNotice && (
+            <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
+              <span>{exportNotice}</span>
+              <button
+                type="button"
+                onClick={() => setExportNotice(null)}
+                className="text-emerald-700 dark:text-emerald-300 font-semibold"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          )}
+
+          <OdooExportDialog<ManufacturingOrder>
+            isOpen={showExportModal}
+            moduleKey="manufacturing"
+            moduleLabel={t('manufacturing.view.expModuleLabel')}
+            filePrefix={t('manufacturing.view.expFilePrefix')}
+            sheetName={t('manufacturing.view.expSheetName')}
+            fields={moExportFields}
+            rows={filteredMos}
+            selectedRows={selectedMos}
+            accentColor={accentColor}
+            onClose={() => setShowExportModal(false)}
+            onExported={(msg) => setExportNotice(msg)}
+          />
+        </>
+      }
+      toolbar={{
+        selection:
+          subMenu === 'operations' && viewMode === 'list'
+            ? {
+                count: selectedCount,
+                onClear: moSelection.clear,
+                menuActions: [
+                  {
+                    id: 'export',
+                    label: t('manufacturing.view.exportAction'),
+                    icon: <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />,
+                    onClick: () => setShowExportModal(true),
+                  },
+                ],
+              }
+            : undefined,
+        leftContent: (
+          <div className="flex items-center gap-3 min-w-0">
+            {canCreateMo && (subMenu === 'operations' || subMenu === 'planning') && (
+              <button
+                type="button"
+                onClick={() => setNewMoModalOpen(true)}
+                style={{ backgroundColor: accentColor }}
+                className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
+              </button>
+            )}
+            {canCreateMo && subMenu === 'bom' && (
+              <button
+                type="button"
+                onClick={onOpenNewBom}
+                style={{ backgroundColor: accentColor }}
+                className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
+              </button>
+            )}
+            {!isTradingCompany && subMenu === 'products' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedProductId(null);
+                  setProductFormMode('new');
+                }}
+                style={{ backgroundColor: accentColor }}
+                className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-opacity"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t('manufacturing.bom.newBtn')}
+              </button>
+            )}
+            {isTradingCompany && (
+              <span className="px-2.5 py-1 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/60 text-amber-900 dark:text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1.5">
+                <Lock className="w-3 h-3" /> {t('manufacturing.view.readOnlyTrading')}
+              </span>
+            )}
+
+            <div className="flex items-center gap-1.5 text-sm min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('list');
+                  setSelectedMoId(null);
+                  setSelectedBomId(null);
+                }}
+                className={`font-semibold truncate ${
+                  viewMode === 'form'
+                    ? 'text-[#017E84] dark:text-teal-300 hover:underline'
+                    : 'text-slate-900 dark:text-slate-100 text-[15px]'
+                }`}
+              >
+                {subTitleMap[subMenu]}
+              </button>
+              {viewMode === 'form' && subMenu === 'operations' && selectedMo && (
+                <>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {selectedMo.moNumber}
+                  </span>
+                </>
+              )}
+              {viewMode === 'form' && subMenu === 'bom' && selectedBom && (
+                <>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {selectedBom.code}
+                  </span>
+                </>
+              )}
+
+              {subMenu === 'operations' && viewMode !== 'form' && (
+                <div ref={optionsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOptionsMenuOpen((prev) => !prev)}
+                    aria-label={t('manufacturing.view.optionsAria')}
+                    title={t('manufacturing.view.optionsTitle')}
+                    className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                  {optionsMenuOpen && (
+                    <div className="absolute left-0 top-full mt-1 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOptionsMenuOpen(false);
+                          setShowExportModal(true);
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                        <span>
+                          {t('manufacturing.view.exportDataCount', {
+                            label:
+                              selectedCount > 0
+                                ? t('selection.countSelected', { count: selectedCount })
+                                : `${filteredMos.length} MO`,
+                          })}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOptionsMenuOpen(false);
+                          setActiveFilters((prev) =>
+                            prev.includes('todo')
+                              ? prev.filter((x) => x !== 'todo')
+                              : ['todo', ...prev]
+                          );
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                      >
+                        {activeFilters.includes('todo')
+                          ? t('manufacturing.view.optShowAllTodo')
+                          : t('manufacturing.view.optEnableTodo')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOptionsMenuOpen(false);
+                          setActiveFilters([]);
+                          setCustomFilters([]);
+                          setGroupBy('');
+                          setSearch('');
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                      >
+                        {t('manufacturing.view.optResetFilters')}
+                      </button>
+                      {onChangeSubMenu && (
+                        <>
+                          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOptionsMenuOpen(false);
+                              onChangeSubMenu('bom');
+                            }}
+                            className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                          >
+                            {t('manufacturing.view.optOpenBom')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOptionsMenuOpen(false);
+                              onChangeSubMenu('reporting');
+                            }}
+                            className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                          >
+                            {t('manufacturing.view.optOpenReporting')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ),
+        searchBar: showSearchBar ? (
           <OdooSearchBar
             storageKey={`herbamaklon_mrp_${subMenu}`}
             accentColor={accentColor}
             search={search}
             onSearchChange={setSearch}
-            filterChipTags={{ todo: 'T' }}
             filterSections={
               subMenu === 'operations'
                 ? [
@@ -1281,6 +1456,7 @@ export function OdooManufacturingView({
                     [
                       { key: 'draft', label: t('manufacturing.sub.stageDraftFull') },
                       { key: 'material_check', label: t('manufacturing.sub.stageConfirmedCheckMat') },
+                      { key: 'in_progress', label: t('manufacturing.view.fltInProgress') },
                       { key: 'weighing_mixing', label: t('manufacturing.sub.stageWeighing') },
                       { key: 'filling_packaging', label: t('manufacturing.sub.stageFilling') },
                       { key: 'qc_passed', label: t('manufacturing.sub.stageQcPassed') },
@@ -1401,528 +1577,502 @@ export function OdooManufacturingView({
               setSearch(query);
             }}
           />
-        )}
+        ) : undefined,
+        rightContent: (
+          <div className="flex items-center gap-3 shrink-0">
+            {viewMode === 'form' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('list');
+                  setSelectedMoId(null);
+                  setSelectedBomId(null);
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{t('manufacturing.view.backToList')}</span>
+              </button>
+            )}
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {viewMode === 'form' && (
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('list');
-                setSelectedMoId(null);
-                setSelectedBomId(null);
-              }}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{t('manufacturing.view.backToList')}</span>
-            </button>
-          )}
-
-          {subMenu === 'operations' && viewMode !== 'form' && (
-            <div
-              role="group"
-              aria-label={t('manufacturing.view.viewModeAria')}
-              className="inline-flex items-center border border-slate-200 rounded-md overflow-hidden bg-white"
-            >
-              {(
-                [
-                  { key: 'list', icon: List, title: t('manufacturing.view.modeList') },
-                  { key: 'kanban', icon: Columns3, title: t('manufacturing.view.modeKanban') },
-                  { key: 'calendar', icon: CalendarIcon, title: t('manufacturing.view.modeCalendar') },
-                  { key: 'pivot', icon: Table2, title: t('manufacturing.view.modePivot') },
-                  { key: 'graph', icon: TrendingUp, title: t('manufacturing.view.modeGraph') },
-                  { key: 'activity', icon: Clock, title: t('manufacturing.view.modeActivity') },
-                ] as const
-              ).map((item, idx) => {
-                const Icon = item.icon;
-                const active = viewMode === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    title={item.title}
-                    aria-label={item.title}
-                    onClick={() => setViewMode(item.key)}
-                    style={
-                      active
-                        ? { backgroundColor: `${accentColor}1A`, color: accentColor }
-                        : undefined
-                    }
-                    className={`p-1.5 transition-colors ${
-                      idx > 0 ? 'border-l border-slate-200' : ''
-                    } ${
-                      active
-                        ? 'font-semibold'
-                        : 'bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Body */}
-      <div className="p-4 sm:p-6 flex-1 w-full min-w-0 flex flex-col">
-        {subMenu === 'operations' && (
-          <>
-            {viewMode === 'list' && (
-              <div className="flex-1 flex flex-col justify-between gap-4 w-full min-w-0">
-                <div className="w-full bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden shadow-xs">
-                  <div className="erp-table-scroll max-h-[calc(100vh-195px)]">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="erp-sticky-thead">
-                        <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                          <th className="py-2.5 pl-4 pr-2 w-9">
-                            <input
-                              ref={moHeaderCheckboxRef}
-                              type="checkbox"
-                              aria-label={t('manufacturing.view.selectAllPageAria')}
-                              checked={allPageSelected}
-                              onChange={toggleSelectAllOnPage}
-                              className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
-                            />
-                          </th>
-                          <th className="py-2.5 px-2 w-8" title={t('manufacturing.view.favoriteTitle')} />
-                          <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colRef')}</th>
-                          {visibleCols.start && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colStart')}</th>
-                          )}
-                          {visibleCols.product && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colProduct')}</th>
-                          )}
-                          {visibleCols.nextActivity && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colNextActivity')}</th>
-                          )}
-                          {visibleCols.source && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colSource')}</th>
-                          )}
-                          {visibleCols.batchLot && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colBatchLot')}</th>
-                          )}
-                          {visibleCols.bomCode && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colBomCode')}</th>
-                          )}
-                          {visibleCols.clientName && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colClientName')}</th>
-                          )}
-                          {visibleCols.componentStatus && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colComponentStatus')}</th>
-                          )}
-                          {visibleCols.qty && (
-                            <th className="py-2.5 px-3 text-right whitespace-nowrap">{t('manufacturing.view.colQty')}</th>
-                          )}
-                          {visibleCols.unit && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('manufacturing.view.colUnit')}</th>
-                          )}
-                          {visibleCols.status && (
-                            <th className="py-2.5 px-3 whitespace-nowrap">{t('common.status')}</th>
-                          )}
-                          <th ref={colMenuRef} className="py-2.5 pl-2 pr-4 w-10 text-right relative">
-                            <button
-                              type="button"
-                              onClick={() => setColMenuOpen((prev) => !prev)}
-                              title={t('manufacturing.view.colsMenuTitle')}
-                              aria-label={t('manufacturing.view.colsMenuTitle')}
-                              className={`p-1 rounded transition-colors ${
-                                colMenuOpen
-                                  ? 'bg-slate-200 text-[#2E7D32]'
-                                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                              }`}
-                            >
-                              <Settings className="w-3.5 h-3.5" />
-                            </button>
-
-                            {colMenuOpen && (
-                              <div className="absolute right-3 top-full mt-1 w-60 bg-white border border-slate-200 rounded-md shadow-xl py-2 z-50 text-left font-normal">
-                                <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-700">
-                                  {t('manufacturing.view.colsMenuHeader')}
-                                </div>
-                                <div className="max-h-72 overflow-y-auto px-2 space-y-0.5">
-                                  {MO_OPTIONAL_COLUMNS.map((col) => (
-                                    <label
-                                      key={col.key}
-                                      className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 cursor-pointer text-xs text-slate-700 select-none"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={Boolean(visibleCols[col.key])}
-                                        onChange={() =>
-                                          setVisibleCols((prev) => ({
-                                            ...prev,
-                                            [col.key]: !prev[col.key],
-                                          }))
-                                        }
-                                        className="w-3.5 h-3.5 rounded accent-[#2E7D32]"
-                                      />
-                                      <span>{t(col.labelKey)}</span>
-                                    </label>
-                                  ))}
-                                </div>
-                                <div className="mt-1.5 pt-1.5 border-t border-slate-100 px-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const reset: Record<MoColumnKey, boolean> = {
-                                        start: true,
-                                        product: true,
-                                        nextActivity: true,
-                                        source: true,
-                                        batchLot: false,
-                                        bomCode: false,
-                                        clientName: false,
-                                        componentStatus: true,
-                                        qty: true,
-                                        unit: true,
-                                        status: true,
-                                      };
-                                      setVisibleCols(reset);
-                                    }}
-                                    className="text-[11px] font-medium text-[#017E84] hover:underline"
-                                  >
-                                    {t('manufacturing.view.resetColsDefault')}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs">
-                        {isLoading ? (
-                          <SkeletonTable bodyOnly rows={6} cols={activeColumnCount} />
-                        ) : filteredMos.length === 0 ? (
-                          <tr>
-                            <td colSpan={activeColumnCount} className="py-12 px-6 text-center">
-                              <div className="max-w-md mx-auto space-y-3">
-                                <div className="text-sm font-semibold text-slate-800">
-                                  {t('manufacturing.view.emptyTitle')}
-                                </div>
-                                <p className="text-xs text-slate-500">
-                                  {activeFilters.includes('todo')
-                                    ? t('manufacturing.view.emptyTodoDesc')
-                                    : t('manufacturing.view.emptySearchDesc')}
-                                </p>
-                                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                                  {(activeFilters.length > 0 ||
-                                    customFilters.length > 0 ||
-                                    search.trim() ||
-                                    groupBy) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveFilters([]);
-                                        setCustomFilters([]);
-                                        setGroupBy('');
-                                        setSearch('');
-                                      }}
-                                      className="px-3.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-md"
-                                    >
-                                      {t('manufacturing.view.showAllOrders')}
-                                    </button>
-                                  )}
-                                  {canCreateMo && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setNewMoModalOpen(true)}
-                                      style={{ backgroundColor: accentColor }}
-                                      className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 transition-opacity"
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                      <span>{t('manufacturing.sub.newMoSubmit')}</span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        ) : (
-                          groupedMos.map((grp) => {
-                            const isCollapsed = Boolean(collapsedGroups[grp.label]);
-                            return (
-                              <Fragment key={grp.label || 'all'}>
-                                {groupBy && (
-                                  <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
-                                    <td colSpan={activeColumnCount} className="py-2 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCollapsedGroups((prev) => ({
-                                            ...prev,
-                                            [grp.label]: !prev[grp.label],
-                                          }))
-                                        }
-                                        className="flex items-center gap-2 hover:text-[#2E7D32]"
-                                      >
-                                        <ChevronDown
-                                          className={`w-3.5 h-3.5 transition-transform ${
-                                            isCollapsed ? '-rotate-90' : ''
-                                          }`}
-                                        />
-                                        <span>
-                                          {grp.label} ({grp.rows.length})
-                                        </span>
-                                      </button>
-                                    </td>
-                                  </tr>
-                                )}
-                                {!isCollapsed &&
-                                  grp.rows.map((mo) => {
-                                    const prod = productMap.get(mo.productId);
-                                    const client = partnerMap.get(mo.clientId);
-                                    const bom = bomMap.get(mo.bomId);
-                                    const comp = getMoComponentPresentation(mo.materialStatus, language);
-                                    const st = getMoStatusPresentation(mo.stage, language);
-                                    const isOverdue =
-                                      mo.stage !== 'done' &&
-                                      mo.stage !== 'cancelled' &&
-                                      Boolean(mo.scheduledDate) &&
-                                      mo.scheduledDate < todayIso;
-                                    const isStarred = Boolean(starredMoIds[mo.id]);
-                                    const isChecked = moSelection.isSelected(mo.id);
-
-                                    return (
-                                      <tr
-                                        key={mo.id}
-                                        onClick={() => openMoForm(mo)}
-                                        className={`group cursor-pointer transition-colors ${
-                                          isChecked
-                                            ? SELECTED_ROW_CLASS
-                                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/70'
-                                        }`}
-                                      >
-                                        <td
-                                          className={`py-2.5 pl-4 pr-2 w-9 sticky left-0 z-10 ${
-                                            isChecked
-                                              ? SELECTED_STICKY_CELL_CLASS
-                                              : 'bg-white dark:bg-slate-900/95'
-                                          }`}
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            aria-label={t('manufacturing.view.selectMoAria', { doc: mo.moNumber })}
-                                            checked={isChecked}
-                                            onChange={() => moSelection.toggle(mo.id)}
-                                            className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
-                                          />
-                                        </td>
-                                        <td
-                                          className="py-2.5 px-2 w-8"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <button
-                                            type="button"
-                                            aria-label={
-                                              isStarred
-                                                ? t('manufacturing.view.unstarAria', { doc: mo.moNumber })
-                                                : t('manufacturing.view.starAria', { doc: mo.moNumber })
-                                            }
-                                            onClick={() =>
-                                              setStarredMoIds((prev) => ({
-                                                ...prev,
-                                                [mo.id]: !prev[mo.id],
-                                              }))
-                                            }
-                                            className={`transition-colors ${
-                                              isStarred
-                                                ? 'text-amber-500'
-                                                : 'text-slate-300 hover:text-amber-400'
-                                            }`}
-                                          >
-                                            <Star
-                                              className={`w-3.5 h-3.5 ${
-                                                isStarred ? 'fill-amber-400' : ''
-                                              }`}
-                                            />
-                                          </button>
-                                        </td>
-                                        <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                                          <div className="inline-flex items-center gap-1.5">
-                                            <span>{mo.moNumber}</span>
-                                            {mo.parentMoId && (
-                                              <span
-                                                title={t('manufacturing.view.backorderTitle', { id: mo.parentMoId })}
-                                                className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-sans text-[10px] font-semibold"
-                                              >
-                                                Backorder
-                                              </span>
-                                            )}
-                                          </div>
-                                        </td>
-                                        {visibleCols.start && (
-                                          <td
-                                            title={formatDate(mo.scheduledDate)}
-                                            className={`py-2.5 px-3 whitespace-nowrap ${
-                                              isOverdue
-                                                ? 'text-red-600 dark:text-rose-400 font-medium'
-                                                : 'text-slate-600 dark:text-slate-300'
-                                            }`}
-                                          >
-                                            {formatRelativeScheduleLabel(mo.scheduledDate, todayIso, language)}
-                                          </td>
-                                        )}
-                                        {visibleCols.product && (
-                                          <td className="py-2.5 px-3 font-medium text-slate-900 max-w-[260px] truncate">
-                                            {prod?.sku ? `${prod.sku} • ` : ''}
-                                            {prod?.name || t('manufacturing.sub.productFallback', { id: mo.productId })}
-                                          </td>
-                                        )}
-                                        {visibleCols.nextActivity && (
-                                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                            {deriveMoNextActivity(mo, data, language)}
-                                          </td>
-                                        )}
-                                        {visibleCols.source && (
-                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                                            {formatMoSource(mo, soMap, partnerMap, data)}
-                                          </td>
-                                        )}
-                                        {visibleCols.batchLot && (
-                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                                            {mo.batchLotNumber}
-                                          </td>
-                                        )}
-                                        {visibleCols.bomCode && (
-                                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
-                                            {bom?.code || '-'}
-                                          </td>
-                                        )}
-                                        {visibleCols.clientName && (
-                                          <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
-                                            {client?.name || '-'}
-                                          </td>
-                                        )}
-                                        {visibleCols.componentStatus && (
-                                          <td className="py-2.5 px-3 whitespace-nowrap">
-                                            <span
-                                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${comp.badgeClass}`}
-                                            >
-                                              {comp.label}
-                                            </span>
-                                          </td>
-                                        )}
-                                        {visibleCols.qty && (
-                                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
-                                            {formatQty(mo.qtyToProduce)}
-                                          </td>
-                                        )}
-                                        {visibleCols.unit && (
-                                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                            {prod?.uom || 'Unit'}
-                                          </td>
-                                        )}
-                                        {visibleCols.status && (
-                                          <td className="py-2.5 px-3 whitespace-nowrap">
-                                            <span
-                                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${st.badgeClass}`}
-                                            >
-                                              {st.label}
-                                            </span>
-                                          </td>
-                                        )}
-                                        <td className="py-2.5 pl-2 pr-4 w-10" />
-                                      </tr>
-                                    );
-                                  })}
-                              </Fragment>
-                            );
-                          })
-                        )}
-                      </tbody>
-                      {filteredMos.length > 0 && (
-                        <tfoot>
-                          <tr className="bg-slate-50/70 border-t border-slate-200 text-xs font-semibold text-slate-800">
-                            <td className="py-2.5 pl-4 pr-2" />
-                            <td className="py-2.5 px-2" />
-                            <td className="py-2.5 px-3">Total</td>
-                            {visibleCols.start && <td className="py-2.5 px-3" />}
-                            {visibleCols.product && <td className="py-2.5 px-3" />}
-                            {visibleCols.nextActivity && <td className="py-2.5 px-3" />}
-                            {visibleCols.source && <td className="py-2.5 px-3" />}
-                            {visibleCols.batchLot && <td className="py-2.5 px-3" />}
-                            {visibleCols.bomCode && <td className="py-2.5 px-3" />}
-                            {visibleCols.clientName && <td className="py-2.5 px-3" />}
-                            {visibleCols.componentStatus && <td className="py-2.5 px-3" />}
-                            {visibleCols.qty && (
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
-                                {formatQty(totalFilteredQty)}
-                              </td>
-                            )}
-                            {visibleCols.unit && <td className="py-2.5 px-3" />}
-                            {visibleCols.status && <td className="py-2.5 px-3" />}
-                            <td className="py-2.5 pl-2 pr-4" />
-                          </tr>
-                        </tfoot>
-                      )}
-                    </table>
-                  </div>
-                </div>
-
-                {/* Pagination & Summary Footer */}
-                <div className="w-full flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 text-xs text-slate-600">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>
-                      {t('manufacturing.view.showingRange')}{' '}
-                      <span className="font-mono font-semibold text-slate-900">
-                        {pageStartItem}-{pageEndItem}
-                      </span>{' '}
-                      {t('manufacturing.view.ofTotal')}{' '}
-                      <span className="font-mono font-semibold text-slate-900">
-                        {filteredMos.length}
-                      </span>{' '}
-                      Manufacturing Orders
-                    </span>
-                    {selectedCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={moSelection.clear}
-                        className="px-2 py-0.5 rounded border border-[#017E84]/60 bg-[#E6F4F5] text-[#017E84] dark:border-teal-400/50 dark:bg-teal-950/60 dark:text-teal-200 font-medium hover:bg-[#d5ecee] dark:hover:bg-teal-900/70"
-                      >
-                        {t('manufacturing.view.clearSelection', { n: selectedCount })}
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
+            {subMenu === 'operations' && viewMode !== 'form' && (
+              <>
+                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <span className="font-mono tabular-nums whitespace-nowrap">
+                    {filteredMos.length === 0
+                      ? '0 / 0'
+                      : `${pageStartItem}-${pageEndItem} / ${filteredMos.length}`}
+                  </span>
+                  <div className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800">
                     <button
                       type="button"
                       disabled={safePage <= 1 || Boolean(groupBy)}
                       onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                      aria-label={t('common.previous')}
+                      title={t('common.previous')}
+                      className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                     >
-                      {t('common.previous')}
+                      <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                      <button
-                        key={pageNum}
-                        type="button"
-                        disabled={Boolean(groupBy)}
-                        onClick={() => setCurrentPage(pageNum)}
-                        className={`min-w-[30px] px-2 py-1 rounded border font-mono text-xs transition-colors ${
-                          safePage === pageNum
-                            ? 'bg-slate-100 border-slate-300 text-slate-900 font-semibold'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {pageNum}
-                      </button>
-                    ))}
                     <button
                       type="button"
                       disabled={safePage >= totalPages || Boolean(groupBy)}
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="px-3 py-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                      aria-label={t('common.next')}
+                      title={t('common.next')}
+                      className="p-1.5 border-l border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
                     >
-                      {t('common.next')}
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-              </div>
+
+                <div
+                  role="group"
+                  aria-label={t('manufacturing.view.viewModeAria')}
+                  className="flex items-center border border-slate-300 dark:border-slate-600 rounded overflow-hidden bg-white dark:bg-slate-800"
+                >
+                  {(
+                    [
+                      { key: 'list', icon: List, title: t('manufacturing.view.modeList') },
+                      { key: 'kanban', icon: Columns3, title: t('manufacturing.view.modeKanban') },
+                      { key: 'calendar', icon: CalendarIcon, title: t('manufacturing.view.modeCalendar') },
+                      { key: 'pivot', icon: Table2, title: t('manufacturing.view.modePivot') },
+                      { key: 'graph', icon: TrendingUp, title: t('manufacturing.view.modeGraph') },
+                      { key: 'activity', icon: Clock, title: t('manufacturing.view.modeActivity') },
+                    ] as const
+                  ).map((item, idx) => {
+                    const Icon = item.icon;
+                    const active = viewMode === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        title={item.title}
+                        aria-label={item.title}
+                        onClick={() => setViewMode(item.key)}
+                        style={
+                          active
+                            ? { backgroundColor: `${accentColor}1A`, color: accentColor }
+                            : undefined
+                        }
+                        className={`p-1.5 transition-colors ${
+                          idx > 0 ? 'border-l border-slate-300 dark:border-slate-600' : ''
+                        } ${
+                          active
+                            ? 'font-semibold'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        ),
+      }}
+    >
+      {/* Body */}
+      <>
+        {subMenu === 'operations' && (
+          <>
+            {viewMode === 'list' && (
+              <table className="w-full text-left border-collapse">
+                <thead className="erp-sticky-thead">
+                  <tr className={ODOO_LIST_THEAD_ROW_CLASS}>
+                    <th className={`py-2.5 pl-4 pr-2 w-9 sticky left-0 z-20 ${ODOO_LIST_STICKY_HEADER_CELL_CLASS}`}>
+                      <input
+                        ref={moHeaderCheckboxRef}
+                        type="checkbox"
+                        aria-label={t('manufacturing.view.selectAllPageAria')}
+                        checked={allPageSelected}
+                        onChange={toggleSelectAllOnPage}
+                        className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
+                      />
+                    </th>
+                    <th className="py-2.5 px-2 w-8" title={t('manufacturing.view.favoriteTitle')} />
+                    <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colRef')}</th>
+                    {visibleCols.start && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colStart')}</th>
+                    )}
+                    {visibleCols.product && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colProduct')}</th>
+                    )}
+                    {visibleCols.nextActivity && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colNextActivity')}</th>
+                    )}
+                    {visibleCols.source && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colSource')}</th>
+                    )}
+                    {visibleCols.batchLot && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colBatchLot')}</th>
+                    )}
+                    {visibleCols.bomCode && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colBomCode')}</th>
+                    )}
+                    {visibleCols.clientName && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colClientName')}</th>
+                    )}
+                    {visibleCols.componentStatus && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colComponentStatus')}</th>
+                    )}
+                    {visibleCols.qty && (
+                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">{t('manufacturing.view.colQty')}</th>
+                    )}
+                    {visibleCols.unit && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('manufacturing.view.colUnit')}</th>
+                    )}
+                    {visibleCols.status && (
+                      <th className="py-2.5 px-3.5 whitespace-nowrap">{t('common.status')}</th>
+                    )}
+                    <th ref={colMenuRef} className="py-2.5 pl-2 pr-4 w-10 text-right relative">
+                      <button
+                        type="button"
+                        onClick={() => setColMenuOpen((prev) => !prev)}
+                        title={t('manufacturing.view.colsMenuTitle')}
+                        aria-label={t('manufacturing.view.colsMenuTitle')}
+                        className={`p-1 rounded transition-colors ${
+                          colMenuOpen
+                            ? 'bg-slate-200 dark:bg-slate-700 text-[#2E7D32] dark:text-emerald-300'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                      </button>
+
+                      {colMenuOpen && (
+                        <div className="absolute right-3 top-full mt-1 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl py-2 z-50 text-left font-normal">
+                          <div className="px-3 pb-1.5 mb-1 border-b border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                            {t('manufacturing.view.colsMenuHeader')}
+                          </div>
+                          <div className="max-h-72 overflow-y-auto px-2 space-y-0.5">
+                            {MO_OPTIONAL_COLUMNS.map((col) => (
+                              <label
+                                key={col.key}
+                                className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200 select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(visibleCols[col.key])}
+                                  onChange={() =>
+                                    setVisibleCols((prev) => ({
+                                      ...prev,
+                                      [col.key]: !prev[col.key],
+                                    }))
+                                  }
+                                  className="w-3.5 h-3.5 rounded accent-[#2E7D32]"
+                                />
+                                <span>{t(col.labelKey)}</span>
+                              </label>
+                            ))}
+                          </div>
+                          <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800 px-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const reset: Record<MoColumnKey, boolean> = {
+                                  start: true,
+                                  product: true,
+                                  nextActivity: true,
+                                  source: true,
+                                  batchLot: false,
+                                  bomCode: false,
+                                  clientName: false,
+                                  componentStatus: true,
+                                  qty: true,
+                                  unit: true,
+                                  status: true,
+                                };
+                                setVisibleCols(reset);
+                              }}
+                              className="text-[11px] font-medium text-[#017E84] dark:text-teal-300 hover:underline"
+                            >
+                              {t('manufacturing.view.resetColsDefault')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className={ODOO_LIST_TBODY_CLASS}>
+                  {isLoading ? (
+                    <SkeletonTable bodyOnly rows={6} cols={activeColumnCount} />
+                  ) : filteredMos.length === 0 ? (
+                    <tr>
+                      <td colSpan={activeColumnCount} className="py-12 px-6 text-center">
+                        <div className="max-w-md mx-auto space-y-3">
+                          <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                            {t('manufacturing.view.emptyTitle')}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {activeFilters.includes('todo')
+                              ? t('manufacturing.view.emptyTodoDesc')
+                              : t('manufacturing.view.emptySearchDesc')}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            {(activeFilters.length > 0 ||
+                              customFilters.length > 0 ||
+                              search.trim() ||
+                              groupBy) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveFilters([]);
+                                  setCustomFilters([]);
+                                  setGroupBy('');
+                                  setSearch('');
+                                }}
+                                className="px-3.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md"
+                              >
+                                {t('manufacturing.view.showAllOrders')}
+                              </button>
+                            )}
+                            {canCreateMo && (
+                              <button
+                                type="button"
+                                onClick={() => setNewMoModalOpen(true)}
+                                style={{ backgroundColor: accentColor }}
+                                className="px-3.5 py-1.5 text-xs font-semibold hover:opacity-95 text-white rounded-md inline-flex items-center gap-1.5 transition-opacity"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{t('manufacturing.sub.newMoSubmit')}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    groupedMos.map((grp) => {
+                      const isCollapsed = Boolean(collapsedGroups[grp.label]);
+                      return (
+                        <Fragment key={grp.label || 'all'}>
+                          {groupBy && (
+                            <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
+                              <td colSpan={activeColumnCount} className="py-2 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGroups((prev) => ({
+                                      ...prev,
+                                      [grp.label]: !prev[grp.label],
+                                    }))
+                                  }
+                                  className="flex items-center gap-2 hover:text-[#2E7D32] dark:hover:text-emerald-300"
+                                >
+                                  <ChevronDown
+                                    className={`w-3.5 h-3.5 transition-transform ${
+                                      isCollapsed ? '-rotate-90' : ''
+                                    }`}
+                                  />
+                                  <span>
+                                    {grp.label} ({grp.rows.length})
+                                  </span>
+                                </button>
+                              </td>
+                            </tr>
+                          )}
+                          {!isCollapsed &&
+                            grp.rows.map((mo) => {
+                              const prod = productMap.get(mo.productId);
+                              const client = partnerMap.get(mo.clientId);
+                              const bom = bomMap.get(mo.bomId);
+                              const comp = getMoComponentPresentation(mo.materialStatus, language);
+                              const st = getMoStatusPresentation(mo.stage, language);
+                              const isOverdue =
+                                mo.stage !== 'done' &&
+                                mo.stage !== 'cancelled' &&
+                                Boolean(mo.scheduledDate) &&
+                                mo.scheduledDate < todayIso;
+                              const isStarred = Boolean(starredMoIds[mo.id]);
+                              const isChecked = moSelection.isSelected(mo.id);
+
+                              return (
+                                <tr
+                                  key={mo.id}
+                                  onClick={() => openMoForm(mo)}
+                                  className={`group cursor-pointer transition-colors ${
+                                    isChecked ? SELECTED_ROW_CLASS : ODOO_LIST_ROW_HOVER_CLASS
+                                  }`}
+                                >
+                                  <td
+                                    className={`py-2 pl-4 pr-2 w-9 sticky left-0 z-10 ${
+                                      isChecked
+                                        ? SELECTED_STICKY_CELL_CLASS
+                                        : ODOO_LIST_STICKY_BODY_CELL_CLASS
+                                    }`}
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      aria-label={t('manufacturing.view.selectMoAria', { doc: mo.moNumber })}
+                                      checked={isChecked}
+                                      onChange={() => moSelection.toggle(mo.id)}
+                                      className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-[#017E84] cursor-pointer"
+                                    />
+                                  </td>
+                                  <td
+                                    className="py-2 px-2 w-8"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-label={
+                                        isStarred
+                                          ? t('manufacturing.view.unstarAria', { doc: mo.moNumber })
+                                          : t('manufacturing.view.starAria', { doc: mo.moNumber })
+                                      }
+                                      onClick={() =>
+                                        setStarredMoIds((prev) => ({
+                                          ...prev,
+                                          [mo.id]: !prev[mo.id],
+                                        }))
+                                      }
+                                      className={`transition-colors ${
+                                        isStarred
+                                          ? 'text-amber-500'
+                                          : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                                      }`}
+                                    >
+                                      <Star
+                                        className={`w-3.5 h-3.5 ${
+                                          isStarred ? 'fill-amber-400' : ''
+                                        }`}
+                                      />
+                                    </button>
+                                  </td>
+                                  <td className={`${rowPad} font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap`}>
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <span>{mo.moNumber}</span>
+                                      {mo.parentMoId && (
+                                        <span
+                                          title={t('manufacturing.view.backorderTitle', { id: mo.parentMoId })}
+                                          className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-700/60 text-sky-700 dark:text-sky-300 font-sans text-[10px] font-semibold"
+                                        >
+                                          Backorder
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  {visibleCols.start && (
+                                    <td
+                                      title={formatDate(mo.scheduledDate)}
+                                      className={`${rowPad} whitespace-nowrap ${
+                                        isOverdue
+                                          ? 'text-red-600 dark:text-rose-400 font-medium'
+                                          : 'text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {formatRelativeScheduleLabel(mo.scheduledDate, todayIso, language)}
+                                    </td>
+                                  )}
+                                  {visibleCols.product && (
+                                    <td
+                                      title={`${prod?.sku ? `${prod.sku} • ` : ''}${prod?.name || t('manufacturing.sub.productFallback', { id: mo.productId })}`}
+                                      className={`${rowPad} font-medium text-slate-900 dark:text-slate-100 max-w-[260px] truncate`}
+                                    >
+                                      {prod?.sku ? `${prod.sku} • ` : ''}
+                                      {prod?.name || t('manufacturing.sub.productFallback', { id: mo.productId })}
+                                    </td>
+                                  )}
+                                  {visibleCols.nextActivity && (
+                                    <td
+                                      title={deriveMoNextActivity(mo, data, language)}
+                                      className={`${rowPad} text-slate-600 dark:text-slate-300 max-w-[220px] truncate whitespace-nowrap`}
+                                    >
+                                      {deriveMoNextActivity(mo, data, language)}
+                                    </td>
+                                  )}
+                                  {visibleCols.source && (
+                                    <td className={`${rowPad} font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
+                                      {formatMoSource(mo, soMap, partnerMap, data)}
+                                    </td>
+                                  )}
+                                  {visibleCols.batchLot && (
+                                    <td className={`${rowPad} font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
+                                      {mo.batchLotNumber}
+                                    </td>
+                                  )}
+                                  {visibleCols.bomCode && (
+                                    <td className={`${rowPad} font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
+                                      {bom?.code || '-'}
+                                    </td>
+                                  )}
+                                  {visibleCols.clientName && (
+                                    <td
+                                      title={client?.name || '-'}
+                                      className={`${rowPad} text-slate-700 dark:text-slate-200 max-w-[200px] truncate whitespace-nowrap`}
+                                    >
+                                      {client?.name || '-'}
+                                    </td>
+                                  )}
+                                  {visibleCols.componentStatus && (
+                                    <td className={`${rowPad} whitespace-nowrap`}>
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${comp.badgeClass}`}
+                                      >
+                                        {comp.label}
+                                      </span>
+                                    </td>
+                                  )}
+                                  {visibleCols.qty && (
+                                    <td className={`${rowPad} text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap`}>
+                                      {formatQty(mo.qtyToProduce)}
+                                    </td>
+                                  )}
+                                  {visibleCols.unit && (
+                                    <td className={`${rowPad} text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
+                                      {prod?.uom || 'Unit'}
+                                    </td>
+                                  )}
+                                  {visibleCols.status && (
+                                    <td className={`${rowPad} whitespace-nowrap`}>
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${st.badgeClass}`}
+                                      >
+                                        {st.label}
+                                      </span>
+                                    </td>
+                                  )}
+                                  <td className="py-2 pl-2 pr-4 w-10" />
+                                </tr>
+                              );
+                            })}
+                        </Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+                {filteredMos.length > 0 && (
+                  <tfoot className="erp-sticky-tfoot">
+                    <tr className={`${UI_CONTRAST.tableFooter.row} font-semibold text-slate-800 dark:text-slate-100`}>
+                      <td className="py-2.5 pl-4 pr-2" />
+                      <td className="py-2.5 px-2" />
+                      <td className="py-2.5 px-3.5">{t('common.total')}</td>
+                      {visibleCols.start && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.product && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.nextActivity && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.source && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.batchLot && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.bomCode && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.clientName && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.componentStatus && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.qty && (
+                        <td className={UI_CONTRAST.tableFooter.totalCell}>
+                          {formatQty(totalFilteredQty)}
+                        </td>
+                      )}
+                      {visibleCols.unit && <td className="py-2.5 px-3.5" />}
+                      {visibleCols.status && <td className="py-2.5 px-3.5" />}
+                      <td className="py-2.5 pl-2 pr-4" />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             )}
 
             {viewMode === 'kanban' && (
@@ -3723,42 +3873,7 @@ export function OdooManufacturingView({
             onJumpToApp={onJumpToApp}
           />
         )}
-      </div>
-
-      <NewManufacturingOrderModal
-        open={newMoModalOpen}
-        data={data}
-        productMap={productMap}
-        onClose={() => setNewMoModalOpen(false)}
-        onOpenNewBom={onOpenNewBom}
-      />
-
-      {exportNotice && (
-        <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 rounded-md border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs shadow-lg flex items-center gap-3">
-          <span>{exportNotice}</span>
-          <button
-            type="button"
-            onClick={() => setExportNotice(null)}
-            className="text-emerald-700 dark:text-emerald-300 font-semibold"
-          >
-            {t('common.close')}
-          </button>
-        </div>
-      )}
-
-      <OdooExportDialog<ManufacturingOrder>
-        isOpen={showExportModal}
-        moduleKey="manufacturing"
-        moduleLabel={t('manufacturing.view.expModuleLabel')}
-        filePrefix={t('manufacturing.view.expFilePrefix')}
-        sheetName={t('manufacturing.view.expSheetName')}
-        fields={moExportFields}
-        rows={filteredMos}
-        selectedRows={selectedMos}
-        accentColor={accentColor}
-        onClose={() => setShowExportModal(false)}
-        onExported={(msg) => setExportNotice(msg)}
-      />
-    </div>
+      </>
+    </OdooListPage>
   );
 }

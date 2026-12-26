@@ -3619,9 +3619,14 @@ export const ERP_I18N: I18nDictionary = {
   'manufacturing.view.grpOther': { id: 'Lainnya', en: 'Other' },
   'manufacturing.view.grpUnregistered': { id: 'Belum Terdaftar', en: 'Unregistered' },
   'manufacturing.view.titleOperations': {
-    id: 'Manufacturing Orders',
+    id: 'Order Manufaktur',
     en: 'Manufacturing Orders',
   },
+  'manufacturing.view.kpiDraft': { id: 'Draft', en: 'Draft' },
+  'manufacturing.view.kpiConfirmed': { id: 'Dikonfirmasi', en: 'Confirmed' },
+  'manufacturing.view.kpiInProgress': { id: 'Dalam Proses', en: 'In Progress' },
+  'manufacturing.view.kpiLate': { id: 'Terlambat', en: 'Late' },
+  'manufacturing.view.fltInProgress': { id: 'Dalam Proses', en: 'In Progress' },
   'manufacturing.view.titlePlanning': {
     id: 'Perencanaan Produksi (PPIC)',
     en: 'Production Planning (PPIC)',
@@ -3651,11 +3656,11 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Read-Only Trading (Managed by PT SHI)',
   },
   'manufacturing.view.optionsAria': {
-    id: 'Opsi Manufacturing Orders',
+    id: 'Opsi Order Manufaktur',
     en: 'Manufacturing Orders options',
   },
   'manufacturing.view.optionsTitle': {
-    id: 'Opsi Daftar Manufacturing Orders',
+    id: 'Opsi Daftar Order Manufaktur',
     en: 'Manufacturing Orders List Options',
   },
   'manufacturing.view.exportDataCount': {
@@ -3719,7 +3724,7 @@ export const ERP_I18N: I18nDictionary = {
   'manufacturing.view.grpOwnership': { id: 'Kepemilikan Stok', en: 'Stock Ownership' },
   'manufacturing.view.backToList': { id: 'Kembali ke Daftar', en: 'Back to List' },
   'manufacturing.view.viewModeAria': {
-    id: 'Mode tampilan Manufacturing Orders',
+    id: 'Mode tampilan Order Manufaktur',
     en: 'Manufacturing Orders view mode',
   },
   'manufacturing.view.modeList': { id: 'Tampilan Daftar', en: 'List View' },
@@ -4263,7 +4268,7 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Kembali ke Detail {num}',
     en: 'Back to {num} Details',
   },
-  'manufacturing.detail.bcRoot': { id: 'Manufacturing Orders', en: 'Manufacturing Orders' },
+  'manufacturing.detail.bcRoot': { id: 'Order Manufaktur', en: 'Manufacturing Orders' },
   'manufacturing.detail.bcTransfers': { id: 'Transfers', en: 'Transfers' },
   'manufacturing.detail.bcBackorders': { id: 'Backorders', en: 'Backorders' },
   'manufacturing.detail.bcSyncedTitle': {
@@ -8222,6 +8227,7 @@ const MENU_LABEL_EN: Record<string, string> = {
   'Jadwal Produksi (PPIC)': 'Production Schedule (PPIC)',
   'Workcenter & Pengaturan Produksi': 'Workcenters & Production Settings',
   'Template Cetak Dokumen': 'Document Print Templates',
+  'Order Manufaktur': 'Manufacturing Orders',
 };
 
 export function translateMenuText(lang: PreferenceLanguage, text?: string): string {

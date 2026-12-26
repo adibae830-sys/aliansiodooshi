@@ -46,7 +46,15 @@ import { OdooSalesFormSheet, SalesOrderPayload } from './OdooSalesFormSheet';
 import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet';
 import { OdooExportDialog, ExportDialogField, ExportDialogTemplate } from './OdooExportDialog';
 import { SELECTED_ROW_CLASS, SELECTED_STICKY_CELL_CLASS } from './OdooSelectionBar';
-import { OdooListToolbar } from './OdooListToolbar';
+import {
+  getOdooListRowPad,
+  ODOO_LIST_GROUP_ROW_CLASS,
+  ODOO_LIST_ROW_HOVER_CLASS,
+  ODOO_LIST_STICKY_HEADER_CELL_CLASS,
+  ODOO_LIST_TBODY_CLASS,
+  ODOO_LIST_THEAD_ROW_CLASS,
+  OdooListPage,
+} from './OdooListPage';
 import { useRowSelection } from '../../lib/useRowSelection';
 import { buildCsvBlob, triggerBlobDownload } from '../../lib/spreadsheetExport';
 import { OdooSalesSubViews } from './OdooSalesSubViews';
@@ -1378,8 +1386,7 @@ export function OdooSalesView({
     const st = getStatusBadge(so);
     const inv = getInvoiceStatus(so);
     const avatarColor = AVATAR_TONES[so.clientId % AVATAR_TONES.length];
-    const rowPad =
-      data.appSettings?.uiDensity === 'comfortable' ? 'py-3 px-3.5' : 'py-2 px-3.5';
+    const rowPad = getOdooListRowPad(data.appSettings?.uiDensity);
 
     return (
       <>
@@ -1595,10 +1602,179 @@ export function OdooSalesView({
           : t('sales.view.kpiAll');
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-transparent flex flex-col relative z-10">
-      {/* Odoo Sales Control Panel (unified OdooListToolbar) */}
-      <OdooListToolbar
-        leftContent={
+    <OdooListPage
+      rawBody={!(isOrderListMenu && viewMode === 'list')}
+      bodyClassName={
+        isOrderListMenu && viewMode === 'form'
+          ? 'px-3 sm:px-4 py-3 flex-1 w-full'
+          : 'p-4 sm:p-5 flex-1 w-full'
+      }
+      tableScrollClassName="max-h-[calc(100vh-175px)]"
+      kpiStrip={
+        isOrderListMenu && viewMode === 'list' && (data.appSettings?.showSalesSummary ?? true) ? (
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => toggleQuickKpiCard('to_confirm')}
+                className={`${UI_CONTRAST.kpiCard.base} ${
+                  activeFilters.includes('to_confirm')
+                    ? UI_CONTRAST.kpiCard.amber.active
+                    : UI_CONTRAST.kpiCard.amber.idle
+                }`}
+              >
+                <div className={UI_CONTRAST.kpiCard.amber.value}>{countToConfirm}</div>
+                <div className={UI_CONTRAST.kpiCard.amber.label}>
+                  {t('sales.view.fltToConfirm')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleQuickKpiCard('to_deliver')}
+                className={`${UI_CONTRAST.kpiCard.base} ${
+                  activeFilters.includes('to_deliver')
+                    ? UI_CONTRAST.kpiCard.indigo.active
+                    : UI_CONTRAST.kpiCard.indigo.idle
+                }`}
+              >
+                <div className={UI_CONTRAST.kpiCard.indigo.value}>{countToDeliver}</div>
+                <div className={UI_CONTRAST.kpiCard.indigo.label}>
+                  {t('sales.view.fltToDeliver')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleQuickKpiCard('to_invoice')}
+                className={`${UI_CONTRAST.kpiCard.base} ${
+                  activeFilters.includes('to_invoice')
+                    ? UI_CONTRAST.kpiCard.emerald.active
+                    : UI_CONTRAST.kpiCard.emerald.idle
+                }`}
+              >
+                <div className={UI_CONTRAST.kpiCard.emerald.value}>{countToInvoice}</div>
+                <div className={UI_CONTRAST.kpiCard.emerald.label}>
+                  {t('sales.view.invToInvoice')}
+                </div>
+              </button>
+            </div>
+
+            <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex items-center gap-5 text-xs`}>
+              <div
+                ref={kpiMenuRef}
+                className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowKpiRangeMenu((o) => !o)}
+                  className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>{kpiRangeLabel}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </button>
+                {showKpiRangeMenu && (
+                  <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
+                    {(
+                      [
+                        { id: '7d', label: t('sales.view.kpi7d') },
+                        { id: '30d', label: t('sales.view.kpi30d') },
+                        { id: 'month', label: t('sales.view.kpiMonth') },
+                        { id: 'all', label: t('sales.view.kpiAll') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setKpiRange(opt.id);
+                          setShowKpiRangeMenu(false);
+                        }}
+                        className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
+                          kpiRange === opt.id
+                            ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {kpiRange === opt.id && <Check className="w-3 h-3" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                  {t('sales.view.fltSalesOrders')}
+                </div>
+                <div className={UI_CONTRAST.kpiCard.neutral.value}>
+                  {kpiSalesCount}{' '}
+                  <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
+                    {kpiSalesCount === 0 ? 'N/A' : t('sales.view.kpiOrderUnit')}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className={UI_CONTRAST.kpiCard.neutral.label}>
+                  {t('sales.view.kpiRevenue')}
+                </div>
+                <div className={UI_CONTRAST.kpiCard.neutral.value}>
+                  {formatIDR(kpiSalesRevenue)}{' '}
+                  <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
+                    {kpiSalesRevenue === 0 ? 'N/A' : ''}
+                  </span>
+                </div>
+              </div>
+              {isShiCompany && !isLoading && unprocessedMaklonCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaklonDrawerTab('unprocessed');
+                    handleMaklonDrawerOpenChange(true);
+                  }}
+                  className={UI_CONTRAST.summaryChip.emerald.container}
+                >
+                  <div className={UI_CONTRAST.summaryChip.emerald.title}>
+                    {t('sales.view.kpiIncomingMaklon')}
+                  </div>
+                  <div className={`${UI_CONTRAST.summaryChip.emerald.value} flex items-center gap-1.5`}>
+                    <span>{t('sales.view.kpiUnprocessed', { n: unprocessedMaklonCount })}</span>
+                  </div>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : undefined
+      }
+      banner={
+        isOrderListMenu && viewMode === 'list' && isShiCompany && !isLoading ? (
+          <TradingMaklonPoQueue
+            unprocessedPos={unprocessedMaklonPos}
+            processedPos={processedMaklonPos}
+            purchaseOrderLines={data.purchaseOrderLines || []}
+            salesOrders={data.salesOrders}
+            companyMap={companyMap}
+            productMap={productMap}
+            accentColor={accentColor}
+            busyId={busyId}
+            drawerOpen={maklonDrawerOpen}
+            onDrawerOpenChange={handleMaklonDrawerOpenChange}
+            activeTab={maklonDrawerTab}
+            onActiveTabChange={setMaklonDrawerTab}
+            dismissed={maklonBannerDismissed}
+            onDismiss={() => setMaklonBannerDismissed(true)}
+            hasNewItems={hasNewMaklonItems}
+            onOpenPurchaseOrder={onOpenPurchaseOrder}
+            onCreateShiSoFromPo={onCreateShiSoFromPo}
+            onOpenSalesOrder={(so) => openForm(so)}
+            onPoProcessed={handleMaklonPoProcessed}
+          />
+        ) : undefined
+      }
+      toolbar={{
+        leftContent: (
           <div className="flex items-center gap-2.5">
             {showNewButton && (
               <button
@@ -1745,8 +1921,8 @@ export function OdooSalesView({
               </div>
             )}
           </div>
-        }
-        selection={
+        ),
+        selection:
           viewMode !== 'form' &&
           !isReportMenu &&
           !isConfigMenu &&
@@ -1918,9 +2094,8 @@ export function OdooSalesView({
                   },
                 ],
               }
-            : undefined
-        }
-        searchBar={
+            : undefined,
+        searchBar:
           viewMode !== 'form' && !isReportMenu && !isConfigMenu && !isSubViewMenu ? (
             isOrderListMenu ? (
               <OdooSearchBar
@@ -2096,9 +2271,8 @@ export function OdooSalesView({
                 }}
               />
             )
-          ) : undefined
-        }
-        rightContent={
+          ) : undefined,
+        rightContent:
           isOrderListMenu && viewMode !== 'form' ? (
             <div className="flex items-center gap-3 shrink-0">
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
@@ -2189,201 +2363,19 @@ export function OdooSalesView({
                 </button>
               </div>
             </div>
-          ) : undefined
-        }
-      />
+          ) : undefined,
+      }}
+    >
 
       {/* Body */}
-      <div
-        className={
-          isOrderListMenu && viewMode === 'list'
-            ? 'flex-1 flex flex-col w-full bg-white'
-            : isOrderListMenu && viewMode === 'form'
-              ? 'px-3 sm:px-4 py-3 flex-1 w-full'
-              : 'p-4 sm:p-5 flex-1'
-        }
-      >
+      <>
         {isOrderListMenu && (
           <>
             {viewMode === 'list' && (
-              <div className="flex-1 flex flex-col w-full">
-                {/* Odoo Sales Summary Strip matching image_a5a229b2.png */}
-                {(data.appSettings?.showSalesSummary ?? true) && (
-                  <div className="px-4 py-2.5 bg-white dark:bg-slate-900/75 border-b border-slate-200/70 dark:border-slate-700/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleQuickKpiCard('to_confirm')}
-                        className={`${UI_CONTRAST.kpiCard.base} ${
-                          activeFilters.includes('to_confirm')
-                            ? UI_CONTRAST.kpiCard.amber.active
-                            : UI_CONTRAST.kpiCard.amber.idle
-                        }`}
-                      >
-                        <div className={UI_CONTRAST.kpiCard.amber.value}>
-                          {countToConfirm}
-                        </div>
-                        <div className={UI_CONTRAST.kpiCard.amber.label}>
-                          {t('sales.view.fltToConfirm')}
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleQuickKpiCard('to_deliver')}
-                        className={`${UI_CONTRAST.kpiCard.base} ${
-                          activeFilters.includes('to_deliver')
-                            ? UI_CONTRAST.kpiCard.indigo.active
-                            : UI_CONTRAST.kpiCard.indigo.idle
-                        }`}
-                      >
-                        <div className={UI_CONTRAST.kpiCard.indigo.value}>
-                          {countToDeliver}
-                        </div>
-                        <div className={UI_CONTRAST.kpiCard.indigo.label}>
-                          {t('sales.view.fltToDeliver')}
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleQuickKpiCard('to_invoice')}
-                        className={`${UI_CONTRAST.kpiCard.base} ${
-                          activeFilters.includes('to_invoice')
-                            ? UI_CONTRAST.kpiCard.emerald.active
-                            : UI_CONTRAST.kpiCard.emerald.idle
-                        }`}
-                      >
-                        <div className={UI_CONTRAST.kpiCard.emerald.value}>
-                          {countToInvoice}
-                        </div>
-                        <div className={UI_CONTRAST.kpiCard.emerald.label}>
-                          {t('sales.view.invToInvoice')}
-                        </div>
-                      </button>
-                    </div>
-
-                    {/* Right KPI Box matching image_f51d7ab5.png */}
-                    <div className={`${UI_CONTRAST.kpiCard.neutral.surface} rounded px-4 py-2 flex items-center gap-5 text-xs`}>
-                      <div
-                        ref={kpiMenuRef}
-                        className="relative border-r border-slate-200 dark:border-slate-700 pr-4"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setShowKpiRangeMenu((o) => !o)}
-                          className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium hover:text-[#2E7D32] dark:hover:text-emerald-300"
-                        >
-                          <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>{kpiRangeLabel}</span>
-                          <ChevronDown className="w-3 h-3 text-slate-400" />
-                        </button>
-                        {showKpiRangeMenu && (
-                          <div className="absolute left-0 top-full mt-2 w-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg py-1 z-40">
-                            {(
-                              [
-                                { id: '7d', label: t('sales.view.kpi7d') },
-                                { id: '30d', label: t('sales.view.kpi30d') },
-                                { id: 'month', label: t('sales.view.kpiMonth') },
-                                { id: 'all', label: t('sales.view.kpiAll') },
-                              ] as const
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => {
-                                  setKpiRange(opt.id);
-                                  setShowKpiRangeMenu(false);
-                                }}
-                                className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
-                                  kpiRange === opt.id
-                                    ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
-                                    : 'text-slate-700 dark:text-slate-200'
-                                }`}
-                              >
-                                <span>{opt.label}</span>
-                                {kpiRange === opt.id && <Check className="w-3 h-3" />}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                          {t('sales.view.fltSalesOrders')}
-                        </div>
-                        <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                          {kpiSalesCount}{' '}
-                          <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
-                            {kpiSalesCount === 0 ? 'N/A' : t('sales.view.kpiOrderUnit')}
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <div className={UI_CONTRAST.kpiCard.neutral.label}>
-                          {t('sales.view.kpiRevenue')}
-                        </div>
-                        <div className={UI_CONTRAST.kpiCard.neutral.value}>
-                          {formatIDR(kpiSalesRevenue)}{' '}
-                          <span className="text-[10px] font-normal text-slate-400 dark:text-slate-400">
-                            {kpiSalesRevenue === 0 ? 'N/A' : ''}
-                          </span>
-                        </div>
-                      </div>
-                      {isShiCompany && !isLoading && unprocessedMaklonCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMaklonDrawerTab('unprocessed');
-                            handleMaklonDrawerOpenChange(true);
-                          }}
-                          className={UI_CONTRAST.summaryChip.emerald.container}
-                        >
-                          <div className={UI_CONTRAST.summaryChip.emerald.title}>
-                            {t('sales.view.kpiIncomingMaklon')}
-                          </div>
-                          <div className={`${UI_CONTRAST.summaryChip.emerald.value} flex items-center gap-1.5`}>
-                            <span>{t('sales.view.kpiUnprocessed', { n: unprocessedMaklonCount })}</span>
-                          </div>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Antrean PO Jasa Maklon Masuk dari Trading (Compact Collapsible Banner + Drawer) */}
-                {isShiCompany && !isLoading && (
-                  <TradingMaklonPoQueue
-                    unprocessedPos={unprocessedMaklonPos}
-                    processedPos={processedMaklonPos}
-                    purchaseOrderLines={data.purchaseOrderLines || []}
-                    salesOrders={data.salesOrders}
-                    companyMap={companyMap}
-                    productMap={productMap}
-                    accentColor={accentColor}
-                    busyId={busyId}
-                    drawerOpen={maklonDrawerOpen}
-                    onDrawerOpenChange={handleMaklonDrawerOpenChange}
-                    activeTab={maklonDrawerTab}
-                    onActiveTabChange={setMaklonDrawerTab}
-                    dismissed={maklonBannerDismissed}
-                    onDismiss={() => setMaklonBannerDismissed(true)}
-                    hasNewItems={hasNewMaklonItems}
-                    onOpenPurchaseOrder={onOpenPurchaseOrder}
-                    onCreateShiSoFromPo={onCreateShiSoFromPo}
-                    onOpenSalesOrder={(so) => openForm(so)}
-                    onPoProcessed={handleMaklonPoProcessed}
-                  />
-                )}
-
-                {/* Full-Width Edge-to-Edge Sales Table matching image_a5a229b2.png */}
-                <div className="flex-1 w-full bg-white dark:bg-slate-900/75 border-t border-slate-200 dark:border-slate-700">
-                  <div className="erp-table-scroll max-h-[calc(100vh-175px)] w-full">
                     <table className="w-full text-left border-collapse">
                       <thead className="erp-sticky-thead">
-                        <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
-                          <th className="py-2.5 px-3.5 w-8 sticky left-0 z-20 bg-slate-100 dark:bg-slate-900">
+                        <tr className={ODOO_LIST_THEAD_ROW_CLASS}>
+                          <th className={`py-2.5 px-3.5 w-8 sticky left-0 z-20 ${ODOO_LIST_STICKY_HEADER_CELL_CLASS}`}>
                             <input
                               ref={headerCheckboxRef}
                               type="checkbox"
@@ -2548,7 +2540,7 @@ export function OdooSalesView({
                         </tr>
                       </thead>
 
-                      <tbody className="divide-y divide-slate-100 text-xs">
+                      <tbody className={ODOO_LIST_TBODY_CLASS}>
                         {isLoading ? (
                           <SkeletonTable bodyOnly rows={6} cols={visibleColCount + 1} />
                         ) : (
@@ -2559,7 +2551,7 @@ export function OdooSalesView({
                           return (
                             <FragmentGroup key={grp.groupLabel || 'all'}>
                               {groupBy && (
-                                <tr className="bg-slate-50/90 border-b border-slate-200 font-semibold text-slate-800">
+                                <tr className={ODOO_LIST_GROUP_ROW_CLASS}>
                                   <td
                                     colSpan={visibleColCount + 1}
                                     className="py-2 px-3.5"
@@ -2600,7 +2592,7 @@ export function OdooSalesView({
                                     className={`group cursor-pointer transition-colors ${
                                       soSelection.isSelected(so.id)
                                         ? SELECTED_ROW_CLASS
-                                        : 'hover:bg-[#2E7D32]/5 dark:hover:bg-slate-800/70'
+                                        : ODOO_LIST_ROW_HOVER_CLASS
                                     }`}
                                   >
                                     {renderOrderRowCells(so)}
@@ -2675,9 +2667,6 @@ export function OdooSalesView({
                         </tfoot>
                       )}
                     </table>
-                  </div>
-                </div>
-              </div>
             )}
 
             {viewMode === 'kanban' && (
@@ -3581,7 +3570,7 @@ export function OdooSalesView({
             onNotify={onNotify}
           />
         )}
-      </div>
+      </>
 
       {/* Odoo Unified Ekspor Data Modal */}
       <OdooExportDialog<SalesOrder>
@@ -3956,7 +3945,7 @@ export function OdooSalesView({
           </div>
         </div>
       )}
-    </div>
+    </OdooListPage>
   );
 }
 

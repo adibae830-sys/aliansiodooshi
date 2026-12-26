@@ -169,7 +169,7 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       id: 'mrp_ops',
       label: 'Operasi',
       directKey: 'operations',
-      items: [{ key: 'operations', label: 'Manufacturing Order' }],
+      items: [{ key: 'operations', label: 'Order Manufaktur' }],
     },
     {
       id: 'mrp_plan',
