@@ -73,6 +73,11 @@ import {
   AccountingSubMenu,
   OdooAccountingView,
 } from './components/odoo/OdooAccountingView';
+import { OdooExpensesView } from './components/odoo/OdooExpensesView';
+import {
+  ExpensesSubMenu,
+  getExpensePermissions,
+} from './components/odoo/expenses/expenseTypes';
 import { ContactsSubMenu, OdooContactsView } from './components/odoo/OdooContactsView';
 import { OdooSettingsView, SettingsSubMenu } from './components/odoo/OdooSettingsView';
 import { LandingPageOption } from './components/odoo/PersonalSettingsPanel';
@@ -93,6 +98,7 @@ const APP_TITLES: Record<OdooAppKey, string> = {
   inventory: 'Inventaris',
   purchase: 'Purchase',
   invoicing: 'Akuntansi',
+  expenses: 'Biaya',
   contacts: 'Kontak',
   settings: 'Pengaturan',
 };
@@ -454,6 +460,14 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
       ],
     },
   ],
+  expenses: [
+    { id: 'exp_my', label: 'Biaya Saya', directKey: 'my', items: [] },
+    { id: 'exp_approve', label: 'Menunggu Approval', directKey: 'to_approve', items: [] },
+    { id: 'exp_post', label: 'Menunggu Posting', directKey: 'to_post', items: [] },
+    { id: 'exp_all', label: 'Semua Biaya', directKey: 'all', items: [] },
+    { id: 'exp_categories', label: 'Kategori Biaya', directKey: 'categories', items: [] },
+    { id: 'exp_config', label: 'Konfigurasi', directKey: 'config', items: [] },
+  ],
   contacts: [
     {
       id: 'ct_all',
@@ -504,6 +518,7 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
   inventory: 'overview',
   purchase: 'rfq',
   invoicing: 'dashboard',
+  expenses: 'my',
   contacts: 'all',
   settings: 'general',
 };
@@ -692,6 +707,14 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'customerDeliveryOrders',
     'customerDeliveryOrderLines',
     'intercompanyTransactions',
+  ],
+  expenses: [
+    'accounts',
+    'journals',
+    'taxConfigurations',
+    'partners',
+    'workspaceMembers',
+    'registeredUsers',
   ],
   contacts: ['partners'],
   settings: [
@@ -1162,6 +1185,7 @@ export default function App() {
       'dashboard',
       'sales',
       'invoicing',
+      'expenses',
       'purchase',
       'inventory',
       'manufacturing',
@@ -1177,9 +1201,13 @@ export default function App() {
       if (!Array.isArray(parsed)) return new Set(defaults);
       const cleaned = parsed.filter((k): k is string => typeof k === 'string');
       const hasDashOff = cleaned.includes('__dashboard_off');
-      const filtered = cleaned.filter((k) => k !== '__dashboard_off');
+      const hasExpOff = cleaned.includes('__expenses_off');
+      const filtered = cleaned.filter((k) => k !== '__dashboard_off' && k !== '__expenses_off');
       if (!hasDashOff && !filtered.includes('dashboard')) {
         filtered.unshift('dashboard');
+      }
+      if (!hasExpOff && !filtered.includes('expenses')) {
+        filtered.push('expenses');
       }
       if (!filtered.includes('settings')) filtered.push('settings');
       return new Set(filtered);
@@ -1200,6 +1228,7 @@ export default function App() {
       'dashboard',
       'sales',
       'invoicing',
+      'expenses',
       'purchase',
       'inventory',
       'manufacturing',
@@ -2087,7 +2116,7 @@ export default function App() {
   }
 
   const firstAllowedApp = (
-    ['sales', 'invoicing', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings', 'dashboard'] as OdooAppKey[]
+    ['sales', 'invoicing', 'expenses', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings', 'dashboard'] as OdooAppKey[]
   ).find((appKey) => canAccessApp(appKey));
   const fallbackReturnApp = canAccessApp(lastApp) ? lastApp : firstAllowedApp;
 
@@ -2127,6 +2156,15 @@ export default function App() {
         if (activeApp === 'dashboard') {
           if (group.id === 'dash_integrity') return isAdminUser;
           if (group.id === 'dash_intercompany') return canViewDashIntercompany;
+        }
+        if (activeApp === 'expenses') {
+          const ep = getExpensePermissions(effectiveUser, currentCompany);
+          if (group.id === 'exp_my') return true;
+          if (group.id === 'exp_approve') return ep.canAccessToApprove;
+          if (group.id === 'exp_post') return ep.canAccessToPost;
+          if (group.id === 'exp_all') return ep.canAccessAll;
+          if (group.id === 'exp_categories') return ep.canConfigure;
+          if (group.id === 'exp_config') return ep.canConfigure;
         }
         return true;
       })
@@ -5224,6 +5262,16 @@ export default function App() {
               onUpdateProduct={handleUpdateProduct}
               onOpenNewPartner={() => setModal({ type: 'new_partner' })}
               onJumpToApp={selectApp}
+            />
+          )}
+
+          {activeApp === 'expenses' && (
+            <OdooExpensesView
+              data={workspace}
+              subMenu={subMenuMap.expenses as ExpensesSubMenu}
+              getToken={getToken}
+              onChangeSubMenu={(sub) => setAppSubMenu('expenses', sub)}
+              onToast={showToast}
             />
           )}
 

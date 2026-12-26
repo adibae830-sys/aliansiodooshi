@@ -13,6 +13,7 @@ export type OdooAppKey =
   | 'inventory'
   | 'purchase'
   | 'invoicing'
+  | 'expenses'
   | 'contacts'
   | 'settings';
 
@@ -111,6 +112,17 @@ function AppIconSvg({ appKey }: { appKey: OdooAppKey }) {
           <polygon points="18,17 28,21 18,26" fill="#66B82D" />
         </svg>
       );
+    case 'expenses':
+      return (
+        <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
+          <rect x="8" y="6" width="24" height="28" rx="3" fill="#0F766E" />
+          <rect x="12" y="11" width="16" height="3.2" rx="1.6" fill="#A7F3D0" />
+          <rect x="12" y="17.5" width="11" height="2.6" rx="1.3" fill="#FFFFFF" opacity="0.9" />
+          <rect x="12" y="23" width="8" height="2.6" rx="1.3" fill="#FFFFFF" opacity="0.7" />
+          <circle cx="27" cy="26" r="6" fill="#F59E0B" />
+          <path d="M27 23v6M24.5 26h5" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
     case 'contacts':
       return (
         <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
@@ -147,6 +159,7 @@ export function OdooAppSwitcher({
     { key: 'dashboard', label: t('app.dashboard', 'Dashboard') },
     { key: 'sales', label: t('app.sales', 'Sales') },
     { key: 'invoicing', label: t('app.invoicing', 'Akuntansi') },
+    { key: 'expenses', label: t('app.expenses', 'Biaya') },
     { key: 'purchase', label: t('app.purchase', 'Purchase') },
     { key: 'inventory', label: t('app.inventory', 'Inventaris') },
     { key: 'manufacturing', label: t('app.manufacturing', 'Manufaktur') },
@@ -209,6 +222,7 @@ export function OdooAppSwitcher({
         userAllowedSet.has(a.key);
       if (!hasUserPermission) return false;
       if (a.key === 'dashboard') return showDashboard;
+      if (a.key === 'expenses') return !visibleKeys.includes('__expenses_off');
       return a.key === 'settings' || visibleKeys.includes(a.key);
     })
     .map((a) => ({
