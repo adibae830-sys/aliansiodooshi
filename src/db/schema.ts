@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   integer,
   jsonb,
@@ -94,6 +95,9 @@ export const userCompanies = pgTable('user_companies', {
   allowedModulesJson: text('allowed_modules_json').notNull().default('[]'),
   allowedActionsJson: text('allowed_actions_json').notNull().default('{}'),
   canCrossCompanyFinance: boolean('can_cross_company_finance').notNull().default(false),
+  expenseApproverUserId: integer('expense_approver_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
   isDefault: boolean('is_default').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow(),
@@ -1765,6 +1769,112 @@ export const payments = pgTable('payments', {
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
     onDelete: 'set null',
   }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ============================================================================
+// EXPENSES (BIAYA KARYAWAN — ODOO 19 hr_expense)
+// ============================================================================
+
+export const expenseCategories = pgTable('expense_categories', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  expenseAccountId: integer('expense_account_id')
+    .references(() => chartOfAccounts.id, { onDelete: 'restrict' })
+    .notNull(),
+  defaultTaxId: integer('default_tax_id').references(() => taxConfigurations.id, {
+    onDelete: 'set null',
+  }),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const expenses = pgTable('expenses', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  expenseNumber: text('expense_number').notNull(),
+  description: text('description').notNull(),
+  categoryId: integer('category_id')
+    .references(() => expenseCategories.id, { onDelete: 'restrict' })
+    .notNull(),
+  employeeUserId: integer('employee_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  expenseDate: text('expense_date').notNull(),
+  quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('1'),
+  unitAmount: integer('unit_amount').notNull().default(0),
+  taxId: integer('tax_id').references(() => taxConfigurations.id, { onDelete: 'set null' }),
+  taxAmount: integer('tax_amount').notNull().default(0),
+  totalAmount: integer('total_amount').notNull().default(0),
+  paymentMode: text('payment_mode').notNull().default('own_account'), // 'own_account' | 'company_account'
+  vendorPartnerId: integer('vendor_partner_id').references(() => partners.id, {
+    onDelete: 'set null',
+  }),
+  reference: text('reference'),
+  notes: text('notes'),
+  approvalState: text('approval_state').notNull().default('draft'), // 'draft' | 'submitted' | 'approved' | 'refused'
+  refuseReason: text('refuse_reason'),
+  approverUserId: integer('approver_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  submittedAt: timestamp('submitted_at'),
+  approvedAt: timestamp('approved_at'),
+  refusedAt: timestamp('refused_at'),
+  journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  reversalEntryId: integer('reversal_entry_id').references(() => journalEntries.id, {
+    onDelete: 'set null',
+  }),
+  paymentId: integer('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+  splitFromExpenseId: integer('split_from_expense_id').references(
+    (): AnyPgColumn => expenses.id,
+    { onDelete: 'set null' }
+  ),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const expenseAttachments = pgTable('expense_attachments', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  expenseId: integer('expense_id')
+    .references(() => expenses.id, { onDelete: 'cascade' })
+    .notNull(),
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type').notNull(),
+  fileSize: integer('file_size').notNull().default(0),
+  storageBucket: text('storage_bucket').notNull(),
+  storagePath: text('storage_path').notNull(),
+  publicUrl: text('public_url').notNull(),
+  uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const expenseMessages = pgTable('expense_messages', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  expenseId: integer('expense_id')
+    .references(() => expenses.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  type: text('type').notNull().default('note'), // 'message' | 'note' | 'activity' | 'tracking' | 'attachment'
+  body: text('body').notNull().default(''),
+  trackingJson: text('tracking_json'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

@@ -95,6 +95,7 @@ const DEFAULT_INDONESIAN_COA: Array<{
   { code: '21310010', name: 'Uang Muka Pelanggan (DP Maklon)', accountType: 'Kewajiban Lancar', allowReconcile: false },
   { code: '21410010', name: 'Biaya yang Masih Harus Dibayar', accountType: 'Kewajiban Lancar', allowReconcile: false },
   { code: '21410020', name: 'Utang Gaji & Tunjangan', accountType: 'Kewajiban Lancar', allowReconcile: false },
+  { code: '21410030', name: 'Hutang ke Karyawan', accountType: 'Utang', allowReconcile: true },
   { code: '22110010', name: 'Utang Bank Jangka Panjang', accountType: 'Kewajiban Tidak Lancar', allowReconcile: false },
   { code: '22110020', name: 'Utang Leasing Mesin Pabrik', accountType: 'Kewajiban Tidak Lancar', allowReconcile: false },
 
@@ -130,6 +131,7 @@ const DEFAULT_INDONESIAN_COA: Array<{
   { code: '61400010', name: 'Beban Pemasaran & Promosi', accountType: 'Beban', allowReconcile: false },
   { code: '61500010', name: 'Beban Pengiriman & Ekspedisi', accountType: 'Beban', allowReconcile: false },
   { code: '61600010', name: 'Beban Perlengkapan Kantor & ATK', accountType: 'Beban', allowReconcile: false },
+  { code: '61700010', name: 'Biaya Perjalanan/Operasional', accountType: 'Beban', allowReconcile: false },
   { code: '62100010', name: 'Beban Penyusutan Bangunan', accountType: 'Depresiasi', allowReconcile: false },
   { code: '62100020', name: 'Beban Penyusutan Mesin & Peralatan', accountType: 'Depresiasi', allowReconcile: false },
   { code: '62100030', name: 'Beban Penyusutan Kendaraan', accountType: 'Depresiasi', allowReconcile: false },
@@ -210,10 +212,12 @@ export async function ensureDefaultChartOfAccounts(
     '21110010',
     '21110025',
     '21210010',
+    '21410030',
     '41100010',
     '41100020',
     '51100010',
     '61600010',
+    '61700010',
   ]);
   const missing = DEFAULT_INDONESIAN_COA.filter(
     (acc) => criticalCodes.has(acc.code) && !existingCodes.has(acc.code)

@@ -363,7 +363,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   invCols: Set<string>,
   intDoCols: Set<string>,
   jeCols: Set<string>,
-  payCols: Set<string>
+  payCols: Set<string>,
+  ucCols: Set<string> = new Set<string>()
 ): Promise<void> {
   const hasMissingV2 =
     ['companies', 'user_companies', 'company_settings', 'company_sequences', 'intercompany_transactions', 'sales_order_lines', 'delivery_instructions', 'internal_warehouse_dos', 'customer_delivery_orders', 'purchase_requests', 'stock_moves'].some(
@@ -460,6 +461,12 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
   const hasMissingTahap8SplitMo = !moCols.has('responsible_name');
   const hasMissingPoPriority = !poCols.has('priority');
   const hasMissingPoMessages = !existingTables.has('po_messages');
+  const hasMissingExpenses =
+    !existingTables.has('expense_categories') ||
+    !existingTables.has('expenses') ||
+    !existingTables.has('expense_attachments') ||
+    !existingTables.has('expense_messages') ||
+    !ucCols.has('expense_approver_user_id');
 
   if (
     !hasMissingV2 &&
@@ -477,7 +484,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingTahap7ManualLotExpiry &&
     !hasMissingTahap8SplitMo &&
     !hasMissingPoPriority &&
-    !hasMissingPoMessages
+    !hasMissingPoMessages &&
+    !hasMissingExpenses
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -661,6 +669,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlPoMessages);
     }
+    if (hasMissingExpenses) {
+      const sqlExpenses = await readMigrationSqlFile('025_expenses.sql');
+      if (!sqlExpenses) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 025_expenses.sql belum diterapkan di database. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlExpenses);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -696,7 +715,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                   ? 'Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda.'
                                   : hasMissingPoPriority
                                     ? 'Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda.'
-                                    : 'Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.';
+                                    : hasMissingPoMessages
+                                      ? 'Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda.'
+                                      : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1393,6 +1414,10 @@ const FAST_PROBE_TABLES = Array.from(
     'workcenters',
     'bom_operations',
     'mo_workorders',
+    'expense_categories',
+    'expenses',
+    'expense_attachments',
+    'expense_messages',
   ])
 );
 
@@ -1503,7 +1528,7 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     ),
     pool.query<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name IN ('users', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices', 'internal_warehouse_dos', 'journal_entries', 'payments')`
+       WHERE table_schema = 'public' AND table_name IN ('users', 'user_companies', 'sales_orders', 'purchase_orders', 'chart_of_accounts', 'boms', 'manufacturing_orders', 'purchase_requests', 'invoices', 'internal_warehouse_dos', 'journal_entries', 'payments')`
     ),
   ]);
 
@@ -1574,7 +1599,8 @@ async function runFullDatabaseBootstrap(): Promise<void> {
     colMap.get('invoices') ?? new Set<string>(),
     colMap.get('internal_warehouse_dos') ?? new Set<string>(),
     colMap.get('journal_entries') ?? new Set<string>(),
-    colMap.get('payments') ?? new Set<string>()
+    colMap.get('payments') ?? new Set<string>(),
+    colMap.get('user_companies') ?? new Set<string>()
   );
   if (multiCompanyReady && rootAdminId !== null) {
     await ensureMultiCompanyBaselineData(rootAdminId);
