@@ -49,6 +49,13 @@ interface SavedFavoriteSearch {
   query: string;
 }
 
+export interface SearchExtraChip {
+  key: string;
+  label: string;
+  removeAriaLabel?: string;
+  onRemove: () => void;
+}
+
 interface OdooSearchBarProps {
   storageKey?: string;
   accentColor?: string;
@@ -75,6 +82,7 @@ interface OdooSearchBarProps {
   maxWidthClass?: string;
   className?: string;
   filterChipTags?: Record<string, string>;
+  extraChips?: SearchExtraChip[];
 }
 
 const EMPTY_FILTER_SECTIONS: SearchFilterOption[][] = [];
@@ -82,6 +90,7 @@ const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_CUSTOM_FIELDS: SearchCustomFieldOption[] = [];
 const EMPTY_CUSTOM_FILTERS: CustomFilterRule[] = [];
 const EMPTY_GROUP_OPTIONS: SearchGroupOption[] = [];
+const EMPTY_EXTRA_CHIPS: SearchExtraChip[] = [];
 const NOOP = () => {};
 
 export function OdooSearchBar({
@@ -110,6 +119,7 @@ export function OdooSearchBar({
   maxWidthClass = 'max-w-xl',
   className = '',
   filterChipTags,
+  extraChips = EMPTY_EXTRA_CHIPS,
 }: OdooSearchBarProps) {
   const { t } = useI18n();
   const resolvedPlaceholder = placeholder ?? t('search.placeholder');
@@ -307,6 +317,31 @@ export function OdooSearchBar({
               </span>
             );
           })}
+
+        {extraChips.map((chip) => (
+          <span
+            key={chip.key}
+            className="inline-flex items-center overflow-hidden rounded border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-[11px] font-medium whitespace-nowrap"
+          >
+            <span className="pl-1.5 text-[#2E7D32] dark:text-emerald-400 flex items-center">
+              <Filter className="w-2.5 h-2.5" />
+            </span>
+            <span className="px-1.5 py-0.5 text-slate-800 dark:text-emerald-200 leading-none">
+              {chip.label}
+            </span>
+            <button
+              type="button"
+              onClick={chip.onRemove}
+              aria-label={
+                chip.removeAriaLabel ??
+                t('search.removeFilterAria', { label: chip.label })
+              }
+              className="pr-1.5 pl-0.5 py-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 leading-none"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        ))}
 
         {hasFilterColumn &&
           showCustomFilters &&

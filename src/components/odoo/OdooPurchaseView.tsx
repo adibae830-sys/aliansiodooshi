@@ -341,6 +341,7 @@ export function OdooPurchaseView({
   >('all');
   const [kpiScope, setKpiScope] = useState<'all' | 'mine'>('all');
   const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  const [kpiRangeAppliedToList, setKpiRangeAppliedToList] = useState(false);
   const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
   const kpiMenuRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
@@ -516,6 +517,8 @@ export function OdooPurchaseView({
   const todayDateObj = new Date();
   const sevenDaysAgoMs = todayDateObj.getTime() - 7 * 86400000;
   const sevenDaysAgo = new Date(sevenDaysAgoMs).toISOString().slice(0, 10);
+  const thirtyDaysAgoMs = todayDateObj.getTime() - 30 * 86400000;
+  const thirtyDaysAgo = new Date(thirtyDaysAgoMs).toISOString().slice(0, 10);
   const monthPrefix = todayIso.slice(0, 7);
   const yearPrefix = todayIso.slice(0, 4);
 
@@ -566,7 +569,6 @@ export function OdooPurchaseView({
     return map;
   }, [data.invoices]);
 
-  const thirtyDaysAgoMs = todayDateObj.getTime() - 30 * 86400000;
   const kpiRangeStartMs =
     kpiRange === '7d'
       ? sevenDaysAgoMs
@@ -808,6 +810,13 @@ export function OdooPurchaseView({
     );
   };
 
+  const handleSelectKpiRange = (next: '7d' | '30d' | 'month' | 'all') => {
+    setKpiRange(next);
+    setKpiRangeAppliedToList(next !== 'all');
+    setPage(1);
+    setShowKpiRangeMenu(false);
+  };
+
   const toggleRfqDateSort = () => {
     setRfqDateSort((prev) => (prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none'));
   };
@@ -848,6 +857,14 @@ export function OdooPurchaseView({
         if (fk === 'rfq_7d' && rfqIso < sevenDaysAgo) return false;
         if (fk === 'rfq_month' && !rfqIso.startsWith(monthPrefix)) return false;
       }
+    }
+
+    if (kpiRangeAppliedToList && kpiRange !== 'all') {
+      const rfqIso = getPoRfqDateIso(po);
+      if (!rfqIso) return false;
+      if (kpiRange === '7d' && rfqIso < sevenDaysAgo) return false;
+      if (kpiRange === '30d' && rfqIso < thirtyDaysAgo) return false;
+      if (kpiRange === 'month' && !rfqIso.startsWith(monthPrefix)) return false;
     }
 
     if (kpiScope === 'mine' && !isMyPo(po)) return false;
@@ -927,6 +944,8 @@ export function OdooPurchaseView({
     customFilters,
     kpiScope,
     kpiFilter,
+    kpiRange,
+    kpiRangeAppliedToList,
     rfqDateSort,
     groupBy,
     safePage,
@@ -1802,10 +1821,7 @@ export function OdooPurchaseView({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => {
-                    setKpiRange(opt.id);
-                    setShowKpiRangeMenu(false);
-                  }}
+                  onClick={() => handleSelectKpiRange(opt.id)}
                   className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
                     kpiRange === opt.id
                       ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
@@ -2191,6 +2207,20 @@ export function OdooPurchaseView({
                   : activeFilters
               }
               onToggleFilter={togglePoFilter}
+              extraChips={
+                isOrderMenu && kpiRangeAppliedToList && kpiRange !== 'all'
+                  ? [
+                      {
+                        key: 'kpi-range',
+                        label: kpiRangeLabel,
+                        removeAriaLabel: t('purchase.view.kpiRangeRemoveAria', {
+                          label: kpiRangeLabel,
+                        }),
+                        onRemove: () => handleSelectKpiRange('all'),
+                      },
+                    ]
+                  : undefined
+              }
               customFilterFields={
                 isOrderMenu
                   ? [

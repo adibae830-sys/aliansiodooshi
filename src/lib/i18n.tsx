@@ -1749,6 +1749,10 @@ export const ERP_I18N: I18nDictionary = {
   'sales.view.kpi30d': { id: '30 hari terakhir', en: 'Last 30 days' },
   'sales.view.kpiMonth': { id: 'Bulan ini', en: 'This month' },
   'sales.view.kpiAll': { id: 'Semua waktu', en: 'All time' },
+  'sales.view.kpiRangeRemoveAria': {
+    id: 'Hapus filter periode {label}',
+    en: 'Remove period filter {label}',
+  },
   'sales.view.kpiOrderUnit': { id: 'order', en: 'orders' },
   'sales.view.kpiRevenue': { id: 'Pendapatan Penjualan', en: 'Sales Revenue' },
   'sales.view.kpiIncomingMaklon': { id: 'PO Maklon Masuk', en: 'Incoming Maklon POs' },
@@ -2506,6 +2510,10 @@ export const ERP_I18N: I18nDictionary = {
   'purchase.view.kpiRange30d': { id: '30 hari terakhir', en: 'Last 30 days' },
   'purchase.view.kpiRangeMonth': { id: 'Bulan ini', en: 'This month' },
   'purchase.view.kpiRangeAll': { id: 'Semua waktu', en: 'All time' },
+  'purchase.view.kpiRangeRemoveAria': {
+    id: 'Hapus filter periode {label}',
+    en: 'Remove period filter {label}',
+  },
   'purchase.view.kpiSuffix7d': { id: '7 Hari Terakhir', en: 'Last 7 Days' },
   'purchase.view.kpiSuffix30d': { id: '30 Hari Terakhir', en: 'Last 30 Days' },
   'purchase.view.kpiSuffixMonth': { id: 'Bulan Ini', en: 'This Month' },

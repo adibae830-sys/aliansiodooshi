@@ -385,8 +385,9 @@ export function OdooSalesView({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(0);
 
-  // KPI Date Period Selector
+  // KPI Date Period Selector (stats default to 7d; list filters only after explicit selection)
   const [kpiRange, setKpiRange] = useState<'7d' | '30d' | 'month' | 'all'>('7d');
+  const [kpiRangeAppliedToList, setKpiRangeAppliedToList] = useState(false);
   const [showKpiRangeMenu, setShowKpiRangeMenu] = useState(false);
 
   // Popover toggles
@@ -860,6 +861,13 @@ export function OdooSalesView({
   const kpiSalesCount = kpiConfirmedOrders.length;
   const kpiSalesRevenue = kpiConfirmedOrders.reduce((s, o) => s + o.totalAmount, 0);
 
+  const handleSelectKpiRange = (next: '7d' | '30d' | 'month' | 'all') => {
+    setKpiRange(next);
+    setKpiRangeAppliedToList(next !== 'all');
+    setPage(0);
+    setShowKpiRangeMenu(false);
+  };
+
   const toggleFilter = (fk: SalesFilterKey) => {
     setPage(0);
     setActiveFilters((prev) =>
@@ -937,6 +945,12 @@ export function OdooSalesView({
         }
       }
 
+      if (kpiRangeAppliedToList && kpiRange !== 'all') {
+        if (kpiRange === '7d' && so.orderDate < sevenDaysAgoIso) return false;
+        if (kpiRange === '30d' && so.orderDate < thirtyDaysAgoIso) return false;
+        if (kpiRange === 'month' && !so.orderDate.startsWith(monthPrefix)) return false;
+      }
+
       for (const cf of customFilters) {
         const needle = cf.value.trim().toLowerCase();
         if (!needle) continue;
@@ -961,8 +975,11 @@ export function OdooSalesView({
     search,
     activeFilters,
     customFilters,
+    kpiRange,
+    kpiRangeAppliedToList,
     todayIso,
     sevenDaysAgoIso,
+    thirtyDaysAgoIso,
     monthPrefix,
     yearPrefix,
   ]);
@@ -982,6 +999,8 @@ export function OdooSalesView({
     search,
     activeFilters,
     customFilters,
+    kpiRange,
+    kpiRangeAppliedToList,
     groupBy,
     safePage,
   ]);
@@ -1687,10 +1706,7 @@ export function OdooSalesView({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => {
-                          setKpiRange(opt.id);
-                          setShowKpiRangeMenu(false);
-                        }}
+                        onClick={() => handleSelectKpiRange(opt.id)}
                         className={`w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-700/70 flex items-center justify-between ${
                           kpiRange === opt.id
                             ? 'text-[#2E7D32] dark:text-emerald-300 font-semibold'
@@ -1910,6 +1926,9 @@ export function OdooSalesView({
                         setCustomFilters([]);
                         setGroupBy('');
                         setSearch('');
+                        if (kpiRangeAppliedToList) {
+                          handleSelectKpiRange('all');
+                        }
                       }}
                       className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2"
                     >
@@ -2135,6 +2154,20 @@ export function OdooSalesView({
                 ]}
                 activeFilters={activeFilters}
                 onToggleFilter={(k) => toggleFilter(k as SalesFilterKey)}
+                extraChips={
+                  kpiRangeAppliedToList && kpiRange !== 'all'
+                    ? [
+                        {
+                          key: 'kpi-range',
+                          label: kpiRangeLabel,
+                          removeAriaLabel: t('sales.view.kpiRangeRemoveAria', {
+                            label: kpiRangeLabel,
+                          }),
+                          onRemove: () => handleSelectKpiRange('all'),
+                        },
+                      ]
+                    : undefined
+                }
                 customFilterFields={[
                   { key: 'client', label: t('sales.view.colCustomer') },
                   { key: 'orderNumber', label: t('sales.view.colOrderNumber') },
@@ -2611,13 +2644,17 @@ export function OdooSalesView({
                               {t('sales.view.emptyOrders')}{' '}
                               {(activeFilters.length > 0 ||
                                 customFilters.length > 0 ||
-                                search) && (
+                                search ||
+                                (kpiRangeAppliedToList && kpiRange !== 'all')) && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setActiveFilters([]);
                                     setCustomFilters([]);
                                     setSearch('');
+                                    if (kpiRangeAppliedToList) {
+                                      handleSelectKpiRange('all');
+                                    }
                                   }}
                                   className="text-[#017E84] font-medium hover:underline ml-1"
                                 >
