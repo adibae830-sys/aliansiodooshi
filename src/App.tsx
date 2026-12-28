@@ -80,6 +80,7 @@ import {
 } from './components/odoo/expenses/expenseTypes';
 import { OdooRepairView } from './components/odoo/OdooRepairView';
 import type {
+  RepairPricelistRow,
   RepairSettingsPayload,
   RepairSubMenu,
 } from './components/odoo/repair/repairTypes';
@@ -5722,6 +5723,21 @@ export default function App() {
               onSaveRepairSettings={(payload) =>
                 apiRequest<RepairSettingsPayload>('/api/repair/settings', getToken, {
                   method: 'PUT',
+                  body: JSON.stringify(payload),
+                })
+              }
+              onFetchRepairPricelists={() =>
+                apiRequest<RepairPricelistRow[]>('/api/repair/pricelists', getToken)
+              }
+              onCreateRepairPricelist={(payload) =>
+                apiRequest<RepairPricelistRow>('/api/repair/pricelists', getToken, {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                })
+              }
+              onUpdateRepairPricelist={(id, payload) =>
+                apiRequest<RepairPricelistRow>(`/api/repair/pricelists/${id}`, getToken, {
+                  method: 'PATCH',
                   body: JSON.stringify(payload),
                 })
               }

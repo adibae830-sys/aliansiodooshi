@@ -4,7 +4,10 @@ import {
   formatCompanySequenceNumber,
   getDefaultCompanySequenceSpec,
 } from './src/db/companies.ts';
-import { computeSoDeliveryAndInvoiceStatuses } from './src/db/step6.ts';
+import {
+  computeSoDeliveryAndInvoiceStatuses,
+  isRepairOrderFullyInvoiced,
+} from './src/db/step6.ts';
 import { ERROR_CODES } from './src/server/errors.ts';
 import {
   canConfirmBeforeRepair,
@@ -471,6 +474,51 @@ function runChecks() {
   );
   console.log('PASS: SO delivery/invoice status regression tests (physical, mixed, after_repair, before_repair)');
 
+  // 8f. Auto-done hook helper: isRepairOrderFullyInvoiced
+  // Full invoice on all RO lines -> true (done)
+  assert.equal(
+    isRepairOrderFullyInvoiced(
+      [
+        { sourceRepairOrderId: 42, qtyOrdered: '2.000', qtyInvoiced: '2.000' },
+        { sourceRepairOrderId: 42, qtyOrdered: '1.000', qtyInvoiced: '1.000' },
+      ],
+      42
+    ),
+    true
+  );
+  // Partial invoice on one RO line -> false (stays to_be_invoiced)
+  assert.equal(
+    isRepairOrderFullyInvoiced(
+      [
+        { sourceRepairOrderId: 42, qtyOrdered: '2.000', qtyInvoiced: '2.000' },
+        { sourceRepairOrderId: 42, qtyOrdered: '3.000', qtyInvoiced: '1.000' },
+      ],
+      42
+    ),
+    false
+  );
+  // SO has non-repair line NOT yet invoiced -> MUST NOT block RO from done
+  assert.equal(
+    isRepairOrderFullyInvoiced(
+      [
+        { sourceRepairOrderId: 42, qtyOrdered: '2.000', qtyInvoiced: '2.000' },
+        { sourceRepairOrderId: null, qtyOrdered: '10.000', qtyInvoiced: '0.000' },
+        { sourceRepairOrderId: 99, qtyOrdered: '5.000', qtyInvoiced: '0.000' },
+      ],
+      42
+    ),
+    true
+  );
+  // No lines linked to this RO -> false
+  assert.equal(
+    isRepairOrderFullyInvoiced(
+      [{ sourceRepairOrderId: null, qtyOrdered: '1.000', qtyInvoiced: '1.000' }],
+      42
+    ),
+    false
+  );
+  console.log('PASS: isRepairOrderFullyInvoiced (full/partial/non-repair unbilled/zero linked)');
+
   // 9. Static checks on 028_repair.sql & 029_repair_odoo_parity.sql
   const migration028 = readText('src/db/migrations/028_repair.sql');
   assert.match(migration028, /CREATE TABLE IF NOT EXISTS repair_orders/i);
@@ -529,6 +577,7 @@ function runChecks() {
   const step6Code = readText('src/db/step6.ts');
   assert.match(step6Code, /repair_invoiced_done/);
   assert.match(step6Code, /sourceRepairOrderId/);
+  assert.match(step6Code, /isRepairOrderFullyInvoiced\(soLineRowsForRo,\s*ro\.id\)/);
   console.log('PASS: src/db/erp.ts & src/db/step6.ts hooks');
 
   // 12. Check createApp.ts mounts /api/repair

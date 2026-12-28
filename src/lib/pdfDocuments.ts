@@ -31,10 +31,12 @@ import {
   journalEntries,
   partners,
   payments,
+  pricelists,
   products,
   purchaseOrderLines,
   purchaseOrders,
   repairOrderLines,
+  repairOrderOperations,
   repairOrders,
   salesOrderLines,
   salesOrders,
@@ -2639,64 +2641,108 @@ async function buildRepairOrderPayload(
     );
   }
 
-  const [lines, companyBundle, prodRows, partnerRows, respRows] = await runDbTasks([
-    () =>
-      db
-        .select({
-          id: repairOrderLines.id,
-          lineType: repairOrderLines.lineType,
-          productId: repairOrderLines.productId,
-          lotNumber: repairOrderLines.lotNumber,
-          qtyDemand: repairOrderLines.qtyDemand,
-          qtyDone: repairOrderLines.qtyDone,
-          uom: repairOrderLines.uom,
-          unitPrice: repairOrderLines.unitPrice,
-          notes: repairOrderLines.notes,
-          productName: products.name,
-          productSku: products.sku,
-        })
-        .from(repairOrderLines)
-        .leftJoin(products, eq(repairOrderLines.productId, products.id))
-        .where(eq(repairOrderLines.repairOrderId, ro.id))
-        .orderBy(asc(repairOrderLines.id)),
-    () => loadCompanyContextBundle(ro.companyId),
-    () =>
-      db
-        .select({ id: products.id, name: products.name, sku: products.sku })
-        .from(products)
-        .where(eq(products.id, ro.productId))
-        .limit(1),
-    () =>
-      ro.partnerId
-        ? db
-            .select({ id: partners.id, name: partners.name, address: partners.address, phone: partners.phone })
-            .from(partners)
-            .where(eq(partners.id, ro.partnerId))
-            .limit(1)
-        : Promise.resolve([]),
-    () =>
-      ro.responsibleUserId
-        ? db
-            .select({ id: users.id, displayName: users.displayName, email: users.email })
-            .from(users)
-            .where(eq(users.id, ro.responsibleUserId))
-            .limit(1)
-        : Promise.resolve([]),
-  ]);
+  const [lines, operations, companyBundle, prodRows, partnerRows, respRows, pricelistRows] =
+    await runDbTasks([
+      () =>
+        db
+          .select({
+            id: repairOrderLines.id,
+            lineType: repairOrderLines.lineType,
+            productId: repairOrderLines.productId,
+            description: repairOrderLines.description,
+            lotNumber: repairOrderLines.lotNumber,
+            qtyDemand: repairOrderLines.qtyDemand,
+            qtyDone: repairOrderLines.qtyDone,
+            uom: repairOrderLines.uom,
+            unitPrice: repairOrderLines.unitPrice,
+            taxRate: repairOrderLines.taxRate,
+            priceSubtotal: repairOrderLines.priceSubtotal,
+            priceTax: repairOrderLines.priceTax,
+            priceTotal: repairOrderLines.priceTotal,
+            notes: repairOrderLines.notes,
+            productName: products.name,
+            productSku: products.sku,
+          })
+          .from(repairOrderLines)
+          .leftJoin(products, eq(repairOrderLines.productId, products.id))
+          .where(eq(repairOrderLines.repairOrderId, ro.id))
+          .orderBy(asc(repairOrderLines.id)),
+      () =>
+        db
+          .select({
+            id: repairOrderOperations.id,
+            productId: repairOrderOperations.productId,
+            description: repairOrderOperations.description,
+            qty: repairOrderOperations.qty,
+            uom: repairOrderOperations.uom,
+            unitPrice: repairOrderOperations.unitPrice,
+            taxRate: repairOrderOperations.taxRate,
+            priceSubtotal: repairOrderOperations.priceSubtotal,
+            priceTax: repairOrderOperations.priceTax,
+            priceTotal: repairOrderOperations.priceTotal,
+            productName: products.name,
+            productSku: products.sku,
+          })
+          .from(repairOrderOperations)
+          .leftJoin(products, eq(repairOrderOperations.productId, products.id))
+          .where(eq(repairOrderOperations.repairOrderId, ro.id))
+          .orderBy(asc(repairOrderOperations.id)),
+      () => loadCompanyContextBundle(ro.companyId),
+      () =>
+        db
+          .select({ id: products.id, name: products.name, sku: products.sku })
+          .from(products)
+          .where(eq(products.id, ro.productId))
+          .limit(1),
+      () =>
+        ro.partnerId
+          ? db
+              .select({ id: partners.id, name: partners.name, address: partners.address, phone: partners.phone })
+              .from(partners)
+              .where(eq(partners.id, ro.partnerId))
+              .limit(1)
+          : Promise.resolve([]),
+      () =>
+        ro.responsibleUserId
+          ? db
+              .select({ id: users.id, displayName: users.displayName, email: users.email })
+              .from(users)
+              .where(eq(users.id, ro.responsibleUserId))
+              .limit(1)
+          : Promise.resolve([]),
+      () =>
+        ro.pricelistId
+          ? db
+              .select({ id: pricelists.id, name: pricelists.name, currencyCode: pricelists.currencyCode })
+              .from(pricelists)
+              .where(eq(pricelists.id, ro.pricelistId))
+              .limit(1)
+          : Promise.resolve([]),
+    ]);
 
   const mainProduct = prodRows[0];
   const partner = partnerRows[0];
   const responsible = respRows[0];
+  const pricelist = pricelistRows[0];
 
   const stateLabels: Record<string, { id: string; en: string }> = {
-    draft: { id: 'Baru (Draft)', en: 'New' },
+    quotation: { id: 'Penawaran', en: 'Quotation' },
+    draft: { id: 'Penawaran', en: 'Quotation' },
     confirmed: { id: 'Dikonfirmasi', en: 'Confirmed' },
     under_repair: { id: 'Sedang Diperbaiki', en: 'Under Repair' },
+    to_be_invoiced: { id: 'Menunggu Faktur', en: 'To be Invoiced' },
     done: { id: 'Selesai Diperbaiki', en: 'Repaired' },
     cancel: { id: 'Dibatalkan', en: 'Cancelled' },
   };
   const statusInfo = stateLabels[ro.state] ?? { id: ro.state, en: ro.state };
   const statusText = labelText(lang, statusInfo.id, statusInfo.en);
+
+  const invoiceMethodLabels: Record<string, { id: string; en: string }> = {
+    none: { id: 'Tanpa Tagihan', en: 'No Invoice' },
+    before_repair: { id: 'Sebelum Perbaikan', en: 'Before Repair' },
+    after_repair: { id: 'Setelah Perbaikan', en: 'After Repair' },
+  };
+  const invMethodInfo = invoiceMethodLabels[ro.invoiceMethod || 'none'] ?? invoiceMethodLabels.none;
 
   const lineTypeLabels: Record<string, { id: string; en: string }> = {
     add: { id: 'Tambah', en: 'Add' },
@@ -2704,15 +2750,118 @@ async function buildRepairOrderPayload(
     recycle: { id: 'Daur Ulang', en: 'Recycle' },
   };
 
-  const billableLines = lines.filter((l) => l.lineType === 'add');
-  const totalParts = billableLines.reduce((sum, l) => {
-    const unit = ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
-    return sum + Math.round(Number(l.qtyDemand || 0) * unit);
-  }, 0);
+  const refDate = ro.scheduledDate || new Date().toISOString().slice(0, 10);
+  const effectiveWarranty = ro.warrantyExpiryDate
+    ? ro.warrantyExpiryDate >= refDate
+    : Boolean(ro.underWarranty);
+
+  const tableRows: PdfTableRow[] = [];
+  if (lines.length > 0) {
+    tableRows.push({
+      kind: 'section',
+      cells: {
+        description: labelText(lang, 'Suku Cadang (Parts)', 'Parts'),
+      },
+    });
+    lines.forEach((l, idx) => {
+      const lt = lineTypeLabels[l.lineType] ?? { id: l.lineType, en: l.lineType };
+      const effectivePrice =
+        l.lineType === 'add' ? (effectiveWarranty ? 0 : Number(l.unitPrice || 0)) : 0;
+      const qtyVal = Number(l.qtyDemand || 0);
+      const rateNum = Number(l.taxRate || 0);
+      const lineSub =
+        l.lineType === 'add'
+          ? effectiveWarranty
+            ? 0
+            : Number(l.priceSubtotal || Math.round(qtyVal * effectivePrice))
+          : 0;
+      tableRows.push({
+        kind: 'item',
+        cells: {
+          no: String(idx + 1),
+          sku: labelText(lang, lt.id, lt.en),
+          description: sanitizePdfText(
+            l.description ||
+              (l.productName ? `[${l.productSku || '-'}] ${l.productName}` : `#${l.productId}`)
+          ),
+          batchNumber: sanitizePdfText(l.lotNumber || '-'),
+          expiredDate: '-',
+          qty: formatQty(qtyVal),
+          uom: sanitizePdfText(l.uom || 'Unit'),
+          unitPrice: l.lineType === 'add' ? fmtMoney(effectivePrice, lang) : '-',
+          discount: '0%',
+          tax: l.lineType === 'add' && rateNum > 0 ? `${rateNum}%` : '-',
+          subtotal: l.lineType === 'add' ? fmtMoney(lineSub, lang) : '-',
+          notes: sanitizePdfText(l.notes || '-'),
+        },
+      });
+    });
+  }
+
+  if (operations.length > 0) {
+    tableRows.push({
+      kind: 'section',
+      cells: {
+        description: labelText(lang, 'Operasi / Jasa (Operations)', 'Operations'),
+      },
+    });
+    operations.forEach((op, idx) => {
+      const effectivePrice = effectiveWarranty ? 0 : Number(op.unitPrice || 0);
+      const qtyVal = Number(op.qty || 0);
+      const rateNum = Number(op.taxRate || 0);
+      const opSub = effectiveWarranty
+        ? 0
+        : Number(op.priceSubtotal || Math.round(qtyVal * effectivePrice));
+      tableRows.push({
+        kind: 'item',
+        cells: {
+          no: String(idx + 1),
+          sku: labelText(lang, 'Jasa', 'Service'),
+          description: sanitizePdfText(
+            op.description ||
+              (op.productName ? `[${op.productSku || '-'}] ${op.productName}` : `#${op.productId}`)
+          ),
+          batchNumber: '-',
+          expiredDate: '-',
+          qty: formatQty(qtyVal),
+          uom: sanitizePdfText(op.uom || 'Unit'),
+          unitPrice: fmtMoney(effectivePrice, lang),
+          discount: '0%',
+          tax: rateNum > 0 ? `${rateNum}%` : '-',
+          subtotal: fmtMoney(opSub, lang),
+          notes: '-',
+        },
+      });
+    });
+  }
+
+  const computedUntaxed = effectiveWarranty
+    ? 0
+    : Number(
+        ro.amountUntaxed ||
+          lines
+            .filter((l) => l.lineType === 'add')
+            .reduce((s, l) => s + Number(l.priceSubtotal || 0), 0) +
+            operations.reduce((s, o) => s + Number(o.priceSubtotal || 0), 0)
+      );
+  const computedTax = effectiveWarranty
+    ? 0
+    : Number(
+        ro.amountTax ||
+          lines
+            .filter((l) => l.lineType === 'add')
+            .reduce((s, l) => s + Number(l.priceTax || 0), 0) +
+            operations.reduce((s, o) => s + Number(o.priceTax || 0), 0)
+      );
+  const computedTotal = effectiveWarranty
+    ? 0
+    : Number(ro.amountTotal || computedUntaxed + computedTax);
 
   const notesList: string[] = [];
+  if (ro.description) notesList.push(`${labelText(lang, 'Deskripsi', 'Description')}: ${ro.description}`);
   if (ro.diagnosis) notesList.push(`${labelText(lang, 'Diagnosa', 'Diagnosis')}: ${ro.diagnosis}`);
-  if (ro.internalNotes) notesList.push(`${labelText(lang, 'Catatan', 'Notes')}: ${ro.internalNotes}`);
+  if (ro.internalNotes) notesList.push(`${labelText(lang, 'Catatan Internal', 'Repair Notes')}: ${ro.internalNotes}`);
+  if (ro.quotationNotes) notesList.push(`${labelText(lang, 'Catatan Penawaran', 'Quotation Notes')}: ${ro.quotationNotes}`);
 
   return {
     templateDocType: 'sales_order',
@@ -2731,6 +2880,22 @@ async function buildRepairOrderPayload(
         value: sanitizePdfText(partner?.name || '-'),
         bold: true,
       },
+      ...(ro.deliveryAddress
+        ? [
+            {
+              label: labelText(lang, 'Alamat Kirim', 'Delivery Address'),
+              value: sanitizePdfText(ro.deliveryAddress),
+            },
+          ]
+        : []),
+      ...(ro.invoiceAddress
+        ? [
+            {
+              label: labelText(lang, 'Alamat Tagih', 'Invoicing Address'),
+              value: sanitizePdfText(ro.invoiceAddress),
+            },
+          ]
+        : []),
       {
         label: labelText(lang, 'Produk', 'Product'),
         value: sanitizePdfText(
@@ -2750,9 +2915,11 @@ async function buildRepairOrderPayload(
       },
       {
         label: labelText(lang, 'Garansi', 'Warranty'),
-        value: ro.underWarranty
+        value: effectiveWarranty
           ? labelText(lang, 'Ya (Harga Rp 0)', 'Yes (Zero Price)')
-          : labelText(lang, 'Tidak', 'No'),
+          : ro.warrantyExpiryDate
+            ? `${labelText(lang, 'Berakhir', 'Expired')}: ${formatDate(ro.warrantyExpiryDate, fmtCfg)}`
+            : labelText(lang, 'Tidak', 'No'),
       },
     ],
     rightCardTitle: labelText(lang, 'DETAIL PERBAIKAN', 'REPAIR DETAILS'),
@@ -2769,12 +2936,17 @@ async function buildRepairOrderPayload(
         mono: true,
       },
       {
-        label: labelText(lang, 'Prioritas', 'Priority'),
-        value:
-          ro.priority === 'urgent'
-            ? labelText(lang, 'Mendesak', 'Urgent')
-            : labelText(lang, 'Normal', 'Normal'),
+        label: labelText(lang, 'Metode Tagih', 'Invoice Method'),
+        value: labelText(lang, invMethodInfo.id, invMethodInfo.en),
       },
+      ...(pricelist
+        ? [
+            {
+              label: labelText(lang, 'Daftar Harga', 'Pricelist'),
+              value: sanitizePdfText(`${pricelist.name} (${pricelist.currencyCode})`),
+            },
+          ]
+        : []),
       {
         label: labelText(lang, 'Penanggung Jawab', 'Responsible'),
         value: sanitizePdfText(responsible?.displayName || responsible?.email || '-'),
@@ -2785,7 +2957,7 @@ async function buildRepairOrderPayload(
         bold: true,
       },
       {
-        label: labelText(lang, 'Lokasi Tujuan', 'Destination'),
+        label: labelText(lang, 'Lokasi Tujuan', 'Location'),
         value: sanitizePdfText(ro.productDestLocation || '-'),
         mono: true,
       },
@@ -2795,7 +2967,7 @@ async function buildRepairOrderPayload(
       { key: 'sku', label: labelText(lang, 'Tipe', 'Type'), ...STANDARD_COLUMN_LAYOUT.sku },
       {
         key: 'description',
-        label: labelText(lang, 'Suku Cadang', 'Part'),
+        label: labelText(lang, 'Deskripsi / Item', 'Description / Item'),
         ...STANDARD_COLUMN_LAYOUT.description,
       },
       { key: 'batchNumber', label: 'Lot', ...STANDARD_COLUMN_LAYOUT.batchNumber },
@@ -2816,40 +2988,24 @@ async function buildRepairOrderPayload(
       },
       { key: 'notes', label: labelText(lang, 'Catatan', 'Notes'), ...STANDARD_COLUMN_LAYOUT.notes },
     ],
-    rows: lines.map((l, idx) => {
-      const lt = lineTypeLabels[l.lineType] ?? { id: l.lineType, en: l.lineType };
-      const effectivePrice =
-        l.lineType === 'add' ? (ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0))) : 0;
-      const qtyVal = Number(l.qtyDemand || 0);
-      return {
-        kind: 'item' as const,
-        cells: {
-          no: String(idx + 1),
-          sku: labelText(lang, lt.id, lt.en),
-          description: sanitizePdfText(
-            l.productName ? `[${l.productSku || '-'}] ${l.productName}` : `#${l.productId}`
-          ),
-          batchNumber: sanitizePdfText(l.lotNumber || '-'),
-          expiredDate: '-',
-          qty: formatQty(qtyVal),
-          uom: l.uom || 'Unit',
-          unitPrice: l.lineType === 'add' ? fmtMoney(effectivePrice, lang) : '-',
-          discount: '0%',
-          tax: '-',
-          subtotal: l.lineType === 'add' ? fmtMoney(Math.round(qtyVal * effectivePrice), lang) : '-',
-          notes: sanitizePdfText(l.notes || '-'),
-        },
-      };
-    }),
+    rows: tableRows,
     summaryLines: [
       {
-        label: labelText(lang, 'Estimasi Total Suku Cadang (Add)', 'Estimated Parts Total (Add)'),
-        value: fmtMoney(totalParts, lang),
+        label: labelText(lang, 'Subtotal (DPP)', 'Untaxed Amount'),
+        value: fmtMoney(computedUntaxed, lang),
+      },
+      {
+        label: labelText(lang, 'Pajak', 'Taxes'),
+        value: fmtMoney(computedTax, lang),
+      },
+      {
+        label: labelText(lang, 'Total', 'Total'),
+        value: fmtMoney(computedTotal, lang),
         bold: true,
         highlight: true,
       },
     ],
-    notesTitle: labelText(lang, 'Catatan Perbaikan', 'Repair Notes'),
+    notesTitle: labelText(lang, 'Catatan Perbaikan & Penawaran', 'Repair & Quotation Notes'),
     notesText: notesList.length > 0 ? notesList.join('\n') : null,
     signatures: [
       labelText(lang, 'Teknisi / Gudang', 'Technician / Warehouse'),

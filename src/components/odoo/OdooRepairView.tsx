@@ -35,19 +35,22 @@ import {
 } from './OdooSearchBar';
 import { SELECTED_ROW_CLASS, type SelectionActionItem } from './OdooSelectionBar';
 import { SkeletonTable } from '../ui/Skeleton';
-import { OdooRepairFormSheet, type RepairFormSavePayload } from './repair/OdooRepairFormSheet';
+import {
+  OdooRepairFormSheet,
+  type RepairFormSavePayload,
+  type RepairWorkflowAction,
+} from './repair/OdooRepairFormSheet';
 import {
   type RepairLookupsPayload,
   type RepairMessageRow,
   type RepairOrderDetail,
   type RepairOrderRow,
   type RepairSettingsPayload,
-  type RepairState,
   type RepairSubMenu,
-  getRepairAvailabilityBadgeClass,
   getRepairPermissions,
   getRepairStateBadgeClass,
   getRepairStateLabelKey,
+  normalizeRepairUiState,
 } from './repair/repairTypes';
 
 const PAGE_SIZE = 50;
@@ -59,6 +62,8 @@ const EMPTY_LOOKUPS: RepairLookupsPayload = {
   rejects: [],
   customerDos: [],
   users: [],
+  taxes: [],
+  pricelists: [],
 };
 
 export interface OdooRepairViewProps {
@@ -188,18 +193,17 @@ export function OdooRepairView({
     }
   };
 
-  const handleWorkflowAction = async (
-    action: 'confirm' | 'start' | 'end' | 'cancel' | 'set_to_draft' | 'create_quotation'
-  ) => {
+  const handleWorkflowAction = async (action: RepairWorkflowAction) => {
     if (!selectedDetail) return;
     setBusyAction(action);
-    const pathMap: Record<typeof action, string> = {
+    const pathMap: Record<RepairWorkflowAction, string> = {
       confirm: 'confirm',
       start: 'start',
       end: 'end',
       cancel: 'cancel',
-      set_to_draft: 'set-to-draft',
+      set_to_quotation: 'set-to-quotation',
       create_quotation: 'create-quotation',
+      create_invoice: 'create-invoice',
     };
     try {
       await apiRequest(`/api/repair/${selectedDetail.id}/${pathMap[action]}`, getToken, {
@@ -328,13 +332,15 @@ export function OdooRepairView({
       }
       if (activeFilters.length > 0) {
         const stateFilters = activeFilters.filter((f) => f.startsWith('state:'));
-        if (stateFilters.length > 0 && !stateFilters.includes(`state:${r.state}`)) return false;
-        if (activeFilters.includes('warranty') && !r.underWarranty) return false;
+        const rowState = normalizeRepairUiState(r.state);
+        if (stateFilters.length > 0 && !stateFilters.includes(`state:${rowState}`)) return false;
+        if (activeFilters.includes('warranty') && !(r.effectiveUnderWarranty ?? r.underWarranty)) return false;
         if (activeFilters.includes('urgent') && r.priority !== 'urgent') return false;
       }
       if (q) {
         const hay = [
           r.repairNumber,
+          r.description,
           r.partnerName,
           r.productName,
           r.productSku,
@@ -358,14 +364,15 @@ export function OdooRepairView({
   const filterSections = useMemo<SearchFilterOption[][]>(
     () => [
       [
-        { key: 'state:draft', label: t('repair.state.draft') },
+        { key: 'state:quotation', label: t('repair.state.quotation') },
         { key: 'state:confirmed', label: t('repair.state.confirmed') },
         { key: 'state:under_repair', label: t('repair.state.under_repair') },
+        { key: 'state:to_be_invoiced', label: t('repair.state.to_be_invoiced') },
         { key: 'state:done', label: t('repair.state.done') },
         { key: 'state:cancel', label: t('repair.state.cancel') },
       ],
       [
-        { key: 'warranty', label: t('repair.field.underWarranty') },
+        { key: 'warranty', label: t('repair.field.warrantyBadge') },
         { key: 'urgent', label: t('repair.priority.urgent') },
       ],
     ],
@@ -433,7 +440,7 @@ export function OdooRepairView({
     groupByKeys,
     dimensions: groupDimensions,
     getId: (r) => r.id,
-    getSubtotal: (r) => Number(r.totalPartsAmount || 0),
+    getSubtotal: (r) => Number(r.amountTotal ?? r.totalPartsAmount ?? 0),
     language,
   });
 
@@ -504,16 +511,17 @@ export function OdooRepairView({
   const exportFields = useMemo<Array<ExportDialogField<RepairOrderRow>>>(
     () => [
       { id: 'repairNumber', label: t('repair.col.ref'), getter: (r) => r.repairNumber, defaultSelected: true },
-      { id: 'scheduledDate', label: t('repair.col.scheduledDate'), getter: (r) => r.scheduledDate || '', defaultSelected: true },
-      { id: 'partnerName', label: t('repair.col.partner'), getter: (r) => r.partnerName || '', defaultSelected: true },
+      { id: 'description', label: t('repair.field.description'), getter: (r) => r.description || '', defaultSelected: false },
       { id: 'productName', label: t('repair.col.product'), getter: (r) => r.productName || '', defaultSelected: true },
-      { id: 'lotNumber', label: t('repair.col.lot'), getter: (r) => r.lotNumber || '', defaultSelected: true },
-      { id: 'qty', label: t('repair.field.qty'), getter: (r) => Number(r.qty || 0), defaultSelected: true },
-      { id: 'priority', label: t('repair.col.priority'), getter: (r) => t(`repair.priority.${r.priority}`), defaultSelected: true },
+      { id: 'partnerName', label: t('repair.col.partner'), getter: (r) => r.partnerName || '', defaultSelected: true },
+      { id: 'scheduledDate', label: t('repair.col.scheduledDate'), getter: (r) => r.scheduledDate || '', defaultSelected: true },
       { id: 'responsibleName', label: t('repair.col.responsible'), getter: (r) => r.responsibleName || '', defaultSelected: true },
       { id: 'state', label: t('repair.col.status'), getter: (r) => t(getRepairStateLabelKey(r.state)), defaultSelected: true },
-      { id: 'partsAvailability', label: t('repair.col.availability'), getter: (r) => t(`repair.avail.${r.partsAvailability}`), defaultSelected: true },
-      { id: 'totalPartsAmount', label: t('repair.parts.totalEstimate'), getter: (r) => Number(r.totalPartsAmount || 0) },
+      { id: 'amountTotal', label: t('repair.col.total'), getter: (r) => Number(r.amountTotal ?? r.totalPartsAmount ?? 0), defaultSelected: true },
+      { id: 'lotNumber', label: t('repair.col.lot'), getter: (r) => r.lotNumber || '' },
+      { id: 'qty', label: t('repair.field.qty'), getter: (r) => Number(r.qty || 0) },
+      { id: 'priority', label: t('repair.col.priority'), getter: (r) => t(`repair.priority.${r.priority}`) },
+      { id: 'partsAvailability', label: t('repair.col.availability'), getter: (r) => t(`repair.avail.${r.partsAvailability}`) },
     ],
     [t]
   );
@@ -526,6 +534,7 @@ export function OdooRepairView({
         loading={loadingDetail}
         busyAction={busyAction}
         accentColor={accentColor}
+        companyName={data.activeCompany?.legalName || ''}
         currentAuthorName={data.user?.displayName || data.user?.email || 'User'}
         currentUserId={data.user?.id ?? null}
         permissions={permissions}
@@ -552,6 +561,7 @@ export function OdooRepairView({
       Boolean(r.scheduledDate) &&
       (r.scheduledDate || '') < today &&
       !['done', 'cancel'].includes(r.state);
+    const rowTotal = Number(r.amountTotal ?? r.totalPartsAmount ?? 0);
     return (
       <tr
         key={r.id}
@@ -568,7 +578,18 @@ export function OdooRepairView({
           />
         </td>
         <td className={`${rowPad} font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap`}>
-          {r.repairNumber}
+          <div className="inline-flex items-center gap-1.5">
+            {r.priority === 'urgent' && (
+              <Star className="w-3 h-3 text-amber-500 shrink-0" fill="currentColor" />
+            )}
+            <span>{r.repairNumber}</span>
+          </div>
+        </td>
+        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[240px] truncate`}>
+          {r.productName || `#${r.productId}`}
+        </td>
+        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[200px] truncate`}>
+          {r.partnerName || '-'}
         </td>
         <td
           className={`${rowPad} font-mono whitespace-nowrap ${
@@ -576,30 +597,6 @@ export function OdooRepairView({
           }`}
         >
           {r.scheduledDate ? formatDate(r.scheduledDate) : '-'}
-        </td>
-        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[180px] truncate`}>
-          {r.partnerName || '-'}
-        </td>
-        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[220px] truncate`}>
-          {r.productName || `#${r.productId}`}
-        </td>
-        <td className={`${rowPad} font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
-          {r.lotNumber || '-'}
-        </td>
-        <td className={`${rowPad} whitespace-nowrap`}>
-          <span
-            className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-              r.priority === 'urgent'
-                ? 'text-amber-600 dark:text-amber-400'
-                : 'text-slate-400 dark:text-slate-500'
-            }`}
-          >
-            <Star
-              className="w-3.5 h-3.5"
-              fill={r.priority === 'urgent' ? 'currentColor' : 'none'}
-            />
-            <span>{t(`repair.priority.${r.priority}`)}</span>
-          </span>
         </td>
         <td className={`${rowPad} text-slate-700 dark:text-slate-300 whitespace-nowrap`}>
           {r.responsibleName || '-'}
@@ -611,12 +608,8 @@ export function OdooRepairView({
             {t(getRepairStateLabelKey(r.state))}
           </span>
         </td>
-        <td className={`${rowPad} whitespace-nowrap`}>
-          <span
-            className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded border ${getRepairAvailabilityBadgeClass(r.partsAvailability)}`}
-          >
-            {t(`repair.avail.${r.partsAvailability}`)}
-          </span>
+        <td className={`${rowPad} text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap`}>
+          {formatIDR(rowTotal)}
         </td>
       </tr>
     );
@@ -869,7 +862,7 @@ export function OdooRepairView({
     >
       {loadingList ? (
         <div className="p-4">
-          <SkeletonTable rows={8} cols={9} />
+          <SkeletonTable rows={8} cols={8} />
         </div>
       ) : filteredRows.length === 0 ? (
         <OdooSearchEmptyState
@@ -893,21 +886,19 @@ export function OdooRepairView({
                 />
               </th>
               <th className={rowPad}>{t('repair.col.ref')}</th>
-              <th className={rowPad}>{t('repair.col.scheduledDate')}</th>
-              <th className={rowPad}>{t('repair.col.partner')}</th>
               <th className={rowPad}>{t('repair.col.product')}</th>
-              <th className={rowPad}>{t('repair.col.lot')}</th>
-              <th className={rowPad}>{t('repair.col.priority')}</th>
+              <th className={rowPad}>{t('repair.col.partner')}</th>
+              <th className={rowPad}>{t('repair.col.scheduledDate')}</th>
               <th className={rowPad}>{t('repair.col.responsible')}</th>
               <th className={rowPad}>{t('repair.col.status')}</th>
-              <th className={rowPad}>{t('repair.col.availability')}</th>
+              <th className={`${rowPad} text-right`}>{t('repair.col.total')}</th>
             </tr>
           </thead>
           <tbody className={ODOO_LIST_TBODY_CLASS}>
             {grouping.isGrouped ? (
               <OdooGroupedRows<RepairOrderRow>
                 nodes={grouping.tree}
-                colSpan={10}
+                colSpan={8}
                 isExpanded={grouping.isExpanded}
                 onToggleGroup={grouping.toggleGroup}
                 isSelected={(id) => selectedIds.has(id)}

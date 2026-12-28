@@ -50,12 +50,15 @@ function getInitials(name: string): string {
 function translateRepairStateLabel(state: unknown, t: TranslateFn): string {
   const raw = typeof state === 'string' ? state : '';
   switch (raw) {
+    case 'quotation':
     case 'draft':
-      return t('repair.state.draft');
+      return t('repair.state.quotation');
     case 'confirmed':
       return t('repair.state.confirmed');
     case 'under_repair':
       return t('repair.state.under_repair');
+    case 'to_be_invoiced':
+      return t('repair.state.to_be_invoiced');
     case 'done':
       return t('repair.state.done');
     case 'cancel':
@@ -106,6 +109,15 @@ export function resolveRepairTrackingText(msg: RepairMessageRow, t: TranslateFn)
     case 'rep.msg.quotationCreated':
       return t('rep.msg.quotationCreated', {
         ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'rep.msg.invoiceCreated':
+      return t('rep.msg.invoiceCreated', {
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'rep.msg.inventoryMove':
+      return t('rep.msg.inventoryMove', {
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+        count: typeof data.count === 'number' || typeof data.count === 'string' ? data.count : 0,
       });
     case 'rep.msg.qcCreated':
       return t('rep.msg.qcCreated', {

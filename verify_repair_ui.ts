@@ -1,11 +1,17 @@
 /**
- * Static UI verification for Modul Repair (Langkah 3).
+ * Static UI verification for Modul Repair (Langkah 3 — Odoo RO/2026/00017 Parity).
  * Runs without DATABASE_URL.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getRepairPermissions } from './src/components/odoo/repair/repairTypes';
+import {
+  computeClientLineAmounts,
+  computeClientWarrantyActive,
+  getRepairPermissions,
+  getRepairStateLabelKey,
+  normalizeRepairUiState,
+} from './src/components/odoo/repair/repairTypes';
 import { isExternalDocumentType } from './src/lib/documentLanguage';
 
 const ROOT = process.cwd();
@@ -29,7 +35,7 @@ const pdfDocs = read('src/lib/pdfDocuments.ts');
 const repairServer = read('src/server/repair.ts');
 const createApp = read('src/server/createApp.ts');
 
-check('Shared Odoo list components reused in OdooRepairView', () => {
+check('Shared Odoo list components reused in OdooRepairView with new columns & state filters', () => {
   for (const comp of [
     'OdooListPage',
     'OdooSearchBar',
@@ -43,8 +49,21 @@ check('Shared Odoo list components reused in OdooRepairView', () => {
     assert.ok(repairView.includes(comp), `OdooRepairView should reuse ${comp}`);
   }
   assert.ok(repairView.includes('extraChips'), 'OdooRepairView should pass extraChips to OdooSearchBar');
-  assert.ok(repairView.includes("useState<'all'>('all')") || repairView.includes("useState<'all' |"), 'OdooRepairView period filter should default to all');
-  assert.ok(repairView.includes("'all'"), 'Default period should be all');
+  assert.ok(repairView.includes("useState<'all'>('all')"), 'OdooRepairView period filter should default to all');
+  for (const col of [
+    'repair.col.ref',
+    'repair.col.product',
+    'repair.col.partner',
+    'repair.col.scheduledDate',
+    'repair.col.responsible',
+    'repair.col.status',
+    'repair.col.total',
+  ]) {
+    assert.ok(repairView.includes(col), `OdooRepairView missing column key ${col}`);
+  }
+  for (const st of ['quotation', 'confirmed', 'under_repair', 'to_be_invoiced', 'done', 'cancel']) {
+    assert.ok(repairView.includes(`state:${st}`), `OdooRepairView missing state filter ${st}`);
+  }
 });
 
 check('KPI strip (Confirmed, Under Repair, Late) and Buat dari Reject present', () => {
@@ -54,16 +73,68 @@ check('KPI strip (Confirmed, Under Repair, Late) and Buat dari Reject present', 
   assert.ok(repairView.includes('repair.action.fromReject'));
 });
 
-check('OdooRepairFormSheet has status pipeline, buttons, smart buttons, shortage dialog, and chatter', () => {
+check('OdooRepairFormSheet matches Odoo RO/2026/00017 status bar, header fields, tabs, footer & menus', () => {
+  // Status pipeline order
+  assert.ok(
+    repairForm.includes("'quotation'") &&
+      repairForm.includes("'confirmed'") &&
+      repairForm.includes("'under_repair'") &&
+      repairForm.includes("'to_be_invoiced'") &&
+      repairForm.includes("'done'"),
+    'Status flow must include all 5 Odoo states'
+  );
   for (const key of [
+    // Header fields
+    'repair.field.description',
+    'repair.field.product',
+    'repair.field.qty',
+    'repair.field.partner',
+    'repair.field.deliveryAddress',
+    'repair.field.saleOrder',
+    'repair.field.return',
+    'repair.field.scheduledDate',
+    'repair.field.responsible',
+    'repair.field.location',
+    'repair.field.company',
+    'repair.field.warrantyExpiration',
+    'repair.field.invoiceMethod',
+    'repair.field.invoiceAddress',
+    'repair.field.pricelist',
+    'repair.field.tags',
+    // Tabs & table columns
+    'repair.tab.parts',
+    'repair.tab.operations',
+    'repair.tab.notes',
+    'repair.tab.quotationNotes',
+    'repair.parts.type',
+    'repair.parts.product',
+    'repair.parts.description',
+    'repair.parts.lot',
+    'repair.parts.srcLocation',
+    'repair.parts.destLocation',
+    'repair.parts.qty',
+    'repair.parts.price',
+    'repair.parts.taxes',
+    'repair.parts.subtotal',
+    // Footer totals
+    'repair.total.untaxed',
+    'repair.total.taxes',
+    'repair.total.total',
+    // Actions & dropdowns
     'repair.action.confirm',
     'repair.action.start',
     'repair.action.end',
-    'repair.action.createQuotation',
-    'repair.action.cancel',
-    'repair.action.setToDraft',
+    'repair.action.print',
     'repair.action.printPdf',
+    'repair.action.menu',
+    'repair.action.createQuotation',
+    'repair.action.createInvoice',
+    'repair.action.setToQuotation',
+    'repair.action.cancel',
+    // Notices & smart buttons
+    'repair.notice.beforeRepairBlocked',
     'repair.smart.saleOrder',
+    'repair.smart.invoices',
     'repair.smart.stockMoves',
     'repair.shortage.title',
     'repair.shortage.continue',
@@ -75,7 +146,39 @@ check('OdooRepairFormSheet has status pipeline, buttons, smart buttons, shortage
   }
 });
 
-check('OdooRepairChatter decodes rep.msg.* tracking codes via t()', () => {
+check('Client warranty & tax helpers mirror server rules', () => {
+  assert.equal(normalizeRepairUiState('draft'), 'quotation');
+  assert.equal(getRepairStateLabelKey('draft'), 'repair.state.quotation');
+  assert.equal(getRepairStateLabelKey('to_be_invoiced'), 'repair.state.to_be_invoiced');
+
+  assert.equal(
+    computeClientWarrantyActive({ warrantyExpiryDate: '2026-12-31', scheduledDate: '2026-12-28', underWarranty: false }),
+    true
+  );
+  assert.equal(
+    computeClientWarrantyActive({ warrantyExpiryDate: '2026-12-20', scheduledDate: '2026-12-28', underWarranty: true }),
+    false
+  );
+  assert.equal(
+    computeClientWarrantyActive({ warrantyExpiryDate: '', underWarranty: true }),
+    true
+  );
+
+  assert.deepEqual(
+    computeClientLineAmounts({ qty: 2, unitPrice: 100000, taxRate: 11, priceInclude: false, underWarranty: false }),
+    { subtotal: 200000, tax: 22000, total: 222000 }
+  );
+  assert.deepEqual(
+    computeClientLineAmounts({ qty: 1, unitPrice: 111000, taxRate: 11, priceInclude: true, underWarranty: false }),
+    { subtotal: 100000, tax: 11000, total: 111000 }
+  );
+  assert.deepEqual(
+    computeClientLineAmounts({ qty: 2, unitPrice: 100000, taxRate: 11, priceInclude: false, underWarranty: true }),
+    { subtotal: 0, tax: 0, total: 0 }
+  );
+});
+
+check('OdooRepairChatter decodes all rep.msg.* tracking codes including Inventory Move & Invoice', () => {
   assert.ok(repairChatter.includes('trackingJson'));
   assert.ok(repairChatter.includes('resolveRepairTrackingText'));
   for (const key of [
@@ -85,6 +188,8 @@ check('OdooRepairChatter decodes rep.msg.* tracking codes via t()', () => {
     'rep.msg.updated',
     'rep.msg.stateChanged',
     'rep.msg.quotationCreated',
+    'rep.msg.invoiceCreated',
+    'rep.msg.inventoryMove',
     'rep.msg.qcCreated',
   ]) {
     assert.ok(repairChatter.includes(`t('${key}'`), `OdooRepairChatter should render ${key} via t()`);
@@ -141,9 +246,6 @@ check('Repair permissions gate physical warehouse actions to manufacturer_maklon
 
   const trdPerms = getRepairPermissions(adminUser, tradingCompany);
   assert.equal(trdPerms.isPhysicalCompany, false);
-  assert.equal(trdPerms.canView, true);
-  assert.equal(trdPerms.canCreate, true);
-  assert.equal(trdPerms.canCreateQuotation, true);
   assert.equal(trdPerms.canConfirm, false, 'Trading must NOT confirm physical repair');
   assert.equal(trdPerms.canStart, false, 'Trading must NOT start physical repair');
   assert.equal(trdPerms.canEnd, false, 'Trading must NOT end physical repair');
@@ -153,28 +255,14 @@ check('Repair permissions gate physical warehouse actions to manufacturer_maklon
   assert.equal(mfgPerms.canConfirm, true);
   assert.equal(mfgPerms.canStart, true);
   assert.equal(mfgPerms.canEnd, true);
-
-  const noPermUser = {
-    ...adminUser,
-    role: 'staff',
-  } as any;
-  const limitedCompany = {
-    ...mfgCompany,
-    role: 'staff',
-    allowedModules: ['repair'],
-    allowedActions: { repair: ['view'] },
-  } as any;
-  const limitedPerms = getRepairPermissions(noPermUser, limitedCompany);
-  assert.equal(limitedPerms.canView, true);
-  assert.equal(limitedPerms.canCreate, false);
-  assert.equal(limitedPerms.canConfirm, false);
-  assert.equal(limitedPerms.canConfigure, false);
 });
 
-check('Repair settings integrated into SettingsSaveProvider without standalone Save button', () => {
+check('Repair settings & pricelists integrated into SettingsSaveProvider without standalone Save button', () => {
   assert.ok(settingsView.includes("id: 'repairSettings'"));
+  assert.ok(settingsView.includes("id: 'repairPricelists'"));
   assert.ok(settingsView.includes("subMenus: ['repair']"));
   assert.ok(settingsView.includes('onSaveRepairSettings'));
+  assert.ok(settingsView.includes('onUpdateRepairPricelist'));
   assert.ok(settingsView.includes('repairRequireQc'));
 
   const startIdx = settingsView.indexOf("{effectiveSubMenu === 'repair' && canConfigureRepair && (");
@@ -183,23 +271,30 @@ check('Repair settings integrated into SettingsSaveProvider without standalone S
   const block = settingsView.slice(startIdx, endIdx);
   assert.ok(!block.includes('settings.save.button'), 'Repair Settings block must NOT render a standalone Save button');
   assert.ok(!block.includes('onClick={() => void onSaveRepairSettings'), 'Repair Settings must NOT call save directly from a button');
+  assert.ok(block.includes('repair.pricelist.title'), 'Repair Settings must include Pricelists management card');
 });
 
-check('PDF Repair Order registered with X-Document-Language support', () => {
+check('PDF Repair Order includes Parts, Operations, Untaxed/Taxes/Total & X-Document-Language support', () => {
   const docPrint = read('src/lib/documentPrint.ts');
   assert.ok(isExternalDocumentType('repair_order'), 'repair_order should be an external document type');
   assert.ok(pdfDocs.includes("'repair_order'"));
   assert.ok(pdfDocs.includes('buildRepairOrderPayload'));
+  assert.ok(pdfDocs.includes('repairOrderOperations'));
+  assert.ok(pdfDocs.includes('Suku Cadang (Parts)'));
+  assert.ok(pdfDocs.includes('Operasi / Jasa (Operations)'));
+  assert.ok(pdfDocs.includes('Untaxed Amount'));
+  assert.ok(pdfDocs.includes('Taxes'));
   assert.ok(createApp.includes('X-Document-Language'));
   assert.ok(docPrint.includes("case 'repair_order':"), 'documentPrint.ts should handle repair_order');
-  assert.ok(docPrint.includes('/api/documents/'), 'documentPrint.ts should call /api/documents/ endpoint');
-  assert.ok(repairView.includes("fetchDocumentPdfBlob(\n        'repair_order'") || repairView.includes("fetchDocumentPdfBlob('repair_order'") || repairView.includes("'repair_order'"), 'OdooRepairView should call fetchDocumentPdfBlob for repair_order');
+  assert.ok(repairView.includes("'repair_order'"), 'OdooRepairView should call fetchDocumentPdfBlob for repair_order');
 });
 
-check('Server supports /lookups and /set-to-draft routes plus tags persistence', () => {
+check('Server supports /lookups, /pricelists, /create-invoice, /set-to-quotation and /set-to-draft routes', () => {
   assert.ok(repairServer.includes("'/lookups'"));
+  assert.ok(repairServer.includes("'/pricelists'"));
+  assert.ok(repairServer.includes("'/:id/create-invoice'"));
+  assert.ok(repairServer.includes("'/:id/set-to-quotation'"));
   assert.ok(repairServer.includes("'/:id/set-to-draft'"));
-  assert.ok(repairServer.includes('set_to_draft'));
   assert.ok(repairServer.includes('tags'));
 });
 

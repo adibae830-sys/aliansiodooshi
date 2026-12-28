@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
+  FileText,
   Loader2,
+  MoreHorizontal,
   Play,
   Plus,
   Printer,
+  Receipt,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -21,22 +25,30 @@ import { formatDate, formatIDR, formatQty } from '../../../lib/format';
 import { useI18n } from '../../../lib/i18n';
 import { OdooRepairChatter } from './OdooRepairChatter';
 import {
+  type RepairInvoiceMethod,
   type RepairLineType,
   type RepairLookupsPayload,
   type RepairMessageRow,
   type RepairOrderDetail,
   type RepairOrderLineRow,
+  type RepairOrderOperationRow,
   type RepairPermissions,
   type RepairPriority,
   type RepairSettingsPayload,
   type RepairShortageItem,
   type RepairState,
+  computeClientLineAmounts,
+  computeClientWarrantyActive,
   getRepairStateBadgeClass,
   getRepairStateLabelKey,
+  normalizeRepairUiState,
 } from './repairTypes';
 
 export interface RepairFormSavePayload {
+  description: string | null;
   partnerId: number | null;
+  deliveryAddress: string | null;
+  invoiceAddress: string | null;
   productId: number;
   lotId: number | null;
   lotNumber: string | null;
@@ -45,6 +57,9 @@ export interface RepairFormSavePayload {
   uom: string;
   priority: RepairPriority;
   underWarranty: boolean;
+  warrantyExpiryDate: string | null;
+  invoiceMethod: RepairInvoiceMethod;
+  pricelistId: number | null;
   scheduledDate: string;
   tags: string | null;
   responsibleUserId: number | null;
@@ -57,19 +72,41 @@ export interface RepairFormSavePayload {
   recycleLocation: string;
   diagnosis: string | null;
   internalNotes: string | null;
+  quotationNotes: string | null;
   lines: Array<{
     lineType: RepairLineType;
     productId: number;
+    description: string | null;
     lotId: number | null;
     lotNumber: string | null;
     expiryDate: string | null;
     qtyDemand: number;
     uom: string;
+    srcLocation: string | null;
+    destLocation: string | null;
     unitCost: number;
     unitPrice: number;
+    taxId: number | null;
     notes: string | null;
   }>;
+  operations: Array<{
+    productId: number;
+    description: string | null;
+    qty: number;
+    uom: string;
+    unitPrice: number;
+    taxId: number | null;
+  }>;
 }
+
+export type RepairWorkflowAction =
+  | 'confirm'
+  | 'start'
+  | 'end'
+  | 'cancel'
+  | 'set_to_quotation'
+  | 'create_quotation'
+  | 'create_invoice';
 
 interface OdooRepairFormSheetProps {
   detail: RepairOrderDetail | null;
@@ -77,6 +114,7 @@ interface OdooRepairFormSheetProps {
   loading: boolean;
   busyAction: string | null;
   accentColor: string;
+  companyName: string;
   currentAuthorName: string;
   currentUserId: number | null;
   permissions: RepairPermissions;
@@ -84,7 +122,7 @@ interface OdooRepairFormSheetProps {
   settings: RepairSettingsPayload | null;
   onBack: () => void;
   onSave: (payload: RepairFormSavePayload) => Promise<void>;
-  onAction: (action: 'confirm' | 'start' | 'end' | 'cancel' | 'set_to_draft' | 'create_quotation') => Promise<void>;
+  onAction: (action: RepairWorkflowAction) => Promise<void>;
   onPrintPdf: () => Promise<void>;
   onDelete: () => Promise<void>;
   onLoadMessages: (repairId: number) => Promise<RepairMessageRow[]>;
@@ -95,7 +133,13 @@ interface OdooRepairFormSheetProps {
   onJumpToSalesOrder?: (soId: number) => void;
 }
 
-const STATUS_FLOW: RepairState[] = ['draft', 'confirmed', 'under_repair', 'done'];
+const STATUS_FLOW: RepairState[] = [
+  'quotation',
+  'confirmed',
+  'under_repair',
+  'to_be_invoiced',
+  'done',
+];
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -107,6 +151,7 @@ export function OdooRepairFormSheet({
   loading,
   busyAction,
   accentColor,
+  companyName,
   currentAuthorName,
   currentUserId,
   permissions,
@@ -122,12 +167,22 @@ export function OdooRepairFormSheet({
   onJumpToSalesOrder,
 }: OdooRepairFormSheetProps) {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<'parts' | 'notes'>('parts');
+  const [activeTab, setActiveTab] = useState<'parts' | 'operations' | 'notes' | 'quotation_notes'>('parts');
   const [showMovesModal, setShowMovesModal] = useState(false);
+  const [showInvoicesModal, setShowInvoicesModal] = useState(false);
   const [showShortageModal, setShowShortageModal] = useState(false);
+  const [showPrintMenu, setShowPrintMenu] = useState(false);
+  const [showActionMenu, setShowActionMenu] = useState(false);
+  const [showExtraLocations, setShowExtraLocations] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const printMenuRef = useRef<HTMLDivElement>(null);
+  const actionMenuRef = useRef<HTMLDivElement>(null);
+
+  const [description, setDescription] = useState<string>('');
   const [partnerId, setPartnerId] = useState<string>('');
+  const [deliveryAddress, setDeliveryAddress] = useState<string>('');
+  const [invoiceAddress, setInvoiceAddress] = useState<string>('');
   const [productId, setProductId] = useState<string>('');
   const [lotId, setLotId] = useState<string>('');
   const [lotNumber, setLotNumber] = useState<string>('');
@@ -136,6 +191,9 @@ export function OdooRepairFormSheet({
   const [uom, setUom] = useState<string>('Unit');
   const [priority, setPriority] = useState<RepairPriority>('normal');
   const [underWarranty, setUnderWarranty] = useState<boolean>(false);
+  const [warrantyExpiryDate, setWarrantyExpiryDate] = useState<string>('');
+  const [invoiceMethod, setInvoiceMethod] = useState<RepairInvoiceMethod>('after_repair');
+  const [pricelistId, setPricelistId] = useState<string>('');
   const [scheduledDate, setScheduledDate] = useState<string>(todayIso());
   const [tags, setTags] = useState<string>('');
   const [responsibleUserId, setResponsibleUserId] = useState<string>('');
@@ -147,12 +205,32 @@ export function OdooRepairFormSheet({
   const [recycleLocation, setRecycleLocation] = useState<string>('WH-SHI/Repair-Recycle');
   const [diagnosis, setDiagnosis] = useState<string>('');
   const [internalNotes, setInternalNotes] = useState<string>('');
+  const [quotationNotes, setQuotationNotes] = useState<string>('');
   const [lines, setLines] = useState<RepairOrderLineRow[]>([]);
+  const [operations, setOperations] = useState<RepairOrderOperationRow[]>([]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setShowPrintMenu(false);
+      }
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+        setShowActionMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   useEffect(() => {
     setFormError(null);
+    setShowPrintMenu(false);
+    setShowActionMenu(false);
     if (isNew) {
+      setDescription('');
       setPartnerId('');
+      setDeliveryAddress('');
+      setInvoiceAddress('');
       setProductId('');
       setLotId('');
       setLotNumber('');
@@ -161,6 +239,9 @@ export function OdooRepairFormSheet({
       setUom('Unit');
       setPriority('normal');
       setUnderWarranty(false);
+      setWarrantyExpiryDate('');
+      setInvoiceMethod('none');
+      setPricelistId('');
       setScheduledDate(todayIso());
       setTags('');
       setResponsibleUserId(currentUserId ? String(currentUserId) : '');
@@ -172,12 +253,17 @@ export function OdooRepairFormSheet({
       setRecycleLocation(settings?.repairDefaultRecycleLocation || 'WH-SHI/Repair-Recycle');
       setDiagnosis('');
       setInternalNotes('');
+      setQuotationNotes('');
       setLines([]);
+      setOperations([]);
       setActiveTab('parts');
       return;
     }
     if (detail) {
+      setDescription(detail.description || '');
       setPartnerId(detail.partnerId ? String(detail.partnerId) : '');
+      setDeliveryAddress(detail.deliveryAddress || '');
+      setInvoiceAddress(detail.invoiceAddress || '');
       setProductId(String(detail.productId));
       setLotId(detail.lotId ? String(detail.lotId) : '');
       setLotNumber(detail.lotNumber || '');
@@ -186,6 +272,9 @@ export function OdooRepairFormSheet({
       setUom(detail.uom || 'Unit');
       setPriority(detail.priority || 'normal');
       setUnderWarranty(Boolean(detail.underWarranty));
+      setWarrantyExpiryDate(detail.warrantyExpiryDate || '');
+      setInvoiceMethod((detail.invoiceMethod as RepairInvoiceMethod) || 'none');
+      setPricelistId(detail.pricelistId ? String(detail.pricelistId) : '');
       setScheduledDate(detail.scheduledDate || todayIso());
       setTags(detail.tags || '');
       setResponsibleUserId(detail.responsibleUserId ? String(detail.responsibleUserId) : '');
@@ -197,12 +286,27 @@ export function OdooRepairFormSheet({
       setRecycleLocation(detail.recycleLocation || 'WH-SHI/Repair-Recycle');
       setDiagnosis(detail.diagnosis || '');
       setInternalNotes(detail.internalNotes || '');
+      setQuotationNotes(detail.quotationNotes || '');
       setLines(detail.lines || []);
+      setOperations(detail.operations || []);
     }
   }, [isNew, detail, settings, currentUserId]);
 
-  const currentState: RepairState = isNew ? 'draft' : (detail?.state ?? 'draft');
-  const isEditable = (isNew || currentState === 'draft') && permissions.canCreate;
+  const currentState: RepairState = isNew ? 'quotation' : normalizeRepairUiState(detail?.state);
+  const isEditable = (isNew || currentState === 'quotation') && permissions.canCreate;
+
+  const taxes = lookups.taxes ?? [];
+  const pricelists = lookups.pricelists ?? [];
+
+  const effectiveWarranty = useMemo(
+    () =>
+      computeClientWarrantyActive({
+        warrantyExpiryDate,
+        scheduledDate,
+        underWarranty,
+      }),
+    [warrantyExpiryDate, scheduledDate, underWarranty]
+  );
 
   const selectedProduct = useMemo(
     () => lookups.products.find((p) => String(p.id) === productId) ?? null,
@@ -213,6 +317,11 @@ export function OdooRepairFormSheet({
     if (!productId) return [];
     return lookups.lots.filter((l) => String(l.productId) === productId);
   }, [lookups.lots, productId]);
+
+  const getTaxInfo = (taxId: number | null | undefined) => {
+    if (!taxId) return null;
+    return taxes.find((tx) => tx.id === taxId) ?? null;
+  };
 
   const getLotAvailable = (lot: RepairLookupsPayload['lots'][number]): number =>
     Math.max(0, Number(lot.qtyOnHand || 0) - Number(lot.qtyReserved || 0));
@@ -257,24 +366,78 @@ export function OdooRepairFormSheet({
       .filter((s) => s.neededQty > s.availableQty + 0.0001);
   }, [detail?.shortages, isEditable, lines, lookups.lots, lookups.products]);
 
-  const totalPartsEstimate = useMemo(() => {
-    if (underWarranty) return 0;
-    return lines
-      .filter((l) => l.lineType === 'add')
-      .reduce((sum, l) => sum + Math.round(Number(l.qtyDemand || 0) * Number(l.unitPrice || 0)), 0);
-  }, [lines, underWarranty]);
+  const totals = useMemo(() => {
+    let untaxed = 0;
+    let tax = 0;
+    let total = 0;
+    for (const l of lines) {
+      if (l.lineType !== 'add') continue;
+      const tx = getTaxInfo(l.taxId);
+      const calc = computeClientLineAmounts({
+        qty: Number(l.qtyDemand || 0),
+        unitPrice: Number(l.unitPrice || 0),
+        taxRate: tx ? Number(tx.rate) : Number(l.taxRate || 0),
+        priceInclude: tx ? Boolean(tx.priceInclude) : Boolean(l.taxPriceInclude),
+        underWarranty: effectiveWarranty,
+      });
+      untaxed += calc.subtotal;
+      tax += calc.tax;
+      total += calc.total;
+    }
+    for (const op of operations) {
+      const tx = getTaxInfo(op.taxId);
+      const calc = computeClientLineAmounts({
+        qty: Number(op.qty || 0),
+        unitPrice: Number(op.unitPrice || 0),
+        taxRate: tx ? Number(tx.rate) : Number(op.taxRate || 0),
+        priceInclude: tx ? Boolean(tx.priceInclude) : Boolean(op.taxPriceInclude),
+        underWarranty: effectiveWarranty,
+      });
+      untaxed += calc.subtotal;
+      tax += calc.tax;
+      total += calc.total;
+    }
+    return {
+      untaxed: Math.round(untaxed * 100) / 100,
+      tax: Math.round(tax * 100) / 100,
+      total: Math.round(total * 100) / 100,
+    };
+  }, [lines, operations, taxes, effectiveWarranty]);
 
-  const handleToggleWarranty = (checked: boolean) => {
-    setUnderWarranty(checked);
-    if (checked) {
-      setLines((prev) => prev.map((l) => ({ ...l, unitPrice: 0 })));
-    } else {
-      setLines((prev) =>
-        prev.map((l) => {
-          const prod = lookups.products.find((p) => p.id === l.productId);
-          return { ...l, unitPrice: l.unitPrice > 0 ? l.unitPrice : (prod?.salePrice ?? 0) };
-        })
-      );
+  const linkedInvoices = detail?.invoices ?? [];
+  const hasConfirmedQuotation = Boolean(
+    detail?.quotationSo &&
+      ['confirmed', 'locked', 'delivered', 'delivered_unlocked', 'invoiced', 'invoiced_unlocked'].includes(
+        detail.quotationSo.state
+      )
+  );
+  const hasActiveInvoice = linkedInvoices.some((inv) => inv.state !== 'cancelled');
+  const isBeforeRepairBlocked = Boolean(
+    !isNew &&
+      currentState === 'quotation' &&
+      invoiceMethod === 'before_repair' &&
+      !effectiveWarranty &&
+      totals.total > 0.001 &&
+      !hasConfirmedQuotation &&
+      !hasActiveInvoice
+  );
+
+  const canDelete = Boolean(
+    !isNew &&
+      currentState === 'quotation' &&
+      permissions.canCancel &&
+      !detail?.quotationSoId &&
+      linkedInvoices.length === 0 &&
+      !detail?.qcInspectionId &&
+      (detail?.stockMoves?.length ?? 0) === 0
+  );
+
+  const handlePartnerChange = (nextPartnerId: string) => {
+    setPartnerId(nextPartnerId);
+    const partner = lookups.partners.find((p) => String(p.id) === nextPartnerId);
+    if (partner?.address) {
+      if (!deliveryAddress.trim()) setDeliveryAddress(partner.address);
+      if (!invoiceAddress.trim()) setInvoiceAddress(partner.address);
     }
   };
 
@@ -299,6 +462,17 @@ export function OdooRepairFormSheet({
     }
   };
 
+  const defaultDestForType = (lt: RepairLineType): string => {
+    if (lt === 'remove') return removedLocation;
+    if (lt === 'recycle') return recycleLocation;
+    return productDestLocation;
+  };
+
+  const defaultSrcForType = (lt: RepairLineType): string => {
+    if (lt === 'add') return partsSrcLocation;
+    return productSrcLocation;
+  };
+
   const handleAddPartLine = () => {
     const firstProd = lookups.products[0];
     setLines((prev) => [
@@ -308,6 +482,7 @@ export function OdooRepairFormSheet({
         productId: firstProd?.id ?? 0,
         productName: firstProd?.name ?? null,
         productSku: firstProd?.sku ?? null,
+        description: firstProd?.name ?? null,
         lotId: null,
         lotNumber: null,
         expiryDate: null,
@@ -316,7 +491,8 @@ export function OdooRepairFormSheet({
         srcLocation: partsSrcLocation,
         destLocation: productDestLocation,
         unitCost: firstProd?.unitCost ?? 0,
-        unitPrice: underWarranty ? 0 : (firstProd?.salePrice ?? 0),
+        unitPrice: effectiveWarranty ? 0 : (firstProd?.salePrice ?? 0),
+        taxId: firstProd?.defaultSalesTaxId ?? null,
         notes: null,
       },
     ]);
@@ -327,7 +503,10 @@ export function OdooRepairFormSheet({
       prev.map((line, i) => {
         if (i !== index) return line;
         const next = { ...line, ...patch };
-        if (underWarranty) next.unitPrice = 0;
+        if (patch.lineType && patch.lineType !== line.lineType) {
+          next.srcLocation = defaultSrcForType(patch.lineType);
+          next.destLocation = defaultDestForType(patch.lineType);
+        }
         return next;
       })
     );
@@ -335,6 +514,34 @@ export function OdooRepairFormSheet({
 
   const handleRemoveLine = (index: number) => {
     setLines((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleAddOperation = () => {
+    const serviceProd =
+      lookups.products.find((p) => p.productType === 'service') ?? lookups.products[0];
+    setOperations((prev) => [
+      ...prev,
+      {
+        productId: serviceProd?.id ?? 0,
+        productName: serviceProd?.name ?? null,
+        productSku: serviceProd?.sku ?? null,
+        description: serviceProd?.name ?? null,
+        qty: 1,
+        uom: serviceProd?.uom || 'Unit',
+        unitPrice: effectiveWarranty ? 0 : (serviceProd?.salePrice ?? 0),
+        taxId: serviceProd?.defaultSalesTaxId ?? null,
+      },
+    ]);
+  };
+
+  const handleUpdateOperation = (index: number, patch: Partial<RepairOrderOperationRow>) => {
+    setOperations((prev) =>
+      prev.map((op, i) => (i === index ? { ...op, ...patch } : op))
+    );
+  };
+
+  const handleRemoveOperation = (index: number) => {
+    setOperations((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSaveClick = async () => {
@@ -359,18 +566,36 @@ export function OdooRepairFormSheet({
       .map((l) => ({
         lineType: l.lineType,
         productId: l.productId,
+        description: l.description?.trim() || null,
         lotId: l.lotId || null,
         lotNumber: l.lotNumber || null,
         expiryDate: l.expiryDate || null,
         qtyDemand: Math.max(0.001, Number(l.qtyDemand || 1)),
         uom: l.uom || 'Unit',
+        srcLocation: l.srcLocation?.trim() || defaultSrcForType(l.lineType),
+        destLocation: l.destLocation?.trim() || defaultDestForType(l.lineType),
         unitCost: Math.max(0, Math.round(Number(l.unitCost || 0))),
-        unitPrice: underWarranty ? 0 : Math.max(0, Math.round(Number(l.unitPrice || 0))),
-        notes: l.notes || null,
+        unitPrice: effectiveWarranty ? 0 : Math.max(0, Number(l.unitPrice || 0)),
+        taxId: l.taxId || null,
+        notes: l.notes?.trim() || null,
+      }));
+
+    const validOperations = operations
+      .filter((op) => op.productId > 0)
+      .map((op) => ({
+        productId: op.productId,
+        description: op.description?.trim() || null,
+        qty: Math.max(0.001, Number(op.qty || 1)),
+        uom: op.uom || 'Unit',
+        unitPrice: effectiveWarranty ? 0 : Math.max(0, Number(op.unitPrice || 0)),
+        taxId: op.taxId || null,
       }));
 
     await onSave({
+      description: description.trim() || null,
       partnerId: partnerId ? Number(partnerId) : null,
+      deliveryAddress: deliveryAddress.trim() || null,
+      invoiceAddress: invoiceAddress.trim() || null,
       productId: parsedProdId,
       lotId: lotId ? Number(lotId) : null,
       lotNumber: lotNumber.trim() || null,
@@ -378,7 +603,10 @@ export function OdooRepairFormSheet({
       qty: parsedQty,
       uom: uom.trim() || 'Unit',
       priority,
-      underWarranty,
+      underWarranty: effectiveWarranty,
+      warrantyExpiryDate: warrantyExpiryDate.trim() || null,
+      invoiceMethod,
+      pricelistId: pricelistId ? Number(pricelistId) : null,
       scheduledDate: scheduledDate || todayIso(),
       tags: tags.trim() || null,
       responsibleUserId: responsibleUserId ? Number(responsibleUserId) : null,
@@ -391,11 +619,17 @@ export function OdooRepairFormSheet({
       recycleLocation,
       diagnosis: diagnosis.trim() || null,
       internalNotes: internalNotes.trim() || null,
+      quotationNotes: quotationNotes.trim() || null,
       lines: validLines,
+      operations: validOperations,
     });
   };
 
   const handleConfirmClick = () => {
+    if (isBeforeRepairBlocked) {
+      setFormError(t('repair.notice.beforeRepairBlocked'));
+      return;
+    }
     if (clientShortages.length > 0) {
       setShowShortageModal(true);
       return;
@@ -409,10 +643,10 @@ export function OdooRepairFormSheet({
   if (loading && !isNew) {
     return (
       <div className="p-6 space-y-4 animate-pulse motion-reduce:animate-none" aria-busy="true">
-        <div className="h-10 w-72 bg-slate-200 dark:bg-slate-800 rounded" />
+        <div className="h-10 w-80 bg-slate-200 dark:bg-slate-800 rounded" />
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-5">
-          <div className="h-[520px] bg-slate-200/80 dark:bg-slate-800/80 rounded-md" />
-          <div className="h-[420px] bg-slate-200/70 dark:bg-slate-800/70 rounded-md" />
+          <div className="h-[560px] bg-slate-200/80 dark:bg-slate-800/80 rounded-md" />
+          <div className="h-[440px] bg-slate-200/70 dark:bg-slate-800/70 rounded-md" />
         </div>
       </div>
     );
@@ -445,12 +679,13 @@ export function OdooRepairFormSheet({
             </button>
           )}
 
-          {!isNew && currentState === 'draft' && permissions.canConfirm && (
+          {!isNew && currentState === 'quotation' && permissions.canConfirm && (
             <button
               type="button"
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || isBeforeRepairBlocked}
+              title={isBeforeRepairBlocked ? t('repair.notice.beforeRepairBlocked') : undefined}
               onClick={handleConfirmClick}
-              className="px-3 py-1.5 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+              className="px-3 py-1.5 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 text-white inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {busyAction === 'confirm' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
               <span>{t('repair.action.confirm')}</span>
@@ -481,69 +716,126 @@ export function OdooRepairFormSheet({
             </button>
           )}
 
-          {!isNew && !detail?.quotationSoId && currentState !== 'cancel' && permissions.canCreateQuotation && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onAction('create_quotation')}
-              className="px-3 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-60"
-            >
-              {busyAction === 'create_quotation' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShoppingCart className="w-3.5 h-3.5" />}
-              <span>{t('repair.action.createQuotation')}</span>
-            </button>
-          )}
-
+          {/* Print Dropdown */}
           {!isNew && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onPrintPdf()}
-              className="px-3 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-60"
-            >
-              {busyAction === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
-              <span>{t('repair.action.printPdf')}</span>
-            </button>
+            <div className="relative" ref={printMenuRef}>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => setShowPrintMenu((v) => !v)}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {busyAction === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                <span>{t('repair.action.print')}</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+              {showPrintMenu && (
+                <div className="absolute left-0 mt-1 w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg py-1 z-30 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPrintMenu(false);
+                      void onPrintPdf();
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{t('repair.action.printPdf')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
-          {!isNew && ['draft', 'confirmed', 'under_repair'].includes(currentState) && permissions.canCancel && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onAction('cancel')}
-              className="px-2.5 py-1.5 text-xs font-medium rounded border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 disabled:opacity-60"
-            >
-              <XCircle className="w-3.5 h-3.5" />
-              <span>{t('repair.action.cancel')}</span>
-            </button>
+          {/* Action Dropdown */}
+          {!isNew && (
+            <div className="relative" ref={actionMenuRef}>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => setShowActionMenu((v) => !v)}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span>{t('repair.action.menu')}</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+              {showActionMenu && (
+                <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg py-1 z-30 text-xs">
+                  {!detail?.quotationSoId && currentState !== 'cancel' && permissions.canCreateQuotation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        void onAction('create_quotation');
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>{t('repair.action.createQuotation')}</span>
+                    </button>
+                  )}
+                  {currentState !== 'cancel' && permissions.canCreateQuotation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        void onAction('create_invoice');
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>{t('repair.action.createInvoice')}</span>
+                    </button>
+                  )}
+                  {currentState === 'cancel' && permissions.canCancel && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        void onAction('set_to_quotation');
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 inline-flex items-center gap-2"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                      <span>{t('repair.action.setToQuotation')}</span>
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowActionMenu(false);
+                        void onDelete();
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 inline-flex items-center gap-2 border-t border-slate-100 dark:border-slate-700 mt-1 pt-2"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{t('common.delete')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
-          {!isNew && currentState === 'cancel' && permissions.canCancel && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onAction('set_to_draft')}
-              className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 disabled:opacity-60"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{t('repair.action.setToDraft')}</span>
-            </button>
-          )}
-
-          {!isNew && ['draft', 'cancel'].includes(currentState) && permissions.canCancel && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onDelete()}
-              className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 disabled:opacity-60"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{t('common.delete')}</span>
-            </button>
-          )}
+          {!isNew &&
+            ['quotation', 'confirmed', 'under_repair', 'to_be_invoiced'].includes(currentState) &&
+            permissions.canCancel && (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void onAction('cancel')}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 disabled:opacity-60"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>{t('repair.action.cancel')}</span>
+              </button>
+            )}
         </div>
 
         {/* Odoo Status Pipeline */}
-        <div className="flex items-center gap-1" aria-label={t('repair.col.status')}>
+        <div className="flex flex-wrap items-center gap-1" aria-label={t('repair.col.status')}>
           {currentState === 'cancel' ? (
             <span className={`px-2.5 py-1 text-[11px] font-semibold rounded border ${getRepairStateBadgeClass('cancel')}`}>
               {t('repair.state.cancel')}
@@ -555,7 +847,7 @@ export function OdooRepairFormSheet({
               return (
                 <div key={st} className="flex items-center gap-1">
                   <span
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded border transition-colors ${
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap ${
                       active
                         ? 'text-white border-transparent shadow-xs'
                         : passed
@@ -593,6 +885,17 @@ export function OdooRepairFormSheet({
                   <span>{t('repair.smart.saleOrder')}</span>
                 </button>
               )}
+              {linkedInvoices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowInvoicesModal(true)}
+                  className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs inline-flex items-center gap-2 text-slate-800 dark:text-slate-100"
+                >
+                  <Receipt className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span className="font-semibold tabular-nums">{linkedInvoices.length}</span>
+                  <span>{t('repair.smart.invoices')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowMovesModal(true)}
@@ -621,6 +924,13 @@ export function OdooRepairFormSheet({
               </div>
             )}
 
+            {isBeforeRepairBlocked && (
+              <div className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{t('repair.notice.beforeRepairBlocked')}</span>
+              </div>
+            )}
+
             {!permissions.isPhysicalCompany && (
               <div className="rounded border border-amber-200 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -630,7 +940,7 @@ export function OdooRepairFormSheet({
 
             {/* Header Title */}
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   {t('repair.form.subtitle')}
                 </div>
@@ -638,7 +948,7 @@ export function OdooRepairFormSheet({
                   {isNew ? t('repair.form.newNumber') : detail?.repairNumber}
                 </h1>
               </div>
-              {underWarranty && (
+              {effectiveWarranty && (
                 <span className="px-2.5 py-1 rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>{t('repair.field.warrantyBadge')}</span>
@@ -646,28 +956,25 @@ export function OdooRepairFormSheet({
               )}
             </div>
 
-            {/* Form Fields */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4 text-xs">
-              <div className="space-y-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    {t('repair.field.partner')}
-                  </label>
-                  <select
-                    disabled={!isEditable}
-                    value={partnerId}
-                    onChange={(e) => setPartnerId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
-                  >
-                    <option value="">{t('repair.ph.selectPartner')}</option>
-                    {lookups.partners.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            {/* Repair Description */}
+            <div className="text-xs">
+              <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                {t('repair.field.description')}
+              </label>
+              <input
+                type="text"
+                disabled={!isEditable}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t('repair.ph.description')}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+              />
+            </div>
 
+            {/* Two-Column Odoo Form Header */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4 text-xs">
+              {/* Left Column */}
+              <div className="space-y-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
                     {t('repair.field.product')} *
@@ -736,20 +1043,88 @@ export function OdooRepairFormSheet({
                   </select>
                 </div>
 
-                <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    {t('repair.field.partner')}
+                  </label>
+                  <select
                     disabled={!isEditable}
-                    checked={underWarranty}
-                    onChange={(e) => handleToggleWarranty(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600"
+                    value={partnerId}
+                    onChange={(e) => handlePartnerChange(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+                  >
+                    <option value="">{t('repair.ph.selectPartner')}</option>
+                    {lookups.partners.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    {t('repair.field.deliveryAddress')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!isEditable}
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    placeholder={t('repair.ph.address')}
+                    className="w-full px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70 resize-y"
                   />
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {t('repair.field.underWarranty')}
-                  </span>
-                </label>
+                </div>
+
+                {/* Sale Order & Return links */}
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.saleOrder')}
+                    </label>
+                    {detail?.quotationSo || detail?.sourceSo ? (
+                      <button
+                        type="button"
+                        onClick={() => linkedSoId && onJumpToSalesOrder?.(linkedSoId)}
+                        className="w-full text-left px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 font-mono text-emerald-700 dark:text-emerald-400 hover:underline truncate"
+                      >
+                        {detail.quotationSo?.orderNumber || detail.sourceSo?.orderNumber}
+                      </button>
+                    ) : (
+                      <div className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 text-slate-400">
+                        -
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.return')}
+                    </label>
+                    <select
+                      disabled={!isEditable}
+                      value={sourceCustomerDoId}
+                      onChange={(e) => setSourceCustomerDoId(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono disabled:opacity-70"
+                    >
+                      <option value="">{t('repair.ph.none')}</option>
+                      {lookups.customerDos.map((d) => (
+                        <option key={d.id} value={String(d.id)}>
+                          {d.suratJalanNumber}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {detail?.sourceReject && (
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    <span className="font-semibold">{t('repair.field.sourceReject')}: </span>
+                    <span className="font-mono">{detail.sourceReject.rejectNumber}</span>
+                  </div>
+                )}
               </div>
 
+              {/* Right Column */}
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -799,127 +1174,215 @@ export function OdooRepairFormSheet({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    {t('repair.field.tags')}
-                  </label>
-                  <input
-                    type="text"
-                    disabled={!isEditable}
-                    value={tags}
-                    onChange={(e) => setTags(e.target.value)}
-                    placeholder={t('repair.ph.tags')}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    {t('repair.field.sourceCustomerDo')}
-                  </label>
-                  <select
-                    disabled={!isEditable}
-                    value={sourceCustomerDoId}
-                    onChange={(e) => setSourceCustomerDoId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono disabled:opacity-70"
-                  >
-                    <option value="">{t('repair.ph.none')}</option>
-                    {lookups.customerDos.map((d) => (
-                      <option key={d.id} value={String(d.id)}>
-                        {d.suratJalanNumber}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {detail?.sourceReject && (
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                    <span className="font-semibold">{t('repair.field.sourceReject')}: </span>
-                    <span className="font-mono">{detail.sourceReject.rejectNumber}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Auto-filled Locations */}
-            <div className="border-t border-slate-200 dark:border-slate-700 pt-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
-                {t('repair.section.locations')}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                {[
-                  { label: t('repair.loc.parts'), val: partsSrcLocation, set: setPartsSrcLocation },
-                  { label: t('repair.loc.src'), val: productSrcLocation, set: setProductSrcLocation },
-                  { label: t('repair.loc.dest'), val: productDestLocation, set: setProductDestLocation },
-                  { label: t('repair.loc.removed'), val: removedLocation, set: setRemovedLocation },
-                  { label: t('repair.loc.recycle'), val: recycleLocation, set: setRecycleLocation },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      {item.label}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.location')}
                     </label>
                     <input
                       type="text"
                       disabled={!isEditable}
-                      value={item.val}
-                      onChange={(e) => item.set(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-[11px] font-mono border border-slate-300 dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-75"
+                      value={productDestLocation}
+                      onChange={(e) => setProductDestLocation(e.target.value)}
+                      className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
                     />
                   </div>
-                ))}
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.company')}
+                    </label>
+                    <div className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 truncate">
+                      {companyName || '-'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.warrantyExpiration')}
+                    </label>
+                    <input
+                      type="date"
+                      disabled={!isEditable}
+                      value={warrantyExpiryDate}
+                      onChange={(e) => setWarrantyExpiryDate(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono disabled:opacity-70"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.invoiceMethod')}
+                    </label>
+                    <select
+                      disabled={!isEditable}
+                      value={invoiceMethod}
+                      onChange={(e) => setInvoiceMethod(e.target.value as RepairInvoiceMethod)}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+                    >
+                      <option value="none">{t('repair.invoiceMethod.none')}</option>
+                      <option value="before_repair">{t('repair.invoiceMethod.before_repair')}</option>
+                      <option value="after_repair">{t('repair.invoiceMethod.after_repair')}</option>
+                    </select>
+                  </div>
+                </div>
+
+                {!warrantyExpiryDate && (
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      disabled={!isEditable}
+                      checked={underWarranty}
+                      onChange={(e) => setUnderWarranty(e.target.checked)}
+                      className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600"
+                    />
+                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      {t('repair.field.underWarranty')}
+                    </span>
+                  </label>
+                )}
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    {t('repair.field.invoiceAddress')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!isEditable}
+                    value={invoiceAddress}
+                    onChange={(e) => setInvoiceAddress(e.target.value)}
+                    placeholder={t('repair.ph.address')}
+                    className="w-full px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70 resize-y"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.pricelist')}
+                    </label>
+                    <select
+                      disabled={!isEditable}
+                      value={pricelistId}
+                      onChange={(e) => setPricelistId(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+                    >
+                      <option value="">{t('repair.ph.none')}</option>
+                      {pricelists.map((pl) => (
+                        <option key={pl.id} value={String(pl.id)}>
+                          {pl.name} ({pl.currencyCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {t('repair.field.tags')}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isEditable}
+                      value={tags}
+                      onChange={(e) => setTags(e.target.value)}
+                      placeholder={t('repair.ph.tags')}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
               </div>
+            </div>
+
+            {/* Collapsible Warehouse Locations */}
+            <div className="border-t border-slate-200 dark:border-slate-700 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowExtraLocations((v) => !v)}
+                className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 inline-flex items-center gap-1"
+              >
+                <span>{t('repair.section.locations')}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showExtraLocations ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {showExtraLocations && (
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                  {[
+                    { label: t('repair.loc.parts'), val: partsSrcLocation, set: setPartsSrcLocation },
+                    { label: t('repair.loc.src'), val: productSrcLocation, set: setProductSrcLocation },
+                    { label: t('repair.loc.dest'), val: productDestLocation, set: setProductDestLocation },
+                    { label: t('repair.loc.removed'), val: removedLocation, set: setRemovedLocation },
+                    { label: t('repair.loc.recycle'), val: recycleLocation, set: setRecycleLocation },
+                  ].map((item) => (
+                    <div key={item.label}>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        {item.label}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!isEditable}
+                        value={item.val}
+                        onChange={(e) => item.set(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-[11px] font-mono border border-slate-300 dark:border-slate-600 rounded bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-75"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Tabs */}
             <div className="border-t border-slate-200 dark:border-slate-700 pt-4">
-              <div className="flex items-center gap-4 border-b border-slate-200 dark:border-slate-700 mb-4">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('parts')}
-                  className={`pb-2 text-xs font-semibold border-b-2 transition-colors ${
-                    activeTab === 'parts'
-                      ? 'text-slate-900 dark:text-slate-100'
-                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                  }`}
-                  style={activeTab === 'parts' ? { borderColor: accentColor } : undefined}
-                >
-                  {t('repair.tab.parts')} ({lines.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('notes')}
-                  className={`pb-2 text-xs font-semibold border-b-2 transition-colors ${
-                    activeTab === 'notes'
-                      ? 'text-slate-900 dark:text-slate-100'
-                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                  }`}
-                  style={activeTab === 'notes' ? { borderColor: accentColor } : undefined}
-                >
-                  {t('repair.tab.notes')}
-                </button>
+              <div className="flex flex-wrap items-center gap-4 border-b border-slate-200 dark:border-slate-700 mb-4">
+                {(
+                  [
+                    { key: 'parts', label: `${t('repair.tab.parts')} (${lines.length})` },
+                    { key: 'operations', label: `${t('repair.tab.operations')} (${operations.length})` },
+                    { key: 'notes', label: t('repair.tab.notes') },
+                    { key: 'quotation_notes', label: t('repair.tab.quotationNotes') },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`pb-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                      activeTab === tab.key
+                        ? 'text-slate-900 dark:text-slate-100'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                    }`}
+                    style={activeTab === tab.key ? { borderColor: accentColor } : undefined}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
+              {/* Tab: Parts */}
               {activeTab === 'parts' && (
                 <div className="space-y-3">
                   <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded">
                     <table className="w-full text-xs text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                          <th className="py-2 px-2.5 w-28">{t('repair.parts.type')}</th>
-                          <th className="py-2 px-2.5 min-w-[180px]">{t('repair.parts.product')}</th>
-                          <th className="py-2 px-2.5 min-w-[160px]">{t('repair.parts.lot')}</th>
-                          <th className="py-2 px-2.5 w-24 text-right">{t('repair.parts.qty')}</th>
-                          <th className="py-2 px-2.5 w-28 text-center">{t('repair.parts.avail')}</th>
-                          <th className="py-2 px-2.5 w-28 text-right">{t('repair.parts.price')}</th>
-                          <th className="py-2 px-2.5 w-28 text-right">{t('repair.parts.subtotal')}</th>
-                          {isEditable && <th className="py-2 px-2 w-10" />}
+                          <th className="py-2 px-2 w-24">{t('repair.parts.type')}</th>
+                          <th className="py-2 px-2 min-w-[160px]">{t('repair.parts.product')}</th>
+                          <th className="py-2 px-2 min-w-[140px]">{t('repair.parts.description')}</th>
+                          <th className="py-2 px-2 min-w-[130px]">{t('repair.parts.lot')}</th>
+                          <th className="py-2 px-2 min-w-[115px]">{t('repair.parts.srcLocation')}</th>
+                          <th className="py-2 px-2 min-w-[115px]">{t('repair.parts.destLocation')}</th>
+                          <th className="py-2 px-2 w-20 text-right">{t('repair.parts.qty')}</th>
+                          <th className="py-2 px-2 w-16">{t('repair.field.uom')}</th>
+                          <th className="py-2 px-2 w-24 text-right">{t('repair.parts.price')}</th>
+                          <th className="py-2 px-2 min-w-[100px]">{t('repair.parts.taxes')}</th>
+                          <th className="py-2 px-2 w-24 text-right">{t('repair.parts.subtotal')}</th>
+                          {isEditable && <th className="py-2 px-1.5 w-8" />}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {lines.length === 0 && (
                           <tr>
                             <td
-                              colSpan={isEditable ? 8 : 7}
+                              colSpan={isEditable ? 12 : 11}
                               className="py-6 text-center text-slate-500 dark:text-slate-400"
                             >
                               {t('repair.parts.empty')}
@@ -931,25 +1394,31 @@ export function OdooRepairFormSheet({
                           const availQty = getLineAvailability(line);
                           const needQty = Number(line.qtyDemand || 0);
                           const isShort = line.lineType === 'add' && needQty > availQty + 0.0001;
-                          const unitPrice =
-                            line.lineType === 'add' ? (underWarranty ? 0 : Number(line.unitPrice || 0)) : 0;
+                          const tx = getTaxInfo(line.taxId);
+                          const calc = computeClientLineAmounts({
+                            qty: needQty,
+                            unitPrice: Number(line.unitPrice || 0),
+                            taxRate: tx ? Number(tx.rate) : Number(line.taxRate || 0),
+                            priceInclude: tx ? Boolean(tx.priceInclude) : Boolean(line.taxPriceInclude),
+                            underWarranty: effectiveWarranty,
+                          });
                           return (
                             <tr key={line.id ?? `new-${idx}`} className="align-top">
-                              <td className="py-2 px-2">
+                              <td className="py-2 px-1.5">
                                 <select
                                   disabled={!isEditable}
                                   value={line.lineType}
                                   onChange={(e) =>
                                     handleUpdateLine(idx, { lineType: e.target.value as RepairLineType })
                                   }
-                                  className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 >
                                   <option value="add">{t('repair.lineType.add')}</option>
                                   <option value="remove">{t('repair.lineType.remove')}</option>
                                   <option value="recycle">{t('repair.lineType.recycle')}</option>
                                 </select>
                               </td>
-                              <td className="py-2 px-2">
+                              <td className="py-2 px-1.5 space-y-1">
                                 <select
                                   disabled={!isEditable}
                                   value={line.productId || ''}
@@ -960,14 +1429,16 @@ export function OdooRepairFormSheet({
                                       productId: pid,
                                       productName: prod?.name ?? null,
                                       productSku: prod?.sku ?? null,
+                                      description: prod?.name ?? null,
                                       uom: prod?.uom || 'Unit',
                                       lotId: null,
                                       lotNumber: null,
                                       unitCost: prod?.unitCost ?? 0,
-                                      unitPrice: underWarranty ? 0 : (prod?.salePrice ?? 0),
+                                      unitPrice: effectiveWarranty ? 0 : (prod?.salePrice ?? 0),
+                                      taxId: prod?.defaultSalesTaxId ?? null,
                                     });
                                   }}
-                                  className="w-full px-2 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 >
                                   <option value="">{t('repair.ph.selectProduct')}</option>
                                   {lookups.products.map((p) => (
@@ -976,8 +1447,32 @@ export function OdooRepairFormSheet({
                                     </option>
                                   ))}
                                 </select>
+                                {line.lineType === 'add' ? (
+                                  <span
+                                    className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded border font-mono ${
+                                      isShort
+                                        ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-700'
+                                        : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-700'
+                                    }`}
+                                  >
+                                    {t('repair.parts.avail')}: {formatQty(availQty)}
+                                  </span>
+                                ) : (
+                                  <span className="inline-block text-[10px] text-slate-400">
+                                    {t('repair.parts.nonSellableOut')}
+                                  </span>
+                                )}
                               </td>
-                              <td className="py-2 px-2">
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={line.description ?? ''}
+                                  onChange={(e) => handleUpdateLine(idx, { description: e.target.value })}
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
                                 <select
                                   disabled={!isEditable || !line.productId}
                                   value={line.lotId ?? ''}
@@ -990,7 +1485,7 @@ export function OdooRepairFormSheet({
                                       expiryDate: found?.expiryDate ?? null,
                                     });
                                   }}
-                                  className="w-full px-2 py-1 font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  className="w-full px-1.5 py-1 font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 >
                                   <option value="">{t('repair.ph.autoOrManual')}</option>
                                   {partLots.map((l) => (
@@ -1000,7 +1495,25 @@ export function OdooRepairFormSheet({
                                   ))}
                                 </select>
                               </td>
-                              <td className="py-2 px-2">
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={line.srcLocation ?? defaultSrcForType(line.lineType)}
+                                  onChange={(e) => handleUpdateLine(idx, { srcLocation: e.target.value })}
+                                  className="w-full px-1.5 py-1 font-mono text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={line.destLocation ?? defaultDestForType(line.lineType)}
+                                  onChange={(e) => handleUpdateLine(idx, { destLocation: e.target.value })}
+                                  className="w-full px-1.5 py-1 font-mono text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
                                 <input
                                   type="number"
                                   min="0.001"
@@ -1008,40 +1521,59 @@ export function OdooRepairFormSheet({
                                   disabled={!isEditable}
                                   value={line.qtyDemand}
                                   onChange={(e) => handleUpdateLine(idx, { qtyDemand: e.target.value })}
-                                  className="w-full px-2 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                  className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 />
                               </td>
-                              <td className="py-2 px-2 text-center">
-                                {line.lineType === 'add' ? (
-                                  <span
-                                    className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded border font-mono ${
-                                      isShort
-                                        ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-700'
-                                        : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-700'
-                                    }`}
-                                  >
-                                    {formatQty(availQty)}
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] text-slate-400">
-                                    {t('repair.parts.nonSellableOut')}
-                                  </span>
-                                )}
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={line.uom}
+                                  onChange={(e) => handleUpdateLine(idx, { uom: e.target.value })}
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
                               </td>
-                              <td className="py-2 px-2">
+                              <td className="py-2 px-1.5">
                                 <input
                                   type="number"
                                   min="0"
-                                  disabled={!isEditable || underWarranty || line.lineType !== 'add'}
-                                  value={unitPrice}
-                                  onChange={(e) =>
-                                    handleUpdateLine(idx, { unitPrice: Math.max(0, Number(e.target.value || 0)) })
+                                  disabled={!isEditable || effectiveWarranty || line.lineType !== 'add'}
+                                  value={
+                                    line.lineType === 'add'
+                                      ? effectiveWarranty
+                                        ? 0
+                                        : Number(line.unitPrice || 0)
+                                      : 0
                                   }
-                                  className="w-full px-2 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                                  onChange={(e) =>
+                                    handleUpdateLine(idx, {
+                                      unitPrice: Math.max(0, Number(e.target.value || 0)),
+                                    })
+                                  }
+                                  className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                                 />
                               </td>
-                              <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-100">
-                                {line.lineType === 'add' ? formatIDR(Math.round(needQty * unitPrice)) : '-'}
+                              <td className="py-2 px-1.5">
+                                <select
+                                  disabled={!isEditable || line.lineType !== 'add'}
+                                  value={line.taxId ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateLine(idx, {
+                                      taxId: e.target.value ? Number(e.target.value) : null,
+                                    })
+                                  }
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                                >
+                                  <option value="">{t('repair.ph.noTax')}</option>
+                                  {taxes.map((taxItem) => (
+                                    <option key={taxItem.id} value={taxItem.id}>
+                                      {taxItem.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                {line.lineType === 'add' ? formatIDR(calc.subtotal) : '-'}
                               </td>
                               {isEditable && (
                                 <td className="py-2 px-1 text-center">
@@ -1061,27 +1593,182 @@ export function OdooRepairFormSheet({
                       </tbody>
                     </table>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    {isEditable ? (
-                      <button
-                        type="button"
-                        onClick={handleAddPartLine}
-                        className="px-3 py-1.5 text-xs font-medium rounded border border-dashed border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{t('repair.parts.addLine')}</span>
-                      </button>
-                    ) : (
-                      <div />
-                    )}
-                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 font-mono tabular-nums">
-                      {t('repair.parts.totalEstimate')}: {formatIDR(totalPartsEstimate)}
-                    </div>
-                  </div>
+                  {isEditable && (
+                    <button
+                      type="button"
+                      onClick={handleAddPartLine}
+                      className="px-3 py-1.5 text-xs font-medium rounded border border-dashed border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t('repair.parts.addLine')}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
+              {/* Tab: Operations */}
+              {activeTab === 'operations' && (
+                <div className="space-y-3">
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          <th className="py-2 px-2 min-w-[190px]">{t('repair.parts.product')}</th>
+                          <th className="py-2 px-2 min-w-[180px]">{t('repair.parts.description')}</th>
+                          <th className="py-2 px-2 w-24 text-right">{t('repair.parts.qty')}</th>
+                          <th className="py-2 px-2 w-20">{t('repair.field.uom')}</th>
+                          <th className="py-2 px-2 w-28 text-right">{t('repair.parts.price')}</th>
+                          <th className="py-2 px-2 min-w-[120px]">{t('repair.parts.taxes')}</th>
+                          <th className="py-2 px-2 w-28 text-right">{t('repair.parts.subtotal')}</th>
+                          {isEditable && <th className="py-2 px-1.5 w-8" />}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {operations.length === 0 && (
+                          <tr>
+                            <td
+                              colSpan={isEditable ? 8 : 7}
+                              className="py-6 text-center text-slate-500 dark:text-slate-400"
+                            >
+                              {t('repair.ops.empty')}
+                            </td>
+                          </tr>
+                        )}
+                        {operations.map((op, idx) => {
+                          const tx = getTaxInfo(op.taxId);
+                          const calc = computeClientLineAmounts({
+                            qty: Number(op.qty || 0),
+                            unitPrice: Number(op.unitPrice || 0),
+                            taxRate: tx ? Number(tx.rate) : Number(op.taxRate || 0),
+                            priceInclude: tx ? Boolean(tx.priceInclude) : Boolean(op.taxPriceInclude),
+                            underWarranty: effectiveWarranty,
+                          });
+                          return (
+                            <tr key={op.id ?? `op-${idx}`} className="align-top">
+                              <td className="py-2 px-1.5">
+                                <select
+                                  disabled={!isEditable}
+                                  value={op.productId || ''}
+                                  onChange={(e) => {
+                                    const pid = Number(e.target.value);
+                                    const prod = lookups.products.find((p) => p.id === pid);
+                                    handleUpdateOperation(idx, {
+                                      productId: pid,
+                                      productName: prod?.name ?? null,
+                                      productSku: prod?.sku ?? null,
+                                      description: prod?.name ?? null,
+                                      uom: prod?.uom || 'Unit',
+                                      unitPrice: effectiveWarranty ? 0 : (prod?.salePrice ?? 0),
+                                      taxId: prod?.defaultSalesTaxId ?? null,
+                                    });
+                                  }}
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="">{t('repair.ph.selectProduct')}</option>
+                                  {lookups.products.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      [{p.sku}] {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={op.description ?? ''}
+                                  onChange={(e) => handleUpdateOperation(idx, { description: e.target.value })}
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="number"
+                                  min="0.001"
+                                  step="0.001"
+                                  disabled={!isEditable}
+                                  value={op.qty}
+                                  onChange={(e) => handleUpdateOperation(idx, { qty: e.target.value })}
+                                  className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!isEditable}
+                                  value={op.uom}
+                                  onChange={(e) => handleUpdateOperation(idx, { uom: e.target.value })}
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  disabled={!isEditable || effectiveWarranty}
+                                  value={effectiveWarranty ? 0 : Number(op.unitPrice || 0)}
+                                  onChange={(e) =>
+                                    handleUpdateOperation(idx, {
+                                      unitPrice: Math.max(0, Number(e.target.value || 0)),
+                                    })
+                                  }
+                                  className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                                />
+                              </td>
+                              <td className="py-2 px-1.5">
+                                <select
+                                  disabled={!isEditable}
+                                  value={op.taxId ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateOperation(idx, {
+                                      taxId: e.target.value ? Number(e.target.value) : null,
+                                    })
+                                  }
+                                  className="w-full px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="">{t('repair.ph.noTax')}</option>
+                                  {taxes.map((taxItem) => (
+                                    <option key={taxItem.id} value={taxItem.id}>
+                                      {taxItem.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                {formatIDR(calc.subtotal)}
+                              </td>
+                              {isEditable && (
+                                <td className="py-2 px-1 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveOperation(idx)}
+                                    className="p-1 text-slate-400 hover:text-rose-600"
+                                    aria-label={t('common.delete')}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {isEditable && (
+                    <button
+                      type="button"
+                      onClick={handleAddOperation}
+                      className="px-3 py-1.5 text-xs font-medium rounded border border-dashed border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t('repair.ops.addLine')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Tab: Repair Notes */}
               {activeTab === 'notes' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                   <div>
@@ -1112,6 +1799,41 @@ export function OdooRepairFormSheet({
                   </div>
                 </div>
               )}
+
+              {/* Tab: Quotation Notes */}
+              {activeTab === 'quotation_notes' && (
+                <div className="text-xs">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    {t('repair.field.quotationNotes')}
+                  </label>
+                  <textarea
+                    rows={5}
+                    disabled={!isEditable}
+                    value={quotationNotes}
+                    onChange={(e) => setQuotationNotes(e.target.value)}
+                    placeholder={t('repair.ph.quotationNotes')}
+                    className="w-full p-2.5 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-70"
+                  />
+                </div>
+              )}
+
+              {/* Footer Totals: Untaxed / Taxes / Total */}
+              <div className="mt-5 flex justify-end">
+                <div className="w-full max-w-xs border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                    <span>{t('repair.total.untaxed')}</span>
+                    <span className="font-mono tabular-nums">{formatIDR(totals.untaxed)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                    <span>{t('repair.total.taxes')}</span>
+                    <span className="font-mono tabular-nums">{formatIDR(totals.tax)}</span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    <span>{t('repair.total.total')}</span>
+                    <span className="font-mono tabular-nums">{formatIDR(totals.total)}</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1179,7 +1901,7 @@ export function OdooRepairFormSheet({
         </div>
       )}
 
-      {/* Stock Moves Smart Button Modal */}
+      {/* Stock Moves Modal */}
       {showMovesModal && detail && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
@@ -1231,6 +1953,53 @@ export function OdooRepairFormSheet({
                   </tbody>
                 </table>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Linked Invoices Modal */}
+      {showInvoicesModal && detail && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowInvoicesModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                <Receipt className="w-4 h-4 text-indigo-600" />
+                <span>
+                  {t('repair.smart.invoices')} — {detail.repairNumber}
+                </span>
+              </div>
+              <button type="button" onClick={() => setShowInvoicesModal(false)} aria-label={t('common.close')}>
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 text-left">
+                    <th className="py-1.5 px-2">{t('repair.col.ref')}</th>
+                    <th className="py-1.5 px-2">{t('repair.col.status')}</th>
+                    <th className="py-1.5 px-2 text-right">{t('repair.col.total')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {linkedInvoices.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="py-1.5 px-2 font-mono font-semibold">{inv.invoiceNumber}</td>
+                      <td className="py-1.5 px-2 uppercase text-[10px]">{inv.state}</td>
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                        {formatIDR(Number(inv.amount || 0))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

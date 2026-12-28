@@ -269,6 +269,26 @@ export function computeSoDeliveryAndInvoiceStatuses(
   return { deliveryStatus, invoiceStatus, nextState };
 }
 
+export function isRepairOrderFullyInvoiced(
+  soLines: Array<{
+    sourceRepairOrderId?: number | null;
+    qtyOrdered: number | string | null;
+    qtyInvoiced: number | string | null;
+  }>,
+  repairOrderId: number
+): boolean {
+  const roLines = soLines.filter(
+    (l) => Number(l.sourceRepairOrderId) === Number(repairOrderId)
+  );
+  if (roLines.length === 0) return false;
+  return roLines.every((l) => {
+    const ordered = Number(l.qtyOrdered || 0);
+    const invoiced = Number(l.qtyInvoiced || 0);
+    if (ordered <= 0.001) return true;
+    return invoiced >= ordered - 0.001;
+  });
+}
+
 export async function syncSalesOrderDeliveryAndInvoiceStatuses(
   tx: DbTx,
   soId: number
@@ -2921,7 +2941,8 @@ export async function postStep6Invoice(
 
     if (posted.salesOrderId) {
       await recomputeSoInvoicedAndSyncStatus(tx, posted.salesOrderId);
-      // Auto-complete linked Repair Orders waiting in 'to_be_invoiced' once SO invoice is posted
+      // Auto-complete linked Repair Orders waiting in 'to_be_invoiced' ONLY when all SO lines
+      // originating from that RO (sales_order_lines.source_repair_order_id = RO.id) are fully invoiced.
       const waitingRos = await tx
         .select()
         .from(repairOrders)
@@ -2932,15 +2953,32 @@ export async function postStep6Invoice(
           )
         )
         .for('update');
-      for (const ro of waitingRos) {
-        await tx
-          .update(repairOrders)
-          .set({
-            state: 'done',
-            completedAt: ro.completedAt ?? new Date(),
-            updatedAt: new Date(),
+      if (waitingRos.length > 0) {
+        const soLineRowsForRo = await tx
+          .select({
+            sourceRepairOrderId: salesOrderLines.sourceRepairOrderId,
+            qtyOrdered: salesOrderLines.qtyOrdered,
+            qtyInvoiced: salesOrderLines.qtyInvoiced,
           })
-          .where(eq(repairOrders.id, ro.id));
+          .from(salesOrderLines)
+          .where(
+            and(
+              eq(salesOrderLines.salesOrderId, posted.salesOrderId),
+              eq(salesOrderLines.lineType, 'product')
+            )
+          );
+        for (const ro of waitingRos) {
+          if (!isRepairOrderFullyInvoiced(soLineRowsForRo, ro.id)) {
+            continue;
+          }
+          await tx
+            .update(repairOrders)
+            .set({
+              state: 'done',
+              completedAt: ro.completedAt ?? new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(repairOrders.id, ro.id));
         await tx.insert(repairMessages).values({
           companyId: ro.companyId,
           repairOrderId: ro.id,
@@ -2960,8 +2998,9 @@ export async function postStep6Invoice(
           action: 'repair_invoiced_done',
           entityType: 'repair_order',
           entityId: ro.id,
-          summary: `Repair Order ${ro.repairNumber} otomatis selesai setelah Invoice ${posted.invoiceNumber} diposting.`,
+          summary: `Repair Order ${ro.repairNumber} otomatis selesai setelah seluruh baris SO tertagih penuh (Invoice ${posted.invoiceNumber}).`,
         });
+        }
       }
     }
 

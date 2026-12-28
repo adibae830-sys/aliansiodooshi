@@ -31,7 +31,11 @@ import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
 import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { UserAccessManagementPanel } from './UserAccessManagementPanel';
-import { getRepairPermissions, type RepairSettingsPayload } from './repair/repairTypes';
+import {
+  getRepairPermissions,
+  type RepairPricelistRow,
+  type RepairSettingsPayload,
+} from './repair/repairTypes';
 import { useI18n } from '../../lib/i18n';
 import { translateApiError } from '../../lib/apiErrors';
 import { SkeletonTable } from '../ui/Skeleton';
@@ -186,6 +190,16 @@ interface OdooSettingsViewProps {
     repairDefaultRemovedLocation: string;
     repairDefaultRecycleLocation: string;
   }) => Promise<RepairSettingsPayload>;
+  onFetchRepairPricelists?: () => Promise<RepairPricelistRow[]>;
+  onCreateRepairPricelist?: (payload: {
+    name: string;
+    currencyCode: string;
+    isActive: boolean;
+  }) => Promise<RepairPricelistRow>;
+  onUpdateRepairPricelist?: (
+    id: number,
+    payload: { name: string; currencyCode: string; isActive: boolean }
+  ) => Promise<RepairPricelistRow>;
 }
 
 const THEME_PRESETS = [
@@ -725,6 +739,9 @@ function OdooSettingsViewInner({
   onResetPersonalPreferences,
   onFetchRepairSettings,
   onSaveRepairSettings,
+  onFetchRepairPricelists,
+  onCreateRepairPricelist,
+  onUpdateRepairPricelist,
 }: OdooSettingsViewProps) {
   const settingsSave = useSettingsSave();
   const s = data.appSettings;
@@ -1309,6 +1326,115 @@ function OdooSettingsViewInner({
         }
       : null
   );
+
+  // Minimal Repair Pricelists management (edits go through SettingsSaveProvider; create stays in form)
+  const [pricelistBaseline, setPricelistBaseline] = useState<RepairPricelistRow[]>([]);
+  const [pricelistDrafts, setPricelistDrafts] = useState<RepairPricelistRow[]>([]);
+  const [pricelistLoaded, setPricelistLoaded] = useState(false);
+  const [loadingPricelists, setLoadingPricelists] = useState(false);
+  const [pricelistError, setPricelistError] = useState<string | null>(null);
+  const [newPricelistName, setNewPricelistName] = useState('');
+  const [newPricelistCurrency, setNewPricelistCurrency] = useState('IDR');
+  const [creatingPricelist, setCreatingPricelist] = useState(false);
+
+  const loadRepairPricelists = useCallback(async () => {
+    if (!onFetchRepairPricelists || !canConfigureRepair) return;
+    setLoadingPricelists(true);
+    setPricelistError(null);
+    try {
+      const rows = await onFetchRepairPricelists();
+      const safe = Array.isArray(rows) ? rows : [];
+      setPricelistBaseline(safe);
+      setPricelistDrafts(safe.map((r) => ({ ...r })));
+      setPricelistLoaded(true);
+    } catch (err) {
+      setPricelistError(translateApiError(err, t, t('repair.pricelist.loadFailed')));
+    } finally {
+      setLoadingPricelists(false);
+    }
+  }, [onFetchRepairPricelists, canConfigureRepair, t]);
+
+  useEffect(() => {
+    setPricelistBaseline([]);
+    setPricelistDrafts([]);
+    setPricelistLoaded(false);
+    setPricelistError(null);
+  }, [activeCompany?.id]);
+
+  useEffect(() => {
+    if (effectiveSubMenu === 'repair' && canConfigureRepair && !pricelistLoaded && !loadingPricelists) {
+      void loadRepairPricelists();
+    }
+  }, [effectiveSubMenu, canConfigureRepair, pricelistLoaded, loadingPricelists, loadRepairPricelists]);
+
+  const changedPricelists = useMemo(() => {
+    return pricelistDrafts.filter((draft) => {
+      const orig = pricelistBaseline.find((b) => b.id === draft.id);
+      if (!orig) return false;
+      return (
+        draft.name.trim() !== orig.name.trim() ||
+        draft.currencyCode.trim().toUpperCase() !== orig.currencyCode.trim().toUpperCase() ||
+        Boolean(draft.isActive) !== Boolean(orig.isActive)
+      );
+    });
+  }, [pricelistBaseline, pricelistDrafts]);
+
+  useRegisterSettingsSection(
+    canConfigureRepair && onUpdateRepairPricelist
+      ? {
+          id: 'repairPricelists',
+          label: t('repair.pricelist.sectionLabel'),
+          subMenus: ['repair'],
+          isDirty: changedPricelists.length > 0,
+          save: async () => {
+            const updatedMap = new Map<number, RepairPricelistRow>();
+            for (const row of changedPricelists) {
+              const saved = await onUpdateRepairPricelist(row.id, {
+                name: row.name.trim(),
+                currencyCode: row.currencyCode.trim().toUpperCase() || 'IDR',
+                isActive: Boolean(row.isActive),
+              });
+              updatedMap.set(saved.id, saved);
+            }
+            const next = pricelistDrafts.map((r) => updatedMap.get(r.id) ?? r);
+            setPricelistBaseline(next);
+            setPricelistDrafts(next.map((r) => ({ ...r })));
+            setPricelistError(null);
+          },
+          discard: () => {
+            setPricelistDrafts(pricelistBaseline.map((r) => ({ ...r })));
+            setPricelistError(null);
+          },
+        }
+      : null
+  );
+
+  const handleCreatePricelist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateRepairPricelist) return;
+    const cleanName = newPricelistName.trim();
+    if (!cleanName) {
+      setPricelistError(t('err.repair.pricelistNameRequired'));
+      return;
+    }
+    setCreatingPricelist(true);
+    setPricelistError(null);
+    try {
+      const created = await onCreateRepairPricelist({
+        name: cleanName,
+        currencyCode: newPricelistCurrency.trim().toUpperCase() || 'IDR',
+        isActive: true,
+      });
+      setPricelistBaseline((prev) => [...prev, created]);
+      setPricelistDrafts((prev) => [...prev, { ...created }]);
+      setNewPricelistName('');
+      setNewPricelistCurrency('IDR');
+    } catch (err) {
+      setPricelistError(translateApiError(err, t, t('repair.pricelist.loadFailed')));
+    } finally {
+      setCreatingPricelist(false);
+    }
+  };
 
   const changedSequences = useMemo(() => {
     if (!isAdmin || !onUpdateCompanySequence) return [];
@@ -3409,6 +3535,153 @@ function OdooSettingsViewInner({
                       </div>
                     </>
                   ) : null}
+                </div>
+              </div>
+
+              {/* Minimal Pricelists Card (edits save via SettingsSaveProvider; new rows via compact form) */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded w-full min-w-0">
+                <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t('repair.pricelist.title')}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {t('repair.pricelist.subtitle')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadRepairPricelists()}
+                    disabled={loadingPricelists}
+                    className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${loadingPricelists ? 'animate-spin' : ''}`}
+                    />
+                    {t('repair.settings.reload')}
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-4">
+                  {pricelistError && (
+                    <div className="px-4 py-3 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300">
+                      {pricelistError}
+                    </div>
+                  )}
+
+                  {onCreateRepairPricelist && (
+                    <form
+                      onSubmit={(e) => void handleCreatePricelist(e)}
+                      className="flex flex-wrap items-end gap-2 pb-4 border-b border-slate-200 dark:border-slate-700"
+                    >
+                      <div className="flex-1 min-w-[200px] space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          {t('repair.pricelist.name')}
+                        </label>
+                        <input
+                          type="text"
+                          value={newPricelistName}
+                          onChange={(e) => setNewPricelistName(e.target.value)}
+                          placeholder={t('repair.pricelist.namePh')}
+                          className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div className="w-24 space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          {t('repair.pricelist.currency')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={8}
+                          value={newPricelistCurrency}
+                          onChange={(e) => setNewPricelistCurrency(e.target.value.toUpperCase())}
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={creatingPricelist || !newPricelistName.trim()}
+                        className="px-3 py-1.5 text-xs font-semibold rounded text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t('repair.pricelist.addBtn')}</span>
+                      </button>
+                    </form>
+                  )}
+
+                  {loadingPricelists && pricelistDrafts.length === 0 ? (
+                    <SkeletonTable rows={3} cols={3} />
+                  ) : pricelistDrafts.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                      {t('repair.pricelist.empty')}
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                            <th className="py-2 px-3">{t('repair.pricelist.name')}</th>
+                            <th className="py-2 px-3 w-28">{t('repair.pricelist.currency')}</th>
+                            <th className="py-2 px-3 w-28 text-center">{t('repair.pricelist.active')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {pricelistDrafts.map((pl) => (
+                            <tr key={pl.id}>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="text"
+                                  value={pl.name}
+                                  onChange={(e) =>
+                                    setPricelistDrafts((prev) =>
+                                      prev.map((item) =>
+                                        item.id === pl.id ? { ...item, name: e.target.value } : item
+                                      )
+                                    )
+                                  }
+                                  className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="text"
+                                  maxLength={8}
+                                  value={pl.currencyCode}
+                                  onChange={(e) =>
+                                    setPricelistDrafts((prev) =>
+                                      prev.map((item) =>
+                                        item.id === pl.id
+                                          ? { ...item, currencyCode: e.target.value.toUpperCase() }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="w-full px-2 py-1 font-mono rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                />
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(pl.isActive)}
+                                  onChange={(e) =>
+                                    setPricelistDrafts((prev) =>
+                                      prev.map((item) =>
+                                        item.id === pl.id
+                                          ? { ...item, isActive: e.target.checked }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
