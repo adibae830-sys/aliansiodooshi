@@ -10,6 +10,7 @@ const EXTERNAL_DOCUMENT_TYPES = new Set<string>([
   'vendor_bill',
   'payment_receipt',
   'shipping_label',
+  'repair_order',
 ]);
 
 export function isExternalDocumentType(docType: string): boolean {

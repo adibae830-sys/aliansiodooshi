@@ -2268,6 +2268,7 @@ export const repairOrders = pgTable('repair_orders', {
   }),
   diagnosis: text('diagnosis'),
   internalNotes: text('internal_notes'),
+  tags: text('tags'),
   externalSource: text('external_source'),
   externalId: text('external_id'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {

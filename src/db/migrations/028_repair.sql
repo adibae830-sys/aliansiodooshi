@@ -93,12 +93,16 @@ CREATE TABLE IF NOT EXISTS repair_orders (
   qc_inspection_id INTEGER REFERENCES qc_inspections(id) ON DELETE SET NULL,
   diagnosis TEXT,
   internal_notes TEXT,
+  tags TEXT,
   external_source TEXT,
   external_id TEXT,
   created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
+
+ALTER TABLE repair_orders
+  ADD COLUMN IF NOT EXISTS tags TEXT;
 
 DO $$
 BEGIN

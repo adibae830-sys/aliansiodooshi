@@ -14,6 +14,7 @@ export type OdooAppKey =
   | 'purchase'
   | 'invoicing'
   | 'expenses'
+  | 'repair'
   | 'contacts'
   | 'settings';
 
@@ -123,6 +124,17 @@ function AppIconSvg({ appKey }: { appKey: OdooAppKey }) {
           <path d="M27 23v6M24.5 26h5" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" />
         </svg>
       );
+    case 'repair':
+      return (
+        <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
+          <rect x="6" y="6" width="28" height="28" rx="6" fill="#0F766E" />
+          <path
+            d="M25.6 13.4a5.2 5.2 0 0 0-6.8 6.8L12.6 26.4a2 2 0 0 0 2.8 2.8l6.2-6.2a5.2 5.2 0 0 0 6.8-6.8l-3 3-2.8-2.8 3-3z"
+            fill="#FFFFFF"
+          />
+          <circle cx="14.2" cy="27.6" r="1.2" fill="#F59E0B" />
+        </svg>
+      );
     case 'contacts':
       return (
         <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
@@ -164,6 +176,7 @@ export function OdooAppSwitcher({
     { key: 'inventory', label: t('app.inventory', 'Inventaris') },
     { key: 'manufacturing', label: t('app.manufacturing', 'Manufaktur') },
     { key: 'quality', label: t('app.quality', 'Kualitas') },
+    { key: 'repair', label: t('app.repair', 'Repair') },
     { key: 'shopfloor', label: t('app.shopfloor', 'Shop Floor') },
     { key: 'contacts', label: t('app.contacts', 'Kontak') },
     { key: 'settings', label: t('app.settings', 'Pengaturan') },
@@ -230,6 +243,7 @@ export function OdooAppSwitcher({
       if (!hasUserPermission) return false;
       if (a.key === 'dashboard') return showDashboard;
       if (a.key === 'expenses') return !visibleKeys.includes('__expenses_off');
+      if (a.key === 'repair') return !visibleKeys.includes('__repair_off');
       return a.key === 'settings' || visibleKeys.includes(a.key);
     })
     .map((a) => ({

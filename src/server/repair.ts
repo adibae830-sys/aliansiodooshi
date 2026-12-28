@@ -43,13 +43,14 @@ export type RepairState = (typeof REPAIR_STATES)[number];
 export const REPAIR_LINE_TYPES = ['add', 'remove', 'recycle'] as const;
 export type RepairLineType = (typeof REPAIR_LINE_TYPES)[number];
 
-export type RepairAction = 'confirm' | 'start' | 'end' | 'cancel';
+export type RepairAction = 'confirm' | 'start' | 'end' | 'cancel' | 'set_to_draft';
 
 export const REPAIR_STATE_TRANSITIONS: Record<RepairAction, { from: RepairState[]; to: RepairState }> = {
   confirm: { from: ['draft'], to: 'confirmed' },
   start: { from: ['confirmed'], to: 'under_repair' },
   end: { from: ['under_repair'], to: 'done' },
   cancel: { from: ['draft', 'confirmed', 'under_repair'], to: 'cancel' },
+  set_to_draft: { from: ['cancel'], to: 'draft' },
 };
 
 export function canTransitionRepairState(
@@ -540,6 +541,7 @@ export function createRepairRouter(): Router {
             qty: repairOrders.qty,
             uom: repairOrders.uom,
             scheduledDate: repairOrders.scheduledDate,
+            tags: repairOrders.tags,
             sourceSoId: repairOrders.sourceSoId,
             quotationSoId: repairOrders.quotationSoId,
             sourceCustomerDoId: repairOrders.sourceCustomerDoId,
@@ -557,9 +559,198 @@ export function createRepairRouter(): Router {
           .where(and(...conditions))
           .orderBy(desc(repairOrders.id));
 
-        return res.json(rows);
+        const roIds = rows.map((r) => r.id);
+        const addLines =
+          roIds.length > 0
+            ? await db
+                .select({
+                  repairOrderId: repairOrderLines.repairOrderId,
+                  productId: repairOrderLines.productId,
+                  lotId: repairOrderLines.lotId,
+                  qtyDemand: repairOrderLines.qtyDemand,
+                  unitPrice: repairOrderLines.unitPrice,
+                })
+                .from(repairOrderLines)
+                .where(
+                  and(
+                    inArray(repairOrderLines.repairOrderId, roIds),
+                    eq(repairOrderLines.lineType, 'add')
+                  )
+                )
+            : [];
+
+        const addProdIds = Array.from(new Set(addLines.map((l) => l.productId)));
+        const availLots =
+          addProdIds.length > 0
+            ? await db
+                .select({
+                  id: stockLots.id,
+                  companyId: stockLots.companyId,
+                  productId: stockLots.productId,
+                  qtyOnHand: stockLots.qtyOnHand,
+                  qtyReserved: stockLots.qtyReserved,
+                  stockStatus: stockLots.stockStatus,
+                })
+                .from(stockLots)
+                .where(
+                  and(
+                    inArray(stockLots.companyId, scopeIds),
+                    inArray(stockLots.productId, addProdIds)
+                  )
+                )
+            : [];
+
+        const lotAvailById = new Map<number, number>();
+        const lotAvailByProd = new Map<string, number>();
+        for (const lot of availLots) {
+          if (lot.stockStatus === 'rejected' || lot.stockStatus === 'quarantine') continue;
+          const avail = Math.max(0, Number(lot.qtyOnHand || 0) - Number(lot.qtyReserved || 0));
+          lotAvailById.set(lot.id, avail);
+          const pk = `${lot.companyId}:${lot.productId}`;
+          lotAvailByProd.set(pk, (lotAvailByProd.get(pk) ?? 0) + avail);
+        }
+
+        const linesByRo = new Map<number, typeof addLines>();
+        for (const l of addLines) {
+          const arr = linesByRo.get(l.repairOrderId) ?? [];
+          arr.push(l);
+          linesByRo.set(l.repairOrderId, arr);
+        }
+
+        const enriched = rows.map((r) => {
+          const rLines = linesByRo.get(r.id) ?? [];
+          let partsAvailability: 'none' | 'available' | 'partial' | 'not_available' = 'none';
+          if (r.state === 'done') {
+            partsAvailability = rLines.length > 0 ? 'available' : 'none';
+          } else if (rLines.length > 0) {
+            let okCount = 0;
+            for (const l of rLines) {
+              const need = Number(l.qtyDemand || 0);
+              const avail = l.lotId
+                ? (lotAvailById.get(l.lotId) ?? 0)
+                : (lotAvailByProd.get(`${r.companyId}:${l.productId}`) ?? 0);
+              if (avail >= need - 0.0001) okCount += 1;
+            }
+            partsAvailability =
+              okCount === rLines.length
+                ? 'available'
+                : okCount > 0
+                  ? 'partial'
+                  : 'not_available';
+          }
+          const totalPartsAmount = rLines.reduce((sum, l) => {
+            const price = r.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
+            return sum + Math.round(Number(l.qtyDemand || 0) * price);
+          }, 0);
+          return {
+            ...r,
+            partsAvailability,
+            partsCount: rLines.length,
+            totalPartsAmount,
+          };
+        });
+
+        return res.json(enriched);
       } catch (error) {
         return handleRepairError(res, error, 'Gagal memuat daftar Repair Order.', 'err.repair.fetchFailed');
+      }
+    })
+  );
+
+  router.get(
+    '/lookups',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('repair', 'view'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const companyId = req.activeCompanyId!;
+        const scopeIds =
+          req.selectedCompanyIds && req.selectedCompanyIds.length > 0
+            ? req.selectedCompanyIds
+            : [companyId];
+
+        const [productRows, partnerRows, lotRows, rejectRows, doRows, userRows] = await Promise.all([
+          db
+            .select({
+              id: products.id,
+              sku: products.sku,
+              name: products.name,
+              uom: products.uom,
+              unitCost: products.unitCost,
+              salePrice: products.salePrice,
+              requiresLot: products.requiresLot,
+              productType: products.productType,
+            })
+            .from(products)
+            .where(or(inArray(products.companyId, scopeIds), eq(products.isShared, true)))
+            .orderBy(asc(products.name)),
+          db
+            .select({
+              id: partners.id,
+              name: partners.name,
+              partnerType: partners.partnerType,
+            })
+            .from(partners)
+            .orderBy(asc(partners.name)),
+          db
+            .select({
+              id: stockLots.id,
+              productId: stockLots.productId,
+              lotNumber: stockLots.lotNumber,
+              expiryDate: stockLots.expiryDate,
+              warehouseLocation: stockLots.warehouseLocation,
+              stockStatus: stockLots.stockStatus,
+              qtyOnHand: stockLots.qtyOnHand,
+              qtyReserved: stockLots.qtyReserved,
+            })
+            .from(stockLots)
+            .where(eq(stockLots.companyId, companyId))
+            .orderBy(asc(stockLots.lotNumber)),
+          db
+            .select({
+              id: rejectRecords.id,
+              rejectNumber: rejectRecords.rejectNumber,
+              productId: rejectRecords.productId,
+              lotId: rejectRecords.lotId,
+              qtyRemaining: rejectRecords.qtyRemaining,
+              locationCode: rejectRecords.locationCode,
+              reason: rejectRecords.reason,
+              status: rejectRecords.status,
+            })
+            .from(rejectRecords)
+            .where(eq(rejectRecords.companyId, companyId))
+            .orderBy(desc(rejectRecords.id))
+            .limit(100),
+          db
+            .select({
+              id: customerDeliveryOrders.id,
+              suratJalanNumber: customerDeliveryOrders.suratJalanNumber,
+              customerId: customerDeliveryOrders.customerId,
+            })
+            .from(customerDeliveryOrders)
+            .orderBy(desc(customerDeliveryOrders.id))
+            .limit(100),
+          db
+            .select({
+              id: users.id,
+              displayName: users.displayName,
+              email: users.email,
+            })
+            .from(users)
+            .orderBy(asc(users.displayName)),
+        ]);
+
+        return res.json({
+          products: productRows,
+          partners: partnerRows,
+          lots: lotRows,
+          rejects: rejectRows,
+          customerDos: doRows,
+          users: userRows,
+        });
+      } catch (error) {
+        return handleRepairError(res, error, 'Gagal memuat referensi Repair.', 'err.repair.fetchFailed');
       }
     })
   );
@@ -590,7 +781,13 @@ export function createRepairRouter(): Router {
         }
 
         const [product] = await db
-          .select({ id: products.id, sku: products.sku, name: products.name, uom: products.uom })
+          .select({
+            id: products.id,
+            sku: products.sku,
+            name: products.name,
+            uom: products.uom,
+            requiresLot: products.requiresLot,
+          })
           .from(products)
           .where(eq(products.id, header.productId))
           .limit(1);
@@ -627,6 +824,50 @@ export function createRepairRouter(): Router {
           .leftJoin(products, eq(repairOrderLines.productId, products.id))
           .where(eq(repairOrderLines.repairOrderId, header.id))
           .orderBy(asc(repairOrderLines.id));
+
+        const lineProdIds = Array.from(new Set(lines.map((l) => l.productId)));
+        const availLots =
+          lineProdIds.length > 0
+            ? await db
+                .select({
+                  id: stockLots.id,
+                  productId: stockLots.productId,
+                  qtyOnHand: stockLots.qtyOnHand,
+                  qtyReserved: stockLots.qtyReserved,
+                  stockStatus: stockLots.stockStatus,
+                })
+                .from(stockLots)
+                .where(
+                  and(
+                    eq(stockLots.companyId, header.companyId),
+                    inArray(stockLots.productId, lineProdIds)
+                  )
+                )
+            : [];
+        const lotAvailById = new Map<number, number>();
+        const lotAvailByProd = new Map<number, number>();
+        for (const lot of availLots) {
+          if (lot.stockStatus === 'rejected' || lot.stockStatus === 'quarantine') continue;
+          const avail = Math.max(0, Number(lot.qtyOnHand || 0) - Number(lot.qtyReserved || 0));
+          lotAvailById.set(lot.id, avail);
+          lotAvailByProd.set(lot.productId, (lotAvailByProd.get(lot.productId) ?? 0) + avail);
+        }
+
+        const enrichedLines = lines.map((l) => {
+          const availableQty = l.lotId
+            ? (lotAvailById.get(l.lotId) ?? 0)
+            : (lotAvailByProd.get(l.productId) ?? 0);
+          return { ...l, availableQty };
+        });
+        const shortages = enrichedLines
+          .filter((l) => l.lineType === 'add' && l.availableQty < Number(l.qtyDemand || 0) - 0.0001)
+          .map((l) => ({
+            lineId: l.id,
+            productId: l.productId,
+            productName: l.productName || `#${l.productId}`,
+            neededQty: Number(l.qtyDemand || 0),
+            availableQty: l.availableQty,
+          }));
 
         const messages = await db
           .select({
@@ -671,6 +912,25 @@ export function createRepairRouter(): Router {
               .limit(1)
           : [null];
 
+        const [sourceCustomerDo] = header.sourceCustomerDoId
+          ? await db
+              .select({
+                id: customerDeliveryOrders.id,
+                suratJalanNumber: customerDeliveryOrders.suratJalanNumber,
+              })
+              .from(customerDeliveryOrders)
+              .where(eq(customerDeliveryOrders.id, header.sourceCustomerDoId))
+              .limit(1)
+          : [null];
+
+        const [sourceReject] = header.sourceRejectId
+          ? await db
+              .select({ id: rejectRecords.id, rejectNumber: rejectRecords.rejectNumber })
+              .from(rejectRecords)
+              .where(eq(rejectRecords.id, header.sourceRejectId))
+              .limit(1)
+          : [null];
+
         const [qcInspection] = header.qcInspectionId
           ? await db
               .select({
@@ -688,11 +948,14 @@ export function createRepairRouter(): Router {
           ...header,
           product,
           partner,
-          lines,
+          lines: enrichedLines,
+          shortages,
           messages,
           stockMoves: moves,
           sourceSo,
           quotationSo,
+          sourceCustomerDo,
+          sourceReject,
           qcInspection,
         });
       } catch (error) {
@@ -856,6 +1119,7 @@ export function createRepairRouter(): Router {
               scheduledDate,
               diagnosis: typeof body.diagnosis === 'string' ? body.diagnosis.trim() || null : null,
               internalNotes: typeof body.internalNotes === 'string' ? body.internalNotes.trim() || null : null,
+              tags: typeof body.tags === 'string' ? body.tags.trim() || null : null,
               createdByUserId: actorUserId,
             })
             .returning();
@@ -1083,6 +1347,7 @@ export function createRepairRouter(): Router {
               scheduledDate: typeof body.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.scheduledDate.trim()) ? body.scheduledDate.trim() : existing.scheduledDate,
               diagnosis: body.diagnosis !== undefined ? (typeof body.diagnosis === 'string' ? body.diagnosis.trim() || null : null) : existing.diagnosis,
               internalNotes: body.internalNotes !== undefined ? (typeof body.internalNotes === 'string' ? body.internalNotes.trim() || null : null) : existing.internalNotes,
+              tags: body.tags !== undefined ? (typeof body.tags === 'string' ? body.tags.trim() || null : null) : existing.tags,
               responsibleUserId: body.responsibleUserId !== undefined ? parsePositiveInt(body.responsibleUserId) : existing.responsibleUserId,
               sourceCustomerDoId: body.sourceCustomerDoId !== undefined ? parsePositiveInt(body.sourceCustomerDoId) : existing.sourceCustomerDoId,
               updatedAt: new Date(),
@@ -1767,6 +2032,66 @@ export function createRepairRouter(): Router {
         return res.json(updated);
       } catch (error) {
         return handleRepairError(res, error, 'Gagal membatalkan Repair Order.');
+      }
+    })
+  );
+
+  // Set to Draft: cancel -> draft
+  router.post(
+    '/:id/set-to-draft',
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission('repair', 'cancel'),
+    withCompanyContext(async (req: AuthRequest, res: Response) => {
+      try {
+        const companyId = req.activeCompanyId!;
+        const actorUserId = req.dbUser!.id;
+        const id = parsePositiveInt(req.params.id);
+        if (!id) {
+          throw appError('err.repair.invalidId', undefined, 'ID Repair Order tidak valid.', { status: 400 });
+        }
+
+        const updated = await db.transaction(async (tx) => {
+          const [ro] = await tx
+            .select()
+            .from(repairOrders)
+            .where(and(eq(repairOrders.id, id), eq(repairOrders.companyId, companyId)))
+            .for('update')
+            .limit(1);
+          if (!ro) {
+            throw appError('err.repair.notFound', undefined, 'Repair Order tidak ditemukan.', { status: 404 });
+          }
+          const transition = canTransitionRepairState(ro.state, 'set_to_draft');
+          if (!transition.ok) {
+            throw appError('err.repair.invalidState', { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dikembalikan ke draft.`, { status: 400 });
+          }
+
+          const [saved] = await tx
+            .update(repairOrders)
+            .set({ state: 'draft', cancelledAt: null, updatedAt: new Date() })
+            .where(eq(repairOrders.id, ro.id))
+            .returning();
+
+          await tx.insert(repairMessages).values({
+            companyId,
+            repairOrderId: ro.id,
+            userId: actorUserId,
+            type: 'tracking',
+            body: '',
+            trackingJson: JSON.stringify({
+              code: 'rep.msg.stateChanged',
+              from: ro.state,
+              to: 'draft',
+              ref: ro.repairNumber,
+            }),
+          });
+
+          return saved;
+        });
+
+        return res.json(updated);
+      } catch (error) {
+        return handleRepairError(res, error, 'Gagal mengembalikan Repair Order ke draft.');
       }
     })
   );

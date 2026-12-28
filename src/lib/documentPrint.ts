@@ -11,7 +11,8 @@ export type PrintableDocumentType =
   | 'payment_receipt'
   | 'shipping_label'
   | 'expense_claim'
-  | 'expense_report';
+  | 'expense_report'
+  | 'repair_order';
 
 function hasClientCompanyPermission(
   activeCompany: CompanyAccessInfo | null,
@@ -106,6 +107,8 @@ export function canViewPrintableDocument(params: {
         hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'pay') ||
         hasClientCompanyPermission(activeCompany, companies, role, 'expenses', 'configure')
       );
+    case 'repair_order':
+      return hasClientCompanyPermission(activeCompany, companies, role, 'repair', 'view');
     default:
       return false;
   }

@@ -31,6 +31,7 @@ import { IntegrityCheckReport } from './OdooExecutiveDashboard';
 import { LandingPageOption, PersonalSettingsPanel } from './PersonalSettingsPanel';
 import { DocumentPrintTemplatesPanel } from './DocumentPrintTemplatesPanel';
 import { UserAccessManagementPanel } from './UserAccessManagementPanel';
+import { getRepairPermissions, type RepairSettingsPayload } from './repair/repairTypes';
 import { useI18n } from '../../lib/i18n';
 import { translateApiError } from '../../lib/apiErrors';
 import { SkeletonTable } from '../ui/Skeleton';
@@ -59,6 +60,7 @@ export type SettingsSubMenu =
   | 'users'
   | 'appearance'
   | 'print_templates'
+  | 'repair'
   | 'personal'
   | 'integrations';
 
@@ -175,6 +177,15 @@ interface OdooSettingsViewProps {
     options?: { silent?: boolean }
   ) => Promise<void>;
   onResetPersonalPreferences?: () => Promise<void>;
+  onFetchRepairSettings?: () => Promise<RepairSettingsPayload>;
+  onSaveRepairSettings?: (payload: {
+    repairRequireQc: boolean;
+    repairDefaultSrcLocation: string;
+    repairDefaultDestLocation: string;
+    repairDefaultPartsLocation: string;
+    repairDefaultRemovedLocation: string;
+    repairDefaultRecycleLocation: string;
+  }) => Promise<RepairSettingsPayload>;
 }
 
 const THEME_PRESETS = [
@@ -193,6 +204,7 @@ const ALL_MODULES = [
   { key: 'inventory', defaultLabel: 'Inventaris' },
   { key: 'manufacturing', defaultLabel: 'Manufaktur' },
   { key: 'quality', defaultLabel: 'Kualitas' },
+  { key: 'repair', defaultLabel: 'Repair' },
   { key: 'shopfloor', defaultLabel: 'Shop Floor' },
   { key: 'expenses', defaultLabel: 'Biaya' },
   { key: 'contacts', defaultLabel: 'Kontak' },
@@ -260,6 +272,16 @@ const CLIENT_ACTION_CATALOG: Record<
     { key: 'decide', label: 'Keputusan Release/Reject' },
     { key: 'manage_alerts', label: 'Kelola Alert' },
     { key: 'manage_config', label: 'Konfigurasi QC' },
+  ],
+  repair: [
+    { key: 'view', label: 'Lihat Repair' },
+    { key: 'create', label: 'Buat RO Repair' },
+    { key: 'confirm', label: 'Konfirmasi Repair' },
+    { key: 'start', label: 'Mulai Repair' },
+    { key: 'end', label: 'Selesaikan Repair' },
+    { key: 'cancel', label: 'Batalkan / Draft RO' },
+    { key: 'create_quotation', label: 'Buat Quotation' },
+    { key: 'configure', label: 'Konfigurasi Repair' },
   ],
   shopfloor: [
     { key: 'view', label: 'Lihat Shop Floor' },
@@ -519,9 +541,15 @@ function parseVisibleApps(raw: string): string[] {
     }
     const cleaned = parsed.filter((k): k is string => typeof k === 'string');
     const hasDashboardOff = cleaned.includes('__dashboard_off');
-    const filtered = cleaned.filter((k) => k !== '__dashboard_off');
+    const hasRepairOff = cleaned.includes('__repair_off');
+    const filtered = cleaned.filter(
+      (k) => k !== '__dashboard_off' && k !== '__repair_off'
+    );
     if (!hasDashboardOff && !filtered.includes('dashboard')) {
-      return ['dashboard', ...filtered];
+      filtered.unshift('dashboard');
+    }
+    if (!hasRepairOff && !filtered.includes('repair')) {
+      filtered.push('repair');
     }
     return filtered;
   } catch {
@@ -695,6 +723,8 @@ function OdooSettingsViewInner({
   onPreviewPersonalPreferences,
   onSavePersonalPreferences,
   onResetPersonalPreferences,
+  onFetchRepairSettings,
+  onSaveRepairSettings,
 }: OdooSettingsViewProps) {
   const settingsSave = useSettingsSave();
   const s = data.appSettings;
@@ -705,7 +735,13 @@ function OdooSettingsViewInner({
   const activeModsSet = new Set(activeCompany?.allowedModules ?? data.user.allowedModules ?? []);
   const hasCompanySettingsAccess =
     isAdmin || activeCompany?.role === 'admin' || activeModsSet.has('settings');
-  const effectiveSubMenu: SettingsSubMenu = !hasCompanySettingsAccess ? 'personal' : subMenu;
+  const canConfigureRepair = getRepairPermissions(data.user, activeCompany).canConfigure;
+  const effectiveSubMenu: SettingsSubMenu =
+    subMenu === 'repair' && canConfigureRepair
+      ? 'repair'
+      : !hasCompanySettingsAccess
+        ? 'personal'
+        : subMenu;
   const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
   const [loadingIntegrity, setLoadingIntegrity] = useState(false);
   const [repairingIntegrity, setRepairingIntegrity] = useState(false);
@@ -1082,7 +1118,13 @@ function OdooSettingsViewInner({
   }, [companySettingsBaseline]);
 
   const handleSaveAllSettings = async () => {
-    await onSaveSettings(companySettingsDraft, { silent: true });
+    const payloadVisibleApps = companySettingsDraft.visibleApps.includes('repair')
+      ? companySettingsDraft.visibleApps
+      : [...companySettingsDraft.visibleApps, '__repair_off'];
+    await onSaveSettings(
+      { ...companySettingsDraft, visibleApps: payloadVisibleApps },
+      { silent: true }
+    );
   };
 
   useRegisterSettingsSection(
@@ -1160,6 +1202,109 @@ function OdooSettingsViewInner({
           },
           discard: () => {
             setCompanyDrafts(companyProfilesBaseline);
+          },
+        }
+      : null
+  );
+
+  // Repair Settings (registered into unified SettingsSaveProvider — no standalone Save button)
+  const [repairBaseline, setRepairBaseline] = useState<{
+    repairRequireQc: boolean;
+    repairDefaultSrcLocation: string;
+    repairDefaultDestLocation: string;
+    repairDefaultPartsLocation: string;
+    repairDefaultRemovedLocation: string;
+    repairDefaultRecycleLocation: string;
+  } | null>(null);
+  const [repairDraft, setRepairDraft] = useState<{
+    repairRequireQc: boolean;
+    repairDefaultSrcLocation: string;
+    repairDefaultDestLocation: string;
+    repairDefaultPartsLocation: string;
+    repairDefaultRemovedLocation: string;
+    repairDefaultRecycleLocation: string;
+  } | null>(null);
+  const [repairLocations, setRepairLocations] = useState<
+    NonNullable<RepairSettingsPayload['locations']>
+  >([]);
+  const [loadingRepairSettings, setLoadingRepairSettings] = useState(false);
+  const [repairSettingsError, setRepairSettingsError] = useState<string | null>(null);
+
+  const loadRepairSettings = useCallback(async () => {
+    if (!onFetchRepairSettings || !canConfigureRepair) return;
+    setLoadingRepairSettings(true);
+    setRepairSettingsError(null);
+    try {
+      const res = await onFetchRepairSettings();
+      const snap = {
+        repairRequireQc: Boolean(res.repairRequireQc),
+        repairDefaultSrcLocation: res.repairDefaultSrcLocation || '',
+        repairDefaultDestLocation: res.repairDefaultDestLocation || '',
+        repairDefaultPartsLocation: res.repairDefaultPartsLocation || '',
+        repairDefaultRemovedLocation: res.repairDefaultRemovedLocation || '',
+        repairDefaultRecycleLocation: res.repairDefaultRecycleLocation || '',
+      };
+      setRepairBaseline(snap);
+      setRepairDraft(snap);
+      setRepairLocations(res.locations || []);
+    } catch (err) {
+      setRepairSettingsError(
+        translateApiError(err, t, 'repair.settings.loadFailed')
+      );
+    } finally {
+      setLoadingRepairSettings(false);
+    }
+  }, [onFetchRepairSettings, canConfigureRepair, t]);
+
+  useEffect(() => {
+    setRepairBaseline(null);
+    setRepairDraft(null);
+    setRepairLocations([]);
+    setRepairSettingsError(null);
+  }, [activeCompany?.id]);
+
+  useEffect(() => {
+    if (effectiveSubMenu === 'repair' && canConfigureRepair && !repairBaseline && !loadingRepairSettings) {
+      void loadRepairSettings();
+    }
+  }, [effectiveSubMenu, canConfigureRepair, repairBaseline, loadingRepairSettings, loadRepairSettings]);
+
+  const isRepairSettingsDirty = useMemo(
+    () =>
+      Boolean(
+        canConfigureRepair &&
+          repairBaseline &&
+          repairDraft &&
+          !deepEqualSettings(repairDraft, repairBaseline)
+      ),
+    [canConfigureRepair, repairBaseline, repairDraft]
+  );
+
+  useRegisterSettingsSection(
+    canConfigureRepair && onSaveRepairSettings
+      ? {
+          id: 'repairSettings',
+          label: t('settings.save.secRepairSettings'),
+          subMenus: ['repair'],
+          isDirty: isRepairSettingsDirty,
+          save: async () => {
+            if (!repairDraft) return;
+            const updated = await onSaveRepairSettings(repairDraft);
+            const snap = {
+              repairRequireQc: Boolean(updated.repairRequireQc),
+              repairDefaultSrcLocation: updated.repairDefaultSrcLocation || '',
+              repairDefaultDestLocation: updated.repairDefaultDestLocation || '',
+              repairDefaultPartsLocation: updated.repairDefaultPartsLocation || '',
+              repairDefaultRemovedLocation: updated.repairDefaultRemovedLocation || '',
+              repairDefaultRecycleLocation: updated.repairDefaultRecycleLocation || '',
+            };
+            setRepairBaseline(snap);
+            setRepairDraft(snap);
+            setRepairSettingsError(null);
+          },
+          discard: () => {
+            if (repairBaseline) setRepairDraft(repairBaseline);
+            setRepairSettingsError(null);
           },
         }
       : null
@@ -1341,6 +1486,16 @@ function OdooSettingsViewInner({
             label: t('settings.tab.printTemplates'),
             desc: t('settings.tab.printTemplatesDesc'),
             icon: FileText,
+          },
+        ]
+      : []),
+    ...(canConfigureRepair
+      ? [
+          {
+            key: 'repair' as SettingsSubMenu,
+            label: t('settings.tab.repair'),
+            desc: t('settings.tab.repairDesc'),
+            icon: Wrench,
           },
         ]
       : []),
@@ -3149,6 +3304,114 @@ function OdooSettingsViewInner({
           {/* 3B. DOCUMENT PRINT TEMPLATES (PER COMPANY) */}
           {effectiveSubMenu === 'print_templates' && hasCompanySettingsAccess && (
             <DocumentPrintTemplatesPanel data={data} accentColor={accentColor} />
+          )}
+
+          {/* 3B2. REPAIR SETTINGS (UNIFIED SettingsSaveProvider — NO STANDALONE SAVE BUTTON) */}
+          {effectiveSubMenu === 'repair' && canConfigureRepair && (
+            <div className="w-full min-w-0 space-y-5">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded w-full min-w-0">
+                <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t('repair.settings.title')}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {t('repair.settings.subtitle')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadRepairSettings()}
+                    disabled={loadingRepairSettings}
+                    className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${loadingRepairSettings ? 'animate-spin' : ''}`}
+                    />
+                    {t('repair.settings.reload')}
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-6">
+                  {repairSettingsError && (
+                    <div className="px-4 py-3 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300">
+                      {repairSettingsError}
+                    </div>
+                  )}
+
+                  {loadingRepairSettings && !repairDraft ? (
+                    <SkeletonTable rows={4} cols={2} />
+                  ) : repairDraft ? (
+                    <>
+                      <label className="flex items-start gap-3 p-4 rounded border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={repairDraft.repairRequireQc}
+                          onChange={(e) =>
+                            setRepairDraft((prev) =>
+                              prev ? { ...prev, repairRequireQc: e.target.checked } : prev
+                            )
+                          }
+                          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {t('repair.settings.requireQcLabel')}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t('repair.settings.requireQcHint')}
+                          </div>
+                        </div>
+                      </label>
+
+                      <div className="space-y-3">
+                        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          {t('repair.settings.defaultLocationsTitle')}
+                        </h3>
+                        <datalist id="repair-location-options">
+                          {repairLocations.map((loc) => (
+                            <option key={loc.id} value={loc.code}>
+                              {loc.name}
+                            </option>
+                          ))}
+                        </datalist>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {(
+                            [
+                              ['repairDefaultSrcLocation', 'repair.settings.srcLocation'],
+                              ['repairDefaultDestLocation', 'repair.settings.destLocation'],
+                              ['repairDefaultPartsLocation', 'repair.settings.partsLocation'],
+                              ['repairDefaultRemovedLocation', 'repair.settings.removedLocation'],
+                              ['repairDefaultRecycleLocation', 'repair.settings.recycleLocation'],
+                            ] as const
+                          ).map(([field, labelKey]) => (
+                            <div key={field} className="space-y-1">
+                              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                                {t(labelKey)}
+                              </label>
+                              <input
+                                type="text"
+                                list="repair-location-options"
+                                value={repairDraft[field]}
+                                onChange={(e) =>
+                                  setRepairDraft((prev) =>
+                                    prev ? { ...prev, [field]: e.target.value } : prev
+                                  )
+                                }
+                                className="w-full px-3 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('repair.settings.saveHint')}
+                        </p>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </div>
           )}
 
           {/* 3C. PERSONAL SETTINGS (PER-USER PREFERENCES) */}

@@ -78,6 +78,11 @@ import {
   ExpensesSubMenu,
   getExpensePermissions,
 } from './components/odoo/expenses/expenseTypes';
+import { OdooRepairView } from './components/odoo/OdooRepairView';
+import type {
+  RepairSettingsPayload,
+  RepairSubMenu,
+} from './components/odoo/repair/repairTypes';
 import { ContactsSubMenu, OdooContactsView } from './components/odoo/OdooContactsView';
 import { OdooSettingsView, SettingsSubMenu } from './components/odoo/OdooSettingsView';
 import { LandingPageOption } from './components/odoo/PersonalSettingsPanel';
@@ -99,6 +104,7 @@ const APP_TITLES: Record<OdooAppKey, string> = {
   purchase: 'Purchase',
   invoicing: 'Akuntansi',
   expenses: 'Biaya',
+  repair: 'Repair',
   contacts: 'Kontak',
   settings: 'Pengaturan',
 };
@@ -473,6 +479,9 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
     { id: 'exp_categories', label: 'Kategori Biaya', directKey: 'categories', items: [] },
     { id: 'exp_config', label: 'Konfigurasi', directKey: 'config', items: [] },
   ],
+  repair: [
+    { id: 'rep_orders', label: 'Repair Orders', directKey: 'orders', items: [] },
+  ],
   contacts: [
     {
       id: 'ct_all',
@@ -524,6 +533,7 @@ const DEFAULT_SUBMENU: Record<Exclude<OdooAppKey, 'home'>, string> = {
   purchase: 'rfq',
   invoicing: 'dashboard',
   expenses: 'my',
+  repair: 'orders',
   contacts: 'all',
   settings: 'general',
 };
@@ -721,6 +731,7 @@ const MODULE_FIELDS: Record<OdooAppKey, Array<keyof ErpWorkspace>> = {
     'workspaceMembers',
     'registeredUsers',
   ],
+  repair: ['partners', 'products', 'stockLots', 'registeredUsers'],
   contacts: ['partners'],
   settings: [
     'registeredUsers',
@@ -1203,6 +1214,7 @@ export default function App() {
       'sales',
       'invoicing',
       'expenses',
+      'repair',
       'purchase',
       'inventory',
       'manufacturing',
@@ -1219,12 +1231,18 @@ export default function App() {
       const cleaned = parsed.filter((k): k is string => typeof k === 'string');
       const hasDashOff = cleaned.includes('__dashboard_off');
       const hasExpOff = cleaned.includes('__expenses_off');
-      const filtered = cleaned.filter((k) => k !== '__dashboard_off' && k !== '__expenses_off');
+      const hasRepOff = cleaned.includes('__repair_off');
+      const filtered = cleaned.filter(
+        (k) => k !== '__dashboard_off' && k !== '__expenses_off' && k !== '__repair_off'
+      );
       if (!hasDashOff && !filtered.includes('dashboard')) {
         filtered.unshift('dashboard');
       }
       if (!hasExpOff && !filtered.includes('expenses')) {
         filtered.push('expenses');
+      }
+      if (!hasRepOff && !filtered.includes('repair')) {
+        filtered.push('repair');
       }
       if (!filtered.includes('settings')) filtered.push('settings');
       return new Set(filtered);
@@ -1246,6 +1264,7 @@ export default function App() {
       'sales',
       'invoicing',
       'expenses',
+      'repair',
       'purchase',
       'inventory',
       'manufacturing',
@@ -2143,7 +2162,7 @@ export default function App() {
   }
 
   const firstAllowedApp = (
-    ['sales', 'invoicing', 'expenses', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings', 'dashboard'] as OdooAppKey[]
+    ['sales', 'invoicing', 'expenses', 'repair', 'purchase', 'inventory', 'manufacturing', 'quality', 'shopfloor', 'contacts', 'settings', 'dashboard'] as OdooAppKey[]
   ).find((appKey) => canAccessApp(appKey));
   const fallbackReturnApp = canAccessApp(lastApp) ? lastApp : firstAllowedApp;
 
@@ -5300,6 +5319,26 @@ export default function App() {
             />
           )}
 
+          {activeApp === 'repair' && (
+            <OdooRepairView
+              data={workspace}
+              subMenu={subMenuMap.repair as RepairSubMenu}
+              getToken={getToken}
+              onToast={showToast}
+              onJumpToSalesOrder={(soId) => {
+                if (!canAccessApp('sales')) {
+                  showToast('err', translate(activePreferences.language, 'toast.accessDeniedApp'));
+                  return;
+                }
+                setJumpSoId(soId);
+                setSubMenuMap((prev) => ({ ...prev, sales: 'orders' }));
+                setActiveApp('sales');
+                setLastApp('sales');
+                setOpenDropdownId(null);
+              }}
+            />
+          )}
+
           {activeApp === 'contacts' && (
             <OdooContactsView
               data={workspace}
@@ -5677,6 +5716,15 @@ export default function App() {
                   setBusyId(null);
                 }
               }}
+              onFetchRepairSettings={() =>
+                apiRequest<RepairSettingsPayload>('/api/repair/settings', getToken)
+              }
+              onSaveRepairSettings={(payload) =>
+                apiRequest<RepairSettingsPayload>('/api/repair/settings', getToken, {
+                  method: 'PUT',
+                  body: JSON.stringify(payload),
+                })
+              }
             />
           )}
 

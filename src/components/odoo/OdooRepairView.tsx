@@ -1,0 +1,927 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  Plus,
+  RotateCcw,
+  Star,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type { ErpWorkspace } from '../../types/erp';
+import { apiRequest } from '../../lib/api';
+import { translateApiError } from '../../lib/apiErrors';
+import { fetchDocumentPdfBlob, triggerPdfBlobDownload } from '../../lib/documentPrint';
+import { formatDate, formatGroupMonthLabel, formatIDR, formatQty } from '../../lib/format';
+import { useI18n } from '../../lib/i18n';
+import { type GroupDimensionSpec, useGroupedRows } from '../../lib/useGroupedRows';
+import { OdooExportDialog, type ExportDialogField } from './OdooExportDialog';
+import { OdooGroupExpandControls, OdooGroupedRows } from './OdooGroupedTable';
+import {
+  ODOO_LIST_ROW_HOVER_CLASS,
+  ODOO_LIST_TBODY_CLASS,
+  ODOO_LIST_THEAD_ROW_CLASS,
+  OdooListPage,
+  getOdooListRowPad,
+} from './OdooListPage';
+import {
+  OdooSearchBar,
+  OdooSearchEmptyState,
+  type SearchExtraChip,
+  type SearchFilterOption,
+  type SearchGroupOption,
+} from './OdooSearchBar';
+import { SELECTED_ROW_CLASS, type SelectionActionItem } from './OdooSelectionBar';
+import { SkeletonTable } from '../ui/Skeleton';
+import { OdooRepairFormSheet, type RepairFormSavePayload } from './repair/OdooRepairFormSheet';
+import {
+  type RepairLookupsPayload,
+  type RepairMessageRow,
+  type RepairOrderDetail,
+  type RepairOrderRow,
+  type RepairSettingsPayload,
+  type RepairState,
+  type RepairSubMenu,
+  getRepairAvailabilityBadgeClass,
+  getRepairPermissions,
+  getRepairStateBadgeClass,
+  getRepairStateLabelKey,
+} from './repair/repairTypes';
+
+const PAGE_SIZE = 50;
+
+const EMPTY_LOOKUPS: RepairLookupsPayload = {
+  products: [],
+  partners: [],
+  lots: [],
+  rejects: [],
+  customerDos: [],
+  users: [],
+};
+
+export interface OdooRepairViewProps {
+  data: ErpWorkspace;
+  subMenu?: RepairSubMenu;
+  getToken: () => Promise<string | null>;
+  onToast: (type: 'ok' | 'err', text: string) => void;
+  onJumpToSalesOrder?: (soId: number) => void;
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function OdooRepairView({
+  data,
+  getToken,
+  onToast,
+  onJumpToSalesOrder,
+}: OdooRepairViewProps) {
+  const { t, language } = useI18n();
+  const accentColor = data.appSettings?.accentColor || '#2E7D32';
+  const rowPad = getOdooListRowPad(data.appSettings?.uiDensity);
+  const permissions = useMemo(
+    () => getRepairPermissions(data.user, data.activeCompany),
+    [data.user, data.activeCompany]
+  );
+  const activeCompanyId = data.activeCompany?.id ?? null;
+
+  const [rows, setRows] = useState<RepairOrderRow[]>([]);
+  const [lookups, setLookups] = useState<RepairLookupsPayload>(EMPTY_LOOKUPS);
+  const [settings, setSettings] = useState<RepairSettingsPayload | null>(null);
+  const [loadingList, setLoadingList] = useState(true);
+  const [search, setSearch] = useState('');
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [groupByKeys, setGroupByKeys] = useState<string[]>([]);
+  const [kpiFilter, setKpiFilter] = useState<'confirmed' | 'under_repair' | 'late' | null>(null);
+  const [period] = useState<'all'>('all');
+  const [page, setPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [showExport, setShowExport] = useState(false);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [creatingFromReject, setCreatingFromReject] = useState<number | null>(null);
+
+  const [mode, setMode] = useState<'list' | 'form'>('list');
+  const [isNewForm, setIsNewForm] = useState(false);
+  const [selectedDetail, setSelectedDetail] = useState<RepairOrderDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const loadList = useCallback(async () => {
+    if (!activeCompanyId) return;
+    setLoadingList(true);
+    try {
+      const [listRes, lookupRes, settingsRes] = await Promise.all([
+        apiRequest<RepairOrderRow[]>('/api/repair', getToken),
+        apiRequest<RepairLookupsPayload>('/api/repair/lookups', getToken),
+        apiRequest<RepairSettingsPayload>('/api/repair/settings', getToken),
+      ]);
+      setRows(Array.isArray(listRes) ? listRes : []);
+      setLookups(lookupRes || EMPTY_LOOKUPS);
+      setSettings(settingsRes || null);
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.loadErr')));
+    } finally {
+      setLoadingList(false);
+    }
+  }, [activeCompanyId, getToken, onToast, t]);
+
+  useEffect(() => {
+    setMode('list');
+    setSelectedDetail(null);
+    setSelectedIds(new Set());
+    void loadList();
+  }, [loadList]);
+
+  const loadDetail = useCallback(
+    async (id: number) => {
+      setLoadingDetail(true);
+      try {
+        const detail = await apiRequest<RepairOrderDetail>(`/api/repair/${id}`, getToken);
+        setSelectedDetail(detail);
+      } catch (err) {
+        onToast('err', translateApiError(err, t, t('repair.toast.loadErr')));
+      } finally {
+        setLoadingDetail(false);
+      }
+    },
+    [getToken, onToast, t]
+  );
+
+  const openNewForm = () => {
+    setIsNewForm(true);
+    setSelectedDetail(null);
+    setMode('form');
+  };
+
+  const openExistingForm = (id: number) => {
+    setIsNewForm(false);
+    setMode('form');
+    void loadDetail(id);
+  };
+
+  const handleSaveForm = async (payload: RepairFormSavePayload) => {
+    setBusyAction('save');
+    try {
+      if (isNewForm) {
+        const created = await apiRequest<{ id: number }>('/api/repair', getToken, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        onToast('ok', t('repair.toast.saved'));
+        setIsNewForm(false);
+        await Promise.all([loadList(), loadDetail(created.id)]);
+      } else if (selectedDetail) {
+        await apiRequest(`/api/repair/${selectedDetail.id}`, getToken, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        onToast('ok', t('repair.toast.saved'));
+        await Promise.all([loadList(), loadDetail(selectedDetail.id)]);
+      }
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleWorkflowAction = async (
+    action: 'confirm' | 'start' | 'end' | 'cancel' | 'set_to_draft' | 'create_quotation'
+  ) => {
+    if (!selectedDetail) return;
+    setBusyAction(action);
+    const pathMap: Record<typeof action, string> = {
+      confirm: 'confirm',
+      start: 'start',
+      end: 'end',
+      cancel: 'cancel',
+      set_to_draft: 'set-to-draft',
+      create_quotation: 'create-quotation',
+    };
+    try {
+      await apiRequest(`/api/repair/${selectedDetail.id}/${pathMap[action]}`, getToken, {
+        method: 'POST',
+      });
+      onToast('ok', t(`repair.toast.action_${action}`));
+      await Promise.all([loadList(), loadDetail(selectedDetail.id)]);
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedDetail) return;
+    setBusyAction('delete');
+    try {
+      await apiRequest(`/api/repair/${selectedDetail.id}`, getToken, {
+        method: 'DELETE',
+      });
+      onToast('ok', t('repair.toast.deleted'));
+      setMode('list');
+      setSelectedDetail(null);
+      await loadList();
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (!selectedDetail) return;
+    setBusyAction('pdf');
+    try {
+      const { blob, filename } = await fetchDocumentPdfBlob(
+        'repair_order',
+        selectedDetail.id,
+        getToken,
+        {
+          fallbackDocNumber: selectedDetail.repairNumber,
+          lang: language === 'en' ? 'en' : 'id',
+        }
+      );
+      triggerPdfBlobDownload(blob, filename || `Repair_Order_${selectedDetail.repairNumber}.pdf`);
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.pdfErr')));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateFromReject = async (rejectId: number) => {
+    setCreatingFromReject(rejectId);
+    try {
+      const created = await apiRequest<{ id: number }>(
+        `/api/repair/from-reject/${rejectId}`,
+        getToken,
+        { method: 'POST' }
+      );
+      setShowRejectModal(false);
+      onToast('ok', t('repair.toast.createdFromReject'));
+      await loadList();
+      openExistingForm(created.id);
+    } catch (err) {
+      onToast('err', translateApiError(err, t, t('repair.toast.saveErr')));
+    } finally {
+      setCreatingFromReject(null);
+    }
+  };
+
+  const handleLoadMessages = useCallback(
+    async (repairId: number): Promise<RepairMessageRow[]> => {
+      const detail = await apiRequest<RepairOrderDetail>(`/api/repair/${repairId}`, getToken);
+      return detail?.messages ?? [];
+    },
+    [getToken]
+  );
+
+  const handleCreateMessage = useCallback(
+    async (
+      repairId: number,
+      payload: { type: 'message' | 'note' | 'activity'; body: string }
+    ): Promise<RepairMessageRow | null> => {
+      return apiRequest<RepairMessageRow>(`/api/repair/${repairId}/messages`, getToken, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    [getToken]
+  );
+
+  const today = todayIso();
+  const kpi = useMemo(() => {
+    let confirmed = 0;
+    let underRepair = 0;
+    let late = 0;
+    for (const r of rows) {
+      if (r.state === 'confirmed') confirmed += 1;
+      if (r.state === 'under_repair') underRepair += 1;
+      if (
+        r.scheduledDate &&
+        r.scheduledDate < today &&
+        !['done', 'cancel'].includes(r.state)
+      ) {
+        late += 1;
+      }
+    }
+    return { confirmed, underRepair, late };
+  }, [rows, today]);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (period === 'all') {
+        // default 'all' — keep all dates
+      }
+      if (kpiFilter === 'confirmed' && r.state !== 'confirmed') return false;
+      if (kpiFilter === 'under_repair' && r.state !== 'under_repair') return false;
+      if (
+        kpiFilter === 'late' &&
+        (!r.scheduledDate || r.scheduledDate >= today || ['done', 'cancel'].includes(r.state))
+      ) {
+        return false;
+      }
+      if (activeFilters.length > 0) {
+        const stateFilters = activeFilters.filter((f) => f.startsWith('state:'));
+        if (stateFilters.length > 0 && !stateFilters.includes(`state:${r.state}`)) return false;
+        if (activeFilters.includes('warranty') && !r.underWarranty) return false;
+        if (activeFilters.includes('urgent') && r.priority !== 'urgent') return false;
+      }
+      if (q) {
+        const hay = [
+          r.repairNumber,
+          r.partnerName,
+          r.productName,
+          r.productSku,
+          r.lotNumber,
+          r.responsibleName,
+          r.tags,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [rows, search, activeFilters, kpiFilter, period, today]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, activeFilters, kpiFilter, groupByKeys]);
+
+  const filterSections = useMemo<SearchFilterOption[][]>(
+    () => [
+      [
+        { key: 'state:draft', label: t('repair.state.draft') },
+        { key: 'state:confirmed', label: t('repair.state.confirmed') },
+        { key: 'state:under_repair', label: t('repair.state.under_repair') },
+        { key: 'state:done', label: t('repair.state.done') },
+        { key: 'state:cancel', label: t('repair.state.cancel') },
+      ],
+      [
+        { key: 'warranty', label: t('repair.field.underWarranty') },
+        { key: 'urgent', label: t('repair.priority.urgent') },
+      ],
+    ],
+    [t]
+  );
+
+  const groupOptions = useMemo<SearchGroupOption[]>(
+    () => [
+      { key: 'state', label: t('repair.col.status') },
+      { key: 'partner', label: t('repair.col.partner') },
+      { key: 'product', label: t('repair.col.product') },
+      { key: 'month', label: t('repair.group.month') },
+    ],
+    [t]
+  );
+
+  const groupDimensions = useMemo<Record<string, GroupDimensionSpec<RepairOrderRow>>>(
+    () => ({
+      state: {
+        key: 'state',
+        getValue: (r) => ({
+          key: r.state,
+          label: t(getRepairStateLabelKey(r.state)),
+          sortKey: r.state,
+          hasValue: true,
+        }),
+      },
+      partner: {
+        key: 'partner',
+        getValue: (r) => ({
+          key: r.partnerId ? String(r.partnerId) : 'none',
+          label: r.partnerName || t('repair.ph.noPartner'),
+          sortKey: r.partnerName || '',
+          hasValue: Boolean(r.partnerName),
+        }),
+      },
+      product: {
+        key: 'product',
+        getValue: (r) => ({
+          key: String(r.productId),
+          label: r.productName || `#${r.productId}`,
+          sortKey: r.productName || '',
+          hasValue: Boolean(r.productName),
+        }),
+      },
+      month: {
+        key: 'month',
+        isDate: true,
+        getValue: (r) => {
+          const ym = (r.scheduledDate || '').slice(0, 7);
+          return {
+            key: ym || 'none',
+            label: ym ? formatGroupMonthLabel(r.scheduledDate || '', language) : t('repair.group.noDate'),
+            sortKey: ym,
+            hasValue: Boolean(ym),
+          };
+        },
+      },
+    }),
+    [language, t]
+  );
+
+  const grouping = useGroupedRows<RepairOrderRow>({
+    items: filteredRows,
+    groupByKeys,
+    dimensions: groupDimensions,
+    getId: (r) => r.id,
+    getSubtotal: (r) => Number(r.totalPartsAmount || 0),
+    language,
+  });
+
+  const extraChips = useMemo<SearchExtraChip[]>(() => {
+    const chips: SearchExtraChip[] = [];
+    if (kpiFilter) {
+      const labelMap = {
+        confirmed: t('repair.kpi.confirmed'),
+        under_repair: t('repair.kpi.underRepair'),
+        late: t('repair.kpi.late'),
+      };
+      chips.push({
+        key: `kpi:${kpiFilter}`,
+        label: labelMap[kpiFilter],
+        onRemove: () => setKpiFilter(null),
+      });
+    }
+    return chips;
+  }, [kpiFilter, t]);
+
+  const totalCount = filteredRows.length;
+  const startIdx = (page - 1) * PAGE_SIZE;
+  const pageRows = useMemo(
+    () => (grouping.isGrouped ? filteredRows : filteredRows.slice(startIdx, startIdx + PAGE_SIZE)),
+    [filteredRows, grouping.isGrouped, startIdx]
+  );
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectMany = (ids: readonly number[]) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => toggleSelectMany(pageRows.map((r) => r.id));
+
+  const selectedRows = useMemo(
+    () => filteredRows.filter((r) => selectedIds.has(r.id)),
+    [filteredRows, selectedIds]
+  );
+
+  const selectionMenuActions = useMemo<SelectionActionItem[]>(
+    () => [
+      {
+        id: 'export',
+        label: t('common.exportXlsxCsv'),
+        icon: <Download className="w-3.5 h-3.5" />,
+        onClick: () => setShowExport(true),
+      },
+    ],
+    [t]
+  );
+
+  const exportFields = useMemo<Array<ExportDialogField<RepairOrderRow>>>(
+    () => [
+      { id: 'repairNumber', label: t('repair.col.ref'), getter: (r) => r.repairNumber, defaultSelected: true },
+      { id: 'scheduledDate', label: t('repair.col.scheduledDate'), getter: (r) => r.scheduledDate || '', defaultSelected: true },
+      { id: 'partnerName', label: t('repair.col.partner'), getter: (r) => r.partnerName || '', defaultSelected: true },
+      { id: 'productName', label: t('repair.col.product'), getter: (r) => r.productName || '', defaultSelected: true },
+      { id: 'lotNumber', label: t('repair.col.lot'), getter: (r) => r.lotNumber || '', defaultSelected: true },
+      { id: 'qty', label: t('repair.field.qty'), getter: (r) => Number(r.qty || 0), defaultSelected: true },
+      { id: 'priority', label: t('repair.col.priority'), getter: (r) => t(`repair.priority.${r.priority}`), defaultSelected: true },
+      { id: 'responsibleName', label: t('repair.col.responsible'), getter: (r) => r.responsibleName || '', defaultSelected: true },
+      { id: 'state', label: t('repair.col.status'), getter: (r) => t(getRepairStateLabelKey(r.state)), defaultSelected: true },
+      { id: 'partsAvailability', label: t('repair.col.availability'), getter: (r) => t(`repair.avail.${r.partsAvailability}`), defaultSelected: true },
+      { id: 'totalPartsAmount', label: t('repair.parts.totalEstimate'), getter: (r) => Number(r.totalPartsAmount || 0) },
+    ],
+    [t]
+  );
+
+  if (mode === 'form') {
+    return (
+      <OdooRepairFormSheet
+        detail={selectedDetail}
+        isNew={isNewForm}
+        loading={loadingDetail}
+        busyAction={busyAction}
+        accentColor={accentColor}
+        currentAuthorName={data.user?.displayName || data.user?.email || 'User'}
+        currentUserId={data.user?.id ?? null}
+        permissions={permissions}
+        lookups={lookups}
+        settings={settings}
+        onBack={() => {
+          setMode('list');
+          setSelectedDetail(null);
+        }}
+        onSave={handleSaveForm}
+        onAction={handleWorkflowAction}
+        onPrintPdf={handlePrintPdf}
+        onDelete={handleDelete}
+        onLoadMessages={handleLoadMessages}
+        onCreateMessage={handleCreateMessage}
+        onJumpToSalesOrder={onJumpToSalesOrder}
+      />
+    );
+  }
+
+  const renderRow = (r: RepairOrderRow) => {
+    const isSel = selectedIds.has(r.id);
+    const isLate =
+      Boolean(r.scheduledDate) &&
+      (r.scheduledDate || '') < today &&
+      !['done', 'cancel'].includes(r.state);
+    return (
+      <tr
+        key={r.id}
+        onClick={() => openExistingForm(r.id)}
+        className={`cursor-pointer transition-colors ${isSel ? SELECTED_ROW_CLASS : ODOO_LIST_ROW_HOVER_CLASS}`}
+      >
+        <td className={`${rowPad} w-9`} onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={isSel}
+            onChange={() => toggleSelect(r.id)}
+            aria-label={r.repairNumber}
+            className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600 cursor-pointer"
+          />
+        </td>
+        <td className={`${rowPad} font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap`}>
+          {r.repairNumber}
+        </td>
+        <td
+          className={`${rowPad} font-mono whitespace-nowrap ${
+            isLate ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          {r.scheduledDate ? formatDate(r.scheduledDate) : '-'}
+        </td>
+        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[180px] truncate`}>
+          {r.partnerName || '-'}
+        </td>
+        <td className={`${rowPad} text-slate-800 dark:text-slate-200 max-w-[220px] truncate`}>
+          {r.productName || `#${r.productId}`}
+        </td>
+        <td className={`${rowPad} font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap`}>
+          {r.lotNumber || '-'}
+        </td>
+        <td className={`${rowPad} whitespace-nowrap`}>
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+              r.priority === 'urgent'
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            <Star
+              className="w-3.5 h-3.5"
+              fill={r.priority === 'urgent' ? 'currentColor' : 'none'}
+            />
+            <span>{t(`repair.priority.${r.priority}`)}</span>
+          </span>
+        </td>
+        <td className={`${rowPad} text-slate-700 dark:text-slate-300 whitespace-nowrap`}>
+          {r.responsibleName || '-'}
+        </td>
+        <td className={`${rowPad} whitespace-nowrap`}>
+          <span
+            className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${getRepairStateBadgeClass(r.state)}`}
+          >
+            {t(getRepairStateLabelKey(r.state))}
+          </span>
+        </td>
+        <td className={`${rowPad} whitespace-nowrap`}>
+          <span
+            className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded border ${getRepairAvailabilityBadgeClass(r.partsAvailability)}`}
+          >
+            {t(`repair.avail.${r.partsAvailability}`)}
+          </span>
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <OdooListPage
+      toolbar={{
+        leftContent: (
+          <div className="flex items-center gap-2 flex-wrap">
+            {permissions.canCreate && (
+              <button
+                type="button"
+                onClick={openNewForm}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('repair.action.new')}</span>
+              </button>
+            )}
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {t('app.repair')}
+            </span>
+            {permissions.canCreate && (
+              <button
+                type="button"
+                onClick={() => setShowRejectModal(true)}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('repair.action.fromReject')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowExport(true)}
+              className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1"
+              title={t('common.exportXlsxCsv')}
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ),
+        selection:
+          selectedIds.size > 0
+            ? {
+                count: selectedIds.size,
+                onClear: () => setSelectedIds(new Set()),
+                menuActions: selectionMenuActions,
+              }
+            : undefined,
+        searchBar: (
+          <OdooSearchBar
+            storageKey="repair_orders"
+            accentColor={accentColor}
+            search={search}
+            onSearchChange={setSearch}
+            placeholder={t('repair.searchPh')}
+            filterSections={filterSections}
+            activeFilters={activeFilters}
+            onToggleFilter={(key) =>
+              setActiveFilters((prev) =>
+                prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+              )
+            }
+            groupOptions={groupOptions}
+            groupByKeys={groupByKeys}
+            onChangeGroupByKeys={setGroupByKeys}
+            extraChips={extraChips}
+          />
+        ),
+        rightContent: (
+          <div className="flex items-center gap-2">
+            {grouping.isGrouped && (
+              <OdooGroupExpandControls
+                expandLabel={t('expenses.btn.expandAll')}
+                collapseLabel={t('expenses.btn.collapseAll')}
+                onExpandAll={grouping.expandAll}
+                onCollapseAll={grouping.collapseAll}
+              />
+            )}
+            <div className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+              <span>
+                {totalCount === 0
+                  ? '0'
+                  : `${(page - 1) * PAGE_SIZE + 1}-${Math.min(page * PAGE_SIZE, totalCount)}`}{' '}
+                / {totalCount}
+              </span>
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 disabled:opacity-40"
+                aria-label="Prev"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                disabled={page * PAGE_SIZE >= totalCount}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-1.5 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 disabled:opacity-40"
+                aria-label="Next"
+              >
+                ›
+              </button>
+            </div>
+          </div>
+        ),
+      }}
+      kpiStrip={
+        <div className="grid grid-cols-3 gap-3 max-w-2xl">
+          {[
+            {
+              key: 'confirmed' as const,
+              label: t('repair.kpi.confirmed'),
+              count: kpi.confirmed,
+              icon: CheckCircle2,
+              tone: 'text-sky-700 dark:text-sky-300',
+              ring: 'border-sky-400 bg-sky-50/70 dark:bg-sky-950/40',
+            },
+            {
+              key: 'under_repair' as const,
+              label: t('repair.kpi.underRepair'),
+              count: kpi.underRepair,
+              icon: Wrench,
+              tone: 'text-amber-700 dark:text-amber-300',
+              ring: 'border-amber-400 bg-amber-50/70 dark:bg-amber-950/40',
+            },
+            {
+              key: 'late' as const,
+              label: t('repair.kpi.late'),
+              count: kpi.late,
+              icon: AlertCircle,
+              tone: 'text-rose-700 dark:text-rose-300',
+              ring: 'border-rose-400 bg-rose-50/70 dark:bg-rose-950/40',
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            const active = kpiFilter === card.key;
+            return (
+              <button
+                key={card.key}
+                type="button"
+                onClick={() => setKpiFilter((prev) => (prev === card.key ? null : card.key))}
+                className={`text-left px-3 py-2 rounded border transition-colors flex items-center justify-between gap-2 ${
+                  active
+                    ? card.ring
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {card.label}
+                  </div>
+                  <div className={`text-lg font-bold font-mono tabular-nums ${card.tone}`}>
+                    {card.count}
+                  </div>
+                </div>
+                <Icon className={`w-4 h-4 shrink-0 ${card.tone}`} />
+              </button>
+            );
+          })}
+        </div>
+      }
+      afterTable={
+        <>
+          <OdooExportDialog<RepairOrderRow>
+            isOpen={showExport}
+            moduleKey="repair_orders"
+            moduleLabel={t('app.repair')}
+            fields={exportFields}
+            rows={filteredRows}
+            selectedRows={selectedRows}
+            filePrefix="Repair_Orders"
+            sheetName="RepairOrders"
+            accentColor={accentColor}
+            onClose={() => setShowExport(false)}
+            onExported={(msg) => onToast('ok', msg)}
+          />
+
+          {showRejectModal && (
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+              onClick={() => setShowRejectModal(false)}
+            >
+              <div
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md shadow-xl w-full max-w-xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t('repair.modal.fromRejectTitle')}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowRejectModal(false)}
+                    aria-label={t('common.close')}
+                  >
+                    <X className="w-4 h-4 text-slate-500" />
+                  </button>
+                </div>
+                <div className="p-4 max-h-[60vh] overflow-y-auto space-y-2 text-xs">
+                  {lookups.rejects.length === 0 ? (
+                    <div className="py-8 text-center text-slate-500 dark:text-slate-400">
+                      <Clock className="w-5 h-5 mx-auto mb-1 opacity-60" />
+                      <p>{t('repair.modal.noRejects')}</p>
+                    </div>
+                  ) : (
+                    lookups.rejects.map((rej) => {
+                      const prod = lookups.products.find((p) => p.id === rej.productId);
+                      return (
+                        <div
+                          key={rej.id}
+                          className="p-3 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                              {rej.rejectNumber}
+                            </div>
+                            <div className="text-slate-600 dark:text-slate-300 truncate">
+                              {prod?.name || `#${rej.productId}`} · {formatQty(Number(rej.qtyRemaining || 0))} · {rej.locationCode}
+                            </div>
+                            {rej.reason && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {rej.reason}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={creatingFromReject === rej.id}
+                            onClick={() => void handleCreateFromReject(rej.id)}
+                            className="px-3 py-1.5 rounded text-white text-xs font-semibold shrink-0 disabled:opacity-60"
+                            style={{ backgroundColor: accentColor }}
+                          >
+                            {t('repair.action.create')}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      }
+    >
+      {loadingList ? (
+        <div className="p-4">
+          <SkeletonTable rows={8} cols={9} />
+        </div>
+      ) : filteredRows.length === 0 ? (
+        <OdooSearchEmptyState
+          onReset={() => {
+            setSearch('');
+            setActiveFilters([]);
+            setKpiFilter(null);
+          }}
+        />
+      ) : (
+        <table className="w-full border-collapse text-left">
+          <thead className="sticky top-0 z-10">
+            <tr className={ODOO_LIST_THEAD_ROW_CLASS}>
+              <th className={`${rowPad} w-9`}>
+                <input
+                  type="checkbox"
+                  checked={pageRows.length > 0 && pageRows.every((r) => selectedIds.has(r.id))}
+                  onChange={toggleAllVisible}
+                  aria-label={t('expenses.col.selectAllAria')}
+                  className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600 cursor-pointer"
+                />
+              </th>
+              <th className={rowPad}>{t('repair.col.ref')}</th>
+              <th className={rowPad}>{t('repair.col.scheduledDate')}</th>
+              <th className={rowPad}>{t('repair.col.partner')}</th>
+              <th className={rowPad}>{t('repair.col.product')}</th>
+              <th className={rowPad}>{t('repair.col.lot')}</th>
+              <th className={rowPad}>{t('repair.col.priority')}</th>
+              <th className={rowPad}>{t('repair.col.responsible')}</th>
+              <th className={rowPad}>{t('repair.col.status')}</th>
+              <th className={rowPad}>{t('repair.col.availability')}</th>
+            </tr>
+          </thead>
+          <tbody className={ODOO_LIST_TBODY_CLASS}>
+            {grouping.isGrouped ? (
+              <OdooGroupedRows<RepairOrderRow>
+                nodes={grouping.tree}
+                colSpan={10}
+                isExpanded={grouping.isExpanded}
+                onToggleGroup={grouping.toggleGroup}
+                isSelected={(id) => selectedIds.has(id)}
+                onToggleMany={toggleSelectMany}
+                selectGroupAriaLabel={(label) => t('expenses.search.selectGroupAria', { label })}
+                renderRow={renderRow}
+                formatSubtotal={formatIDR}
+              />
+            ) : (
+              pageRows.map(renderRow)
+            )}
+          </tbody>
+        </table>
+      )}
+    </OdooListPage>
+  );
+}

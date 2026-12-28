@@ -60,6 +60,7 @@ const MATRIX_MODULES_ORDER: Array<{
   { key: 'contacts', labelKey: 'access.mod.contacts' },
   { key: 'purchase', labelKey: 'access.mod.purchase' },
   { key: 'quality', labelKey: 'access.mod.quality', manufacturingOnly: true },
+  { key: 'repair', labelKey: 'access.mod.repair' },
   { key: 'shopfloor', labelKey: 'access.mod.shopfloor', manufacturingOnly: true },
   { key: 'settings', labelKey: 'access.mod.settings' },
 ];
@@ -132,6 +133,13 @@ const MODULE_GRANULAR_MAP: Record<string, ModuleColumnActionMap> = {
     edit: ['manage_alerts', 'manage_config'],
     delete: [],
     approve: ['decide'],
+  },
+  repair: {
+    view: ['view'],
+    create: ['create', 'create_quotation'],
+    edit: ['configure'],
+    delete: ['cancel'],
+    approve: ['confirm', 'start', 'end'],
   },
   shopfloor: {
     view: ['view'],

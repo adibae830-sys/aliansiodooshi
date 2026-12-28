@@ -34,6 +34,8 @@ import {
   products,
   purchaseOrderLines,
   purchaseOrders,
+  repairOrderLines,
+  repairOrders,
   salesOrderLines,
   salesOrders,
   userCompanies,
@@ -71,6 +73,7 @@ export const VALID_PRINTABLE_DOCUMENT_TYPES = [
   'shipping_label',
   'expense_claim',
   'expense_report',
+  'repair_order',
 ] as const;
 
 export type PrintableDocumentType = (typeof VALID_PRINTABLE_DOCUMENT_TYPES)[number];
@@ -2608,6 +2611,255 @@ function buildExpenseVoucherPayloadFromBundles(
   };
 }
 
+async function buildRepairOrderPayload(
+  repairId: number,
+  ctx: DocumentPdfRequestContext,
+  fmtCfg: ActiveFormattingConfig
+): Promise<PdfRenderPayload> {
+  const lang = fmtCfg.language;
+  const [ro] = await db
+    .select()
+    .from(repairOrders)
+    .where(and(eq(repairOrders.id, repairId), eq(repairOrders.companyId, ctx.activeCompany.id)))
+    .limit(1);
+
+  if (!ro) {
+    throw new DocumentPdfError(
+      'DOCUMENT_NOT_FOUND',
+      404,
+      'Repair Order tidak ditemukan pada perusahaan aktif.'
+    );
+  }
+
+  if (!hasPerm(ctx, 'repair', 'view')) {
+    throw new DocumentPdfError(
+      'PERMISSION_DENIED',
+      403,
+      'Anda tidak memiliki hak akses untuk mencetak PDF Repair Order ini.'
+    );
+  }
+
+  const [lines, companyBundle, prodRows, partnerRows, respRows] = await runDbTasks([
+    () =>
+      db
+        .select({
+          id: repairOrderLines.id,
+          lineType: repairOrderLines.lineType,
+          productId: repairOrderLines.productId,
+          lotNumber: repairOrderLines.lotNumber,
+          qtyDemand: repairOrderLines.qtyDemand,
+          qtyDone: repairOrderLines.qtyDone,
+          uom: repairOrderLines.uom,
+          unitPrice: repairOrderLines.unitPrice,
+          notes: repairOrderLines.notes,
+          productName: products.name,
+          productSku: products.sku,
+        })
+        .from(repairOrderLines)
+        .leftJoin(products, eq(repairOrderLines.productId, products.id))
+        .where(eq(repairOrderLines.repairOrderId, ro.id))
+        .orderBy(asc(repairOrderLines.id)),
+    () => loadCompanyContextBundle(ro.companyId),
+    () =>
+      db
+        .select({ id: products.id, name: products.name, sku: products.sku })
+        .from(products)
+        .where(eq(products.id, ro.productId))
+        .limit(1),
+    () =>
+      ro.partnerId
+        ? db
+            .select({ id: partners.id, name: partners.name, address: partners.address, phone: partners.phone })
+            .from(partners)
+            .where(eq(partners.id, ro.partnerId))
+            .limit(1)
+        : Promise.resolve([]),
+    () =>
+      ro.responsibleUserId
+        ? db
+            .select({ id: users.id, displayName: users.displayName, email: users.email })
+            .from(users)
+            .where(eq(users.id, ro.responsibleUserId))
+            .limit(1)
+        : Promise.resolve([]),
+  ]);
+
+  const mainProduct = prodRows[0];
+  const partner = partnerRows[0];
+  const responsible = respRows[0];
+
+  const stateLabels: Record<string, { id: string; en: string }> = {
+    draft: { id: 'Baru (Draft)', en: 'New' },
+    confirmed: { id: 'Dikonfirmasi', en: 'Confirmed' },
+    under_repair: { id: 'Sedang Diperbaiki', en: 'Under Repair' },
+    done: { id: 'Selesai Diperbaiki', en: 'Repaired' },
+    cancel: { id: 'Dibatalkan', en: 'Cancelled' },
+  };
+  const statusInfo = stateLabels[ro.state] ?? { id: ro.state, en: ro.state };
+  const statusText = labelText(lang, statusInfo.id, statusInfo.en);
+
+  const lineTypeLabels: Record<string, { id: string; en: string }> = {
+    add: { id: 'Tambah', en: 'Add' },
+    remove: { id: 'Lepas', en: 'Remove' },
+    recycle: { id: 'Daur Ulang', en: 'Recycle' },
+  };
+
+  const billableLines = lines.filter((l) => l.lineType === 'add');
+  const totalParts = billableLines.reduce((sum, l) => {
+    const unit = ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
+    return sum + Math.round(Number(l.qtyDemand || 0) * unit);
+  }, 0);
+
+  const notesList: string[] = [];
+  if (ro.diagnosis) notesList.push(`${labelText(lang, 'Diagnosa', 'Diagnosis')}: ${ro.diagnosis}`);
+  if (ro.internalNotes) notesList.push(`${labelText(lang, 'Catatan', 'Notes')}: ${ro.internalNotes}`);
+
+  return {
+    templateDocType: 'sales_order',
+    filename: `Repair_Order_${sanitizeFilename(ro.repairNumber)}.pdf`,
+    docNumber: ro.repairNumber,
+    docDateDisplay: ro.scheduledDate ? formatDate(ro.scheduledDate, fmtCfg) : '-',
+    ownerCompany: companyBundle.company,
+    accentHex: getAccentHex(companyBundle.company.companyRole, companyBundle.settings?.accentColor),
+    categoryLabel: labelText(lang, 'PENAWARAN & ORDER PERBAIKAN', 'REPAIR ORDER & QUOTATION'),
+    title: labelText(lang, 'REPAIR ORDER', 'REPAIR ORDER'),
+    statusText,
+    leftCardTitle: labelText(lang, 'PELANGGAN & UNIT', 'CUSTOMER & UNIT'),
+    leftCardLines: [
+      {
+        label: labelText(lang, 'Pelanggan', 'Customer'),
+        value: sanitizePdfText(partner?.name || '-'),
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Produk', 'Product'),
+        value: sanitizePdfText(
+          mainProduct ? `[${mainProduct.sku}] ${mainProduct.name}` : `#${ro.productId}`
+        ),
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Qty / Satuan', 'Qty / UoM'),
+        value: `${formatQty(Number(ro.qty || 1))} ${ro.uom || 'Unit'}`,
+        mono: true,
+      },
+      {
+        label: labelText(lang, 'Lot / Serial', 'Lot / Serial'),
+        value: sanitizePdfText(ro.lotNumber || '-'),
+        mono: true,
+      },
+      {
+        label: labelText(lang, 'Garansi', 'Warranty'),
+        value: ro.underWarranty
+          ? labelText(lang, 'Ya (Harga Rp 0)', 'Yes (Zero Price)')
+          : labelText(lang, 'Tidak', 'No'),
+      },
+    ],
+    rightCardTitle: labelText(lang, 'DETAIL PERBAIKAN', 'REPAIR DETAILS'),
+    rightCardLines: [
+      {
+        label: labelText(lang, 'No. Repair', 'Repair No.'),
+        value: ro.repairNumber,
+        mono: true,
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Tanggal Jadwal', 'Scheduled Date'),
+        value: ro.scheduledDate ? formatDate(ro.scheduledDate, fmtCfg) : '-',
+        mono: true,
+      },
+      {
+        label: labelText(lang, 'Prioritas', 'Priority'),
+        value:
+          ro.priority === 'urgent'
+            ? labelText(lang, 'Mendesak', 'Urgent')
+            : labelText(lang, 'Normal', 'Normal'),
+      },
+      {
+        label: labelText(lang, 'Penanggung Jawab', 'Responsible'),
+        value: sanitizePdfText(responsible?.displayName || responsible?.email || '-'),
+      },
+      {
+        label: labelText(lang, 'Status', 'Status'),
+        value: statusText,
+        bold: true,
+      },
+      {
+        label: labelText(lang, 'Lokasi Tujuan', 'Destination'),
+        value: sanitizePdfText(ro.productDestLocation || '-'),
+        mono: true,
+      },
+    ],
+    columns: [
+      { key: 'no', label: 'No', ...STANDARD_COLUMN_LAYOUT.no },
+      { key: 'sku', label: labelText(lang, 'Tipe', 'Type'), ...STANDARD_COLUMN_LAYOUT.sku },
+      {
+        key: 'description',
+        label: labelText(lang, 'Suku Cadang', 'Part'),
+        ...STANDARD_COLUMN_LAYOUT.description,
+      },
+      { key: 'batchNumber', label: 'Lot', ...STANDARD_COLUMN_LAYOUT.batchNumber },
+      { key: 'expiredDate', label: 'Exp', ...STANDARD_COLUMN_LAYOUT.expiredDate },
+      { key: 'qty', label: labelText(lang, 'Jml', 'Qty'), ...STANDARD_COLUMN_LAYOUT.qty },
+      { key: 'uom', label: 'UoM', ...STANDARD_COLUMN_LAYOUT.uom },
+      {
+        key: 'unitPrice',
+        label: labelText(lang, 'Harga', 'Price'),
+        ...STANDARD_COLUMN_LAYOUT.unitPrice,
+      },
+      { key: 'discount', label: labelText(lang, 'Diskon', 'Disc'), ...STANDARD_COLUMN_LAYOUT.discount },
+      { key: 'tax', label: labelText(lang, 'Pajak', 'Tax'), ...STANDARD_COLUMN_LAYOUT.tax },
+      {
+        key: 'subtotal',
+        label: labelText(lang, 'Subtotal', 'Subtotal'),
+        ...STANDARD_COLUMN_LAYOUT.subtotal,
+      },
+      { key: 'notes', label: labelText(lang, 'Catatan', 'Notes'), ...STANDARD_COLUMN_LAYOUT.notes },
+    ],
+    rows: lines.map((l, idx) => {
+      const lt = lineTypeLabels[l.lineType] ?? { id: l.lineType, en: l.lineType };
+      const effectivePrice =
+        l.lineType === 'add' ? (ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0))) : 0;
+      const qtyVal = Number(l.qtyDemand || 0);
+      return {
+        kind: 'item' as const,
+        cells: {
+          no: String(idx + 1),
+          sku: labelText(lang, lt.id, lt.en),
+          description: sanitizePdfText(
+            l.productName ? `[${l.productSku || '-'}] ${l.productName}` : `#${l.productId}`
+          ),
+          batchNumber: sanitizePdfText(l.lotNumber || '-'),
+          expiredDate: '-',
+          qty: formatQty(qtyVal),
+          uom: l.uom || 'Unit',
+          unitPrice: l.lineType === 'add' ? fmtMoney(effectivePrice, lang) : '-',
+          discount: '0%',
+          tax: '-',
+          subtotal: l.lineType === 'add' ? fmtMoney(Math.round(qtyVal * effectivePrice), lang) : '-',
+          notes: sanitizePdfText(l.notes || '-'),
+        },
+      };
+    }),
+    summaryLines: [
+      {
+        label: labelText(lang, 'Estimasi Total Suku Cadang (Add)', 'Estimated Parts Total (Add)'),
+        value: fmtMoney(totalParts, lang),
+        bold: true,
+        highlight: true,
+      },
+    ],
+    notesTitle: labelText(lang, 'Catatan Perbaikan', 'Repair Notes'),
+    notesText: notesList.length > 0 ? notesList.join('\n') : null,
+    signatures: [
+      labelText(lang, 'Teknisi / Gudang', 'Technician / Warehouse'),
+      labelText(lang, 'Penanggung Jawab', 'Responsible'),
+      labelText(lang, 'Pelanggan', 'Customer'),
+    ],
+    lang,
+  };
+}
+
 async function buildExpenseClaimPayload(
   expenseId: number,
   ctx: DocumentPdfRequestContext,
@@ -4385,6 +4637,9 @@ export async function generateDocumentPdf(
       break;
     case 'expense_report':
       payload = await buildExpenseReportPayload(id, ctx, fmtCfg);
+      break;
+    case 'repair_order':
+      payload = await buildRepairOrderPayload(id, ctx, fmtCfg);
       break;
     default:
       throw new DocumentPdfError(
