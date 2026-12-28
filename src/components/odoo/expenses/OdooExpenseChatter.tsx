@@ -66,8 +66,24 @@ function translateExpenseStateLabel(state: unknown, t: TranslateFn): string {
       return t('expenses.state.posted');
     case 'paid':
       return t('expenses.state.paid');
+    case 'done':
+      return t('expenses.report.state.done');
     case 'refused':
       return t('expenses.state.refused');
+    default:
+      return raw || '-';
+  }
+}
+
+function translatePaymentStatusLabel(status: unknown, t: TranslateFn): string {
+  const raw = typeof status === 'string' ? status : '';
+  switch (raw) {
+    case 'paid':
+      return t('expenses.report.payStatus.paid');
+    case 'partial':
+      return t('expenses.report.payStatus.partial');
+    case 'not_paid':
+      return t('expenses.report.payStatus.not_paid');
     default:
       return raw || '-';
   }
@@ -165,6 +181,75 @@ function resolveExpenseTrackingText(msg: ExpenseMessageRow, t: TranslateFn): str
     case 'exp.msg.attachmentUploaded':
       return t('exp.msg.attachmentUploaded', {
         fileName: typeof data.fileName === 'string' ? data.fileName : msg.body,
+      });
+    // Expense Report chatter messages (exp.rpt.msg.*)
+    case 'exp.rpt.msg.created':
+      return t('exp.rpt.msg.created', {
+        number: typeof data.number === 'string' ? data.number : msg.body,
+        count: Number(data.count ?? 0),
+      });
+    case 'exp.rpt.msg.imported':
+      return t('exp.rpt.msg.imported', {
+        number: typeof data.number === 'string' ? data.number : msg.body,
+        source: typeof data.source === 'string' ? data.source : '-',
+        externalId: typeof data.externalId === 'string' ? data.externalId : '-',
+      });
+    case 'exp.rpt.msg.stateChanged': {
+      const fromLabel = translateExpenseStateLabel(data.from, t);
+      const toLabel = translateExpenseStateLabel(data.to, t);
+      if (typeof data.ref === 'string' && data.ref.trim()) {
+        return t('exp.rpt.msg.stateChangedRef', {
+          from: fromLabel,
+          to: toLabel,
+          ref: data.ref,
+        });
+      }
+      return t('exp.rpt.msg.stateChanged', { from: fromLabel, to: toLabel });
+    }
+    case 'exp.rpt.msg.stateChangedRef':
+      return t('exp.rpt.msg.stateChangedRef', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to, t),
+        ref: typeof data.ref === 'string' ? data.ref : '-',
+      });
+    case 'exp.rpt.msg.autoApproved':
+      return t('exp.rpt.msg.autoApproved', {
+        from: translateExpenseStateLabel(data.from ?? 'draft', t),
+        to: translateExpenseStateLabel(data.to ?? 'approved', t),
+      });
+    case 'exp.rpt.msg.approvedDuplicate':
+      return t('exp.rpt.msg.approvedDuplicate', {
+        from: translateExpenseStateLabel(data.from ?? 'submitted', t),
+        to: translateExpenseStateLabel(data.to ?? 'approved', t),
+        count: Number(data.count ?? 0),
+      });
+    case 'exp.rpt.msg.refused':
+      return t('exp.rpt.msg.refused', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to ?? 'refused', t),
+        reason: typeof data.reason === 'string' ? data.reason : '-',
+      });
+    case 'exp.rpt.msg.resetReversed':
+      return t('exp.rpt.msg.resetReversed', {
+        from: translateExpenseStateLabel(data.from, t),
+        to: translateExpenseStateLabel(data.to ?? 'draft', t),
+      });
+    case 'exp.rpt.msg.paidDirect':
+      return t('exp.rpt.msg.paidDirect', {
+        from: translateExpenseStateLabel(data.from ?? 'approved', t),
+        to: translateExpenseStateLabel(data.to ?? 'done', t),
+        paymentNumber: typeof data.paymentNumber === 'string' ? data.paymentNumber : '-',
+        journalNumber: typeof data.journalNumber === 'string' ? data.journalNumber : '-',
+      });
+    case 'exp.rpt.msg.paid':
+      return t('exp.rpt.msg.paid', {
+        paymentNumber: typeof data.paymentNumber === 'string' ? data.paymentNumber : '-',
+        journalNumber: typeof data.journalNumber === 'string' ? data.journalNumber : '-',
+        amount:
+          typeof data.amount === 'number' || typeof data.amount === 'string'
+            ? String(data.amount)
+            : '-',
+        paymentStatus: translatePaymentStatusLabel(data.paymentStatus, t),
       });
     default:
       return msg.body;

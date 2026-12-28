@@ -2,6 +2,8 @@ import type { CompanyAccessInfo, ErpUser } from '../../../types/erp';
 
 export type ExpensesSubMenu =
   | 'my'
+  | 'my_reports'
+  | 'reports'
   | 'to_approve'
   | 'to_post'
   | 'all'
@@ -16,12 +18,23 @@ export type ExpenseState =
   | 'paid'
   | 'refused';
 
+export type ExpenseReportState =
+  | 'draft'
+  | 'submitted'
+  | 'approved'
+  | 'posted'
+  | 'done'
+  | 'refused';
+
+export type ExpenseReportPaymentStatus = 'not_paid' | 'partial' | 'paid';
+
 export type ExpensePaymentMode = 'own_account' | 'company_account';
 
 export interface ExpensePermissions {
   isAdmin: boolean;
   canViewOwn: boolean;
   canCreate: boolean;
+  canCreateReport: boolean;
   canSubmit: boolean;
   canApproveTeam: boolean;
   canApproveAll: boolean;
@@ -30,6 +43,7 @@ export interface ExpensePermissions {
   canConfigure: boolean;
   canApproveAny: boolean;
   canSeeAll: boolean;
+  canAccessReports: boolean;
   canAccessToApprove: boolean;
   canAccessToPost: boolean;
   canAccessAll: boolean;
@@ -46,6 +60,7 @@ export function getExpensePermissions(
   const has = (act: string) => isCompanyAdmin || actions.has(act);
   const canViewOwn = has('view_own');
   const canCreate = has('create');
+  const canCreateReport = has('create_report') || canCreate;
   const canSubmit = has('submit');
   const canApproveTeam = has('approve_team');
   const canApproveAll = has('approve_all');
@@ -54,11 +69,13 @@ export function getExpensePermissions(
   const canConfigure = has('configure');
   const canApproveAny = canApproveTeam || canApproveAll;
   const canSeeAll = isCompanyAdmin || canApproveAll || canPost || canPay || canConfigure;
+  const canAccessReports = canApproveAny || canPost || canPay || canConfigure || isCompanyAdmin;
 
   return {
     isAdmin: isCompanyAdmin,
     canViewOwn,
     canCreate,
+    canCreateReport,
     canSubmit,
     canApproveTeam,
     canApproveAll,
@@ -67,6 +84,7 @@ export function getExpensePermissions(
     canConfigure,
     canApproveAny,
     canSeeAll,
+    canAccessReports,
     canAccessToApprove: canApproveAny,
     canAccessToPost: canPost || canPay,
     canAccessAll: canSeeAll,
@@ -91,12 +109,14 @@ export interface ExpenseCategoryRow {
     code: string;
     name: string;
     rate: string;
+    priceInclude?: boolean;
   } | null;
 }
 
 export interface ExpenseRow {
   id: number;
   companyId: number;
+  reportId: number | null;
   expenseNumber: string;
   description: string;
   categoryId: number;
@@ -129,6 +149,55 @@ export interface ExpenseRow {
   updatedAt: string;
 }
 
+export interface ExpenseReportRow {
+  id: number;
+  companyId: number;
+  reportNumber: string;
+  name: string;
+  employeeUserId: number;
+  employeeName: string;
+  accountingDate: string;
+  approverUserId: number | null;
+  approverName: string | null;
+  approvalState: 'draft' | 'submitted' | 'approved' | 'refused';
+  refuseReason: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  journalEntryId: number | null;
+  reversalEntryId: number | null;
+  paymentId: number | null;
+  paymentMode: ExpensePaymentMode;
+  lineCount: number;
+  totalAmount: number;
+  totalTaxAmount?: number;
+  untaxedAmount?: number;
+  paidAmount: number;
+  remainingAmount: number;
+  paymentStatus: ExpenseReportPaymentStatus;
+  state: ExpenseReportState;
+  createdByUserId: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpenseReportLineRow extends ExpenseRow {
+  accountCode: string | null;
+  accountName: string | null;
+  attachmentCount: number;
+  duplicateCount: number;
+}
+
+export interface ExpenseReportPaymentRow {
+  id: number;
+  paymentNumber: string;
+  paymentDate: string;
+  amount: number;
+  method: string;
+  state: string;
+  reference?: string | null;
+  notes?: string | null;
+}
+
 export interface ExpenseAttachmentRow {
   id: number;
   companyId: number;
@@ -144,7 +213,8 @@ export interface ExpenseAttachmentRow {
 
 export interface ExpenseMessageRow {
   id: number;
-  expenseId: number;
+  expenseId?: number;
+  reportId?: number;
   userId: number;
   type: 'message' | 'note' | 'activity' | 'tracking' | 'attachment' | string;
   body: string;
@@ -201,6 +271,31 @@ export interface ExpenseDetailPayload {
   payment: ExpensePaymentInfo | null;
 }
 
+export interface ExpenseReportDetailPayload {
+  report: ExpenseReportRow;
+  lines: ExpenseReportLineRow[];
+  payments: ExpenseReportPaymentRow[];
+  journalEntry: ExpenseJournalEntryDetail | null;
+  messages: ExpenseMessageRow[];
+  duplicatesByLine: Record<number, ExpenseDuplicateRow[]>;
+}
+
+export interface ExpenseReportKpi {
+  toReport: { count: number; totalAmount: number };
+  underValidation: { count: number; totalAmount: number };
+  toBeReimbursed: { count: number; totalAmount: number };
+}
+
+export interface ExpenseReportListResponse {
+  items: ExpenseReportRow[];
+  total: number;
+  sumAmount: number;
+  sumPaidAmount: number;
+  statusCounts: Record<ExpenseReportState, number>;
+  limit: number;
+  offset: number;
+}
+
 export interface ExpenseSummary {
   byState: Record<ExpenseState, { count: number; totalAmount: number }>;
   pendingApprovalCount: number;
@@ -228,7 +323,7 @@ export interface ExpenseApproverMember {
   email: string;
 }
 
-export function getExpenseStateBadgeClass(state: ExpenseState): string {
+export function getExpenseStateBadgeClass(state: ExpenseState | ExpenseReportState): string {
   switch (state) {
     case 'draft':
       return 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600';
@@ -239,10 +334,48 @@ export function getExpenseStateBadgeClass(state: ExpenseState): string {
     case 'posted':
       return 'bg-indigo-50 text-indigo-800 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-500/40';
     case 'paid':
+    case 'done':
       return 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-500/40';
     case 'refused':
       return 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-500/40';
   }
+}
+
+export function getExpenseReportStateBadgeClass(state: ExpenseReportState): string {
+  return getExpenseStateBadgeClass(state);
+}
+
+export function getPaymentStatusBadgeClass(status: ExpenseReportPaymentStatus): string {
+  switch (status) {
+    case 'paid':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-500/40';
+    case 'partial':
+      return 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-500/40';
+    case 'not_paid':
+    default:
+      return 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600';
+  }
+}
+
+/**
+ * Mirrors server computeLineAmounts() so UI previews match backend totals exactly.
+ * Inclusive tax applies ONLY when priceInclude === true.
+ */
+export function computeExpenseTaxPreview(
+  enteredAmount: number,
+  taxRatePercent: number,
+  priceInclude: boolean
+): { untaxedAmount: number; taxAmount: number; totalAmount: number } {
+  const gross = Math.max(0, Math.round(Number(enteredAmount) || 0));
+  const rate = Number.isFinite(taxRatePercent) && taxRatePercent > 0 ? taxRatePercent : 0;
+  if (priceInclude && rate > 0) {
+    const totalAmount = gross;
+    const untaxedAmount = Math.round(totalAmount / (1 + rate / 100));
+    return { untaxedAmount, taxAmount: totalAmount - untaxedAmount, totalAmount };
+  }
+  const untaxedAmount = gross;
+  const taxAmount = Math.round((untaxedAmount * rate) / 100);
+  return { untaxedAmount, taxAmount, totalAmount: untaxedAmount + taxAmount };
 }
 
 export function getSafeReceiptUrl(url: unknown): string | null {

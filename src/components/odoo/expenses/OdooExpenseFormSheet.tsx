@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  FolderPlus,
   Image as ImageIcon,
   Loader2,
   Paperclip,
@@ -25,7 +26,6 @@ import type { ChartAccount, Partner, TaxConfiguration, WorkspaceMember } from '.
 import { formatDate, formatIDR } from '../../../lib/format';
 import { useI18n } from '../../../lib/i18n';
 import { SkeletonForm } from '../../ui/Skeleton';
-import { DocumentPdfActionGroup } from '../DocumentPdfActionGroup';
 import { OdooExpenseChatter } from './OdooExpenseChatter';
 import {
   ALLOWED_RECEIPT_MIME,
@@ -39,12 +39,37 @@ import {
   type ExpenseRow,
   type ExpenseState,
   MAX_RECEIPT_FILE_BYTES,
+  computeExpenseTaxPreview,
   formatReceiptSize,
   getExpenseStateBadgeClass,
   getSafeReceiptUrl,
 } from './expenseTypes';
 
-const STATUS_STEPS: ExpenseState[] = ['draft', 'submitted', 'approved', 'posted', 'paid'];
+const STATUS_STEPS: Array<'draft' | 'submitted' | 'approved' | 'paid'> = [
+  'draft',
+  'submitted',
+  'approved',
+  'paid',
+];
+
+function getPipelineStepLabelKey(step: 'draft' | 'submitted' | 'approved' | 'paid'): string {
+  switch (step) {
+    case 'draft':
+      return 'expenses.lineState.to_submit';
+    case 'submitted':
+      return 'expenses.state.submitted';
+    case 'approved':
+      return 'expenses.state.approved';
+    case 'paid':
+      return 'expenses.report.state.done';
+  }
+}
+
+function getLineStateLabelKey(state: ExpenseState): string {
+  if (state === 'draft') return 'expenses.lineState.to_submit';
+  if (state === 'paid') return 'expenses.report.state.done';
+  return `expenses.state.${state}`;
+}
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -57,6 +82,7 @@ export interface ExpenseFormSavePayload {
   expenseDate: string;
   quantity: number;
   unitAmount: number;
+  totalAmount: number;
   taxId: number | null;
   paymentMode: ExpensePaymentMode;
   vendorPartnerId: number | null;
@@ -76,10 +102,13 @@ interface OdooExpenseFormSheetProps {
   members: WorkspaceMember[];
   currentUserId: number;
   currentAuthorName: string;
+  companyName: string;
   permissions: ExpensePermissions;
   accentColor: string;
   onBack: () => void;
   onSave: (payload: ExpenseFormSavePayload, pendingFiles: File[]) => Promise<void>;
+  onCreateReport: (expense: ExpenseRow) => void;
+  onOpenParentReport?: (reportId: number) => void;
   onSubmit: () => Promise<void>;
   onApprove: () => Promise<void>;
   onOpenRefuse: () => void;
@@ -112,10 +141,13 @@ export function OdooExpenseFormSheet({
   members,
   currentUserId,
   currentAuthorName,
+  companyName,
   permissions,
   accentColor,
   onBack,
   onSave,
+  onCreateReport,
+  onOpenParentReport,
   onSubmit,
   onApprove,
   onOpenRefuse,
@@ -151,8 +183,7 @@ export function OdooExpenseFormSheet({
   const [categoryId, setCategoryId] = useState<string>('');
   const [employeeUserId, setEmployeeUserId] = useState<string>(String(currentUserId || ''));
   const [expenseDate, setExpenseDate] = useState<string>(todayIso);
-  const [quantity, setQuantity] = useState<string>('1');
-  const [unitAmount, setUnitAmount] = useState<string>('');
+  const [enteredTotal, setEnteredTotal] = useState<string>('');
   const [taxId, setTaxId] = useState<string>('');
   const [paymentMode, setPaymentMode] = useState<ExpensePaymentMode>('own_account');
   const [vendorPartnerId, setVendorPartnerId] = useState<string>('');
@@ -182,8 +213,7 @@ export function OdooExpenseFormSheet({
       setCategoryId(firstCat ? String(firstCat.id) : '');
       setEmployeeUserId(String(currentUserId || ''));
       setExpenseDate(todayIso());
-      setQuantity('1');
-      setUnitAmount('');
+      setEnteredTotal('');
       setTaxId(firstCat?.defaultTaxId ? String(firstCat.defaultTaxId) : '');
       setPaymentMode('own_account');
       setVendorPartnerId('');
@@ -197,8 +227,14 @@ export function OdooExpenseFormSheet({
       setCategoryId(String(expense.categoryId));
       setEmployeeUserId(String(expense.employeeUserId));
       setExpenseDate(expense.expenseDate);
-      setQuantity(String(Number(expense.quantity) || 1));
-      setUnitAmount(String(expense.unitAmount));
+      const txObj = taxes.find((x) => x.id === expense.taxId);
+      setEnteredTotal(
+        String(
+          txObj?.priceInclude
+            ? expense.totalAmount
+            : Math.round((Number(expense.quantity) || 1) * (expense.unitAmount || 0)) || expense.totalAmount
+        )
+      );
       setTaxId(expense.taxId ? String(expense.taxId) : '');
       setPaymentMode(expense.paymentMode);
       setVendorPartnerId(expense.vendorPartnerId ? String(expense.vendorPartnerId) : '');
@@ -208,9 +244,9 @@ export function OdooExpenseFormSheet({
     }
   }, [isNew, expense?.id, expense?.updatedAt, currentUserId]);
 
-  const taxRateMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const tx of taxes) map.set(String(tx.id), Number(tx.rate) || 0);
+  const taxInfoMap = useMemo(() => {
+    const map = new Map<string, TaxConfiguration>();
+    for (const tx of taxes) map.set(String(tx.id), tx);
     return map;
   }, [taxes]);
 
@@ -220,14 +256,28 @@ export function OdooExpenseFormSheet({
     return map;
   }, [accounts]);
 
-  const { subtotal, taxAmount, totalAmount } = useMemo(() => {
-    const qty = Number(quantity) || 0;
-    const unit = Number(unitAmount) || 0;
-    const sub = Math.round(qty * unit);
-    const rate = taxId ? taxRateMap.get(taxId) ?? 0 : 0;
-    const tax = Math.round((sub * rate) / 100);
-    return { subtotal: sub, taxAmount: tax, totalAmount: sub + tax };
-  }, [quantity, unitAmount, taxId, taxRateMap]);
+  const selectedCategory = useMemo(
+    () => categories.find((c) => String(c.id) === categoryId) ?? null,
+    [categories, categoryId]
+  );
+
+  const derivedAccountLabel = useMemo(() => {
+    if (!selectedCategory) return '-';
+    if (selectedCategory.expenseAccount) {
+      return `${selectedCategory.expenseAccount.code} ${selectedCategory.expenseAccount.name}`;
+    }
+    const acc = accountMap.get(selectedCategory.expenseAccountId);
+    return acc ? `${acc.code} ${acc.name}` : `#${selectedCategory.expenseAccountId}`;
+  }, [selectedCategory, accountMap]);
+
+  const selectedTax = taxId ? taxInfoMap.get(taxId) ?? null : null;
+  const isTaxInclusive = Boolean(selectedTax?.priceInclude);
+
+  const { untaxedAmount, taxAmount, totalAmount } = useMemo(() => {
+    const rawTotal = Math.round(Number(enteredTotal) || 0);
+    const rate = selectedTax ? Number(selectedTax.rate) || 0 : 0;
+    return computeExpenseTaxPreview(rawTotal, rate, isTaxInclusive);
+  }, [enteredTotal, selectedTax, isTaxInclusive]);
 
   const handleCategoryChange = (nextCatId: string) => {
     setCategoryId(nextCatId);
@@ -248,8 +298,8 @@ export function OdooExpenseFormSheet({
       onNotifyError(t('expenses.toast.validationCat'));
       return;
     }
-    const unitNum = Math.round(Number(unitAmount) || 0);
-    if (unitNum <= 0) {
+    const totalInput = Math.round(Number(enteredTotal) || 0);
+    if (totalInput <= 0) {
       onNotifyError(t('expenses.toast.validationAmount'));
       return;
     }
@@ -262,8 +312,9 @@ export function OdooExpenseFormSheet({
             ? Number(employeeUserId)
             : undefined,
         expenseDate,
-        quantity: Math.max(0.01, Number(quantity) || 1),
-        unitAmount: unitNum,
+        quantity: 1,
+        unitAmount: totalInput,
+        totalAmount: totalInput,
         taxId: taxId ? Number(taxId) : null,
         paymentMode,
         vendorPartnerId: vendorPartnerId ? Number(vendorPartnerId) : null,
@@ -321,24 +372,41 @@ export function OdooExpenseFormSheet({
   };
 
   const isOwnRecord = expense ? expense.employeeUserId === currentUserId : true;
-  const canSubmit = !isNew && state === 'draft' && permissions.canSubmit && (isOwnRecord || permissions.isAdmin || permissions.canSeeAll);
+  const hasReport = Boolean(expense?.reportId);
+  const canCreateReportBtn =
+    !isNew &&
+    Boolean(expense) &&
+    state === 'draft' &&
+    !hasReport &&
+    permissions.canCreateReport &&
+    (isOwnRecord || permissions.isAdmin || permissions.canSeeAll);
+  const canSubmit =
+    !isNew &&
+    !hasReport &&
+    state === 'draft' &&
+    permissions.canSubmit &&
+    (isOwnRecord || permissions.isAdmin || permissions.canSeeAll);
   const canApproveBtn =
     !isNew &&
+    !hasReport &&
     state === 'submitted' &&
     permissions.canApproveAny &&
     (permissions.isAdmin || !isOwnRecord);
-  const canPostBtn = !isNew && state === 'approved' && permissions.canPost;
+  const canPostBtn = !isNew && !hasReport && state === 'approved' && permissions.canPost;
   const canPayBtn =
     !isNew &&
+    !hasReport &&
     state === 'posted' &&
     expense?.paymentMode === 'own_account' &&
     permissions.canPay;
   const canSplitBtn =
     !isNew &&
+    !hasReport &&
     (state === 'draft' || state === 'submitted') &&
     (permissions.canCreate || permissions.canApproveAny);
   const canResetBtn =
     !isNew &&
+    !hasReport &&
     state !== 'draft' &&
     (state === 'refused'
       ? isOwnRecord || permissions.canApproveAny || permissions.isAdmin
@@ -347,9 +415,17 @@ export function OdooExpenseFormSheet({
         : permissions.canPost || permissions.canPay || permissions.isAdmin);
   const canDeleteBtn =
     !isNew &&
+    !hasReport &&
     (state === 'draft' || state === 'refused') &&
     permissions.canCreate &&
     (isOwnRecord || permissions.isAdmin || permissions.canConfigure);
+
+  const pipelineIndex = useMemo(() => {
+    if (state === 'paid' || state === 'posted') return 3;
+    if (state === 'approved') return 2;
+    if (state === 'submitted') return 1;
+    return 0;
+  }, [state]);
 
   if (loading && !isNew) {
     return (
@@ -380,20 +456,41 @@ export function OdooExpenseFormSheet({
             <span
               className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${getExpenseStateBadgeClass(state)}`}
             >
-              {t(`expenses.state.${state}`)}
+              {t(getLineStateLabelKey(state))}
             </span>
+          )}
+          {!isNew && expense?.reportId && onOpenParentReport && (
+            <button
+              type="button"
+              onClick={() => onOpenParentReport(expense.reportId!)}
+              className="px-2 py-0.5 text-[11px] font-medium rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 inline-flex items-center gap-1"
+            >
+              <span>{t('expenses.form.openReport', { id: expense.reportId })}</span>
+            </button>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {!isNew && expense && (
-            <DocumentPdfActionGroup
-              docType="expense_claim"
-              docId={expense.id}
-              docNumber={expense.expenseNumber}
-              variant="toolbar"
-              accentColor={accentColor}
-            />
+          <button
+            type="button"
+            disabled={busy || uploadingFiles}
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <Paperclip className="w-3.5 h-3.5" />
+            <span>{t('expenses.btn.attachReceipt')}</span>
+          </button>
+          {canCreateReportBtn && expense && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onCreateReport(expense)}
+              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-60"
+              style={{ backgroundColor: accentColor }}
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>{t('expenses.report.btnCreate')}</span>
+            </button>
           )}
           {isEditable && (isNew ? permissions.canCreate : permissions.canCreate && (isOwnRecord || permissions.canSeeAll)) && (
             <button
@@ -472,7 +569,7 @@ export function OdooExpenseFormSheet({
               className="px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               <Scissors className="w-3.5 h-3.5" />
-              <span>{t('expenses.btn.split')}</span>
+              <span>{t('expenses.btn.splitExpense')}</span>
             </button>
           )}
           {canResetBtn && (
@@ -540,9 +637,8 @@ export function OdooExpenseFormSheet({
                 </span>
               ) : (
                 STATUS_STEPS.map((step, idx) => {
-                  const activeIdx = STATUS_STEPS.indexOf(state);
-                  const isCurrent = step === state;
-                  const isPassed = idx < activeIdx;
+                  const isCurrent = idx === pipelineIndex;
+                  const isPassed = idx < pipelineIndex;
                   return (
                     <div key={step} className="inline-flex items-center gap-1">
                       {idx > 0 && (
@@ -558,7 +654,7 @@ export function OdooExpenseFormSheet({
                         }`}
                         style={isCurrent ? { backgroundColor: accentColor } : undefined}
                       >
-                        {t(`expenses.state.${step}`)}
+                        {t(getPipelineStepLabelKey(step))}
                       </span>
                     </div>
                   );
@@ -729,39 +825,26 @@ export function OdooExpenseFormSheet({
                 </div>
               </div>
 
-              {/* Amounts row */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+              {/* Direct Total + Included taxes + Account + Company */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <div>
                   <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t('expenses.form.quantity')}
-                  </label>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    disabled={!isEditable}
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 tabular-nums disabled:bg-slate-50 dark:disabled:bg-slate-800/50"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t('expenses.form.unitAmount')} *
+                    {t('expenses.form.totalAmount')} *
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="1"
                     disabled={!isEditable}
-                    value={unitAmount}
-                    onChange={(e) => setUnitAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 tabular-nums disabled:bg-slate-50 dark:disabled:bg-slate-800/50"
+                    value={enteredTotal}
+                    onChange={(e) => setEnteredTotal(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 font-mono text-sm font-semibold tabular-nums disabled:bg-slate-50 dark:disabled:bg-slate-800/50"
                   />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t('expenses.form.tax')}
+                    {t('expenses.form.includedTaxes')}
                   </label>
                   <select
                     disabled={!isEditable}
@@ -773,17 +856,36 @@ export function OdooExpenseFormSheet({
                     {taxes.map((tx) => (
                       <option key={tx.id} value={String(tx.id)}>
                         {tx.code} — {tx.name} ({tx.rate}%)
+                        {tx.priceInclude ? ` · ${t('expenses.form.taxInclusiveBadge')}` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('expenses.form.account')}
+                  </label>
+                  <div className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 font-mono text-[11px] text-slate-700 dark:text-slate-200">
+                    {derivedAccountLabel}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('expenses.report.colCompany')}
+                  </label>
+                  <div className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200">
+                    {companyName}
+                  </div>
+                </div>
               </div>
 
-              {/* Reference & Notes */}
+              {/* Bill Reference & Notes */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    {t('expenses.form.reference')}
+                    {t('expenses.form.billReference')}
                   </label>
                   <input
                     type="text"
@@ -811,13 +913,22 @@ export function OdooExpenseFormSheet({
 
               {/* Totals Summary */}
               <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-700">
-                <div className="w-full sm:w-72 space-y-1.5 text-xs">
+                <div className="w-full sm:w-80 space-y-1.5 text-xs">
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>{t('expenses.form.subtotal')}</span>
-                    <span className="font-mono tabular-nums">{formatIDR(subtotal)}</span>
+                    <span className="font-mono tabular-nums">{formatIDR(untaxedAmount)}</span>
                   </div>
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>{t('expenses.form.taxAmount')}</span>
+                    <span>
+                      {t('expenses.form.taxAmount')}
+                      {selectedTax && (
+                        <span className="ml-1 text-[10px] text-slate-400">
+                          ({isTaxInclusive
+                            ? t('expenses.form.taxInclusiveBadge')
+                            : t('expenses.form.taxExclusiveBadge')})
+                        </span>
+                      )}
+                    </span>
                     <span className="font-mono tabular-nums">{formatIDR(taxAmount)}</span>
                   </div>
                   <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-slate-100 pt-1.5 border-t border-slate-200 dark:border-slate-700">

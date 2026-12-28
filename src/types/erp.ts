@@ -870,6 +870,7 @@ export interface TaxConfiguration {
   taxScope: 'sales' | 'purchase' | string;
   rate: string;
   taxAccountId: number | null;
+  priceInclude?: boolean;
   isActive: boolean;
 }
 

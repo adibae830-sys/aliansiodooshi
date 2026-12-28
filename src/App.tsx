@@ -461,10 +461,15 @@ const MODULE_DROPDOWNS: Record<Exclude<OdooAppKey, 'home'>, TopMenuGroup[]> = {
     },
   ],
   expenses: [
-    { id: 'exp_my', label: 'Biaya Saya', directKey: 'my', items: [] },
-    { id: 'exp_approve', label: 'Menunggu Approval', directKey: 'to_approve', items: [] },
-    { id: 'exp_post', label: 'Menunggu Posting', directKey: 'to_post', items: [] },
-    { id: 'exp_all', label: 'Semua Biaya', directKey: 'all', items: [] },
+    {
+      id: 'exp_my_group',
+      label: 'Biaya Saya',
+      items: [
+        { key: 'my', label: 'Biaya Saya' },
+        { key: 'my_reports', label: 'Laporan Saya' },
+      ],
+    },
+    { id: 'exp_reports', label: 'Laporan Biaya', directKey: 'reports', items: [] },
     { id: 'exp_categories', label: 'Kategori Biaya', directKey: 'categories', items: [] },
     { id: 'exp_config', label: 'Konfigurasi', directKey: 'config', items: [] },
   ],
@@ -2159,10 +2164,8 @@ export default function App() {
         }
         if (activeApp === 'expenses') {
           const ep = getExpensePermissions(effectiveUser, currentCompany);
-          if (group.id === 'exp_my') return true;
-          if (group.id === 'exp_approve') return ep.canAccessToApprove;
-          if (group.id === 'exp_post') return ep.canAccessToPost;
-          if (group.id === 'exp_all') return ep.canAccessAll;
+          if (group.id === 'exp_my_group') return true;
+          if (group.id === 'exp_reports') return ep.canAccessReports;
           if (group.id === 'exp_categories') return ep.canConfigure;
           if (group.id === 'exp_config') return ep.canConfigure;
         }
