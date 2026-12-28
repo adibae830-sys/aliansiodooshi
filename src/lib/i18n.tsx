@@ -8472,6 +8472,124 @@ export const ERP_I18N: I18nDictionary = {
     en: 'Invalid expense report import state "{state}".',
   },
 
+  // Repair module (Odoo 19 repair)
+  'err.repair.invalidId': {
+    id: 'ID Repair Order tidak valid.',
+    en: 'Invalid Repair Order ID.',
+  },
+  'err.repair.notFound': {
+    id: 'Repair Order tidak ditemukan.',
+    en: 'Repair Order not found.',
+  },
+  'err.repair.productNotFound': {
+    id: 'Produk pada Repair Order tidak ditemukan.',
+    en: 'Product on Repair Order not found.',
+  },
+  'err.repair.partnerNotFound': {
+    id: 'Pelanggan tidak valid atau wajib diisi.',
+    en: 'Customer is invalid or required.',
+  },
+  'err.repair.lotNotFound': {
+    id: 'Lot stok tidak ditemukan atau tidak sesuai produk.',
+    en: 'Stock lot not found or does not match the product.',
+  },
+  'err.repair.invalidState': {
+    id: 'Status Repair Order tidak valid.',
+    en: 'Invalid Repair Order status.',
+  },
+  'err.repair.onlyDraftEditable': {
+    id: 'Hanya Repair Order berstatus draft yang dapat diubah.',
+    en: 'Only draft Repair Orders can be edited.',
+  },
+  'err.repair.onlyDraftOrCancelDeletable': {
+    id: 'Hanya Repair Order berstatus draft atau dibatalkan yang dapat dihapus.',
+    en: 'Only draft or cancelled Repair Orders can be deleted.',
+  },
+  'err.repair.physicalActionOnlyShi': {
+    id: 'Aksi gudang fisik Repair hanya tersedia untuk perusahaan manufaktur (SHI).',
+    en: 'Physical Repair warehouse actions are only available for the manufacturing company (SHI).',
+  },
+  'err.repair.cannotConfirmState': {
+    id: 'Repair Order pada status {state} tidak dapat dikonfirmasi.',
+    en: 'Repair Order in status {state} cannot be confirmed.',
+  },
+  'err.repair.cannotStartState': {
+    id: 'Repair Order pada status {state} tidak dapat dimulai.',
+    en: 'Repair Order in status {state} cannot be started.',
+  },
+  'err.repair.cannotEndState': {
+    id: 'Repair Order pada status {state} tidak dapat diselesaikan.',
+    en: 'Repair Order in status {state} cannot be completed.',
+  },
+  'err.repair.cannotCancelState': {
+    id: 'Repair Order pada status {state} tidak dapat dibatalkan.',
+    en: 'Repair Order in status {state} cannot be cancelled.',
+  },
+  'err.repair.invalidLineType': {
+    id: 'Tipe baris perbaikan "{lineType}" tidak valid.',
+    en: 'Invalid repair line type "{lineType}".',
+  },
+  'err.repair.invalidQty': {
+    id: 'Jumlah harus lebih besar dari 0.',
+    en: 'Quantity must be greater than 0.',
+  },
+  'err.repair.insufficientStock': {
+    id: 'Stok lot {lot} tidak mencukupi (tersedia {available}, butuh {needed}).',
+    en: 'Insufficient stock for lot {lot} (available {available}, required {needed}).',
+  },
+  'err.repair.lotRequired': {
+    id: 'Lot stok komponen wajib dipilih sebelum menyelesaikan perbaikan.',
+    en: 'Component stock lot is required before completing the repair.',
+  },
+  'err.repair.lotInvalid': {
+    id: 'Nomor lot {lot} tidak valid atau sudah digunakan untuk produk lain.',
+    en: 'Lot number {lot} is invalid or already assigned to another product.',
+  },
+  'err.repair.lotExpiryConflict': {
+    id: 'Tanggal kedaluwarsa lot {lot} bertentangan dengan data stok yang sudah ada.',
+    en: 'Expiry date for lot {lot} conflicts with existing stock records.',
+  },
+  'err.repair.quotationAlreadyExists': {
+    id: 'Quotation untuk Repair Order ini sudah pernah dibuat.',
+    en: 'A quotation has already been created for this Repair Order.',
+  },
+  'err.repair.quotationCreateFailed': {
+    id: 'Gagal membuat Quotation dari Repair Order.',
+    en: 'Failed to create quotation from Repair Order.',
+  },
+  'err.repair.rejectNotFound': {
+    id: 'Catatan reject tidak ditemukan.',
+    en: 'Reject record not found.',
+  },
+  'err.repair.soLineInvalid': {
+    id: 'Baris Sales Order jasa Repair tidak valid.',
+    en: 'Invalid Repair service Sales Order line.',
+  },
+  'err.repair.messageBodyRequired': {
+    id: 'Isi pesan wajib diisi.',
+    en: 'Message body is required.',
+  },
+  'err.repair.invalidMessageType': {
+    id: 'Tipe pesan tidak valid.',
+    en: 'Invalid message type.',
+  },
+  'err.repair.settingsSaveFailed': {
+    id: 'Gagal menyimpan pengaturan Repair.',
+    en: 'Failed to save Repair settings.',
+  },
+  'err.repair.forbidden': {
+    id: 'Anda tidak memiliki izin untuk aksi Repair ini.',
+    en: 'You do not have permission for this Repair action.',
+  },
+  'err.repair.fetchFailed': {
+    id: 'Gagal memuat data Repair Order.',
+    en: 'Failed to load Repair Order data.',
+  },
+  'err.repair.saveFailed': {
+    id: 'Gagal menyimpan Repair Order.',
+    en: 'Failed to save Repair Order.',
+  },
+
   // Expenses module (Odoo 19 hr_expense)
   'expenses.title.my': { id: 'Biaya Saya', en: 'My Expenses' },
   'expenses.title.to_approve': { id: 'Menunggu Approval', en: 'Waiting Approval' },
@@ -8677,6 +8795,13 @@ export const ERP_I18N: I18nDictionary = {
   'exp.rpt.msg.resetReversed': { id: 'Status laporan berubah: {from} → {to} (jurnal reversal dibuat).', en: 'Report status changed: {from} → {to} (reversal journal created).' },
   'exp.rpt.msg.paidDirect': { id: 'Status laporan berubah: {from} → {to} langsung ({paymentNumber} / {journalNumber}).', en: 'Report status changed: {from} → {to} directly ({paymentNumber} / {journalNumber}).' },
   'exp.rpt.msg.paid': { id: 'Pembayaran dicatat ({paymentNumber} / {journalNumber}): {amount}. Status bayar: {paymentStatus}.', en: 'Payment recorded ({paymentNumber} / {journalNumber}): {amount}. Payment status: {paymentStatus}.' },
+  'rep.msg.created': { id: 'Repair Order {ref} dibuat.', en: 'Repair Order {ref} created.' },
+  'rep.msg.createdFromSo': { id: 'Repair Order dibuat otomatis dari Sales Order {soNumber}.', en: 'Repair Order automatically created from Sales Order {soNumber}.' },
+  'rep.msg.createdFromReject': { id: 'Repair Order dibuat dari catatan reject {ref}.', en: 'Repair Order created from reject record {ref}.' },
+  'rep.msg.updated': { id: 'Repair Order {ref} diperbarui.', en: 'Repair Order {ref} updated.' },
+  'rep.msg.stateChanged': { id: 'Status Repair Order {ref} berubah: {from} → {to}.', en: 'Repair Order {ref} status changed: {from} → {to}.' },
+  'rep.msg.quotationCreated': { id: 'Quotation {ref} dibuat dari Repair Order.', en: 'Quotation {ref} created from Repair Order.' },
+  'rep.msg.qcCreated': { id: 'Inspeksi QC pasca-perbaikan {ref} dibuat.', en: 'Post-repair QC inspection {ref} created.' },
   'expenses.cat.searchPh': { id: 'Cari nama kategori atau akun COA...', en: 'Search category name or COA account...' },
   'expenses.cat.colName': { id: 'Nama Kategori', en: 'Category Name' },
   'expenses.cat.colAccount': { id: 'Akun Beban (COA)', en: 'Expense Account (COA)' },

@@ -20,6 +20,7 @@ export const ALL_ERP_MODULES = [
   'quality',
   'shopfloor',
   'expenses',
+  'repair',
   'contacts',
   'settings',
 ] as const;

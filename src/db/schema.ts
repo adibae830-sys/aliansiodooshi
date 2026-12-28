@@ -125,6 +125,12 @@ export const companySettings = pgTable('company_settings', {
   defaultLeadDays: integer('default_lead_days').notNull().default(14),
   autoTriggerMto: boolean('auto_trigger_mto').notNull().default(true),
   invoiceFooterNote: text('invoice_footer_note'),
+  repairRequireQc: boolean('repair_require_qc').notNull().default(false),
+  repairDefaultSrcLocation: text('repair_default_src_location'),
+  repairDefaultDestLocation: text('repair_default_dest_location'),
+  repairDefaultPartsLocation: text('repair_default_parts_location'),
+  repairDefaultRemovedLocation: text('repair_default_removed_location'),
+  repairDefaultRecycleLocation: text('repair_default_recycle_location'),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
@@ -226,6 +232,7 @@ export const products = pgTable('products', {
   minStock: numeric('min_stock', { precision: 12, scale: 2 }).notNull().default('0'),
   requiresLot: boolean('requires_lot').notNull().default(true),
   productType: text('product_type').notNull().default('goods'),
+  createsRepairOrder: boolean('creates_repair_order').notNull().default(false),
   canSell: boolean('can_sell').notNull().default(true),
   canPurchase: boolean('can_purchase').notNull().default(true),
   invoicePolicy: text('invoice_policy').notNull().default('ordered'),
@@ -1329,6 +1336,7 @@ export const qcInspections = pgTable('qc_inspections', {
   grLineId: integer('gr_line_id').references(() => goodsReceiptLines.id, {
     onDelete: 'set null',
   }),
+  repairOrderId: integer('repair_order_id'),
   decision: text('decision').notNull().default('pending'), // 'pending' | 'passed_full' | 'passed_partial' | 'rejected_full' | 'conditional_sort'
   workflowStatus: text('workflow_status').notNull().default('pending'), // 'pending' | 'sorting_requested' | 'sorted_by_warehouse' | 'finalized' | 'stock_validated'
   decisionLocked: boolean('decision_locked').notNull().default(false),
@@ -2196,3 +2204,122 @@ export const documentPrintTemplatesRelations = relations(
     }),
   })
 );
+
+// ============================================================================
+// REPAIR MODULE (Odoo 19 repair.order — migration 028_repair.sql)
+// ============================================================================
+
+export const repairOrders = pgTable('repair_orders', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  ownerCompanyId: integer('owner_company_id').references(() => companies.id, {
+    onDelete: 'set null',
+  }),
+  repairNumber: text('repair_number').notNull(),
+  state: text('state').notNull().default('draft'), // 'draft' | 'confirmed' | 'under_repair' | 'done' | 'cancel'
+  priority: text('priority').notNull().default('normal'), // 'normal' | 'urgent'
+  underWarranty: boolean('under_warranty').notNull().default(false),
+  partnerId: integer('partner_id').references(() => partners.id, {
+    onDelete: 'set null',
+  }),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'restrict' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  expiryDate: text('expiry_date'),
+  qty: numeric('qty', { precision: 12, scale: 3 }).notNull().default('1.000'),
+  uom: text('uom').notNull().default('Unit'),
+  productSrcLocation: text('product_src_location').notNull().default('WH-SHI/Quarantine'),
+  productDestLocation: text('product_dest_location').notNull().default('WH-SHI/FG'),
+  partsSrcLocation: text('parts_src_location').notNull().default('WH-SHI/RM'),
+  removedLocation: text('removed_location').notNull().default('WH-SHI/Repair-Removed'),
+  recycleLocation: text('recycle_location').notNull().default('WH-SHI/Repair-Recycle'),
+  sourceSoId: integer('source_so_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  sourceSoLineId: integer('source_so_line_id').references(() => salesOrderLines.id, {
+    onDelete: 'set null',
+  }),
+  quotationSoId: integer('quotation_so_id').references(() => salesOrders.id, {
+    onDelete: 'set null',
+  }),
+  sourceCustomerDoId: integer('source_customer_do_id').references(
+    () => customerDeliveryOrders.id,
+    { onDelete: 'set null' }
+  ),
+  sourceRejectId: integer('source_reject_id').references(() => rejectRecords.id, {
+    onDelete: 'set null',
+  }),
+  responsibleUserId: integer('responsible_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  scheduledDate: text('scheduled_date'),
+  startedAt: timestamp('started_at'),
+  completedAt: timestamp('completed_at'),
+  cancelledAt: timestamp('cancelled_at'),
+  productStockMoveId: integer('product_stock_move_id').references(() => stockMoves.id, {
+    onDelete: 'set null',
+  }),
+  qcInspectionId: integer('qc_inspection_id').references(() => qcInspections.id, {
+    onDelete: 'set null',
+  }),
+  diagnosis: text('diagnosis'),
+  internalNotes: text('internal_notes'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const repairOrderLines = pgTable('repair_order_lines', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  repairOrderId: integer('repair_order_id')
+    .references(() => repairOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  lineType: text('line_type').notNull().default('add'), // 'add' | 'remove' | 'recycle'
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'restrict' })
+    .notNull(),
+  lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
+  lotNumber: text('lot_number'),
+  expiryDate: text('expiry_date'),
+  qtyDemand: numeric('qty_demand', { precision: 12, scale: 3 }).notNull().default('1.000'),
+  qtyDone: numeric('qty_done', { precision: 12, scale: 3 }).notNull().default('0.000'),
+  uom: text('uom').notNull().default('Unit'),
+  srcLocation: text('src_location'),
+  destLocation: text('dest_location'),
+  unitCost: integer('unit_cost').notNull().default(0),
+  unitPrice: integer('unit_price').notNull().default(0),
+  stockMoveId: integer('stock_move_id').references(() => stockMoves.id, {
+    onDelete: 'set null',
+  }),
+  notes: text('notes'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const repairMessages = pgTable('repair_messages', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  repairOrderId: integer('repair_order_id')
+    .references(() => repairOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  type: text('type').notNull().default('note'), // 'message' | 'note' | 'activity' | 'tracking' | 'attachment'
+  body: text('body').notNull().default(''),
+  trackingJson: text('tracking_json'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+

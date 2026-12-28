@@ -56,6 +56,7 @@ import {
   clientMaterialReceipts,
   companies,
   companyAccountingConfigs,
+  companySettings,
   componentPickingLines,
   componentPickingRequests,
   customerDeliveryOrderLines,
@@ -93,6 +94,8 @@ import {
   qcSortingRecords,
   rejectRecords,
   reorderRules,
+  repairMessages,
+  repairOrders,
   salesOrderLines,
   salesOrders,
   stockLots,
@@ -5168,6 +5171,136 @@ export async function confirmSalesOrder(
             componentPickingRequests: [],
           };
 
+      // Auto-create draft Repair Orders for SO service lines flagged creates_repair_order = true
+      const createdRepairOrders: Array<{ id: number; repairNumber: string }> = [];
+      if (mcReady && (companyId ?? updatedSo.companyId)) {
+        const effectiveCoId = (companyId ?? updatedSo.companyId)!;
+        const soLinesForRepair = await tx
+          .select({
+            id: salesOrderLines.id,
+            productId: salesOrderLines.productId,
+            qtyOrdered: salesOrderLines.qtyOrdered,
+            uom: salesOrderLines.uom,
+            description: salesOrderLines.description,
+          })
+          .from(salesOrderLines)
+          .where(
+            and(
+              eq(salesOrderLines.salesOrderId, updatedSo.id),
+              eq(salesOrderLines.lineType, 'product')
+            )
+          );
+        const repairCandidateProdIds = Array.from(
+          new Set(
+            soLinesForRepair
+              .map((l) => l.productId)
+              .filter((id): id is number => typeof id === 'number')
+          )
+        );
+        if (repairCandidateProdIds.length > 0) {
+          const repairProds = await tx
+            .select({
+              id: products.id,
+              uom: products.uom,
+              productType: products.productType,
+              createsRepairOrder: products.createsRepairOrder,
+            })
+            .from(products)
+            .where(inArray(products.id, repairCandidateProdIds));
+          const triggerMap = new Map(
+            repairProds
+              .filter((p) => p.productType === 'service' && p.createsRepairOrder)
+              .map((p) => [p.id, p])
+          );
+          if (triggerMap.size > 0) {
+            const [coSettings] = await tx
+              .select({
+                repairDefaultSrcLocation: companySettings.repairDefaultSrcLocation,
+                repairDefaultDestLocation: companySettings.repairDefaultDestLocation,
+                repairDefaultPartsLocation: companySettings.repairDefaultPartsLocation,
+                repairDefaultRemovedLocation: companySettings.repairDefaultRemovedLocation,
+                repairDefaultRecycleLocation: companySettings.repairDefaultRecycleLocation,
+              })
+              .from(companySettings)
+              .where(eq(companySettings.companyId, effectiveCoId))
+              .limit(1);
+            const [wh] = await tx
+              .select({ code: warehouses.code })
+              .from(warehouses)
+              .where(eq(warehouses.companyId, effectiveCoId))
+              .limit(1);
+            const whPrefix = wh?.code || 'WH-SHI';
+            const fiscalYear =
+              Number((updatedSo.orderDate || '').slice(0, 4)) || new Date().getFullYear();
+
+            for (const sl of soLinesForRepair) {
+              if (!sl.productId || !triggerMap.has(sl.productId)) continue;
+              const existingRo = await tx
+                .select({ id: repairOrders.id })
+                .from(repairOrders)
+                .where(
+                  and(
+                    eq(repairOrders.companyId, effectiveCoId),
+                    eq(repairOrders.sourceSoLineId, sl.id)
+                  )
+                )
+                .limit(1);
+              if (existingRo.length > 0) continue;
+
+              const repairNumber = await getNextCompanySequence(
+                tx,
+                effectiveCoId,
+                'REP',
+                fiscalYear
+              );
+              const qtyVal = Math.max(1, Number(sl.qtyOrdered || 1));
+              const [createdRo] = await tx
+                .insert(repairOrders)
+                .values({
+                  companyId: effectiveCoId,
+                  ownerCompanyId: effectiveCoId,
+                  repairNumber,
+                  state: 'draft',
+                  priority: 'normal',
+                  underWarranty: false,
+                  partnerId: updatedSo.clientId,
+                  productId: sl.productId,
+                  qty: qtyVal.toFixed(3),
+                  uom: sl.uom || triggerMap.get(sl.productId)?.uom || 'Unit',
+                  productSrcLocation:
+                    coSettings?.repairDefaultSrcLocation || `${whPrefix}/Quarantine`,
+                  productDestLocation:
+                    coSettings?.repairDefaultDestLocation || `${whPrefix}/FG`,
+                  partsSrcLocation:
+                    coSettings?.repairDefaultPartsLocation || `${whPrefix}/RM`,
+                  removedLocation:
+                    coSettings?.repairDefaultRemovedLocation || `${whPrefix}/Repair-Removed`,
+                  recycleLocation:
+                    coSettings?.repairDefaultRecycleLocation || `${whPrefix}/Repair-Recycle`,
+                  sourceSoId: updatedSo.id,
+                  sourceSoLineId: sl.id,
+                  diagnosis: sl.description || null,
+                  createdByUserId: ctx?.actorUserId ?? userId,
+                })
+                .returning({ id: repairOrders.id, repairNumber: repairOrders.repairNumber });
+
+              await tx.insert(repairMessages).values({
+                companyId: effectiveCoId,
+                repairOrderId: createdRo.id,
+                userId: ctx?.actorUserId ?? userId,
+                type: 'tracking',
+                body: '',
+                trackingJson: JSON.stringify({
+                  code: 'rep.msg.createdFromSo',
+                  soNumber: updatedSo.orderNumber,
+                }),
+              });
+              createdRepairOrders.push(createdRo);
+            }
+          }
+        }
+      }
+
       await writeAuditLog(tx, {
         companyId: companyId ?? so.companyId ?? null,
         userId: ctx?.actorUserId ?? userId,
@@ -5177,13 +5310,16 @@ export async function confirmSalesOrder(
         summary:
           autoDraft.manufacturingOrders.length > 0
             ? `Konfirmasi Sales Order ${so.orderNumber} + Auto-Draft ${autoDraft.manufacturingOrders.length} MO (${autoDraft.manufacturingOrders.map((m) => m.moNumber).join(', ')})`
-            : `Konfirmasi Sales Order ${so.orderNumber} (status=confirmed)`,
+            : createdRepairOrders.length > 0
+              ? `Konfirmasi Sales Order ${so.orderNumber} + Auto-Draft ${createdRepairOrders.length} RO (${createdRepairOrders.map((r) => r.repairNumber).join(', ')})`
+              : `Konfirmasi Sales Order ${so.orderNumber} (status=confirmed)`,
         beforeJson: JSON.stringify({ state: so.state, planningStatus: so.planningStatus }),
         afterJson: JSON.stringify({
           state: 'confirmed',
           planningStatus: autoDraft.salesOrder.planningStatus,
           soScope: so.soScope,
           autoDraftMoIds: autoDraft.manufacturingOrders.map((m) => m.id),
+          autoDraftRepairIds: createdRepairOrders.map((r) => r.id),
         }),
       });
 
@@ -5191,6 +5327,7 @@ export async function confirmSalesOrder(
         salesOrder: enrichSalesOrder(autoDraft.salesOrder),
         manufacturingOrder: autoDraft.manufacturingOrders[0] ?? null,
         manufacturingOrders: autoDraft.manufacturingOrders,
+        repairOrders: createdRepairOrders,
         purchaseRequests: autoDraft.purchaseRequests,
         componentPickingRequests: autoDraft.componentPickingRequests,
       };

@@ -151,6 +151,16 @@ export const MODULE_ACTION_CATALOG: Record<
     { key: 'pay', label: 'Bayar / Reimburse Biaya' },
     { key: 'configure', label: 'Konfigurasi & Kategori Biaya' },
   ],
+  repair: [
+    { key: 'view', label: 'Lihat Repair Order' },
+    { key: 'create', label: 'Buat Repair Order' },
+    { key: 'confirm', label: 'Konfirmasi Repair Order' },
+    { key: 'start', label: 'Mulai Perbaikan (Start)' },
+    { key: 'end', label: 'Selesaikan Perbaikan (End)' },
+    { key: 'cancel', label: 'Batalkan Repair Order' },
+    { key: 'create_quotation', label: 'Buat Quotation dari RO' },
+    { key: 'configure', label: 'Konfigurasi Pengaturan Repair' },
+  ],
   invoicing: [
     { key: 'view', label: 'Lihat Invoice, Bill & Jurnal' },
     { key: 'create_draft', label: 'Buat Draft Invoice / Bill' },
@@ -180,28 +190,28 @@ export function defaultModulesForRoleByCompany(role: string, companyRole?: strin
       mods = [...ALL_ERP_MODULES];
       break;
     case 'sales':
-      mods = ['sales', 'contacts', 'inventory', 'invoicing', 'expenses'];
+      mods = ['sales', 'contacts', 'inventory', 'invoicing', 'expenses', 'repair'];
       break;
     case 'purchasing':
       mods = ['purchase', 'inventory', 'contacts', 'expenses'];
       break;
     case 'manufacturing':
-      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses'];
+      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses', 'repair'];
       break;
     case 'production_leader':
-      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses'];
+      mods = ['manufacturing', 'shopfloor', 'quality', 'inventory', 'purchase', 'expenses', 'repair'];
       break;
     case 'warehouse':
-      mods = ['inventory', 'purchase', 'contacts', 'expenses'];
+      mods = ['inventory', 'purchase', 'contacts', 'expenses', 'repair'];
       break;
     case 'qc':
-      mods = ['quality', 'inventory', 'manufacturing', 'expenses'];
+      mods = ['quality', 'inventory', 'manufacturing', 'expenses', 'repair'];
       break;
     case 'accounting':
-      mods = ['invoicing', 'contacts', 'sales', 'purchase', 'expenses'];
+      mods = ['invoicing', 'contacts', 'sales', 'purchase', 'expenses', 'repair'];
       break;
     default:
-      mods = ['sales', 'inventory', 'contacts', 'expenses'];
+      mods = ['sales', 'inventory', 'contacts', 'expenses', 'repair'];
       break;
   }
   return isTrading
@@ -292,6 +302,18 @@ export function defaultActionsForRole(
           'pay',
           'configure',
         ],
+        repair: isTrading
+          ? ['view', 'create', 'cancel', 'create_quotation', 'configure']
+          : [
+              'view',
+              'create',
+              'confirm',
+              'start',
+              'end',
+              'cancel',
+              'create_quotation',
+              'configure',
+            ],
         contacts: ['view', 'create', 'edit'],
         settings: ['view', 'edit', 'manage_companies', 'manage_users'],
       };
@@ -324,6 +346,7 @@ export function defaultActionsForRole(
         inventory: ['view'],
         invoicing: ['view'],
         expenses: ['view_own', 'create', 'create_report', 'submit'],
+        repair: ['view', 'create'],
       };
     case 'purchasing':
       return {
@@ -349,6 +372,7 @@ export function defaultActionsForRole(
             purchase: ['view'],
             contacts: ['view'],
             expenses: ['view_own', 'create', 'create_report', 'submit'],
+            repair: ['view', 'create'],
           }
         : {
             inventory: [
@@ -363,6 +387,7 @@ export function defaultActionsForRole(
             purchase: ['view', 'create_pr', 'consolidate_pr', 'create_po', 'receive'],
             contacts: ['view'],
             expenses: ['view_own', 'create', 'create_report', 'submit'],
+            repair: ['view', 'confirm', 'start'],
           };
     case 'manufacturing':
       return isTrading
@@ -376,6 +401,7 @@ export function defaultActionsForRole(
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component'],
             expenses: ['view_own', 'create', 'create_report', 'submit'],
+            repair: ['view', 'confirm', 'start'],
           };
     case 'production_leader':
       return isTrading
@@ -396,6 +422,7 @@ export function defaultActionsForRole(
             purchase: ['view', 'create_pr'],
             inventory: ['view', 'pick_component', 'receive_fg'],
             expenses: ['view_own', 'create', 'create_report', 'submit', 'approve_team'],
+            repair: ['view', 'end', 'cancel', 'configure'],
           };
     case 'qc':
       return isTrading
@@ -414,6 +441,7 @@ export function defaultActionsForRole(
             inventory: ['view', 'qc_quarantine_move'],
             manufacturing: ['view'],
             expenses: ['view_own', 'create', 'create_report', 'submit'],
+            repair: ['view'],
           };
     case 'accounting':
       return {
@@ -426,6 +454,7 @@ export function defaultActionsForRole(
           'close_period',
         ],
         expenses: ['view_own', 'create', 'create_report', 'submit', 'approve_all', 'post', 'pay'],
+        repair: ['view', 'create_quotation'],
         contacts: ['view', 'create', 'edit'],
         sales: ['view'],
         purchase: ['view'],
@@ -436,6 +465,7 @@ export function defaultActionsForRole(
         inventory: ['view'],
         contacts: ['view'],
         expenses: ['view_own', 'create', 'create_report', 'submit'],
+        repair: ['view', 'create'],
       };
   }
 }

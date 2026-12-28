@@ -92,6 +92,7 @@ export function normalizeLegacyProduct(
     companyId: null,
     isShared: true,
     ownerCompanyId: null,
+    createsRepairOrder: false,
   };
 }
 

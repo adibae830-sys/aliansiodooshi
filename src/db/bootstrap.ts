@@ -490,6 +490,11 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !existingTables.has('expense_report_messages') ||
     !payCols.has('expense_report_id');
 
+  const hasMissingRepair =
+    !existingTables.has('repair_orders') ||
+    !existingTables.has('repair_order_lines') ||
+    !existingTables.has('repair_messages');
+
   if (
     !hasMissingV2 &&
     !hasMissingStep3 &&
@@ -509,7 +514,8 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
     !hasMissingPoMessages &&
     !hasMissingExpenses &&
     !hasNonNullableExpensePublicUrl &&
-    !hasMissingExpenseReports
+    !hasMissingExpenseReports &&
+    !hasMissingRepair
   ) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
@@ -726,6 +732,17 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
       }
       await pool.query(sqlExpReports);
     }
+    if (hasMissingRepair) {
+      const sqlRepair = await readMigrationSqlFile('028_repair.sql');
+      if (!sqlRepair) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage =
+          'File migrasi 028_repair.sql belum diterapkan di database. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda.';
+        console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlRepair);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
@@ -767,7 +784,9 @@ async function applyMultiCompanyMigrationSqlIfNeeded(
                                         ? 'Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda.'
                                         : hasMissingExpenseReports
                                           ? 'Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda.'
-                                          : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
+                                          : hasMissingRepair
+                                            ? 'Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda.'
+                                            : 'Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.';
       console.warn('[MultiCompany Bootstrap]', multiCompanySchemaMessage);
       return;
     }
@@ -1470,6 +1489,9 @@ const FAST_PROBE_TABLES = Array.from(
     'expense_attachments',
     'expense_messages',
     'expense_report_messages',
+    'repair_orders',
+    'repair_order_lines',
+    'repair_messages',
   ])
 );
 
@@ -1492,6 +1514,7 @@ async function runFastSchemaProbe(): Promise<{
     user_prefs_ready: boolean;
     expense_attachments_private_ready: boolean;
     expense_reports_ready: boolean;
+    repair_ready: boolean;
   }>(
     `SELECT
        (
@@ -1591,7 +1614,23 @@ async function runFastSchemaProbe(): Promise<{
            WHERE n.nspname = 'public' AND c.relname = 'expenses'
              AND a.attname = 'report_id' AND a.attnum > 0 AND NOT a.attisdropped
          )
-       ) AS expense_reports_ready`,
+       ) AS expense_reports_ready,
+       (
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'products'
+             AND a.attname = 'creates_repair_order' AND a.attnum > 0 AND NOT a.attisdropped
+         ) AND
+         EXISTS (
+           SELECT 1 FROM pg_attribute a
+           JOIN pg_class c ON c.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = 'company_settings'
+             AND a.attname = 'repair_require_qc' AND a.attnum > 0 AND NOT a.attisdropped
+         )
+       ) AS repair_ready`,
     [FAST_PROBE_TABLES]
   );
   const row = res.rows[0];
@@ -1601,7 +1640,8 @@ async function runFastSchemaProbe(): Promise<{
       (row?.col_count ?? 0) === REQUIRED_SENTINEL_COLUMN_COUNT &&
       (row?.step7_col_count ?? 0) === STEP7_SENTINEL_COLUMN_COUNT &&
       Boolean(row?.expense_attachments_private_ready) &&
-      Boolean(row?.expense_reports_ready),
+      Boolean(row?.expense_reports_ready) &&
+      Boolean(row?.repair_ready),
     perfReady: Boolean(row?.perf_ready),
     step8PerfReady: Boolean(row?.step8_perf_ready),
     userPrefsReady: Boolean(row?.user_prefs_ready),

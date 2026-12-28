@@ -201,6 +201,66 @@ async function ensureSoProductLines(
   return [inserted];
 }
 
+export interface SoLineStatusInput {
+  qtyOrdered: number | string | null;
+  qtyDelivered: number | string | null;
+  qtyInvoiced: number | string | null;
+  isRepairService?: boolean;
+}
+
+export function computeSoDeliveryAndInvoiceStatuses(
+  lines: SoLineStatusInput[],
+  currentState: string
+): {
+  deliveryStatus: 'nothing' | 'partial' | 'full';
+  invoiceStatus: 'no' | 'to_invoice' | 'partial' | 'invoiced';
+  nextState: string;
+} {
+  // Repair service lines are fulfilled by Repair Orders, not warehouse delivery orders.
+  // Exclude them from physical delivery denominator when physical lines exist so they
+  // cannot stall physical SO delivery_status. Invoice status still tracks all lines.
+  const physicalLines = lines.filter((l) => !l.isRepairService);
+  const deliveryBasisLines = physicalLines.length > 0 ? physicalLines : lines;
+
+  const totalOrderedDelivery = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
+  const totalDelivered = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
+
+  const totalOrderedInvoice = lines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
+  const totalInvoiced = lines.reduce((s, l) => s + Number(l.qtyInvoiced || 0), 0);
+
+  const deliveryStatus: 'nothing' | 'partial' | 'full' =
+    totalDelivered <= 0.001
+      ? 'nothing'
+      : totalDelivered >= totalOrderedDelivery - 0.001
+        ? 'full'
+        : 'partial';
+
+  const hasRepairServiceOnly = physicalLines.length === 0 && lines.length > 0;
+  const invoiceStatus: 'no' | 'to_invoice' | 'partial' | 'invoiced' =
+    !hasRepairServiceOnly && totalDelivered <= 0.001 && totalInvoiced <= 0.001
+      ? 'no'
+      : totalInvoiced <= 0.001
+        ? hasRepairServiceOnly && totalDelivered <= 0.001
+          ? 'no'
+          : 'to_invoice'
+        : totalInvoiced >= totalOrderedInvoice - 0.001
+          ? 'invoiced'
+          : 'partial';
+
+  let nextState = currentState;
+  const isLocked = LOCKED_SO_STATES.has(currentState);
+  if (invoiceStatus === 'invoiced') {
+    nextState = isLocked ? 'invoiced' : 'invoiced_unlocked';
+  } else if (
+    deliveryStatus === 'full' &&
+    !['invoiced', 'invoiced_unlocked'].includes(currentState)
+  ) {
+    nextState = isLocked ? 'delivered' : 'delivered_unlocked';
+  }
+
+  return { deliveryStatus, invoiceStatus, nextState };
+}
+
 export async function syncSalesOrderDeliveryAndInvoiceStatuses(
   tx: DbTx,
   soId: number
@@ -212,40 +272,47 @@ export async function syncSalesOrderDeliveryAndInvoiceStatuses(
     .limit(1);
   if (!so || so.state === 'cancelled') return;
 
-  const lines = await tx
-    .select()
+  const rawLines = await tx
+    .select({
+      qtyOrdered: salesOrderLines.qtyOrdered,
+      qtyDelivered: salesOrderLines.qtyDelivered,
+      qtyInvoiced: salesOrderLines.qtyInvoiced,
+      productId: salesOrderLines.productId,
+    })
     .from(salesOrderLines)
     .where(and(eq(salesOrderLines.salesOrderId, soId), eq(salesOrderLines.lineType, 'product')));
 
-  if (lines.length === 0) return;
+  if (rawLines.length === 0) return;
 
-  const totalOrdered = lines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
-  const totalDelivered = lines.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
-  const totalInvoiced = lines.reduce((s, l) => s + Number(l.qtyInvoiced || 0), 0);
-
-  const deliveryStatus =
-    totalDelivered <= 0.001
-      ? 'nothing'
-      : totalDelivered >= totalOrdered - 0.001
-        ? 'full'
-        : 'partial';
-
-  const invoiceStatus =
-    totalDelivered <= 0.001 && totalInvoiced <= 0.001
-      ? 'no'
-      : totalInvoiced <= 0.001
-        ? 'to_invoice'
-        : totalInvoiced >= totalOrdered - 0.001
-          ? 'invoiced'
-          : 'partial';
-
-  let nextState = so.state;
-  const isLocked = LOCKED_SO_STATES.has(so.state);
-  if (invoiceStatus === 'invoiced') {
-    nextState = isLocked ? 'invoiced' : 'invoiced_unlocked';
-  } else if (deliveryStatus === 'full' && !['invoiced', 'invoiced_unlocked'].includes(so.state)) {
-    nextState = isLocked ? 'delivered' : 'delivered_unlocked';
+  const prodIds = Array.from(
+    new Set(rawLines.map((l) => l.productId).filter((id): id is number => typeof id === 'number'))
+  );
+  const repairServiceProdIds = new Set<number>();
+  if (prodIds.length > 0) {
+    const prodRows = await tx
+      .select({
+        id: products.id,
+        productType: products.productType,
+        createsRepairOrder: products.createsRepairOrder,
+      })
+      .from(products)
+      .where(inArray(products.id, prodIds));
+    for (const p of prodRows) {
+      if (p.productType === 'service' && p.createsRepairOrder) {
+        repairServiceProdIds.add(p.id);
+      }
+    }
   }
+
+  const { deliveryStatus, invoiceStatus, nextState } = computeSoDeliveryAndInvoiceStatuses(
+    rawLines.map((l) => ({
+      qtyOrdered: l.qtyOrdered,
+      qtyDelivered: l.qtyDelivered,
+      qtyInvoiced: l.qtyInvoiced,
+      isRepairService: l.productId ? repairServiceProdIds.has(l.productId) : false,
+    })),
+    so.state
+  );
 
   await tx
     .update(salesOrders)

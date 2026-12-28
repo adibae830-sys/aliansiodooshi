@@ -171,4 +171,18 @@ Mohon konfirmasi 5 keputusan berikut sebelum kami memulai **Langkah 1 (Database 
 
 ---
 
-**Status:** Menunggu konfirmasi keputusan pemilik sebelum melanjutkan ke **Langkah 1 (`028_repair.sql`)**.
+**Status:** Seluruh keputusan pemilik telah dikonfirmasi. **Langkah 1 (`028_repair.sql`) dan Langkah 2 (backend `/api/repair`)** telah diimplementasikan.
+
+---
+
+## 6. Keputusan Pemilik yang Dikonfirmasi & Tindak Lanjut Tertunda
+
+1. **Objek:** Produk pelanggan / barang retur (eksternal: `partner_id`, SO, stok `FG`/`Reject`). Mode mesin internal tidak dibuat sekarang.
+2. **Stok penuh (atomik 1x saat `done`):** Baris `add`/`remove`/`recycle` memotong/menambah `stock_lots` & `stock_moves` hanya satu kali dalam transaksi DB `FOR UPDATE` saat `done` (tanpa mutasi stok saat `confirmed`). Lokasi `<warehouse>/Repair-Removed` (`removed_parts`) dan `<warehouse>/Repair-Recycle` (`recycle`) di-seed untuk semua gudang dan output selalu berstatus non-jual (`stock_status = 'quarantine'`).
+3. **Quotation / Invoice:** Endpoint `POST /api/repair/:id/create-quotation` (cek ganda via `quotation_so_id`), RO draft otomatis dari baris SO jasa dengan `creates_repair_order = true` saat `confirmSalesOrder`, harga `0` saat `under_warranty = true`. Penagihan tetap memakai alur SO → Invoice existing.
+4. **QC pasca-perbaikan:** Opsional lewat `company_settings.repair_require_qc` (default `false`). Saat aktif dan RO `done`, unit masuk `<warehouse>/Quarantine` (`stock_status = 'quarantine'`) dan dibuatkan `qc_inspections` (`qc_stage = 'repair_final'`, `repair_order_id`).
+5. **Hak akses modul `'repair'`:** Aksi `view`, `create`, `confirm`, `start`, `end`, `cancel`, `create_quotation`, `configure`. Aksi gudang fisik (`confirm`, `start`, `end`) dikunci ke `company_role === 'manufacturer_maklon'` di server dan default matriks peran (`trading` hanya `view` & `create` dengan referensi).
+6. **Sumber retur:** RO manual dengan referensi `source_customer_do_id` dan endpoint `POST /api/repair/from-reject/:rejectId` (`source_reject_id`). Tidak ada tabel *Customer Return Transfer* baru.
+7. **Akuntansi (penundaan tercatat):** Titik pengakuan tunggal tetap lewat SO → Invoice. **Tidak ada pembuatan jurnal baru di Langkah 1–2**, termasuk **biaya garansi (jurnal beban garansi / pemakaian suku cadang saat `under_warranty = true`)** yang ditunda ke tahap akuntansi lanjutan agar tidak terjadi pencatatan ganda.
+8. **Status SO (`src/db/step6.ts`):** `computeSoDeliveryAndInvoiceStatuses` mengecualikan baris jasa Repair (`product_type = 'service' AND creates_repair_order = true`) dari penyebut pengiriman fisik saat baris fisik ada, dan RO `done` memperbarui `qty_delivered` baris jasa terkait lalu menyinkronkan status SO.
+
