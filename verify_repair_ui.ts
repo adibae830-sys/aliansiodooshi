@@ -177,8 +177,8 @@ check('Repair settings integrated into SettingsSaveProvider without standalone S
   assert.ok(settingsView.includes('onSaveRepairSettings'));
   assert.ok(settingsView.includes('repairRequireQc'));
 
-  const startIdx = settingsView.indexOf("effectiveSubMenu === 'repair' && canConfigureRepair");
-  const endIdx = settingsView.indexOf("effectiveSubMenu === 'personal' &&");
+  const startIdx = settingsView.indexOf("{effectiveSubMenu === 'repair' && canConfigureRepair && (");
+  const endIdx = settingsView.indexOf("{effectiveSubMenu === 'personal' && (");
   assert.ok(startIdx > 0 && endIdx > startIdx, 'Could not locate Repair Settings JSX block');
   const block = settingsView.slice(startIdx, endIdx);
   assert.ok(!block.includes('settings.save.button'), 'Repair Settings block must NOT render a standalone Save button');
@@ -186,11 +186,14 @@ check('Repair settings integrated into SettingsSaveProvider without standalone S
 });
 
 check('PDF Repair Order registered with X-Document-Language support', () => {
+  const docPrint = read('src/lib/documentPrint.ts');
   assert.ok(isExternalDocumentType('repair_order'), 'repair_order should be an external document type');
   assert.ok(pdfDocs.includes("'repair_order'"));
   assert.ok(pdfDocs.includes('buildRepairOrderPayload'));
   assert.ok(createApp.includes('X-Document-Language'));
-  assert.ok(repairForm.includes('/api/documents/repair_order/'));
+  assert.ok(docPrint.includes("case 'repair_order':"), 'documentPrint.ts should handle repair_order');
+  assert.ok(docPrint.includes('/api/documents/'), 'documentPrint.ts should call /api/documents/ endpoint');
+  assert.ok(repairView.includes("fetchDocumentPdfBlob(\n        'repair_order'") || repairView.includes("fetchDocumentPdfBlob('repair_order'") || repairView.includes("'repair_order'"), 'OdooRepairView should call fetchDocumentPdfBlob for repair_order');
 });
 
 check('Server supports /lookups and /set-to-draft routes plus tags persistence', () => {

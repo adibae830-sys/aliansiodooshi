@@ -2009,6 +2009,7 @@ var init_schema = __esm({
       }),
       diagnosis: (0, import_pg_core.text)("diagnosis"),
       internalNotes: (0, import_pg_core.text)("internal_notes"),
+      tags: (0, import_pg_core.text)("tags"),
       externalSource: (0, import_pg_core.text)("external_source"),
       externalId: (0, import_pg_core.text)("external_id"),
       createdByUserId: (0, import_pg_core.integer)("created_by_user_id").references(() => users.id, {
@@ -27947,7 +27948,8 @@ var REPAIR_STATE_TRANSITIONS = {
   confirm: { from: ["draft"], to: "confirmed" },
   start: { from: ["confirmed"], to: "under_repair" },
   end: { from: ["under_repair"], to: "done" },
-  cancel: { from: ["draft", "confirmed", "under_repair"], to: "cancel" }
+  cancel: { from: ["draft", "confirmed", "under_repair"], to: "cancel" },
+  set_to_draft: { from: ["cancel"], to: "draft" }
 };
 function canTransitionRepairState(from, action) {
   const rule = REPAIR_STATE_TRANSITIONS[action];
@@ -28281,6 +28283,7 @@ function createRepairRouter() {
           qty: repairOrders.qty,
           uom: repairOrders.uom,
           scheduledDate: repairOrders.scheduledDate,
+          tags: repairOrders.tags,
           sourceSoId: repairOrders.sourceSoId,
           quotationSoId: repairOrders.quotationSoId,
           sourceCustomerDoId: repairOrders.sourceCustomerDoId,
@@ -28291,9 +28294,145 @@ function createRepairRouter() {
           createdAt: repairOrders.createdAt,
           updatedAt: repairOrders.updatedAt
         }).from(repairOrders).leftJoin(partners, (0, import_drizzle_orm14.eq)(repairOrders.partnerId, partners.id)).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrders.productId, products.id)).leftJoin(users, (0, import_drizzle_orm14.eq)(repairOrders.responsibleUserId, users.id)).where((0, import_drizzle_orm14.and)(...conditions)).orderBy((0, import_drizzle_orm14.desc)(repairOrders.id));
-        return res.json(rows);
+        const roIds = rows.map((r) => r.id);
+        const addLines = roIds.length > 0 ? await db.select({
+          repairOrderId: repairOrderLines.repairOrderId,
+          productId: repairOrderLines.productId,
+          lotId: repairOrderLines.lotId,
+          qtyDemand: repairOrderLines.qtyDemand,
+          unitPrice: repairOrderLines.unitPrice
+        }).from(repairOrderLines).where(
+          (0, import_drizzle_orm14.and)(
+            (0, import_drizzle_orm14.inArray)(repairOrderLines.repairOrderId, roIds),
+            (0, import_drizzle_orm14.eq)(repairOrderLines.lineType, "add")
+          )
+        ) : [];
+        const addProdIds = Array.from(new Set(addLines.map((l) => l.productId)));
+        const availLots = addProdIds.length > 0 ? await db.select({
+          id: stockLots.id,
+          companyId: stockLots.companyId,
+          productId: stockLots.productId,
+          qtyOnHand: stockLots.qtyOnHand,
+          qtyReserved: stockLots.qtyReserved,
+          stockStatus: stockLots.stockStatus
+        }).from(stockLots).where(
+          (0, import_drizzle_orm14.and)(
+            (0, import_drizzle_orm14.inArray)(stockLots.companyId, scopeIds),
+            (0, import_drizzle_orm14.inArray)(stockLots.productId, addProdIds)
+          )
+        ) : [];
+        const lotAvailById = /* @__PURE__ */ new Map();
+        const lotAvailByProd = /* @__PURE__ */ new Map();
+        for (const lot of availLots) {
+          if (lot.stockStatus === "rejected" || lot.stockStatus === "quarantine") continue;
+          const avail = Math.max(0, Number(lot.qtyOnHand || 0) - Number(lot.qtyReserved || 0));
+          lotAvailById.set(lot.id, avail);
+          const pk = `${lot.companyId}:${lot.productId}`;
+          lotAvailByProd.set(pk, (lotAvailByProd.get(pk) ?? 0) + avail);
+        }
+        const linesByRo = /* @__PURE__ */ new Map();
+        for (const l of addLines) {
+          const arr = linesByRo.get(l.repairOrderId) ?? [];
+          arr.push(l);
+          linesByRo.set(l.repairOrderId, arr);
+        }
+        const enriched = rows.map((r) => {
+          const rLines = linesByRo.get(r.id) ?? [];
+          let partsAvailability = "none";
+          if (r.state === "done") {
+            partsAvailability = rLines.length > 0 ? "available" : "none";
+          } else if (rLines.length > 0) {
+            let okCount = 0;
+            for (const l of rLines) {
+              const need = Number(l.qtyDemand || 0);
+              const avail = l.lotId ? lotAvailById.get(l.lotId) ?? 0 : lotAvailByProd.get(`${r.companyId}:${l.productId}`) ?? 0;
+              if (avail >= need - 1e-4) okCount += 1;
+            }
+            partsAvailability = okCount === rLines.length ? "available" : okCount > 0 ? "partial" : "not_available";
+          }
+          const totalPartsAmount = rLines.reduce((sum, l) => {
+            const price = r.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
+            return sum + Math.round(Number(l.qtyDemand || 0) * price);
+          }, 0);
+          return {
+            ...r,
+            partsAvailability,
+            partsCount: rLines.length,
+            totalPartsAmount
+          };
+        });
+        return res.json(enriched);
       } catch (error) {
         return handleRepairError(res, error, "Gagal memuat daftar Repair Order.", "err.repair.fetchFailed");
+      }
+    })
+  );
+  router.get(
+    "/lookups",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const scopeIds = req.selectedCompanyIds && req.selectedCompanyIds.length > 0 ? req.selectedCompanyIds : [companyId];
+        const [productRows, partnerRows, lotRows, rejectRows, doRows, userRows] = await Promise.all([
+          db.select({
+            id: products.id,
+            sku: products.sku,
+            name: products.name,
+            uom: products.uom,
+            unitCost: products.unitCost,
+            salePrice: products.salePrice,
+            requiresLot: products.requiresLot,
+            productType: products.productType
+          }).from(products).where((0, import_drizzle_orm14.or)((0, import_drizzle_orm14.inArray)(products.companyId, scopeIds), (0, import_drizzle_orm14.eq)(products.isShared, true))).orderBy((0, import_drizzle_orm14.asc)(products.name)),
+          db.select({
+            id: partners.id,
+            name: partners.name,
+            partnerType: partners.partnerType
+          }).from(partners).orderBy((0, import_drizzle_orm14.asc)(partners.name)),
+          db.select({
+            id: stockLots.id,
+            productId: stockLots.productId,
+            lotNumber: stockLots.lotNumber,
+            expiryDate: stockLots.expiryDate,
+            warehouseLocation: stockLots.warehouseLocation,
+            stockStatus: stockLots.stockStatus,
+            qtyOnHand: stockLots.qtyOnHand,
+            qtyReserved: stockLots.qtyReserved
+          }).from(stockLots).where((0, import_drizzle_orm14.eq)(stockLots.companyId, companyId)).orderBy((0, import_drizzle_orm14.asc)(stockLots.lotNumber)),
+          db.select({
+            id: rejectRecords.id,
+            rejectNumber: rejectRecords.rejectNumber,
+            productId: rejectRecords.productId,
+            lotId: rejectRecords.lotId,
+            qtyRemaining: rejectRecords.qtyRemaining,
+            locationCode: rejectRecords.locationCode,
+            reason: rejectRecords.reason,
+            status: rejectRecords.status
+          }).from(rejectRecords).where((0, import_drizzle_orm14.eq)(rejectRecords.companyId, companyId)).orderBy((0, import_drizzle_orm14.desc)(rejectRecords.id)).limit(100),
+          db.select({
+            id: customerDeliveryOrders.id,
+            suratJalanNumber: customerDeliveryOrders.suratJalanNumber,
+            customerId: customerDeliveryOrders.customerId
+          }).from(customerDeliveryOrders).orderBy((0, import_drizzle_orm14.desc)(customerDeliveryOrders.id)).limit(100),
+          db.select({
+            id: users.id,
+            displayName: users.displayName,
+            email: users.email
+          }).from(users).orderBy((0, import_drizzle_orm14.asc)(users.displayName))
+        ]);
+        return res.json({
+          products: productRows,
+          partners: partnerRows,
+          lots: lotRows,
+          rejects: rejectRows,
+          customerDos: doRows,
+          users: userRows
+        });
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal memuat referensi Repair.", "err.repair.fetchFailed");
       }
     })
   );
@@ -28313,7 +28452,13 @@ function createRepairRouter() {
         if (!header) {
           throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
         }
-        const [product] = await db.select({ id: products.id, sku: products.sku, name: products.name, uom: products.uom }).from(products).where((0, import_drizzle_orm14.eq)(products.id, header.productId)).limit(1);
+        const [product] = await db.select({
+          id: products.id,
+          sku: products.sku,
+          name: products.name,
+          uom: products.uom,
+          requiresLot: products.requiresLot
+        }).from(products).where((0, import_drizzle_orm14.eq)(products.id, header.productId)).limit(1);
         const [partner] = header.partnerId ? await db.select({ id: partners.id, name: partners.name }).from(partners).where((0, import_drizzle_orm14.eq)(partners.id, header.partnerId)).limit(1) : [null];
         const lines = await db.select({
           id: repairOrderLines.id,
@@ -28334,6 +28479,38 @@ function createRepairRouter() {
           stockMoveId: repairOrderLines.stockMoveId,
           notes: repairOrderLines.notes
         }).from(repairOrderLines).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderLines.productId, products.id)).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, header.id)).orderBy((0, import_drizzle_orm14.asc)(repairOrderLines.id));
+        const lineProdIds = Array.from(new Set(lines.map((l) => l.productId)));
+        const availLots = lineProdIds.length > 0 ? await db.select({
+          id: stockLots.id,
+          productId: stockLots.productId,
+          qtyOnHand: stockLots.qtyOnHand,
+          qtyReserved: stockLots.qtyReserved,
+          stockStatus: stockLots.stockStatus
+        }).from(stockLots).where(
+          (0, import_drizzle_orm14.and)(
+            (0, import_drizzle_orm14.eq)(stockLots.companyId, header.companyId),
+            (0, import_drizzle_orm14.inArray)(stockLots.productId, lineProdIds)
+          )
+        ) : [];
+        const lotAvailById = /* @__PURE__ */ new Map();
+        const lotAvailByProd = /* @__PURE__ */ new Map();
+        for (const lot of availLots) {
+          if (lot.stockStatus === "rejected" || lot.stockStatus === "quarantine") continue;
+          const avail = Math.max(0, Number(lot.qtyOnHand || 0) - Number(lot.qtyReserved || 0));
+          lotAvailById.set(lot.id, avail);
+          lotAvailByProd.set(lot.productId, (lotAvailByProd.get(lot.productId) ?? 0) + avail);
+        }
+        const enrichedLines = lines.map((l) => {
+          const availableQty = l.lotId ? lotAvailById.get(l.lotId) ?? 0 : lotAvailByProd.get(l.productId) ?? 0;
+          return { ...l, availableQty };
+        });
+        const shortages = enrichedLines.filter((l) => l.lineType === "add" && l.availableQty < Number(l.qtyDemand || 0) - 1e-4).map((l) => ({
+          lineId: l.id,
+          productId: l.productId,
+          productName: l.productName || `#${l.productId}`,
+          neededQty: Number(l.qtyDemand || 0),
+          availableQty: l.availableQty
+        }));
         const messages = await db.select({
           id: repairMessages.id,
           type: repairMessages.type,
@@ -28352,6 +28529,11 @@ function createRepairRouter() {
         ).orderBy((0, import_drizzle_orm14.asc)(stockMoves.id));
         const [sourceSo] = header.sourceSoId ? await db.select({ id: salesOrders.id, orderNumber: salesOrders.orderNumber, state: salesOrders.state }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, header.sourceSoId)).limit(1) : [null];
         const [quotationSo] = header.quotationSoId ? await db.select({ id: salesOrders.id, orderNumber: salesOrders.orderNumber, state: salesOrders.state }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, header.quotationSoId)).limit(1) : [null];
+        const [sourceCustomerDo] = header.sourceCustomerDoId ? await db.select({
+          id: customerDeliveryOrders.id,
+          suratJalanNumber: customerDeliveryOrders.suratJalanNumber
+        }).from(customerDeliveryOrders).where((0, import_drizzle_orm14.eq)(customerDeliveryOrders.id, header.sourceCustomerDoId)).limit(1) : [null];
+        const [sourceReject] = header.sourceRejectId ? await db.select({ id: rejectRecords.id, rejectNumber: rejectRecords.rejectNumber }).from(rejectRecords).where((0, import_drizzle_orm14.eq)(rejectRecords.id, header.sourceRejectId)).limit(1) : [null];
         const [qcInspection] = header.qcInspectionId ? await db.select({
           id: qcInspections.id,
           inspectionNumber: qcInspections.inspectionNumber,
@@ -28362,11 +28544,14 @@ function createRepairRouter() {
           ...header,
           product,
           partner,
-          lines,
+          lines: enrichedLines,
+          shortages,
           messages,
           stockMoves: moves,
           sourceSo,
           quotationSo,
+          sourceCustomerDo,
+          sourceReject,
           qcInspection
         });
       } catch (error) {
@@ -28475,6 +28660,7 @@ function createRepairRouter() {
             scheduledDate,
             diagnosis: typeof body.diagnosis === "string" ? body.diagnosis.trim() || null : null,
             internalNotes: typeof body.internalNotes === "string" ? body.internalNotes.trim() || null : null,
+            tags: typeof body.tags === "string" ? body.tags.trim() || null : null,
             createdByUserId: actorUserId
           }).returning();
           if (lines.length > 0) {
@@ -28642,6 +28828,7 @@ function createRepairRouter() {
             scheduledDate: typeof body.scheduledDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.scheduledDate.trim()) ? body.scheduledDate.trim() : existing.scheduledDate,
             diagnosis: body.diagnosis !== void 0 ? typeof body.diagnosis === "string" ? body.diagnosis.trim() || null : null : existing.diagnosis,
             internalNotes: body.internalNotes !== void 0 ? typeof body.internalNotes === "string" ? body.internalNotes.trim() || null : null : existing.internalNotes,
+            tags: body.tags !== void 0 ? typeof body.tags === "string" ? body.tags.trim() || null : null : existing.tags,
             responsibleUserId: body.responsibleUserId !== void 0 ? parsePositiveInt2(body.responsibleUserId) : existing.responsibleUserId,
             sourceCustomerDoId: body.sourceCustomerDoId !== void 0 ? parsePositiveInt2(body.sourceCustomerDoId) : existing.sourceCustomerDoId,
             updatedAt: /* @__PURE__ */ new Date()
@@ -29160,6 +29347,50 @@ function createRepairRouter() {
         return res.json(updated);
       } catch (error) {
         return handleRepairError(res, error, "Gagal membatalkan Repair Order.");
+      }
+    })
+  );
+  router.post(
+    "/:id/set-to-draft",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "cancel"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const actorUserId = req.dbUser.id;
+        const id = parsePositiveInt2(req.params.id);
+        if (!id) {
+          throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
+        }
+        const updated = await db.transaction(async (tx) => {
+          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+          if (!ro) {
+            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+          }
+          const transition = canTransitionRepairState(ro.state, "set_to_draft");
+          if (!transition.ok) {
+            throw appError("err.repair.invalidState", { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dikembalikan ke draft.`, { status: 400 });
+          }
+          const [saved] = await tx.update(repairOrders).set({ state: "draft", cancelledAt: null, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
+          await tx.insert(repairMessages).values({
+            companyId,
+            repairOrderId: ro.id,
+            userId: actorUserId,
+            type: "tracking",
+            body: "",
+            trackingJson: JSON.stringify({
+              code: "rep.msg.stateChanged",
+              from: ro.state,
+              to: "draft",
+              ref: ro.repairNumber
+            })
+          });
+          return saved;
+        });
+        return res.json(updated);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal mengembalikan Repair Order ke draft.");
       }
     })
   );
@@ -32314,7 +32545,8 @@ var EXTERNAL_DOCUMENT_TYPES = /* @__PURE__ */ new Set([
   "invoice",
   "vendor_bill",
   "payment_receipt",
-  "shipping_label"
+  "shipping_label",
+  "repair_order"
 ]);
 function isExternalDocumentType(docType) {
   return EXTERNAL_DOCUMENT_TYPES.has(docType);
@@ -32331,7 +32563,8 @@ var VALID_PRINTABLE_DOCUMENT_TYPES = [
   "payment_receipt",
   "shipping_label",
   "expense_claim",
-  "expense_report"
+  "expense_report",
+  "repair_order"
 ];
 var DocumentPdfError = class extends Error {
   constructor(code, status, message) {
@@ -34178,6 +34411,206 @@ function buildExpenseVoucherPayloadFromBundles(items, bundle, fmtCfg) {
     lang
   };
 }
+async function buildRepairOrderPayload(repairId, ctx, fmtCfg) {
+  const lang = fmtCfg.language;
+  const [ro] = await db.select().from(repairOrders).where((0, import_drizzle_orm19.and)((0, import_drizzle_orm19.eq)(repairOrders.id, repairId), (0, import_drizzle_orm19.eq)(repairOrders.companyId, ctx.activeCompany.id))).limit(1);
+  if (!ro) {
+    throw new DocumentPdfError(
+      "DOCUMENT_NOT_FOUND",
+      404,
+      "Repair Order tidak ditemukan pada perusahaan aktif."
+    );
+  }
+  if (!hasPerm(ctx, "repair", "view")) {
+    throw new DocumentPdfError(
+      "PERMISSION_DENIED",
+      403,
+      "Anda tidak memiliki hak akses untuk mencetak PDF Repair Order ini."
+    );
+  }
+  const [lines, companyBundle, prodRows, partnerRows, respRows] = await runDbTasks([
+    () => db.select({
+      id: repairOrderLines.id,
+      lineType: repairOrderLines.lineType,
+      productId: repairOrderLines.productId,
+      lotNumber: repairOrderLines.lotNumber,
+      qtyDemand: repairOrderLines.qtyDemand,
+      qtyDone: repairOrderLines.qtyDone,
+      uom: repairOrderLines.uom,
+      unitPrice: repairOrderLines.unitPrice,
+      notes: repairOrderLines.notes,
+      productName: products.name,
+      productSku: products.sku
+    }).from(repairOrderLines).leftJoin(products, (0, import_drizzle_orm19.eq)(repairOrderLines.productId, products.id)).where((0, import_drizzle_orm19.eq)(repairOrderLines.repairOrderId, ro.id)).orderBy((0, import_drizzle_orm19.asc)(repairOrderLines.id)),
+    () => loadCompanyContextBundle(ro.companyId),
+    () => db.select({ id: products.id, name: products.name, sku: products.sku }).from(products).where((0, import_drizzle_orm19.eq)(products.id, ro.productId)).limit(1),
+    () => ro.partnerId ? db.select({ id: partners.id, name: partners.name, address: partners.address, phone: partners.phone }).from(partners).where((0, import_drizzle_orm19.eq)(partners.id, ro.partnerId)).limit(1) : Promise.resolve([]),
+    () => ro.responsibleUserId ? db.select({ id: users.id, displayName: users.displayName, email: users.email }).from(users).where((0, import_drizzle_orm19.eq)(users.id, ro.responsibleUserId)).limit(1) : Promise.resolve([])
+  ]);
+  const mainProduct = prodRows[0];
+  const partner = partnerRows[0];
+  const responsible = respRows[0];
+  const stateLabels = {
+    draft: { id: "Baru (Draft)", en: "New" },
+    confirmed: { id: "Dikonfirmasi", en: "Confirmed" },
+    under_repair: { id: "Sedang Diperbaiki", en: "Under Repair" },
+    done: { id: "Selesai Diperbaiki", en: "Repaired" },
+    cancel: { id: "Dibatalkan", en: "Cancelled" }
+  };
+  const statusInfo = stateLabels[ro.state] ?? { id: ro.state, en: ro.state };
+  const statusText = labelText(lang, statusInfo.id, statusInfo.en);
+  const lineTypeLabels = {
+    add: { id: "Tambah", en: "Add" },
+    remove: { id: "Lepas", en: "Remove" },
+    recycle: { id: "Daur Ulang", en: "Recycle" }
+  };
+  const billableLines = lines.filter((l) => l.lineType === "add");
+  const totalParts = billableLines.reduce((sum, l) => {
+    const unit = ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
+    return sum + Math.round(Number(l.qtyDemand || 0) * unit);
+  }, 0);
+  const notesList = [];
+  if (ro.diagnosis) notesList.push(`${labelText(lang, "Diagnosa", "Diagnosis")}: ${ro.diagnosis}`);
+  if (ro.internalNotes) notesList.push(`${labelText(lang, "Catatan", "Notes")}: ${ro.internalNotes}`);
+  return {
+    templateDocType: "sales_order",
+    filename: `Repair_Order_${sanitizeFilename(ro.repairNumber)}.pdf`,
+    docNumber: ro.repairNumber,
+    docDateDisplay: ro.scheduledDate ? formatDate(ro.scheduledDate, fmtCfg) : "-",
+    ownerCompany: companyBundle.company,
+    accentHex: getAccentHex(companyBundle.company.companyRole, companyBundle.settings?.accentColor),
+    categoryLabel: labelText(lang, "PENAWARAN & ORDER PERBAIKAN", "REPAIR ORDER & QUOTATION"),
+    title: labelText(lang, "REPAIR ORDER", "REPAIR ORDER"),
+    statusText,
+    leftCardTitle: labelText(lang, "PELANGGAN & UNIT", "CUSTOMER & UNIT"),
+    leftCardLines: [
+      {
+        label: labelText(lang, "Pelanggan", "Customer"),
+        value: sanitizePdfText(partner?.name || "-"),
+        bold: true
+      },
+      {
+        label: labelText(lang, "Produk", "Product"),
+        value: sanitizePdfText(
+          mainProduct ? `[${mainProduct.sku}] ${mainProduct.name}` : `#${ro.productId}`
+        ),
+        bold: true
+      },
+      {
+        label: labelText(lang, "Qty / Satuan", "Qty / UoM"),
+        value: `${formatQty(Number(ro.qty || 1))} ${ro.uom || "Unit"}`,
+        mono: true
+      },
+      {
+        label: labelText(lang, "Lot / Serial", "Lot / Serial"),
+        value: sanitizePdfText(ro.lotNumber || "-"),
+        mono: true
+      },
+      {
+        label: labelText(lang, "Garansi", "Warranty"),
+        value: ro.underWarranty ? labelText(lang, "Ya (Harga Rp 0)", "Yes (Zero Price)") : labelText(lang, "Tidak", "No")
+      }
+    ],
+    rightCardTitle: labelText(lang, "DETAIL PERBAIKAN", "REPAIR DETAILS"),
+    rightCardLines: [
+      {
+        label: labelText(lang, "No. Repair", "Repair No."),
+        value: ro.repairNumber,
+        mono: true,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Tanggal Jadwal", "Scheduled Date"),
+        value: ro.scheduledDate ? formatDate(ro.scheduledDate, fmtCfg) : "-",
+        mono: true
+      },
+      {
+        label: labelText(lang, "Prioritas", "Priority"),
+        value: ro.priority === "urgent" ? labelText(lang, "Mendesak", "Urgent") : labelText(lang, "Normal", "Normal")
+      },
+      {
+        label: labelText(lang, "Penanggung Jawab", "Responsible"),
+        value: sanitizePdfText(responsible?.displayName || responsible?.email || "-")
+      },
+      {
+        label: labelText(lang, "Status", "Status"),
+        value: statusText,
+        bold: true
+      },
+      {
+        label: labelText(lang, "Lokasi Tujuan", "Destination"),
+        value: sanitizePdfText(ro.productDestLocation || "-"),
+        mono: true
+      }
+    ],
+    columns: [
+      { key: "no", label: "No", ...STANDARD_COLUMN_LAYOUT.no },
+      { key: "sku", label: labelText(lang, "Tipe", "Type"), ...STANDARD_COLUMN_LAYOUT.sku },
+      {
+        key: "description",
+        label: labelText(lang, "Suku Cadang", "Part"),
+        ...STANDARD_COLUMN_LAYOUT.description
+      },
+      { key: "batchNumber", label: "Lot", ...STANDARD_COLUMN_LAYOUT.batchNumber },
+      { key: "expiredDate", label: "Exp", ...STANDARD_COLUMN_LAYOUT.expiredDate },
+      { key: "qty", label: labelText(lang, "Jml", "Qty"), ...STANDARD_COLUMN_LAYOUT.qty },
+      { key: "uom", label: "UoM", ...STANDARD_COLUMN_LAYOUT.uom },
+      {
+        key: "unitPrice",
+        label: labelText(lang, "Harga", "Price"),
+        ...STANDARD_COLUMN_LAYOUT.unitPrice
+      },
+      { key: "discount", label: labelText(lang, "Diskon", "Disc"), ...STANDARD_COLUMN_LAYOUT.discount },
+      { key: "tax", label: labelText(lang, "Pajak", "Tax"), ...STANDARD_COLUMN_LAYOUT.tax },
+      {
+        key: "subtotal",
+        label: labelText(lang, "Subtotal", "Subtotal"),
+        ...STANDARD_COLUMN_LAYOUT.subtotal
+      },
+      { key: "notes", label: labelText(lang, "Catatan", "Notes"), ...STANDARD_COLUMN_LAYOUT.notes }
+    ],
+    rows: lines.map((l, idx) => {
+      const lt = lineTypeLabels[l.lineType] ?? { id: l.lineType, en: l.lineType };
+      const effectivePrice = l.lineType === "add" ? ro.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0)) : 0;
+      const qtyVal = Number(l.qtyDemand || 0);
+      return {
+        kind: "item",
+        cells: {
+          no: String(idx + 1),
+          sku: labelText(lang, lt.id, lt.en),
+          description: sanitizePdfText(
+            l.productName ? `[${l.productSku || "-"}] ${l.productName}` : `#${l.productId}`
+          ),
+          batchNumber: sanitizePdfText(l.lotNumber || "-"),
+          expiredDate: "-",
+          qty: formatQty(qtyVal),
+          uom: l.uom || "Unit",
+          unitPrice: l.lineType === "add" ? fmtMoney(effectivePrice, lang) : "-",
+          discount: "0%",
+          tax: "-",
+          subtotal: l.lineType === "add" ? fmtMoney(Math.round(qtyVal * effectivePrice), lang) : "-",
+          notes: sanitizePdfText(l.notes || "-")
+        }
+      };
+    }),
+    summaryLines: [
+      {
+        label: labelText(lang, "Estimasi Total Suku Cadang (Add)", "Estimated Parts Total (Add)"),
+        value: fmtMoney(totalParts, lang),
+        bold: true,
+        highlight: true
+      }
+    ],
+    notesTitle: labelText(lang, "Catatan Perbaikan", "Repair Notes"),
+    notesText: notesList.length > 0 ? notesList.join("\n") : null,
+    signatures: [
+      labelText(lang, "Teknisi / Gudang", "Technician / Warehouse"),
+      labelText(lang, "Penanggung Jawab", "Responsible"),
+      labelText(lang, "Pelanggan", "Customer")
+    ],
+    lang
+  };
+}
 async function buildExpenseClaimPayload(expenseId, ctx, fmtCfg) {
   const [loaded] = await loadAuthorizedExpenseBundles([expenseId], ctx);
   const companyBundle = await loadCompanyContextBundle(loaded.row.companyId);
@@ -35303,6 +35736,9 @@ async function generateDocumentPdf(type, id, ctx, requestedDocLang) {
       break;
     case "expense_report":
       payload = await buildExpenseReportPayload(id, ctx, fmtCfg);
+      break;
+    case "repair_order":
+      payload = await buildRepairOrderPayload(id, ctx, fmtCfg);
       break;
     default:
       throw new DocumentPdfError(
