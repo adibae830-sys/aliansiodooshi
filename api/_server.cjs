@@ -89,6 +89,7 @@ __export(schema_exports, {
   partners: () => partners,
   payments: () => payments,
   poMessages: () => poMessages,
+  pricelists: () => pricelists,
   productionOutputs: () => productionOutputs,
   products: () => products,
   purchaseOrderLines: () => purchaseOrderLines,
@@ -101,6 +102,7 @@ __export(schema_exports, {
   reorderRules: () => reorderRules,
   repairMessages: () => repairMessages,
   repairOrderLines: () => repairOrderLines,
+  repairOrderOperations: () => repairOrderOperations,
   repairOrders: () => repairOrders,
   salesOrderLines: () => salesOrderLines,
   salesOrderLogs: () => salesOrderLogs,
@@ -124,7 +126,7 @@ __export(schema_exports, {
   workcentersRelations: () => workcentersRelations,
   workspaceMembers: () => workspaceMembers
 });
-var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, poMessages, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, expenseCategories, expenseReports, expenses, expenseAttachments, expenseMessages, expenseReportMessages, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations, repairOrders, repairOrderLines, repairMessages;
+var import_drizzle_orm, import_pg_core, users, companies, userSessions, userPreferences, userCompanies, companySettings, companySequences, intercompanyTransactions, auditLogs, partners, products, warehouses, warehouseLocations, stockLots, stockMoves, boms, bomLines, bomByproducts, bomChangeLog, stockScraps, moUnbuilds, reorderRules, workcenters, bomOperations, salesOrders, salesOrderLines, salesOrderLogs, deliveryInstructions, deliveryInstructionLines, internalWarehouseDos, internalWarehouseDoLines, customerDeliveryOrders, customerDeliveryOrderLines, manufacturingOrders, moMaterialMoves, moWorkorders, componentPickingRequests, componentPickingLines, productionOutputs, fgReceiptTransfers, materialReturns, materialReturnLines, purchaseRequests, purchaseOrders, purchaseOrderLines, poMessages, clientMaterialReceipts, goodsReceipts, goodsReceiptLines, qcInspections, qcSortingRecords, rejectRecords, vendorReturns, vendorReturnLines, chartOfAccounts, journals, taxConfigurations, fiscalPeriods, bankAccounts, companyAccountingConfigs, journalEntries, journalItems, invoices, invoiceLines, payments, expenseCategories, expenseReports, expenses, expenseAttachments, expenseMessages, expenseReportMessages, appSettings, workspaceMembers, externalIntegrations, usersRelations, companiesRelations, bomsRelations, bomLinesRelations, workcentersRelations, bomOperationsRelations, salesOrdersRelations, purchaseOrdersRelations, manufacturingOrdersRelations, moWorkordersRelations, moMaterialMovesRelations, userPreferencesRelations, documentPrintTemplates, documentPrintTemplatesRelations, pricelists, repairOrders, repairOrderLines, repairOrderOperations, repairMessages;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     import_drizzle_orm = require("drizzle-orm");
@@ -325,6 +327,7 @@ var init_schema = __esm({
       trackInventory: (0, import_pg_core.boolean)("track_inventory").notNull().default(true),
       salesTaxRate: (0, import_pg_core.integer)("sales_tax_rate").notNull().default(12),
       purchaseTaxRate: (0, import_pg_core.integer)("purchase_tax_rate").notNull().default(12),
+      defaultSalesTaxId: (0, import_pg_core.integer)("default_sales_tax_id"),
       barcode: (0, import_pg_core.text)("barcode"),
       tags: (0, import_pg_core.text)("tags"),
       internalNotes: (0, import_pg_core.text)("internal_notes"),
@@ -594,6 +597,7 @@ var init_schema = __esm({
       tradingPoRef: (0, import_pg_core.text)("trading_po_ref"),
       customerOrderRef: (0, import_pg_core.text)("customer_order_ref"),
       sourceIntercompanyPoId: (0, import_pg_core.integer)("source_intercompany_po_id"),
+      sourceRepairOrderId: (0, import_pg_core.integer)("source_repair_order_id"),
       soScope: (0, import_pg_core.text)("so_scope").notNull().default("shi_maklon_service"),
       // 'trading_customer_so' | 'shi_maklon_service'
       planningStatus: (0, import_pg_core.text)("planning_status").notNull().default("not_started"),
@@ -633,6 +637,9 @@ var init_schema = __esm({
       productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "set null" }),
       bomId: (0, import_pg_core.integer)("bom_id").references(() => boms.id, { onDelete: "set null" }),
       sourcePoLineId: (0, import_pg_core.integer)("source_po_line_id"),
+      sourceRepairOrderId: (0, import_pg_core.integer)("source_repair_order_id"),
+      sourceRepairLineId: (0, import_pg_core.integer)("source_repair_line_id"),
+      sourceRepairOperationId: (0, import_pg_core.integer)("source_repair_operation_id"),
       requiresManufacturing: (0, import_pg_core.boolean)("requires_manufacturing").notNull().default(true),
       description: (0, import_pg_core.text)("description").notNull(),
       uom: (0, import_pg_core.text)("uom").notNull().default("Unit"),
@@ -1952,6 +1959,17 @@ var init_schema = __esm({
         })
       })
     );
+    pricelists = (0, import_pg_core.pgTable)("pricelists", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      name: (0, import_pg_core.text)("name").notNull(),
+      currencyCode: (0, import_pg_core.text)("currency_code").notNull().default("IDR"),
+      isActive: (0, import_pg_core.boolean)("is_active").notNull().default(true),
+      externalSource: (0, import_pg_core.text)("external_source"),
+      externalId: (0, import_pg_core.text)("external_id"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow(),
+      updatedAt: (0, import_pg_core.timestamp)("updated_at").defaultNow()
+    });
     repairOrders = (0, import_pg_core.pgTable)("repair_orders", {
       id: (0, import_pg_core.serial)("id").primaryKey(),
       companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
@@ -1959,14 +1977,23 @@ var init_schema = __esm({
         onDelete: "set null"
       }),
       repairNumber: (0, import_pg_core.text)("repair_number").notNull(),
-      state: (0, import_pg_core.text)("state").notNull().default("draft"),
-      // 'draft' | 'confirmed' | 'under_repair' | 'done' | 'cancel'
+      description: (0, import_pg_core.text)("description"),
+      state: (0, import_pg_core.text)("state").notNull().default("quotation"),
+      // 'quotation' | 'confirmed' | 'under_repair' | 'to_be_invoiced' | 'done' | 'cancel'
       priority: (0, import_pg_core.text)("priority").notNull().default("normal"),
       // 'normal' | 'urgent'
       underWarranty: (0, import_pg_core.boolean)("under_warranty").notNull().default(false),
+      warrantyExpiryDate: (0, import_pg_core.text)("warranty_expiry_date"),
+      invoiceMethod: (0, import_pg_core.text)("invoice_method").notNull().default("none"),
+      // 'none' | 'before_repair' | 'after_repair'
+      pricelistId: (0, import_pg_core.integer)("pricelist_id").references(() => pricelists.id, {
+        onDelete: "set null"
+      }),
       partnerId: (0, import_pg_core.integer)("partner_id").references(() => partners.id, {
         onDelete: "set null"
       }),
+      deliveryAddress: (0, import_pg_core.text)("delivery_address"),
+      invoiceAddress: (0, import_pg_core.text)("invoice_address"),
       productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "restrict" }).notNull(),
       lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
       lotNumber: (0, import_pg_core.text)("lot_number"),
@@ -2009,7 +2036,11 @@ var init_schema = __esm({
       }),
       diagnosis: (0, import_pg_core.text)("diagnosis"),
       internalNotes: (0, import_pg_core.text)("internal_notes"),
+      quotationNotes: (0, import_pg_core.text)("quotation_notes"),
       tags: (0, import_pg_core.text)("tags"),
+      amountUntaxed: (0, import_pg_core.numeric)("amount_untaxed", { precision: 16, scale: 2 }).notNull().default("0"),
+      amountTax: (0, import_pg_core.numeric)("amount_tax", { precision: 16, scale: 2 }).notNull().default("0"),
+      amountTotal: (0, import_pg_core.numeric)("amount_total", { precision: 16, scale: 2 }).notNull().default("0"),
       externalSource: (0, import_pg_core.text)("external_source"),
       externalId: (0, import_pg_core.text)("external_id"),
       createdByUserId: (0, import_pg_core.integer)("created_by_user_id").references(() => users.id, {
@@ -2025,6 +2056,7 @@ var init_schema = __esm({
       lineType: (0, import_pg_core.text)("line_type").notNull().default("add"),
       // 'add' | 'remove' | 'recycle'
       productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "restrict" }).notNull(),
+      description: (0, import_pg_core.text)("description"),
       lotId: (0, import_pg_core.integer)("lot_id").references(() => stockLots.id, { onDelete: "set null" }),
       lotNumber: (0, import_pg_core.text)("lot_number"),
       expiryDate: (0, import_pg_core.text)("expiry_date"),
@@ -2035,10 +2067,39 @@ var init_schema = __esm({
       destLocation: (0, import_pg_core.text)("dest_location"),
       unitCost: (0, import_pg_core.integer)("unit_cost").notNull().default(0),
       unitPrice: (0, import_pg_core.integer)("unit_price").notNull().default(0),
+      taxId: (0, import_pg_core.integer)("tax_id").references(() => taxConfigurations.id, {
+        onDelete: "set null"
+      }),
+      taxRate: (0, import_pg_core.numeric)("tax_rate", { precision: 5, scale: 2 }).notNull().default("0"),
+      taxPriceInclude: (0, import_pg_core.boolean)("tax_price_include").notNull().default(false),
+      priceSubtotal: (0, import_pg_core.numeric)("price_subtotal", { precision: 16, scale: 2 }).notNull().default("0"),
+      priceTax: (0, import_pg_core.numeric)("price_tax", { precision: 16, scale: 2 }).notNull().default("0"),
+      priceTotal: (0, import_pg_core.numeric)("price_total", { precision: 16, scale: 2 }).notNull().default("0"),
       stockMoveId: (0, import_pg_core.integer)("stock_move_id").references(() => stockMoves.id, {
         onDelete: "set null"
       }),
       notes: (0, import_pg_core.text)("notes"),
+      externalSource: (0, import_pg_core.text)("external_source"),
+      externalId: (0, import_pg_core.text)("external_id"),
+      createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
+    });
+    repairOrderOperations = (0, import_pg_core.pgTable)("repair_order_operations", {
+      id: (0, import_pg_core.serial)("id").primaryKey(),
+      companyId: (0, import_pg_core.integer)("company_id").references(() => companies.id, { onDelete: "cascade" }).notNull(),
+      repairOrderId: (0, import_pg_core.integer)("repair_order_id").references(() => repairOrders.id, { onDelete: "cascade" }).notNull(),
+      productId: (0, import_pg_core.integer)("product_id").references(() => products.id, { onDelete: "restrict" }).notNull(),
+      description: (0, import_pg_core.text)("description"),
+      qty: (0, import_pg_core.numeric)("qty", { precision: 12, scale: 3 }).notNull().default("1.000"),
+      uom: (0, import_pg_core.text)("uom").notNull().default("Unit"),
+      unitPrice: (0, import_pg_core.numeric)("unit_price", { precision: 16, scale: 2 }).notNull().default("0"),
+      taxId: (0, import_pg_core.integer)("tax_id").references(() => taxConfigurations.id, {
+        onDelete: "set null"
+      }),
+      taxRate: (0, import_pg_core.numeric)("tax_rate", { precision: 5, scale: 2 }).notNull().default("0"),
+      taxPriceInclude: (0, import_pg_core.boolean)("tax_price_include").notNull().default(false),
+      priceSubtotal: (0, import_pg_core.numeric)("price_subtotal", { precision: 16, scale: 2 }).notNull().default("0"),
+      priceTax: (0, import_pg_core.numeric)("price_tax", { precision: 16, scale: 2 }).notNull().default("0"),
+      priceTotal: (0, import_pg_core.numeric)("price_total", { precision: 16, scale: 2 }).notNull().default("0"),
       externalSource: (0, import_pg_core.text)("external_source"),
       externalId: (0, import_pg_core.text)("external_id"),
       createdAt: (0, import_pg_core.timestamp)("created_at").defaultNow()
@@ -2385,7 +2446,25 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
   }
   const hasMissingExpenseReports = !existingTables.has("expense_reports") || !existingTables.has("expense_report_messages") || !payCols.has("expense_report_id");
   const hasMissingRepair = !existingTables.has("repair_orders") || !existingTables.has("repair_order_lines") || !existingTables.has("repair_messages");
-  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair) {
+  let hasMissingRepairParity = hasMissingRepair || !existingTables.has("pricelists") || !existingTables.has("repair_order_operations") || !soCols.has("source_repair_order_id");
+  if (!hasMissingRepairParity) {
+    try {
+      const colRes = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'repair_orders'
+             AND column_name = 'invoice_method'
+         ) AS exists`
+      );
+      if (!colRes.rows[0]?.exists) {
+        hasMissingRepairParity = true;
+      }
+    } catch {
+    }
+  }
+  if (!hasMissingV2 && !hasMissingStep3 && !hasMissingStep4 && !hasMissingTahap1 && !hasMissingStep5 && !hasMissingStep6 && !hasMissingStep7 && !hasMissingMoBackorder && !hasMissingTahap3Workorders && !hasMissingTahap4StateConsumption && !hasMissingTahap5BomTypes && !hasMissingTahap6ScrapUnbuildReorder && !hasMissingTahap7ManualLotExpiry && !hasMissingTahap8SplitMo && !hasMissingPoPriority && !hasMissingPoMessages && !hasMissingExpenses && !hasNonNullableExpensePublicUrl && !hasMissingExpenseReports && !hasMissingRepair && !hasMissingRepairParity) {
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
     return;
@@ -2591,12 +2670,22 @@ async function applyMultiCompanyMigrationSqlIfNeeded(existingTables, soCols, poC
       }
       await pool.query(sqlRepair);
     }
+    if (hasMissingRepairParity) {
+      const sqlRepairParity = await readMigrationSqlFile("029_repair_odoo_parity.sql");
+      if (!sqlRepairParity) {
+        multiCompanyReady = false;
+        multiCompanySchemaMessage = "File migrasi 029_repair_odoo_parity.sql belum diterapkan di database. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda.";
+        console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
+        return;
+      }
+      await pool.query(sqlRepairParity);
+    }
     multiCompanyReady = true;
     multiCompanySchemaMessage = null;
   } catch (err) {
     if (isPrivilegeError(err)) {
       multiCompanyReady = false;
-      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
+      multiCompanySchemaMessage = hasMissingV2 ? "Skema Multi-Company V2 belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/001..010 pada SQL Editor Supabase Anda." : hasMissingStep3 ? "Migrasi Step 3 (SO/PO Multi-Line & Intercompany) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/004_step3_intercompany_so_po.sql pada SQL Editor Supabase Anda." : hasMissingStep4 ? "Migrasi Step 4 (Manufacturing & Inventory) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/005_step4_manufacturing_inventory.sql pada SQL Editor Supabase Anda." : hasMissingTahap1 ? "Migrasi Tahap 1 (SO->Draft MO & Trading Procurement) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/006_tahap1_so_mo_procurement.sql pada SQL Editor Supabase Anda." : hasMissingStep5 ? "Migrasi Step 5 (Goods Receipt, QC Incoming, Reject & Retur Vendor) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/007_step5_gr_qc_reject_return.sql pada SQL Editor Supabase Anda." : hasMissingStep6 ? "Migrasi Step 6 (Delivery & Invoice) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/009_step6_delivery_invoice.sql pada SQL Editor Supabase Anda." : hasMissingStep7 ? "Migrasi Step 7 (Accounting Multi-Company) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/010_step7_accounting.sql pada SQL Editor Supabase Anda." : hasMissingMoBackorder ? "Migrasi MO Backorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/016_mo_backorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap3Workorders ? "Migrasi Workcenter & Workorder belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/017_workcenter_routing_workorder.sql pada SQL Editor Supabase Anda." : hasMissingTahap4StateConsumption ? "Migrasi MO State, BoM Consumption & Unique Lot belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/018_mo_state_consumption_lot_unique.sql pada SQL Editor Supabase Anda." : hasMissingTahap5BomTypes ? "Migrasi BoM Kit, Byproduct & Subkontrak belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/019_bom_kit_byproduct_subcontract.sql pada SQL Editor Supabase Anda." : hasMissingTahap6ScrapUnbuildReorder ? "Migrasi Scrap, Unbuild & Reorder Scheduler belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/020_scrap_unbuild_reorder_scheduler.sql pada SQL Editor Supabase Anda." : hasMissingTahap7ManualLotExpiry ? "Migrasi Manual Lot & Tanggal Kedaluwarsa belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/021_manual_lot_expiry.sql pada SQL Editor Supabase Anda." : hasMissingTahap8SplitMo ? "Migrasi Split MO (Penanggung Jawab) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/022_mo_split_responsible.sql pada SQL Editor Supabase Anda." : hasMissingPoPriority ? "Migrasi Prioritas Purchase Order belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/023_purchase_order_priority.sql pada SQL Editor Supabase Anda." : hasMissingPoMessages ? "Migrasi Chatter Purchase Order (po_messages) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/024_po_messages.sql pada SQL Editor Supabase Anda." : hasNonNullableExpensePublicUrl ? "Migrasi Lampiran Privat Expenses belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/026_expense_attachments_private.sql pada SQL Editor Supabase Anda." : hasMissingExpenseReports ? "Migrasi Expense Reports (027) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/027_expense_reports.sql pada SQL Editor Supabase Anda." : hasMissingRepair ? "Migrasi Modul Repair (028) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/028_repair.sql pada SQL Editor Supabase Anda." : hasMissingRepairParity ? "Migrasi Paritas Repair Odoo (029) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/029_repair_odoo_parity.sql pada SQL Editor Supabase Anda." : "Migrasi Modul Expenses (Biaya Karyawan) belum diterapkan di database karena role koneksi DB terbatas. Jalankan src/db/migrations/025_expenses.sql pada SQL Editor Supabase Anda.";
       console.warn("[MultiCompany Bootstrap]", multiCompanySchemaMessage);
       return;
     }
@@ -5503,7 +5592,8 @@ function normalizeLegacyProduct(row) {
     companyId: null,
     isShared: true,
     ownerCompanyId: null,
-    createsRepairOrder: false
+    createsRepairOrder: false,
+    defaultSalesTaxId: null
   };
 }
 function normalizeLegacyStockLot(row) {
@@ -5554,6 +5644,7 @@ function normalizeLegacySalesOrder(row) {
     tradingPoRef: null,
     customerOrderRef: null,
     sourceIntercompanyPoId: null,
+    sourceRepairOrderId: null,
     soScope: "shi_maklon_service",
     planningStatus: "not_started",
     deliveryStatus: "nothing",

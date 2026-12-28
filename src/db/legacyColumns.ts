@@ -93,6 +93,7 @@ export function normalizeLegacyProduct(
     isShared: true,
     ownerCompanyId: null,
     createsRepairOrder: false,
+    defaultSalesTaxId: null,
   };
 }
 
@@ -211,6 +212,7 @@ export function normalizeLegacySalesOrder(
     tradingPoRef: null,
     customerOrderRef: null,
     sourceIntercompanyPoId: null,
+    sourceRepairOrderId: null,
     soScope: 'shi_maklon_service',
     planningStatus: 'not_started',
     deliveryStatus: 'nothing',

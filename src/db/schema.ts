@@ -239,6 +239,7 @@ export const products = pgTable('products', {
   trackInventory: boolean('track_inventory').notNull().default(true),
   salesTaxRate: integer('sales_tax_rate').notNull().default(12),
   purchaseTaxRate: integer('purchase_tax_rate').notNull().default(12),
+  defaultSalesTaxId: integer('default_sales_tax_id'),
   barcode: text('barcode'),
   tags: text('tags'),
   internalNotes: text('internal_notes'),
@@ -598,6 +599,7 @@ export const salesOrders = pgTable('sales_orders', {
   tradingPoRef: text('trading_po_ref'),
   customerOrderRef: text('customer_order_ref'),
   sourceIntercompanyPoId: integer('source_intercompany_po_id'),
+  sourceRepairOrderId: integer('source_repair_order_id'),
   soScope: text('so_scope').notNull().default('shi_maklon_service'), // 'trading_customer_so' | 'shi_maklon_service'
   planningStatus: text('planning_status').notNull().default('not_started'), // 'not_started' | 'ready_for_mo' | 'mo_created' | 'not_applicable'
   productId: integer('product_id').references(() => products.id, { onDelete: 'cascade' }),
@@ -639,6 +641,9 @@ export const salesOrderLines = pgTable('sales_order_lines', {
   productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
   bomId: integer('bom_id').references(() => boms.id, { onDelete: 'set null' }),
   sourcePoLineId: integer('source_po_line_id'),
+  sourceRepairOrderId: integer('source_repair_order_id'),
+  sourceRepairLineId: integer('source_repair_line_id'),
+  sourceRepairOperationId: integer('source_repair_operation_id'),
   requiresManufacturing: boolean('requires_manufacturing').notNull().default(true),
   description: text('description').notNull(),
   uom: text('uom').notNull().default('Unit'),
@@ -2209,6 +2214,20 @@ export const documentPrintTemplatesRelations = relations(
 // REPAIR MODULE (Odoo 19 repair.order — migration 028_repair.sql)
 // ============================================================================
 
+export const pricelists = pgTable('pricelists', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  currencyCode: text('currency_code').notNull().default('IDR'),
+  isActive: boolean('is_active').notNull().default(true),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const repairOrders = pgTable('repair_orders', {
   id: serial('id').primaryKey(),
   companyId: integer('company_id')
@@ -2218,12 +2237,20 @@ export const repairOrders = pgTable('repair_orders', {
     onDelete: 'set null',
   }),
   repairNumber: text('repair_number').notNull(),
-  state: text('state').notNull().default('draft'), // 'draft' | 'confirmed' | 'under_repair' | 'done' | 'cancel'
+  description: text('description'),
+  state: text('state').notNull().default('quotation'), // 'quotation' | 'confirmed' | 'under_repair' | 'to_be_invoiced' | 'done' | 'cancel'
   priority: text('priority').notNull().default('normal'), // 'normal' | 'urgent'
   underWarranty: boolean('under_warranty').notNull().default(false),
+  warrantyExpiryDate: text('warranty_expiry_date'),
+  invoiceMethod: text('invoice_method').notNull().default('none'), // 'none' | 'before_repair' | 'after_repair'
+  pricelistId: integer('pricelist_id').references(() => pricelists.id, {
+    onDelete: 'set null',
+  }),
   partnerId: integer('partner_id').references(() => partners.id, {
     onDelete: 'set null',
   }),
+  deliveryAddress: text('delivery_address'),
+  invoiceAddress: text('invoice_address'),
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'restrict' })
     .notNull(),
@@ -2268,7 +2295,11 @@ export const repairOrders = pgTable('repair_orders', {
   }),
   diagnosis: text('diagnosis'),
   internalNotes: text('internal_notes'),
+  quotationNotes: text('quotation_notes'),
   tags: text('tags'),
+  amountUntaxed: numeric('amount_untaxed', { precision: 16, scale: 2 }).notNull().default('0'),
+  amountTax: numeric('amount_tax', { precision: 16, scale: 2 }).notNull().default('0'),
+  amountTotal: numeric('amount_total', { precision: 16, scale: 2 }).notNull().default('0'),
   externalSource: text('external_source'),
   externalId: text('external_id'),
   createdByUserId: integer('created_by_user_id').references(() => users.id, {
@@ -2290,6 +2321,7 @@ export const repairOrderLines = pgTable('repair_order_lines', {
   productId: integer('product_id')
     .references(() => products.id, { onDelete: 'restrict' })
     .notNull(),
+  description: text('description'),
   lotId: integer('lot_id').references(() => stockLots.id, { onDelete: 'set null' }),
   lotNumber: text('lot_number'),
   expiryDate: text('expiry_date'),
@@ -2300,10 +2332,46 @@ export const repairOrderLines = pgTable('repair_order_lines', {
   destLocation: text('dest_location'),
   unitCost: integer('unit_cost').notNull().default(0),
   unitPrice: integer('unit_price').notNull().default(0),
+  taxId: integer('tax_id').references(() => taxConfigurations.id, {
+    onDelete: 'set null',
+  }),
+  taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+  taxPriceInclude: boolean('tax_price_include').notNull().default(false),
+  priceSubtotal: numeric('price_subtotal', { precision: 16, scale: 2 }).notNull().default('0'),
+  priceTax: numeric('price_tax', { precision: 16, scale: 2 }).notNull().default('0'),
+  priceTotal: numeric('price_total', { precision: 16, scale: 2 }).notNull().default('0'),
   stockMoveId: integer('stock_move_id').references(() => stockMoves.id, {
     onDelete: 'set null',
   }),
   notes: text('notes'),
+  externalSource: text('external_source'),
+  externalId: text('external_id'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const repairOrderOperations = pgTable('repair_order_operations', {
+  id: serial('id').primaryKey(),
+  companyId: integer('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .notNull(),
+  repairOrderId: integer('repair_order_id')
+    .references(() => repairOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'restrict' })
+    .notNull(),
+  description: text('description'),
+  qty: numeric('qty', { precision: 12, scale: 3 }).notNull().default('1.000'),
+  uom: text('uom').notNull().default('Unit'),
+  unitPrice: numeric('unit_price', { precision: 16, scale: 2 }).notNull().default('0'),
+  taxId: integer('tax_id').references(() => taxConfigurations.id, {
+    onDelete: 'set null',
+  }),
+  taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+  taxPriceInclude: boolean('tax_price_include').notNull().default(false),
+  priceSubtotal: numeric('price_subtotal', { precision: 16, scale: 2 }).notNull().default('0'),
+  priceTax: numeric('price_tax', { precision: 16, scale: 2 }).notNull().default('0'),
+  priceTotal: numeric('price_total', { precision: 16, scale: 2 }).notNull().default('0'),
   externalSource: text('external_source'),
   externalId: text('external_id'),
   createdAt: timestamp('created_at').defaultNow(),
