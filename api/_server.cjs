@@ -2821,13 +2821,13 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
   await Promise.all([
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#2E7D32', '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
+       VALUES ($1, '#2E7D32', '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [shiId]
     ),
     pool.query(
       `INSERT INTO company_settings (company_id, accent_color, visible_apps_json)
-       VALUES ($1, '#017E84', '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]')
+       VALUES ($1, '#017E84', '["dashboard","sales","invoicing","expenses","purchase","inventory","contacts","settings"]')
        ON CONFLICT (company_id) DO NOTHING`,
       [trdId]
     )
@@ -3026,7 +3026,7 @@ async function runEnsureMultiCompanyBaselineData(workspaceOwnerId) {
         queries.push(
           pool.query(
             `INSERT INTO user_companies (user_id, company_id, role, department, approval_level, allowed_modules_json, can_cross_company_finance, is_default, is_active)
-             SELECT $1::int, $2::int, 'admin', 'Administrator Multi-Company', 9, '["sales","invoicing","purchase","inventory","contacts","settings"]', true, false, true
+             SELECT $1::int, $2::int, 'admin', 'Administrator Multi-Company', 9, '["sales","invoicing","expenses","purchase","inventory","contacts","settings"]', true, false, true
              WHERE NOT EXISTS (
                SELECT 1 FROM user_companies uc WHERE uc.user_id = $1::int AND uc.company_id = $2::int
              )`,
@@ -3196,7 +3196,7 @@ async function runFullDatabaseBootstrap() {
     if (firstUser.rows.length > 0) {
       rootAdminId = firstUser.rows[0].id;
       await pool.query(
-        `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
+        `UPDATE users SET role = 'admin', department = 'Administrator', approval_status = 'approved', allowed_modules_json = '["sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]', workspace_owner_id = NULL WHERE id = $1`,
         [rootAdminId]
       );
     }
@@ -3499,7 +3499,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   accent_color TEXT NOT NULL DEFAULT '#2E7D32',
   ui_density TEXT NOT NULL DEFAULT 'compact',
   show_sales_summary BOOLEAN NOT NULL DEFAULT true,
-  visible_apps_json TEXT NOT NULL DEFAULT '["dashboard","sales","invoicing","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
+  visible_apps_json TEXT NOT NULL DEFAULT '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","shopfloor","contacts","settings"]',
   app_labels_json TEXT NOT NULL DEFAULT '{}',
   default_tax_rate INTEGER NOT NULL DEFAULT 11,
   default_dp_percent INTEGER NOT NULL DEFAULT 50,
@@ -3517,7 +3517,7 @@ CREATE TABLE IF NOT EXISTS workspace_members (
   role TEXT NOT NULL DEFAULT 'sales',
   department TEXT NOT NULL DEFAULT 'Sales Maklon',
   is_active BOOLEAN NOT NULL DEFAULT true,
-  allowed_modules_json TEXT NOT NULL DEFAULT '["sales","manufacturing","shopfloor","inventory","purchase","invoicing","contacts"]',
+  allowed_modules_json TEXT NOT NULL DEFAULT '["sales","manufacturing","shopfloor","inventory","purchase","invoicing","expenses","contacts"]',
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -4916,7 +4916,7 @@ async function createWorkspaceCompany(adminUser, input) {
     await tx.insert(companySettings).values({
       companyId: co.id,
       accentColor: isTrading ? "#017E84" : "#2E7D32",
-      visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
+      visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","expenses","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
     });
     const docTypes = isTrading ? ["SO", "PO", "DO_CUST", "INV", "BILL", "PAY", "JRN"] : [
       "SO",
@@ -4948,7 +4948,7 @@ async function createWorkspaceCompany(adminUser, input) {
       }))
     );
     const adminUserIds = Array.from(/* @__PURE__ */ new Set([adminUser.id, workspaceOwnerId]));
-    const allowedMods = isTrading ? '["sales","invoicing","purchase","inventory","contacts","settings"]' : JSON.stringify(ALL_ERP_MODULES);
+    const allowedMods = isTrading ? '["sales","invoicing","expenses","purchase","inventory","contacts","settings"]' : JSON.stringify(ALL_ERP_MODULES);
     for (const uid of adminUserIds) {
       await tx.insert(userCompanies).values({
         userId: uid,
@@ -15514,6 +15514,7 @@ var ALLOWED_APPS = [
   "dashboard",
   "sales",
   "invoicing",
+  "expenses",
   "purchase",
   "inventory",
   "manufacturing",
@@ -15633,7 +15634,7 @@ async function ensureCompanySettingsRow(companyId, companyRole) {
   await db.insert(companySettings).values({
     companyId,
     accentColor: isTrading ? "#017E84" : "#2E7D32",
-    visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
+    visibleAppsJson: isTrading ? '["dashboard","sales","invoicing","expenses","purchase","inventory","contacts","settings"]' : '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]'
   }).onConflictDoNothing();
   const [row] = await db.select().from(companySettings).where((0, import_drizzle_orm11.eq)(companySettings.companyId, companyId)).limit(1);
   return row;
@@ -15709,6 +15710,7 @@ async function getSettingsBundle(userId, preloaded, companyId) {
       visibleAppsJson: JSON.stringify([
         "sales",
         "invoicing",
+        "expenses",
         "purchase",
         "inventory",
         "manufacturing",
@@ -15883,7 +15885,7 @@ async function createWorkspaceMember(userId, input, companyId) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error("Format email pengguna tidak valid.");
   }
-  const modules = Array.isArray(input.allowedModules) ? input.allowedModules.filter((m) => ALLOWED_APPS.includes(m)) : ["sales", "manufacturing", "shopfloor", "inventory", "purchase", "invoicing", "contacts"];
+  const modules = Array.isArray(input.allowedModules) ? input.allowedModules.filter((m) => ALLOWED_APPS.includes(m)) : ["sales", "manufacturing", "shopfloor", "inventory", "purchase", "invoicing", "expenses", "contacts"];
   const mcReady = isMultiCompanySchemaReady();
   const memberValues = {
     userId,

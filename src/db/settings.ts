@@ -30,6 +30,7 @@ const ALLOWED_APPS = [
   'dashboard',
   'sales',
   'invoicing',
+  'expenses',
   'purchase',
   'inventory',
   'manufacturing',
@@ -197,8 +198,8 @@ export async function ensureCompanySettingsRow(companyId: number, companyRole?: 
       companyId,
       accentColor: isTrading ? '#017E84' : '#2E7D32',
       visibleAppsJson: isTrading
-        ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]'
-        : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+        ? '["dashboard","sales","invoicing","expenses","purchase","inventory","contacts","settings"]'
+        : '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
     })
     .onConflictDoNothing();
 
@@ -369,6 +370,7 @@ export async function getSettingsBundle(
       visibleAppsJson: JSON.stringify([
         'sales',
         'invoicing',
+        'expenses',
         'purchase',
         'inventory',
         'manufacturing',
@@ -609,7 +611,7 @@ export async function createWorkspaceMember(
 
   const modules = Array.isArray(input.allowedModules)
     ? input.allowedModules.filter((m) => (ALLOWED_APPS as readonly string[]).includes(m))
-    : ['sales', 'manufacturing', 'shopfloor', 'inventory', 'purchase', 'invoicing', 'contacts'];
+    : ['sales', 'manufacturing', 'shopfloor', 'inventory', 'purchase', 'invoicing', 'expenses', 'contacts'];
 
   const mcReady = isMultiCompanySchemaReady();
   const memberValues = {

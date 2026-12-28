@@ -1019,8 +1019,8 @@ export async function createWorkspaceCompany(
       companyId: co.id,
       accentColor: isTrading ? '#017E84' : '#2E7D32',
       visibleAppsJson: isTrading
-        ? '["dashboard","sales","invoicing","purchase","inventory","contacts","settings"]'
-        : '["dashboard","sales","invoicing","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
+        ? '["dashboard","sales","invoicing","expenses","purchase","inventory","contacts","settings"]'
+        : '["dashboard","sales","invoicing","expenses","purchase","inventory","manufacturing","quality","shopfloor","contacts","settings"]',
     });
 
     const docTypes = isTrading
@@ -1063,7 +1063,7 @@ export async function createWorkspaceCompany(
 
     const adminUserIds = Array.from(new Set([adminUser.id, workspaceOwnerId]));
     const allowedMods = isTrading
-      ? '["sales","invoicing","purchase","inventory","contacts","settings"]'
+      ? '["sales","invoicing","expenses","purchase","inventory","contacts","settings"]'
       : JSON.stringify(ALL_ERP_MODULES);
 
     for (const uid of adminUserIds) {

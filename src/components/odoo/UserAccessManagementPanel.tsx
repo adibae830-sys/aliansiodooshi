@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -50,6 +50,7 @@ const MATRIX_MODULES_ORDER: Array<{
   { key: 'inventory', labelKey: 'access.mod.inventory' },
   { key: 'manufacturing', labelKey: 'access.mod.manufacturing', manufacturingOnly: true },
   { key: 'invoicing', labelKey: 'access.mod.invoicing' },
+  { key: 'expenses', labelKey: 'access.mod.expenses' },
   { key: 'contacts', labelKey: 'access.mod.contacts' },
   { key: 'purchase', labelKey: 'access.mod.purchase' },
   { key: 'quality', labelKey: 'access.mod.quality', manufacturingOnly: true },
@@ -90,6 +91,13 @@ const MODULE_GRANULAR_MAP: Record<string, ModuleColumnActionMap> = {
     edit: ['register_payment', 'manage_coa'],
     delete: [],
     approve: ['post_invoice', 'close_period'],
+  },
+  expenses: {
+    view: ['view_own'],
+    create: ['create', 'create_report', 'submit'],
+    edit: ['configure'],
+    delete: [],
+    approve: ['approve_team'],
   },
   contacts: {
     view: ['view'],
@@ -549,7 +557,9 @@ export function UserAccessManagementPanel({
         currentAssign.role,
         Boolean(isTradingCompany)
       )[moduleKey];
-      nextActions[moduleKey] = presetActs && presetActs.length > 0 ? [...presetActs] : ['view'];
+      const viewKeys = MODULE_GRANULAR_MAP[moduleKey]?.view || ['view'];
+      nextActions[moduleKey] =
+        presetActs && presetActs.length > 0 ? [...presetActs] : [...viewKeys];
     }
 
     updateCurrentCompanyAssignment({
@@ -578,15 +588,22 @@ export function UserAccessManagementPanel({
     const bucketKeys = MODULE_GRANULAR_MAP[moduleKey]?.[colKey] || [];
     if (bucketKeys.length === 0) return;
 
+    const isExpensesApprove = moduleKey === 'expenses' && colKey === 'approve';
+    const effectiveBucketKeys = isExpensesApprove
+      ? ['approve_team', 'approve_all']
+      : bucketKeys;
+    const viewKeys = MODULE_GRANULAR_MAP[moduleKey]?.view || ['view'];
+
     const modEnabled = currentAssign.allowedModules.includes(moduleKey);
     const currentModActs = currentAssign.allowedActions?.[moduleKey] || [];
-    const isChecked = modEnabled && bucketKeys.some((k) => currentModActs.includes(k));
+    const isChecked =
+      modEnabled && effectiveBucketKeys.some((k) => currentModActs.includes(k));
 
     let nextModActs: string[];
     if (isChecked) {
-      nextModActs = currentModActs.filter((k) => !bucketKeys.includes(k));
+      nextModActs = currentModActs.filter((k) => !effectiveBucketKeys.includes(k));
     } else {
-      nextModActs = Array.from(new Set([...currentModActs, ...bucketKeys, 'view']));
+      nextModActs = Array.from(new Set([...currentModActs, ...bucketKeys, ...viewKeys]));
     }
 
     const nextMods =
@@ -600,6 +617,67 @@ export function UserAccessManagementPanel({
       allowedActions: {
         ...(currentAssign.allowedActions || {}),
         [moduleKey]: nextModActs,
+      },
+    });
+  };
+
+  const handleExpenseApproverLevelChange = (level: 'none' | 'team' | 'all') => {
+    if (!selectedUser || !currentAssign || isEffectiveAdmin) return;
+    const modEnabled = currentAssign.allowedModules.includes('expenses');
+    const currentModActs = currentAssign.allowedActions?.expenses || [];
+    const stripped = currentModActs.filter(
+      (k) => k !== 'approve_team' && k !== 'approve_all'
+    );
+    let nextModActs: string[];
+    if (level === 'team') {
+      nextModActs = Array.from(new Set([...stripped, 'view_own', 'approve_team']));
+    } else if (level === 'all') {
+      nextModActs = Array.from(new Set([...stripped, 'view_own', 'approve_all']));
+    } else {
+      nextModActs = stripped;
+    }
+    const nextMods =
+      !modEnabled && level !== 'none'
+        ? Array.from(new Set([...currentAssign.allowedModules, 'expenses']))
+        : currentAssign.allowedModules;
+    updateCurrentCompanyAssignment({
+      isActive: true,
+      allowedModules: nextMods,
+      allowedActions: {
+        ...(currentAssign.allowedActions || {}),
+        expenses: nextModActs,
+      },
+    });
+  };
+
+  const handleToggleExpenseAccountant = (enabled: boolean) => {
+    if (!selectedUser || !currentAssign || isEffectiveAdmin) return;
+    const modEnabled = currentAssign.allowedModules.includes('expenses');
+    const currentModActs = currentAssign.allowedActions?.expenses || [];
+    let nextModActs: string[];
+    if (enabled) {
+      nextModActs = Array.from(
+        new Set([
+          ...currentModActs.filter((k) => k !== 'approve_team'),
+          'view_own',
+          'approve_all',
+          'post',
+          'pay',
+        ])
+      );
+    } else {
+      nextModActs = currentModActs.filter((k) => k !== 'post' && k !== 'pay');
+    }
+    const nextMods =
+      !modEnabled && enabled
+        ? Array.from(new Set([...currentAssign.allowedModules, 'expenses']))
+        : currentAssign.allowedModules;
+    updateCurrentCompanyAssignment({
+      isActive: true,
+      allowedModules: nextMods,
+      allowedActions: {
+        ...(currentAssign.allowedActions || {}),
+        expenses: nextModActs,
       },
     });
   };
@@ -1389,75 +1467,151 @@ export function UserAccessManagementPanel({
                             const isRowLocked =
                               isSelf || isEffectiveAdmin || disabledForTrading || !currentAssign.isActive;
 
+                            const isExpensesRow = mod.key === 'expenses';
+                            const expenseApproverLevel: 'none' | 'team' | 'all' =
+                              isEffectiveAdmin
+                                ? 'all'
+                                : modEnabled && currentModActions.includes('approve_all')
+                                  ? 'all'
+                                  : modEnabled && currentModActions.includes('approve_team')
+                                    ? 'team'
+                                    : 'none';
+                            const expenseAccountantEnabled =
+                              isEffectiveAdmin ||
+                              (modEnabled &&
+                                currentModActions.includes('post') &&
+                                currentModActions.includes('pay'));
+
                             return (
-                              <tr
-                                key={mod.key}
-                                className={
-                                  disabledForTrading
-                                    ? 'opacity-45 bg-slate-50/40'
-                                    : 'hover:bg-slate-50/70'
-                                }
-                              >
-                                <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">
-                                  <span>{displayName}</span>
-                                  {disabledForTrading && (
-                                    <span className="ml-2 text-[10px] text-slate-400">
-                                      {t('access.matrix.mfgOnlyTag')}
-                                    </span>
-                                  )}
-                                </td>
+                              <Fragment key={mod.key}>
+                                <tr
+                                  className={
+                                    disabledForTrading
+                                      ? 'opacity-45 bg-slate-50/40'
+                                      : 'hover:bg-slate-50/70'
+                                  }
+                                >
+                                  <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">
+                                    <span>{displayName}</span>
+                                    {disabledForTrading && (
+                                      <span className="ml-2 text-[10px] text-slate-400">
+                                        {t('access.matrix.mfgOnlyTag')}
+                                      </span>
+                                    )}
+                                  </td>
 
-                                <td className="py-2.5 px-3 text-center">
-                                  <div className="inline-flex justify-center">
-                                    <ToggleSwitch
-                                      checked={modEnabled}
-                                      disabled={isRowLocked}
-                                      ariaLabel={t('access.matrix.moduleStatusAria', { name: displayName })}
-                                      onChange={(next) =>
-                                        handleToggleModuleStatus(mod.key, next)
-                                      }
-                                    />
-                                  </div>
-                                </td>
+                                  <td className="py-2.5 px-3 text-center">
+                                    <div className="inline-flex justify-center">
+                                      <ToggleSwitch
+                                        checked={modEnabled}
+                                        disabled={isRowLocked}
+                                        ariaLabel={t('access.matrix.moduleStatusAria', { name: displayName })}
+                                        onChange={(next) =>
+                                          handleToggleModuleStatus(mod.key, next)
+                                        }
+                                      />
+                                    </div>
+                                  </td>
 
-                                {GRANULAR_COLUMNS.map((col) => {
-                                  const bucketKeys =
-                                    MODULE_GRANULAR_MAP[mod.key]?.[col.key] || [];
-                                  if (bucketKeys.length === 0) {
+                                  {GRANULAR_COLUMNS.map((col) => {
+                                    const bucketKeys =
+                                      MODULE_GRANULAR_MAP[mod.key]?.[col.key] || [];
+                                    if (bucketKeys.length === 0) {
+                                      return (
+                                        <td
+                                          key={col.key}
+                                          className="py-2.5 px-3 text-center text-slate-300 select-none"
+                                        >
+                                          —
+                                        </td>
+                                      );
+                                    }
+
+                                    const isExpensesApprove =
+                                      isExpensesRow && col.key === 'approve';
+                                    const checked =
+                                      !disabledForTrading &&
+                                      (isEffectiveAdmin ||
+                                        (modEnabled &&
+                                          (bucketKeys.some((k) =>
+                                            currentModActions.includes(k)
+                                          ) ||
+                                            (isExpensesApprove &&
+                                              currentModActions.includes('approve_all')))));
+
                                     return (
-                                      <td
-                                        key={col.key}
-                                        className="py-2.5 px-3 text-center text-slate-300 select-none"
-                                      >
-                                        —
+                                      <td key={col.key} className="py-2.5 px-3 text-center">
+                                        <div className="inline-flex justify-center">
+                                          <MatrixCheckbox
+                                            checked={checked}
+                                            disabled={isRowLocked}
+                                            ariaLabel={`${t(col.labelKey)} ${displayName}`}
+                                            onChange={() =>
+                                              handleToggleGranularBucket(mod.key, col.key)
+                                            }
+                                          />
+                                        </div>
                                       </td>
                                     );
-                                  }
+                                  })}
+                                </tr>
 
-                                  const checked =
-                                    !disabledForTrading &&
-                                    (isEffectiveAdmin ||
-                                      (modEnabled &&
-                                        bucketKeys.some((k) =>
-                                          currentModActions.includes(k)
-                                        )));
+                                {isExpensesRow && (
+                                  <tr className="bg-slate-50/75 dark:bg-slate-900/40">
+                                    <td
+                                      colSpan={2 + GRANULAR_COLUMNS.length}
+                                      className="px-4 py-2 pl-7 text-[11px] text-slate-600 dark:text-slate-300"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                                        <label className="inline-flex items-center gap-2 whitespace-nowrap">
+                                          <span className="font-medium text-slate-500 dark:text-slate-400">
+                                            {t('access.expenses.approverLevel')}
+                                          </span>
+                                          <select
+                                            value={expenseApproverLevel}
+                                            disabled={isRowLocked}
+                                            aria-label={t('access.expenses.approverLevel')}
+                                            onChange={(e) =>
+                                              handleExpenseApproverLevelChange(
+                                                e.target.value as 'none' | 'team' | 'all'
+                                              )
+                                            }
+                                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50"
+                                          >
+                                            <option value="none">
+                                              {t('access.expenses.approverNone')}
+                                            </option>
+                                            <option value="team">
+                                              {t('access.expenses.approverTeam')}
+                                            </option>
+                                            <option value="all">
+                                              {t('access.expenses.approverAll')}
+                                            </option>
+                                          </select>
+                                        </label>
 
-                                  return (
-                                    <td key={col.key} className="py-2.5 px-3 text-center">
-                                      <div className="inline-flex justify-center">
-                                        <MatrixCheckbox
-                                          checked={checked}
-                                          disabled={isRowLocked}
-                                          ariaLabel={`${t(col.labelKey)} ${displayName}`}
-                                          onChange={() =>
-                                            handleToggleGranularBucket(mod.key, col.key)
-                                          }
-                                        />
+                                        <div
+                                          className="inline-flex items-center gap-2 whitespace-nowrap"
+                                          title={t('access.expenses.accountantHint')}
+                                        >
+                                          <ToggleSwitch
+                                            checked={expenseAccountantEnabled}
+                                            disabled={isRowLocked}
+                                            ariaLabel={t('access.expenses.accountantToggle')}
+                                            onChange={handleToggleExpenseAccountant}
+                                          />
+                                          <span className="font-medium text-slate-700 dark:text-slate-200">
+                                            {t('access.expenses.accountantToggle')}
+                                          </span>
+                                          <span className="text-[10px] text-slate-400 hidden sm:inline">
+                                            {t('access.expenses.accountantHint')}
+                                          </span>
+                                        </div>
                                       </div>
                                     </td>
-                                  );
-                                })}
-                              </tr>
+                                  </tr>
+                                )}
+                              </Fragment>
                             );
                           })}
                         </tbody>
