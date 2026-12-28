@@ -1748,7 +1748,12 @@ export default function App() {
     fn: () => Promise<unknown>,
     successMsg: string,
     refreshTarget?: RefreshTarget,
-    options?: { onSuccess?: (result: unknown) => void }
+    options?: {
+      onSuccess?: (result: unknown) => void;
+      rethrow?: boolean;
+      silentSuccess?: boolean;
+      silentError?: boolean;
+    }
   ) => {
     setBusyId(busyKey);
     const debugPerf = isDebugPerfEnabled();
@@ -1760,7 +1765,9 @@ export default function App() {
         options.onSuccess(result);
       }
       setBusyId(null);
-      showToast('ok', successMsg);
+      if (!options?.silentSuccess) {
+        showToast('ok', successMsg);
+      }
       refreshAfterMutation(refreshTarget);
       if (debugPerf) {
         logDebugPerf('action', {
@@ -1771,14 +1778,17 @@ export default function App() {
         });
       }
     } catch (err: unknown) {
-      showToast(
-        'err',
-        translateApiError(
-          err,
-          makeTranslator(activePreferences.language),
-          translate(activePreferences.language, 'common.errorGeneric')
-        )
+      const msg = translateApiError(
+        err,
+        makeTranslator(activePreferences.language),
+        translate(activePreferences.language, 'common.errorGeneric')
       );
+      if (!options?.silentError) {
+        showToast('err', msg);
+      }
+      if (options?.rethrow) {
+        throw new Error(msg);
+      }
     } finally {
       setBusyId(null);
     }
@@ -5306,7 +5316,8 @@ export default function App() {
               busyId={busyId}
               isLoading={isModuleLoading('settings')}
               onChangeSubMenu={(sub) => setAppSubMenu('settings', sub)}
-              onSaveSettings={(payload) =>
+              onToast={showToast}
+              onSaveSettings={(payload, opts) =>
                 runAction(
                   'save-settings',
                   () =>
@@ -5314,7 +5325,11 @@ export default function App() {
                       method: 'PUT',
                       body: JSON.stringify(payload),
                     }),
-                  translate(activePreferences.language, 'toast.saveSettingsOk')
+                  translate(activePreferences.language, 'toast.saveSettingsOk'),
+                  undefined,
+                  opts?.silent
+                    ? { rethrow: true, silentSuccess: true, silentError: true }
+                    : undefined
                 )
               }
               onCreateMember={(payload) =>
@@ -5348,7 +5363,7 @@ export default function App() {
                   'Akun pengguna dihapus.'
                 )
               }
-              onUpdateUserAccess={(targetUserId, payload) =>
+              onUpdateUserAccess={(targetUserId, payload, opts) =>
                 runAction(
                   `user-access-${targetUserId}`,
                   () =>
@@ -5358,7 +5373,11 @@ export default function App() {
                     }),
                   payload.approvalStatus === 'approved'
                     ? 'Akses akun karyawan berhasil disetujui & dibuka sesuai job desk.'
-                    : 'Akses akun karyawan berhasil dikunci.'
+                    : 'Akses akun karyawan berhasil dikunci.',
+                  undefined,
+                  opts?.silent
+                    ? { rethrow: true, silentSuccess: true, silentError: true }
+                    : undefined
                 )
               }
               onDeleteCompanyUser={(targetUserId) =>
@@ -5472,7 +5491,7 @@ export default function App() {
                   'Entitas perusahaan baru berhasil ditambahkan.'
                 )
               }
-              onUpdateCompanyProfile={(companyId, payload) =>
+              onUpdateCompanyProfile={(companyId, payload, opts) =>
                 runAction(
                   `company-${companyId}`,
                   async () => {
@@ -5482,7 +5501,11 @@ export default function App() {
                     });
                     await refreshSession();
                   },
-                  'Profil badan hukum perusahaan berhasil diperbarui.'
+                  'Profil badan hukum perusahaan berhasil diperbarui.',
+                  undefined,
+                  opts?.silent
+                    ? { rethrow: true, silentSuccess: true, silentError: true }
+                    : undefined
                 )
               }
               onUploadCompanyLogo={(companyId, file) =>
@@ -5534,7 +5557,7 @@ export default function App() {
                   'Entitas perusahaan berhasil dihapus.'
                 )
               }
-              onUpdateUserCompanies={(targetUserId, assignments) =>
+              onUpdateUserCompanies={(targetUserId, assignments, opts) =>
                 runAction(
                   `user-companies-${targetUserId}`,
                   async () => {
@@ -5544,7 +5567,11 @@ export default function App() {
                     });
                     await refreshSession();
                   },
-                  'Matriks akses multi-company pengguna berhasil disimpan.'
+                  'Matriks akses multi-company pengguna berhasil disimpan.',
+                  undefined,
+                  opts?.silent
+                    ? { rethrow: true, silentSuccess: true, silentError: true }
+                    : undefined
                 )
               }
               onFetchCompanySequences={
@@ -5554,7 +5581,7 @@ export default function App() {
               }
               onUpdateCompanySequence={
                 isAdminUser
-                  ? (sequenceId, payload) =>
+                  ? (sequenceId, payload, opts) =>
                       runAction(
                         `seq-${sequenceId}`,
                         () =>
@@ -5563,7 +5590,10 @@ export default function App() {
                             body: JSON.stringify(payload),
                           }),
                         'Penomoran dokumen perusahaan berhasil diperbarui.',
-                        ['settings']
+                        ['settings'],
+                        opts?.silent
+                          ? { rethrow: true, silentSuccess: true, silentError: true }
+                          : undefined
                       )
                   : undefined
               }
@@ -5606,21 +5636,24 @@ export default function App() {
               userPreferences={preferences}
               availableLandingPages={availableLandingPages}
               onPreviewPersonalPreferences={(draft) => setPreviewPreferences(draft)}
-              onSavePersonalPreferences={async (draft) => {
+              onSavePersonalPreferences={async (draft, opts) => {
                 setBusyId('save-personal-prefs');
                 try {
                   await updateUserPreferences(draft);
                   setPreviewPreferences(null);
-                  showToast('ok', translate(draft.language, 'toast.personalPrefsSaved'));
+                  if (!opts?.silent) {
+                    showToast('ok', translate(draft.language, 'toast.personalPrefsSaved'));
+                  }
                 } catch (err: unknown) {
-                  showToast(
-                    'err',
-                    translateApiError(
-                      err,
-                      makeTranslator(draft.language),
-                      translate(draft.language, 'toast.personalPrefsSaveErr')
-                    )
+                  const msg = translateApiError(
+                    err,
+                    makeTranslator(draft.language),
+                    translate(draft.language, 'toast.personalPrefsSaveErr')
                   );
+                  if (!opts?.silent) {
+                    showToast('err', msg);
+                  }
+                  throw new Error(msg);
                 } finally {
                   setBusyId(null);
                 }

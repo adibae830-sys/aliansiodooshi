@@ -10,11 +10,16 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { CompanyProfile, RegisteredCompanyUser } from '../../types/erp';
+import { CompanyMatrixRow, CompanyProfile, RegisteredCompanyUser } from '../../types/erp';
 import type { SettingsSubMenu, UserCompanyAssignmentDraft } from './OdooSettingsView';
 import { OdooSearchBar, OdooSearchEmptyState } from './OdooSearchBar';
 import { SkeletonCards } from '../ui/Skeleton';
 import { useI18n } from '../../lib/i18n';
+import {
+  deepEqualSettings,
+  useRegisterSettingsSection,
+  useSettingsSave,
+} from './SettingsSaveContext';
 
 export interface RolePresetMeta {
   label: string;
@@ -288,6 +293,7 @@ interface UserAccessManagementPanelProps {
   onSaveSelfProfile: () => Promise<void>;
   isSavingSelfProfile: boolean;
   registeredUsers: RegisteredCompanyUser[];
+  userCompanyMatrix?: CompanyMatrixRow[];
   allCompanies: CompanyProfile[];
   activeCompanyId: number | null;
   appLabels: Record<string, string>;
@@ -313,11 +319,13 @@ interface UserAccessManagementPanelProps {
       role: string;
       department: string;
       allowedModules: string[];
-    }
+    },
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onUpdateUserCompanies?: (
     userId: number,
-    assignments: UserCompanyAssignmentDraft[]
+    assignments: UserCompanyAssignmentDraft[],
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onDeleteCompanyUser: (userId: number) => Promise<void>;
   onOpenNewMemberForm: () => void;
@@ -328,9 +336,8 @@ export function UserAccessManagementPanel({
   currentUserId,
   currentDisplayName,
   onChangeCurrentDisplayName,
-  onSaveSelfProfile,
-  isSavingSelfProfile,
   registeredUsers,
+  userCompanyMatrix = [],
   allCompanies,
   activeCompanyId,
   appLabels,
@@ -350,6 +357,7 @@ export function UserAccessManagementPanel({
   onChangeSubMenu,
 }: UserAccessManagementPanelProps) {
   const { t } = useI18n();
+  const settingsSave = useSettingsSave();
   const getDeptLabel = (dept: string) =>
     DEPARTMENT_LABEL_KEYS[dept] ? t(DEPARTMENT_LABEL_KEYS[dept]) : dept;
   const getRoleLabel = (roleKey: string, fallback?: string) =>
@@ -782,16 +790,14 @@ export function UserAccessManagementPanel({
     setInlineNotice(null);
     try {
       if (isSelf) {
-        if (currentDisplayName.trim() !== (selectedUser.displayName || '').trim()) {
-          await onSaveSelfProfile();
-        }
+        // Note: displayName is owned and saved once by the companySettings section via PUT /api/settings
         if (onUpdateUserCompanies && allCompanies.length > 0) {
           const perUser = companyMatrixDrafts[selectedUser.id] || {};
           const assignments = allCompanies
             .map((c) => perUser[c.id])
             .filter((item): item is UserCompanyAssignmentDraft => Boolean(item));
           if (assignments.some((a) => a.isActive)) {
-            await onUpdateUserCompanies(selectedUser.id, assignments);
+            await onUpdateUserCompanies(selectedUser.id, assignments, { silent: true });
           }
         }
         return;
@@ -825,12 +831,16 @@ export function UserAccessManagementPanel({
       const nextStatus: 'approved' | 'rejected' =
         stagedApprovalStatus === 'rejected' ? 'rejected' : 'approved';
 
-      await onUpdateUserAccess(selectedUser.id, {
-        approvalStatus: nextStatus,
-        role: resolvedRole,
-        department: resolvedDept,
-        allowedModules: nextStatus === 'approved' ? effectiveGlobalModules : [],
-      });
+      await onUpdateUserAccess(
+        selectedUser.id,
+        {
+          approvalStatus: nextStatus,
+          role: resolvedRole,
+          department: resolvedDept,
+          allowedModules: nextStatus === 'approved' ? effectiveGlobalModules : [],
+        },
+        { silent: true }
+      );
 
       if (
         nextStatus === 'approved' &&
@@ -838,7 +848,7 @@ export function UserAccessManagementPanel({
         assignments.length > 0 &&
         assignments.some((a) => a.isActive)
       ) {
-        await onUpdateUserCompanies(selectedUser.id, assignments);
+        await onUpdateUserCompanies(selectedUser.id, assignments, { silent: true });
       }
       setInlineNotice(t('access.notice.saved'));
     } finally {
@@ -887,6 +897,133 @@ export function UserAccessManagementPanel({
         activeCompanyCountForUser.some(
           (c) => (companyMatrixDrafts[selectedUser.id]?.[c.id]?.allowedModules?.length ?? 0) > 0
         ))
+  );
+
+  const selectedUserBaseline = useMemo(() => {
+    if (!selectedUser) return null;
+    const baseApproval: 'approved' | 'pending' | 'rejected' =
+      selectedUser.approvalStatus === 'approved' || selectedUser.approvalStatus === 'rejected'
+        ? selectedUser.approvalStatus
+        : 'pending';
+    const baseUserDraft = {
+      role: selectedUser.role || 'staff',
+      department: selectedUser.department || 'Menunggu Penempatan',
+      allowedModules: Array.isArray(selectedUser.allowedModules)
+        ? [...selectedUser.allowedModules]
+        : [],
+    };
+    const baseMatrix: Record<number, UserCompanyAssignmentDraft> = {};
+    for (const c of allCompanies) {
+      const match = userCompanyMatrix.find(
+        (r) => r.userId === selectedUser.id && r.companyId === c.id
+      );
+      const isTradingCo = c.companyRole === 'trading';
+      if (match) {
+        const existingActions =
+          match.allowedActions && Object.keys(match.allowedActions).length > 0
+            ? match.allowedActions
+            : getDefaultActionsForRole(match.role || 'staff', isTradingCo);
+        baseMatrix[c.id] = {
+          companyId: c.id,
+          isActive: match.isActive,
+          role: match.role || 'staff',
+          department: match.department || 'Operasional',
+          approvalLevel: match.approvalLevel ?? 1,
+          allowedModules: [...(match.allowedModules || [])],
+          allowedActions: existingActions,
+          canCrossCompanyFinance: Boolean(match.canCrossCompanyFinance),
+          isDefault: Boolean(match.isDefault),
+        };
+      } else {
+        const fallbackRole = selectedUser.role || 'staff';
+        baseMatrix[c.id] = {
+          companyId: c.id,
+          isActive: false,
+          role: fallbackRole,
+          department: selectedUser.department || 'Operasional',
+          approvalLevel: fallbackRole === 'admin' ? 9 : 1,
+          allowedModules: isTradingCo
+            ? (selectedUser.allowedModules || []).filter(
+                (m) => !TRADING_EXCLUDED_MODULES.has(m)
+              )
+            : [...(selectedUser.allowedModules || [])],
+          allowedActions: getDefaultActionsForRole(fallbackRole, isTradingCo),
+          canCrossCompanyFinance: false,
+          isDefault: false,
+        };
+      }
+    }
+    return {
+      approvalStatus: baseApproval,
+      userDraft: baseUserDraft,
+      matrix: baseMatrix,
+    };
+  }, [selectedUser, allCompanies, userCompanyMatrix, getDefaultActionsForRole]);
+
+  const isAccessMatrixDirty = useMemo(() => {
+    if (!selectedUser || !selectedUserBaseline) return false;
+    const currentMatrix = companyMatrixDrafts[selectedUser.id] ?? selectedUserBaseline.matrix;
+    if (isSelf) {
+      return !deepEqualSettings(currentMatrix, selectedUserBaseline.matrix);
+    }
+    const currentDraft = userDrafts[selectedUser.id] ?? selectedUserBaseline.userDraft;
+    return !deepEqualSettings(
+      {
+        approvalStatus: stagedApprovalStatus,
+        userDraft: currentDraft,
+        matrix: currentMatrix,
+      },
+      selectedUserBaseline
+    );
+  }, [
+    selectedUser,
+    selectedUserBaseline,
+    companyMatrixDrafts,
+    userDrafts,
+    stagedApprovalStatus,
+    isSelf,
+  ]);
+
+  const accessSaveButtonLabel =
+    selectedUser &&
+    !isSelf &&
+    selectedUser.approvalStatus === 'pending' &&
+    stagedApprovalStatus !== 'rejected'
+      ? t('access.footer.approveAndSave')
+      : undefined;
+
+  useRegisterSettingsSection(
+    selectedUser
+      ? {
+          id: 'accessMatrix',
+          label: t('settings.save.secAccessMatrix'),
+          subMenus: ['users'],
+          isDirty: isAccessMatrixDirty,
+          saveButtonLabel: accessSaveButtonLabel,
+          save: async () => {
+            if (!isSelf && !canSaveSelectedUser) {
+              throw new Error(t('settings.save.errAccessInvalid'));
+            }
+            await handleSaveAllChanges();
+          },
+          discard: () => {
+            if (!selectedUserBaseline) return;
+            setStatusDraftByUser((prev) => ({
+              ...prev,
+              [selectedUser.id]: selectedUserBaseline.approvalStatus,
+            }));
+            setUserDrafts((prev) => ({
+              ...prev,
+              [selectedUser.id]: selectedUserBaseline.userDraft,
+            }));
+            setCompanyMatrixDrafts((prev) => ({
+              ...prev,
+              [selectedUser.id]: selectedUserBaseline.matrix,
+            }));
+            setInlineNotice(null);
+          },
+        }
+      : null
   );
 
   const deptOptions = useMemo(() => {
@@ -961,7 +1098,14 @@ export function UserAccessManagementPanel({
               <button
                 key={u.id}
                 type="button"
-                onClick={() => setSelectedUserId(u.id)}
+                onClick={() => {
+                  if (u.id === selectedUser?.id) return;
+                  if (settingsSave) {
+                    settingsSave.requestLeaveGuard(() => setSelectedUserId(u.id), ['accessMatrix']);
+                  } else {
+                    setSelectedUserId(u.id);
+                  }
+                }}
                 className={`w-full text-left rounded-lg border p-3 transition-colors ${
                   isSelected
                     ? 'border-emerald-500 bg-emerald-50/45 shadow-xs'
@@ -1760,28 +1904,6 @@ export function UserAccessManagementPanel({
                     <span>{t('access.footer.lockAccess')}</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  disabled={
-                    isRowBusy ||
-                    isSavingSelfProfile ||
-                    (!isSelf && !canSaveSelectedUser)
-                  }
-                  onClick={handleSaveAllChanges}
-                  className="px-4 py-2 text-xs font-semibold text-white rounded-lg inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap transition-opacity hover:opacity-95"
-                  style={{ backgroundColor: accentColor || '#16A34A' }}
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>
-                    {isRowBusy || isSavingSelfProfile
-                      ? t('common.saving')
-                      : selectedUser.approvalStatus === 'pending' &&
-                          stagedApprovalStatus !== 'rejected'
-                        ? t('access.footer.approveAndSave')
-                        : t('access.footer.saveChanges')}
-                  </span>
-                </button>
               </div>
             </div>
           </>

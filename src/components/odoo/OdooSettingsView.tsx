@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -46,6 +46,13 @@ import {
 } from '../../lib/logoProcessor';
 import { CompanyLogoImg } from '../ui/CompanyLogoImg';
 import { LogoUploadProcessorModal } from './LogoUploadProcessorModal';
+import {
+  deepEqualSettings,
+  SettingsSaveProvider,
+  type SettingsSaveResult,
+  useRegisterSettingsSection,
+  useSettingsSave,
+} from './SettingsSaveContext';
 
 export type SettingsSubMenu =
   | 'general'
@@ -73,7 +80,11 @@ interface OdooSettingsViewProps {
   busyId: string | null;
   isLoading?: boolean;
   onChangeSubMenu: (sub: SettingsSubMenu) => void;
-  onSaveSettings: (payload: Record<string, unknown>) => Promise<void>;
+  onToast?: (type: 'ok' | 'err', msg: string) => void;
+  onSaveSettings: (
+    payload: Record<string, unknown>,
+    options?: { silent?: boolean }
+  ) => Promise<void>;
   onCreateMember: (payload: {
     fullName: string;
     email: string;
@@ -90,7 +101,8 @@ interface OdooSettingsViewProps {
       role: string;
       department: string;
       allowedModules: string[];
-    }
+    },
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onDeleteCompanyUser: (userId: number) => Promise<void>;
   onCreateIntegration: (payload: {
@@ -127,7 +139,8 @@ interface OdooSettingsViewProps {
   ) => Promise<void>;
   onUpdateCompanyProfile?: (
     companyId: number,
-    payload: Partial<CompanyProfile>
+    payload: Partial<CompanyProfile>,
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onUploadCompanyLogo?: (companyId: number, file: File) => Promise<void>;
   onClearCompanyLogo?: (companyId: number) => Promise<void>;
@@ -135,12 +148,14 @@ interface OdooSettingsViewProps {
   onDeleteCompany?: (companyId: number) => Promise<void>;
   onUpdateUserCompanies?: (
     userId: number,
-    assignments: UserCompanyAssignmentDraft[]
+    assignments: UserCompanyAssignmentDraft[],
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onFetchCompanySequences?: () => Promise<CompanySequence[]>;
   onUpdateCompanySequence?: (
     sequenceId: number,
-    payload: { prefix?: string; nextNumber?: number; padding?: number }
+    payload: { prefix?: string; nextNumber?: number; padding?: number },
+    options?: { silent?: boolean }
   ) => Promise<void>;
   onFetchIntegrityCheck?: () => Promise<IntegrityCheckReport>;
   onRepairIntegrityCheck?: () => Promise<{
@@ -155,7 +170,10 @@ interface OdooSettingsViewProps {
   userPreferences?: UserPreferences;
   availableLandingPages?: LandingPageOption[];
   onPreviewPersonalPreferences?: (draft: UserPreferences | null) => void;
-  onSavePersonalPreferences?: (draft: UserPreferences) => Promise<void>;
+  onSavePersonalPreferences?: (
+    draft: UserPreferences,
+    options?: { silent?: boolean }
+  ) => Promise<void>;
   onResetPersonalPreferences?: () => Promise<void>;
 }
 
@@ -617,7 +635,35 @@ function CompanyFaviconPreview({
   );
 }
 
-export function OdooSettingsView({
+export function OdooSettingsView(props: OdooSettingsViewProps) {
+  const { t } = useI18n();
+  const handleAfterSaveAll = useCallback(
+    (result: SettingsSaveResult) => {
+      if (result.cancelled) return;
+      const okLabels = result.succeeded.map((s) => s.label).join(', ');
+      const failLabels = result.failed.map((f) => `${f.label}: ${f.error}`).join('; ');
+      if (result.failed.length === 0 && result.succeeded.length > 0) {
+        props.onToast?.('ok', t('settings.save.summaryOk', { sections: okLabels }));
+      } else if (result.failed.length > 0 && result.succeeded.length > 0) {
+        props.onToast?.(
+          'err',
+          t('settings.save.summaryPartial', { ok: okLabels, fail: failLabels })
+        );
+      } else if (result.failed.length > 0) {
+        props.onToast?.('err', t('settings.save.summaryFail', { fail: failLabels }));
+      }
+    },
+    [props.onToast, t]
+  );
+
+  return (
+    <SettingsSaveProvider onAfterSaveAll={handleAfterSaveAll}>
+      <OdooSettingsViewInner {...props} />
+    </SettingsSaveProvider>
+  );
+}
+
+function OdooSettingsViewInner({
   data,
   subMenu,
   busyId,
@@ -650,6 +696,7 @@ export function OdooSettingsView({
   onSavePersonalPreferences,
   onResetPersonalPreferences,
 }: OdooSettingsViewProps) {
+  const settingsSave = useSettingsSave();
   const s = data.appSettings;
   const activeCompany = data.activeCompany ?? null;
   const isActiveTrading = activeCompany?.companyRole === 'trading';
@@ -947,8 +994,30 @@ export function OdooSettingsView({
     setCompanyMatrixDrafts(nextMatrix);
   }, [data.registeredUsers, data.allCompanies, data.userCompanyMatrix]);
 
-  const handleSaveAllSettings = async () => {
-    await onSaveSettings({
+  const companySettingsBaseline = useMemo(
+    () => ({
+      displayName: data.user.displayName || '',
+      companyName: activeCompany?.legalName || data.user.companyName || '',
+      companyPhone: s.companyPhone || '',
+      companyEmail: s.companyEmail || '',
+      companyAddress: s.companyAddress || '',
+      bpomFacilityCode: s.bpomFacilityCode || 'CPOBAB-ID-2026',
+      defaultTaxRate: s.defaultTaxRate ?? 11,
+      defaultDpPercent: s.defaultDpPercent ?? 50,
+      defaultLeadDays: s.defaultLeadDays ?? 14,
+      autoTriggerMto: s.autoTriggerMto ?? true,
+      invoiceFooterNote: s.invoiceFooterNote || '',
+      accentColor: s.accentColor || '#2E7D32',
+      uiDensity: s.uiDensity || 'compact',
+      showSalesSummary: s.showSalesSummary ?? true,
+      visibleApps: parseVisibleApps(s.visibleAppsJson),
+      appLabels: parseAppLabels(s.appLabelsJson),
+    }),
+    [data.user.displayName, data.user.companyName, activeCompany?.legalName, s]
+  );
+
+  const companySettingsDraft = useMemo(
+    () => ({
       displayName,
       companyName,
       companyPhone,
@@ -965,8 +1034,223 @@ export function OdooSettingsView({
       showSalesSummary,
       visibleApps,
       appLabels,
-    });
+    }),
+    [
+      displayName,
+      companyName,
+      companyPhone,
+      companyEmail,
+      companyAddress,
+      bpomFacilityCode,
+      defaultTaxRate,
+      defaultDpPercent,
+      defaultLeadDays,
+      autoTriggerMto,
+      invoiceFooterNote,
+      accentColor,
+      uiDensity,
+      showSalesSummary,
+      visibleApps,
+      appLabels,
+    ]
+  );
+
+  const isCompanySettingsDirty = useMemo(
+    () =>
+      hasCompanySettingsAccess &&
+      !deepEqualSettings(companySettingsDraft, companySettingsBaseline),
+    [hasCompanySettingsAccess, companySettingsDraft, companySettingsBaseline]
+  );
+
+  const discardCompanySettings = useCallback(() => {
+    setDisplayName(companySettingsBaseline.displayName);
+    setCompanyName(companySettingsBaseline.companyName);
+    setCompanyPhone(companySettingsBaseline.companyPhone);
+    setCompanyEmail(companySettingsBaseline.companyEmail);
+    setCompanyAddress(companySettingsBaseline.companyAddress);
+    setBpomFacilityCode(companySettingsBaseline.bpomFacilityCode);
+    setDefaultTaxRate(companySettingsBaseline.defaultTaxRate);
+    setDefaultDpPercent(companySettingsBaseline.defaultDpPercent);
+    setDefaultLeadDays(companySettingsBaseline.defaultLeadDays);
+    setAutoTriggerMto(companySettingsBaseline.autoTriggerMto);
+    setInvoiceFooterNote(companySettingsBaseline.invoiceFooterNote);
+    setAccentColor(companySettingsBaseline.accentColor);
+    setUiDensity(companySettingsBaseline.uiDensity);
+    setShowSalesSummary(companySettingsBaseline.showSalesSummary);
+    setVisibleApps(companySettingsBaseline.visibleApps);
+    setAppLabels(companySettingsBaseline.appLabels);
+  }, [companySettingsBaseline]);
+
+  const handleSaveAllSettings = async () => {
+    await onSaveSettings(companySettingsDraft, { silent: true });
   };
+
+  useRegisterSettingsSection(
+    hasCompanySettingsAccess
+      ? {
+          id: 'companySettings',
+          label: t('settings.save.secCompanySettings'),
+          subMenus: ['general', 'appearance'],
+          isDirty: isCompanySettingsDirty,
+          save: handleSaveAllSettings,
+          discard: discardCompanySettings,
+        }
+      : null
+  );
+
+  const companyProfilesBaseline = useMemo(() => {
+    const out: Record<
+      number,
+      {
+        code: string;
+        legalName: string;
+        shortName: string;
+        npwp: string;
+        phone: string;
+        email: string;
+        address: string;
+        bpomFacilityCode: string;
+      }
+    > = {};
+    for (const c of data.allCompanies || []) {
+      out[c.id] = {
+        code: c.code || '',
+        legalName: c.legalName || '',
+        shortName: c.shortName || '',
+        npwp: c.npwp || '',
+        phone: c.phone || '',
+        email: c.email || '',
+        address: c.address || '',
+        bpomFacilityCode: c.bpomFacilityCode || '',
+      };
+    }
+    return out;
+  }, [data.allCompanies]);
+
+  const dirtyCompanyProfileIds = useMemo(() => {
+    if (!isAdmin || !onUpdateCompanyProfile) return [];
+    const ids: number[] = [];
+    for (const c of data.allCompanies || []) {
+      const d = companyDrafts[c.id];
+      const b = companyProfilesBaseline[c.id];
+      if (d && b && !deepEqualSettings(d, b)) {
+        ids.push(c.id);
+      }
+    }
+    return ids;
+  }, [isAdmin, onUpdateCompanyProfile, data.allCompanies, companyDrafts, companyProfilesBaseline]);
+
+  useRegisterSettingsSection(
+    isAdmin && onUpdateCompanyProfile
+      ? {
+          id: 'companyProfiles',
+          label: t('settings.save.secCompanyProfiles'),
+          subMenus: ['general'],
+          isDirty: dirtyCompanyProfileIds.length > 0,
+          save: async () => {
+            for (const coId of dirtyCompanyProfileIds) {
+              const draft = companyDrafts[coId];
+              if (!draft || !draft.legalName.trim() || draft.code.trim().length < 2) {
+                throw new Error(t('settings.save.errCompanyProfileInvalid'));
+              }
+            }
+            for (const coId of dirtyCompanyProfileIds) {
+              await onUpdateCompanyProfile(coId, companyDrafts[coId], { silent: true });
+            }
+          },
+          discard: () => {
+            setCompanyDrafts(companyProfilesBaseline);
+          },
+        }
+      : null
+  );
+
+  const changedSequences = useMemo(() => {
+    if (!isAdmin || !onUpdateCompanySequence) return [];
+    return sequences.filter((seq) => {
+      const d = sequenceDrafts[seq.id];
+      if (!d) return false;
+      return (
+        d.prefix !== seq.prefix ||
+        Number(d.nextNumber) !== seq.nextNumber ||
+        Number(d.padding) !== seq.padding
+      );
+    });
+  }, [isAdmin, onUpdateCompanySequence, sequences, sequenceDrafts]);
+
+  useRegisterSettingsSection(
+    isAdmin && onUpdateCompanySequence
+      ? {
+          id: 'companySequences',
+          label: t('settings.save.secCompanySequences'),
+          subMenus: ['general'],
+          isDirty: changedSequences.length > 0,
+          requiresConfirm: () => {
+            if (changedSequences.length === 0) return null;
+            return {
+              title: t('settings.save.seqConfirmTitle'),
+              description: t('settings.save.seqConfirmDesc'),
+              items: changedSequences.map((seq) => {
+                const d = sequenceDrafts[seq.id]!;
+                return {
+                  label: `${seq.docType} (${seq.fiscalYear})`,
+                  before: `${seq.prefix} / ${seq.padding} / ${seq.nextNumber}`,
+                  after: `${d.prefix} / ${d.padding} / ${d.nextNumber}`,
+                };
+              }),
+            };
+          },
+          save: async () => {
+            for (const seq of changedSequences) {
+              const d = sequenceDrafts[seq.id]!;
+              const nextNum = Number(d.nextNumber);
+              const padNum = Number(d.padding);
+              if (
+                !d.prefix.trim() ||
+                !Number.isFinite(nextNum) ||
+                nextNum < seq.nextNumber ||
+                !Number.isFinite(padNum) ||
+                padNum < 3 ||
+                padNum > 8
+              ) {
+                throw new Error(
+                  t('settings.save.errSeqInvalid', {
+                    docType: seq.docType,
+                    min: seq.nextNumber,
+                  })
+                );
+              }
+            }
+            for (const seq of changedSequences) {
+              const d = sequenceDrafts[seq.id]!;
+              await onUpdateCompanySequence(
+                seq.id,
+                {
+                  prefix: d.prefix.trim(),
+                  padding: Number(d.padding),
+                  nextNumber: Number(d.nextNumber),
+                },
+                { silent: true }
+              );
+            }
+            await loadCompanySequences();
+          },
+          discard: () => {
+            const reset: Record<number, { prefix: string; nextNumber: number; padding: number }> =
+              {};
+            for (const r of sequences) {
+              reset[r.id] = {
+                prefix: r.prefix,
+                nextNumber: r.nextNumber,
+                padding: r.padding,
+              };
+            }
+            setSequenceDrafts(reset);
+            setSequenceError(null);
+          },
+        }
+      : null
+  );
 
   const toggleModuleVisibility = (appKey: string) => {
     setVisibleApps((prev) => {
@@ -1078,7 +1362,11 @@ export function OdooSettingsView({
       : []),
   ];
 
-  const isSaving = busyId === 'save-settings';
+  const isSaving = busyId === 'save-settings' || Boolean(settingsSave?.isSavingAll);
+  const hasDirty = Boolean(settingsSave?.hasDirty);
+  const dirtyCount = settingsSave?.dirtyCount ?? 0;
+  const dirtySubMenus = settingsSave?.dirtySubMenus ?? new Set<string>();
+  const saveButtonLabel = settingsSave?.saveButtonLabelOverride || t('settings.save.button');
   const resolvedPersonalPrefs: UserPreferences = userPreferences ??
     data.userPreferences ?? {
       theme: 'light',
@@ -1091,33 +1379,89 @@ export function OdooSettingsView({
       dateFormat: 'DD/MM/YYYY',
     };
 
+  const handleSelectSubMenu = (nextSub: SettingsSubMenu) => {
+    if (nextSub === effectiveSubMenu) return;
+    if (settingsSave) {
+      // Allow moving freely between General and Appearance because they share companySettings
+      const leavingGeneralOrAppearance =
+        (effectiveSubMenu === 'general' && nextSub === 'appearance') ||
+        (effectiveSubMenu === 'appearance' && nextSub === 'general');
+      if (leavingGeneralOrAppearance) {
+        onChangeSubMenu(nextSub);
+        return;
+      }
+      const scopeIds = settingsSave.dirtySections
+        .filter((s) => s.subMenus.includes(effectiveSubMenu))
+        .map((s) => s.id);
+      if (scopeIds.length > 0) {
+        settingsSave.requestLeaveGuard(() => onChangeSubMenu(nextSub), scopeIds);
+        return;
+      }
+    }
+    onChangeSubMenu(nextSub);
+  };
+
   return (
     <div className="min-h-[calc(100vh-48px)] w-full min-w-0 bg-transparent flex flex-col relative z-10">
-      {/* Control Panel (shown for company/admin settings, hidden on Personal Settings & Print Templates which have dedicated Save/Reset controls) */}
-      {effectiveSubMenu !== 'personal' &&
-        effectiveSubMenu !== 'print_templates' &&
-        hasCompanySettingsAccess && (
-        <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-5 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleSaveAllSettings}
-              disabled={isSaving}
-              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-              style={{ backgroundColor: accentColor }}
-            >
+      {/* Unified Sticky Control Panel (visible across ALL Settings sub-menus) */}
+      <div className="erp-sticky-controlbar border-b border-[#2E7D32]/15 dark:border-slate-700 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void settingsSave?.saveAll()}
+            disabled={!hasDirty || isSaving}
+            title={
+              hasDirty
+                ? t('settings.save.unsavedTooltip', { count: dirtyCount })
+                : t('settings.save.noChanges')
+            }
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              hasDirty
+                ? 'text-white hover:opacity-95'
+                : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+            } ${isSaving ? 'opacity-70 cursor-wait' : ''}`}
+            style={hasDirty ? { backgroundColor: accentColor } : undefined}
+          >
+            {isSaving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
               <Save className="w-3.5 h-3.5" />
-              {isSaving ? t('common.saving') : t('settings.saveAll')}
-            </button>
-            <span className="text-sm font-semibold text-slate-900">
-              {t('settings.appSettingsTitle')}
-            </span>
-          </div>
+            )}
+            <span>{isSaving ? t('settings.save.saving') : saveButtonLabel}</span>
+            {hasDirty && !isSaving && dirtyCount > 1 && (
+              <span className="ml-0.5 px-1.5 py-0.2 rounded bg-white/25 text-[10px] font-bold">
+                {dirtyCount}
+              </span>
+            )}
+          </button>
 
-          <span className="text-xs text-slate-500 hidden sm:inline">
-            {t('settings.savedToActiveCompany')}
+          {hasDirty && !isSaving && (
+            <button
+              type="button"
+              onClick={() => settingsSave?.discardAll()}
+              className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded whitespace-nowrap"
+            >
+              {t('settings.save.discard')}
+            </button>
+          )}
+
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {t('settings.appSettingsTitle')}
           </span>
+
+          {hasDirty && (
+            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+              {t('settings.save.unsavedCount', { count: dirtyCount })}
+            </span>
+          )}
         </div>
-      )}
+
+        <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
+          {effectiveSubMenu === 'personal'
+            ? t('settings.tab.personalDesc')
+            : t('settings.savedToActiveCompany')}
+        </span>
+      </div>
 
       {/* Odoo Split Settings Body */}
       <div className="flex-1 w-full min-w-0 flex flex-col md:flex-row">
@@ -1126,10 +1470,12 @@ export function OdooSettingsView({
           {sidebarItems.map((item) => {
             const Icon = item.icon;
             const active = effectiveSubMenu === item.key;
+            const isSubDirty = dirtySubMenus.has(item.key);
             return (
               <button
                 key={item.key}
-                onClick={() => onChangeSubMenu(item.key)}
+                type="button"
+                onClick={() => handleSelectSubMenu(item.key)}
                 className={`w-full text-left px-3 py-2.5 rounded flex items-start gap-2.5 transition-colors ${
                   active
                     ? 'bg-slate-100 text-slate-900 font-semibold'
@@ -1142,9 +1488,17 @@ export function OdooSettingsView({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs leading-tight">{item.label}</span>
+                    <span className="text-xs leading-tight inline-flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{item.label}</span>
+                      {isSubDirty && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                          title={t('settings.save.unsavedDot')}
+                        />
+                      )}
+                    </span>
                     {item.badgeCount && item.badgeCount > 0 ? (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded">
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded shrink-0">
                         {item.badgeCount}
                       </span>
                     ) : null}
@@ -2079,22 +2433,12 @@ export function OdooSettingsView({
                                 )
                               )}
                             </div>
-                            <button
-                              type="button"
-                              disabled={
-                                isCoBusy ||
-                                !draft.legalName.trim() ||
-                                draft.code.trim().length < 2
-                              }
-                              onClick={() => onUpdateCompanyProfile(c.id, draft)}
-                              className="px-3 py-1.5 text-white font-semibold rounded inline-flex items-center gap-1.5 disabled:opacity-50"
-                              style={{ backgroundColor: isTrading ? '#0F766E' : accentColor }}
-                            >
-                              <Save className="w-3.5 h-3.5" />
-                              {isCoBusy
-                                ? 'Menyimpan...'
-                                : `Simpan Profil ${draft.code || c.code}`}
-                            </button>
+                            {dirtyCompanyProfileIds.includes(c.id) && (
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                {t('settings.save.seqModifiedTag')}
+                              </span>
+                            )}
                           </div>
                         </div>
                       );
@@ -2221,33 +2565,25 @@ export function OdooSettingsView({
                                 {preview}
                               </td>
                               <td className="py-2 px-3 text-right">
-                                {onUpdateCompanySequence && (
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      isSeqBusy ||
-                                      !changed ||
-                                      Number(d.nextNumber) < seq.nextNumber ||
-                                      !d.prefix.trim()
-                                    }
-                                    onClick={async () => {
-                                      await onUpdateCompanySequence(seq.id, {
-                                        prefix: d.prefix.trim(),
-                                        padding: Number(d.padding),
-                                        nextNumber: Number(d.nextNumber),
-                                      });
-                                      await loadCompanySequences();
-                                    }}
-                                    className="px-2.5 py-1 text-white rounded text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1"
-                                    style={{ backgroundColor: accentColor }}
+                                {changed ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                                      Number(d.nextNumber) < seq.nextNumber || !d.prefix.trim()
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-amber-700 dark:text-amber-400'
+                                    }`}
                                   >
-                                    {isSeqBusy ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Save className="w-3 h-3" />
-                                    )}
-                                    Simpan
-                                  </button>
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        Number(d.nextNumber) < seq.nextNumber || !d.prefix.trim()
+                                          ? 'bg-rose-500'
+                                          : 'bg-amber-500'
+                                      }`}
+                                    />
+                                    {t('settings.save.seqModifiedTag')}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-300 dark:text-slate-600">—</span>
                                 )}
                               </td>
                             </tr>
@@ -2507,6 +2843,7 @@ export function OdooSettingsView({
                 onSaveSelfProfile={handleSaveAllSettings}
                 isSavingSelfProfile={isSaving}
                 registeredUsers={data.registeredUsers || []}
+                userCompanyMatrix={data.userCompanyMatrix || []}
                 allCompanies={data.allCompanies || []}
                 activeCompanyId={activeCompany?.id ?? null}
                 appLabels={appLabels}
@@ -2523,7 +2860,7 @@ export function OdooSettingsView({
                 onUpdateUserCompanies={onUpdateUserCompanies}
                 onDeleteCompanyUser={onDeleteCompanyUser}
                 onOpenNewMemberForm={() => setShowNewMember(true)}
-                onChangeSubMenu={onChangeSubMenu}
+                onChangeSubMenu={handleSelectSubMenu}
               />
 
               {data.workspaceMembers.length > 0 && (
@@ -2826,9 +3163,9 @@ export function OdooSettingsView({
               accentColor={accentColor}
               saving={busyId === 'save-personal-prefs' || busyId === 'reset-personal-prefs'}
               onPreviewChange={(draft) => onPreviewPersonalPreferences?.(draft)}
-              onSavePreferences={async (draft) => {
+              onSavePreferences={async (draft, opts) => {
                 if (onSavePersonalPreferences) {
-                  await onSavePersonalPreferences(draft);
+                  await onSavePersonalPreferences(draft, opts);
                 }
               }}
               onResetPreferences={async () => {
@@ -3136,6 +3473,125 @@ export function OdooSettingsView({
             }
           }}
         />
+      )}
+
+      {/* Unsaved Changes Leave Confirmation Modal */}
+      {settingsSave?.pendingLeaveAction && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => settingsSave.clearLeaveGuard()}
+        >
+          <div
+            className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl w-full max-w-md p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {t('settings.save.leaveTitle')}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {t('settings.save.leaveDesc', {
+                  sections: settingsSave.dirtySections.map((s) => s.label).join(', '),
+                })}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => settingsSave.clearLeaveGuard()}
+                className="px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 rounded"
+              >
+                {t('settings.save.leaveCancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = settingsSave.pendingLeaveAction;
+                  settingsSave.discardAll();
+                  settingsSave.clearLeaveGuard();
+                  action?.();
+                }}
+                className="px-3 py-1.5 text-xs font-semibold border border-rose-300 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 rounded"
+              >
+                {t('settings.save.leaveDiscard')}
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={async () => {
+                  const action = settingsSave.pendingLeaveAction;
+                  const res = await settingsSave.saveAll();
+                  if (!res.cancelled && res.failed.length === 0) {
+                    settingsSave.clearLeaveGuard();
+                    action?.();
+                  }
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-50"
+                style={{ backgroundColor: accentColor }}
+              >
+                {isSaving ? t('settings.save.saving') : t('settings.save.leaveSave')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sequence Changes Pre-Save Confirmation Modal */}
+      {settingsSave?.confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => settingsSave.resolveConfirmDialog(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl w-full max-w-lg p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {settingsSave.confirmDialog.title}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {settingsSave.confirmDialog.description}
+              </p>
+            </div>
+            <div className="max-h-60 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded divide-y divide-slate-100 dark:divide-slate-700 text-xs">
+              {settingsSave.confirmDialog.items.map((item) => (
+                <div
+                  key={item.label}
+                  className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-[11px]">
+                    <span className="text-slate-400 line-through mr-1.5">{item.before}</span>
+                    <span className="text-slate-500 mr-1.5">&rarr;</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                      {item.after}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => settingsSave.resolveConfirmDialog(false)}
+                className="px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 rounded"
+              >
+                {t('settings.save.leaveCancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => settingsSave.resolveConfirmDialog(true)}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white rounded"
+                style={{ backgroundColor: accentColor }}
+              >
+                {t('settings.save.seqConfirmProceed')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

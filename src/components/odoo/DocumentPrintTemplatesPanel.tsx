@@ -15,7 +15,6 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  Save,
   Tag,
   Trash2,
   Underline,
@@ -25,6 +24,11 @@ import { useAuth } from '../../context/AuthContext';
 import { apiRequest } from '../../lib/api';
 import { translateApiError } from '../../lib/apiErrors';
 import { fetchTemplateTestPdfBlob, triggerPdfBlobDownload } from '../../lib/documentPrint';
+import {
+  deepEqualSettings,
+  useRegisterSettingsSection,
+  useSettingsSave,
+} from './SettingsSaveContext';
 import {
   ACCENT_COLOR_PRESETS,
   buildDefaultDocumentPrintTemplate,
@@ -364,7 +368,7 @@ export function DocumentPrintTemplatesPanel({
   const [resetting, setResetting] = useState(false);
   const [testingPdf, setTestingPdf] = useState(false);
   const [testDocLang, setTestDocLang] = useState<PreferenceLanguage>('id');
-  const [dirty, setDirty] = useState(false);
+  const settingsSave = useSettingsSave();
   const [statusMsg, setStatusMsg] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -404,7 +408,6 @@ export function DocumentPrintTemplatesPanel({
           ? structuredClone(nextMap[selectedDocType]!)
           : buildDefaultDocumentPrintTemplate(companyId, selectedDocType)
       );
-      setDirty(false);
     } catch (err) {
       setStatusMsg({
         type: 'error',
@@ -425,8 +428,37 @@ export function DocumentPrintTemplatesPanel({
     void loadTemplates();
   }, [companyId]); // reload when active company switches
 
-  const handleSelectCompany = async (nextCoId: number) => {
-    if (!nextCoId || nextCoId === companyId || switchingCompany) return;
+  const baselineTemplate = useMemo(
+    () =>
+      templateMap[selectedDocType]
+        ? templateMap[selectedDocType]!
+        : buildDefaultDocumentPrintTemplate(companyId, selectedDocType),
+    [templateMap, selectedDocType, companyId]
+  );
+
+  const extractEditableTemplate = (tpl: DocumentPrintTemplateConfig) => ({
+    paperSize: tpl.paperSize,
+    orientation: tpl.orientation,
+    marginTopMm: tpl.marginTopMm,
+    marginRightMm: tpl.marginRightMm,
+    marginBottomMm: tpl.marginBottomMm,
+    marginLeftMm: tpl.marginLeftMm,
+    headerConfig: tpl.headerConfig,
+    footerConfig: tpl.footerConfig,
+    tableConfig: tpl.tableConfig,
+    signatureConfig: tpl.signatureConfig,
+  });
+
+  const dirty = useMemo(
+    () =>
+      !deepEqualSettings(
+        extractEditableTemplate(draft),
+        extractEditableTemplate(baselineTemplate)
+      ),
+    [draft, baselineTemplate]
+  );
+
+  const performSwitchCompany = async (nextCoId: number) => {
     setSwitchingCompany(true);
     setStatusMsg(null);
     try {
@@ -447,21 +479,41 @@ export function DocumentPrintTemplatesPanel({
     }
   };
 
-  const handleSelectDocType = (nextType: TemplateDocumentType) => {
+  const handleSelectCompany = (nextCoId: number) => {
+    if (!nextCoId || nextCoId === companyId || switchingCompany) return;
+    if (settingsSave) {
+      settingsSave.requestLeaveGuard(() => void performSwitchCompany(nextCoId), [
+        'printTemplates',
+      ]);
+      return;
+    }
+    void performSwitchCompany(nextCoId);
+  };
+
+  const performSelectDocType = (nextType: TemplateDocumentType) => {
     setSelectedDocType(nextType);
     setStatusMsg(null);
     const saved = templateMap[nextType];
     setDraft(
       saved ? structuredClone(saved) : buildDefaultDocumentPrintTemplate(companyId, nextType)
     );
-    setDirty(false);
+  };
+
+  const handleSelectDocType = (nextType: TemplateDocumentType) => {
+    if (nextType === selectedDocType) return;
+    if (settingsSave) {
+      settingsSave.requestLeaveGuard(() => performSelectDocType(nextType), [
+        'printTemplates',
+      ]);
+      return;
+    }
+    performSelectDocType(nextType);
   };
 
   const updateDraft = (
     updater: (prev: DocumentPrintTemplateConfig) => DocumentPrintTemplateConfig
   ) => {
     setDraft((prev) => updater(prev));
-    setDirty(true);
     setStatusMsg(null);
   };
 
@@ -472,12 +524,13 @@ export function DocumentPrintTemplatesPanel({
         ? structuredClone(saved)
         : buildDefaultDocumentPrintTemplate(companyId, selectedDocType)
     );
-    setDirty(false);
     setStatusMsg(null);
   };
 
   const handleSave = async () => {
-    if (!canEdit || !companyId) return;
+    if (!canEdit || !companyId) {
+      throw new Error(t('settings.save.errPrintTemplateForbidden'));
+    }
     setSaving(true);
     setStatusMsg(null);
     try {
@@ -486,25 +539,13 @@ export function DocumentPrintTemplatesPanel({
         template: DocumentPrintTemplateConfig;
       }>(`/api/document-print-templates/${encodeURIComponent(selectedDocType)}`, getToken, {
         method: 'PUT',
-        body: JSON.stringify({
-          paperSize: draft.paperSize,
-          orientation: draft.orientation,
-          marginTopMm: draft.marginTopMm,
-          marginRightMm: draft.marginRightMm,
-          marginBottomMm: draft.marginBottomMm,
-          marginLeftMm: draft.marginLeftMm,
-          headerConfig: draft.headerConfig,
-          footerConfig: draft.footerConfig,
-          tableConfig: draft.tableConfig,
-          signatureConfig: draft.signatureConfig,
-        }),
+        body: JSON.stringify(extractEditableTemplate(draft)),
       });
       setTemplateMap((prev) => ({
         ...prev,
         [selectedDocType]: res.template,
       }));
       setDraft(structuredClone(res.template));
-      setDirty(false);
       setStatusMsg({
         type: 'success',
         text: isEn
@@ -512,20 +553,30 @@ export function DocumentPrintTemplatesPanel({
           : 'Template cetak berhasil disimpan ke database perusahaan aktif.',
       });
     } catch (err) {
-      setStatusMsg({
-        type: 'error',
-        text: translateApiError(
-          err,
-          t,
-          isEn
-            ? 'Failed to save print template.'
-            : 'Gagal menyimpan template cetak.'
-        ),
-      });
+      const msg = translateApiError(
+        err,
+        t,
+        isEn ? 'Failed to save print template.' : 'Gagal menyimpan template cetak.'
+      );
+      setStatusMsg({ type: 'error', text: msg });
+      throw new Error(msg);
     } finally {
       setSaving(false);
     }
   };
+
+  useRegisterSettingsSection(
+    canEdit
+      ? {
+          id: 'printTemplates',
+          label: t('settings.save.secPrintTemplates'),
+          subMenus: ['print_templates'],
+          isDirty: dirty,
+          save: handleSave,
+          discard: handleCancelChanges,
+        }
+      : null
+  );
 
   const handleResetDefault = async () => {
     if (!canEdit || !companyId) return;
@@ -545,7 +596,6 @@ export function DocumentPrintTemplatesPanel({
         [selectedDocType]: res.template,
       }));
       setDraft(structuredClone(res.template));
-      setDirty(false);
       setStatusMsg({
         type: 'success',
         text: isEn
@@ -2286,20 +2336,6 @@ export function DocumentPrintTemplatesPanel({
                 <RotateCcw className="w-3.5 h-3.5" />
               )}
               <span>Reset Default</span>
-            </button>
-            <button
-              type="button"
-              disabled={!canEdit || loading || saving || resetting}
-              onClick={() => void handleSave()}
-              className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50"
-              style={{ backgroundColor: previewAccent }}
-            >
-              {saving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Save className="w-3.5 h-3.5" />
-              )}
-              <span>{saving ? (isEn ? 'Saving...' : 'Menyimpan...') : isEn ? 'Save Template' : 'Simpan Template'}</span>
             </button>
           </div>
         </div>

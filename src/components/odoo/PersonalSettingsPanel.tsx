@@ -8,7 +8,6 @@ import {
   Monitor,
   Moon,
   RotateCcw,
-  Save,
   Sun,
   Table2,
   Type,
@@ -31,6 +30,7 @@ import {
 } from '../../lib/preferencesTheme';
 import { formatDate, formatIDR, formatNumber, formatPercent, formatQty } from '../../lib/format';
 import { translate } from '../../lib/i18n';
+import { deepEqualSettings, useRegisterSettingsSection } from './SettingsSaveContext';
 
 export interface LandingPageOption {
   key: PreferenceLandingPage;
@@ -43,7 +43,10 @@ interface PersonalSettingsPanelProps {
   accentColor: string;
   saving?: boolean;
   onPreviewChange: (draft: UserPreferences | null) => void;
-  onSavePreferences: (draft: UserPreferences) => Promise<void>;
+  onSavePreferences: (
+    draft: UserPreferences,
+    options?: { silent?: boolean }
+  ) => Promise<void>;
   onResetPreferences: () => Promise<void>;
 }
 
@@ -133,22 +136,28 @@ export function PersonalSettingsPanel({
     onPreviewChangeRef.current(next);
   };
 
-  const hasUnsavedChanges = useMemo(() => {
-    return (
-      draft.theme !== savedPreferences.theme ||
-      draft.fontFamily !== savedPreferences.fontFamily ||
-      draft.fontSize !== savedPreferences.fontSize ||
-      draft.defaultLandingPage !== savedPreferences.defaultLandingPage ||
-      draft.tableDensity !== savedPreferences.tableDensity ||
-      draft.language !== savedPreferences.language ||
-      draft.numberFormat !== savedPreferences.numberFormat ||
-      draft.dateFormat !== savedPreferences.dateFormat
-    );
-  }, [draft, savedPreferences]);
+  const hasUnsavedChanges = useMemo(
+    () => !deepEqualSettings(draft, savedPreferences),
+    [draft, savedPreferences]
+  );
 
   const lang = draft.language === 'en' ? 'en' : 'id';
   const tt = (key: string, params?: Record<string, string | number>) =>
     translate(lang, key, params);
+
+  useRegisterSettingsSection({
+    id: 'personal',
+    label: tt('settings.save.secPersonal'),
+    subMenus: ['personal'],
+    isDirty: hasUnsavedChanges,
+    save: async () => {
+      await onSavePreferences(draft, { silent: true });
+    },
+    discard: () => {
+      setDraft(savedPreferences);
+      onPreviewChangeRef.current(null);
+    },
+  });
 
   const landingIsCurrentlyAvailable = availableLandingPages.some(
     (opt) => opt.key === draft.defaultLandingPage
@@ -284,18 +293,6 @@ export function PersonalSettingsPanel({
           >
             <RotateCcw className="w-3.5 h-3.5" />
             {tt('personal.resetDefault')}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={async () => {
-              await onSavePreferences(draft);
-            }}
-            className="px-3.5 py-1.5 text-xs font-semibold text-white rounded inline-flex items-center gap-1.5 disabled:opacity-50"
-            style={{ backgroundColor: accentColor }}
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving ? tt('common.saving') : tt('personal.savePreferences')}
           </button>
         </div>
       </div>

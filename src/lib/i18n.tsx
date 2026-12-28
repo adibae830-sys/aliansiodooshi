@@ -182,6 +182,95 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Semua perubahan tersimpan ke database perusahaan aktif',
     en: 'All changes are saved to the active company database',
   },
+  'settings.save.button': { id: 'Simpan', en: 'Save' },
+  'settings.save.noChanges': { id: 'Tidak ada perubahan', en: 'No changes' },
+  'settings.save.unsavedTooltip': {
+    id: 'Ada perubahan belum disimpan ({count} bagian)',
+    en: 'You have unsaved changes ({count} sections)',
+  },
+  'settings.save.unsavedCount': {
+    id: '{count} bagian belum disimpan',
+    en: '{count} unsaved section(s)',
+  },
+  'settings.save.unsavedDot': {
+    id: 'Ada perubahan belum disimpan',
+    en: 'Unsaved changes',
+  },
+  'settings.save.discard': { id: 'Buang', en: 'Discard' },
+  'settings.save.saving': { id: 'Menyimpan...', en: 'Saving...' },
+  'settings.save.secCompanySettings': {
+    id: 'Pengaturan Perusahaan & Tampilan',
+    en: 'Company & Appearance Settings',
+  },
+  'settings.save.secCompanyProfiles': {
+    id: 'Profil Perusahaan',
+    en: 'Company Profiles',
+  },
+  'settings.save.secCompanySequences': {
+    id: 'Penomoran Dokumen',
+    en: 'Document Sequences',
+  },
+  'settings.save.secAccessMatrix': {
+    id: 'Hak Akses Pengguna',
+    en: 'User Access Matrix',
+  },
+  'settings.save.secPersonal': {
+    id: 'Pengaturan Pribadi',
+    en: 'Personal Settings',
+  },
+  'settings.save.secPrintTemplates': {
+    id: 'Template Cetak',
+    en: 'Print Templates',
+  },
+  'settings.save.summaryOk': {
+    id: 'Berhasil menyimpan: {sections}.',
+    en: 'Saved successfully: {sections}.',
+  },
+  'settings.save.summaryPartial': {
+    id: 'Tersimpan: {ok}. Gagal: {fail}.',
+    en: 'Saved: {ok}. Failed: {fail}.',
+  },
+  'settings.save.summaryFail': {
+    id: 'Gagal menyimpan: {fail}.',
+    en: 'Failed to save: {fail}.',
+  },
+  'settings.save.leaveTitle': {
+    id: 'Perubahan belum disimpan',
+    en: 'Unsaved changes',
+  },
+  'settings.save.leaveDesc': {
+    id: 'Anda memiliki perubahan yang belum disimpan pada: {sections}. Simpan sebelum berpindah?',
+    en: 'You have unsaved changes in: {sections}. Save before switching?',
+  },
+  'settings.save.leaveSave': { id: 'Simpan', en: 'Save' },
+  'settings.save.leaveDiscard': { id: 'Buang', en: 'Discard' },
+  'settings.save.leaveCancel': { id: 'Batal', en: 'Cancel' },
+  'settings.save.seqConfirmTitle': {
+    id: 'Konfirmasi Perubahan Penomoran Dokumen',
+    en: 'Confirm Document Sequence Changes',
+  },
+  'settings.save.seqConfirmDesc': {
+    id: 'Perubahan berikut akan diterapkan (prefix / padding / next number). Pastikan nomor urut sudah benar sebelum melanjutkan.',
+    en: 'The following changes will be applied (prefix / padding / next number). Please verify before continuing.',
+  },
+  'settings.save.seqConfirmProceed': { id: 'Lanjut', en: 'Continue' },
+  'settings.save.seqModifiedTag': { id: 'Diubah', en: 'Modified' },
+  'settings.save.errCompanyProfileInvalid': {
+    id: 'Nama legal wajib diisi dan kode perusahaan minimal 2 karakter.',
+    en: 'Legal name is required and company code must be at least 2 characters.',
+  },
+  'settings.save.errSeqInvalid': {
+    id: 'Penomoran {docType} tidak valid: prefix wajib diisi, padding 3–8, dan next number minimal {min}.',
+    en: 'Invalid sequence for {docType}: prefix is required, padding must be 3–8, and next number must be at least {min}.',
+  },
+  'settings.save.errAccessInvalid': {
+    id: 'Pilih minimal satu modul atau ubah status akun sebelum menyimpan hak akses.',
+    en: 'Select at least one module or change the account status before saving access.',
+  },
+  'settings.save.errPrintTemplateForbidden': {
+    id: 'Anda tidak memiliki izin untuk menyimpan template cetak.',
+    en: 'You do not have permission to save print templates.',
+  },
   'settings.tab.general': { id: 'Pengaturan Umum', en: 'General Settings' },
   'settings.tab.generalDesc': {
     id: 'Perusahaan, CPOBAB, Pajak & DP',
