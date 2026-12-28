@@ -46,6 +46,7 @@ const MATRIX_MODULES_ORDER: Array<{
   labelKey: string;
   manufacturingOnly?: boolean;
 }> = [
+  { key: 'dashboard', labelKey: 'access.mod.dashboard' },
   { key: 'sales', labelKey: 'access.mod.sales' },
   { key: 'inventory', labelKey: 'access.mod.inventory' },
   { key: 'manufacturing', labelKey: 'access.mod.manufacturing', manufacturingOnly: true },
@@ -64,6 +65,13 @@ const MATRIX_MODULES_ORDER: Array<{
  * enforced by `requirePermission` / `MODULE_ACTION_CATALOG`.
  */
 const MODULE_GRANULAR_MAP: Record<string, ModuleColumnActionMap> = {
+  dashboard: {
+    view: ['view'],
+    create: [],
+    edit: [],
+    delete: [],
+    approve: [],
+  },
   sales: {
     view: ['view'],
     create: ['create', 'create_di', 'create_do', 'create_draft_invoice'],
@@ -137,6 +145,38 @@ const MODULE_GRANULAR_MAP: Record<string, ModuleColumnActionMap> = {
 };
 
 const TRADING_EXCLUDED_MODULES = new Set(['manufacturing', 'quality', 'shopfloor']);
+
+function isDashboardAllowedInMatrix(
+  allowedModules: string[] | undefined,
+  allowedActions: Record<string, string[]> | undefined
+): boolean {
+  const hasExplicit =
+    allowedActions !== undefined &&
+    allowedActions !== null &&
+    Object.prototype.hasOwnProperty.call(allowedActions, 'dashboard');
+  if (hasExplicit) {
+    return (
+      Boolean(allowedModules?.includes('dashboard')) &&
+      (allowedActions.dashboard || []).includes('view')
+    );
+  }
+  return true;
+}
+
+function isModuleEnabledInMatrix(
+  mod: { key: string; manufacturingOnly?: boolean },
+  assign: UserCompanyAssignmentDraft | null,
+  isTradingCo: boolean,
+  isEffAdmin: boolean
+): boolean {
+  if (isTradingCo && mod.manufacturingOnly) return false;
+  if (isEffAdmin) return true;
+  if (!assign) return false;
+  if (mod.key === 'dashboard') {
+    return isDashboardAllowedInMatrix(assign.allowedModules, assign.allowedActions);
+  }
+  return Boolean(assign.allowedModules?.includes(mod.key));
+}
 
 const DEPARTMENT_LABEL_KEYS: Record<string, string> = {
   'Sales & Maklon': 'access.dept.sales',
@@ -552,7 +592,9 @@ export function UserAccessManagementPanel({
       : currentMods.filter((m) => m !== moduleKey);
 
     const nextActions = { ...(currentAssign.allowedActions || {}) };
-    if (enabled && (!nextActions[moduleKey] || nextActions[moduleKey].length === 0)) {
+    if (moduleKey === 'dashboard') {
+      nextActions.dashboard = enabled ? ['view'] : [];
+    } else if (enabled && (!nextActions[moduleKey] || nextActions[moduleKey].length === 0)) {
       const presetActs = getDefaultActionsForRole(
         currentAssign.role,
         Boolean(isTradingCompany)
@@ -587,6 +629,26 @@ export function UserAccessManagementPanel({
 
     const bucketKeys = MODULE_GRANULAR_MAP[moduleKey]?.[colKey] || [];
     if (bucketKeys.length === 0) return;
+
+    if (moduleKey === 'dashboard') {
+      const currentlyOn = isDashboardAllowedInMatrix(
+        currentAssign.allowedModules,
+        currentAssign.allowedActions
+      );
+      const nextOn = !currentlyOn;
+      const nextMods = nextOn
+        ? Array.from(new Set([...currentAssign.allowedModules, 'dashboard']))
+        : currentAssign.allowedModules.filter((m) => m !== 'dashboard');
+      updateCurrentCompanyAssignment({
+        isActive: true,
+        allowedModules: nextMods,
+        allowedActions: {
+          ...(currentAssign.allowedActions || {}),
+          dashboard: nextOn ? ['view'] : [],
+        },
+      });
+      return;
+    }
 
     const isExpensesApprove = moduleKey === 'expenses' && colKey === 'approve';
     const effectiveBucketKeys = isExpensesApprove
@@ -876,15 +938,21 @@ export function UserAccessManagementPanel({
                 : getRoleLabel(u.role, jobDeskPresets[u.role]?.label) || t('access.role.staffFallback');
 
             const userMatrix = companyMatrixDrafts[u.id] || {};
-            const activeModsCount =
-              u.role === 'admin'
-                ? MATRIX_MODULES_ORDER.length
-                : Math.max(
-                    u.allowedModules?.length ?? 0,
-                    ...Object.values(userMatrix)
-                      .filter((a) => a.isActive)
-                      .map((a) => a.allowedModules?.length ?? 0)
-                  );
+            const selectedCoForBadge =
+              u.id === selectedUser?.id ? currentCompany : null;
+            const assignForBadge =
+              selectedCoForBadge ? userMatrix[selectedCoForBadge.id] ?? null : null;
+            const isTradingForBadge = selectedCoForBadge?.companyRole === 'trading';
+            const isEffAdminForBadge =
+              (assignForBadge?.isActive ? assignForBadge.role : u.role) === 'admin';
+            const activeModsCount = MATRIX_MODULES_ORDER.filter((mod) =>
+              isModuleEnabledInMatrix(
+                mod,
+                assignForBadge,
+                Boolean(isTradingForBadge),
+                isEffAdminForBadge
+              )
+            ).length;
 
             const isPending = u.approvalStatus === 'pending';
             const isRejected = u.approvalStatus === 'rejected';
@@ -1457,15 +1525,19 @@ export function UserAccessManagementPanel({
                           {MATRIX_MODULES_ORDER.map((mod) => {
                             const disabledForTrading =
                               Boolean(isTradingCompany) && Boolean(mod.manufacturingOnly);
-                            const modEnabled =
-                              !disabledForTrading &&
-                              (isEffectiveAdmin ||
-                                currentAssign.allowedModules.includes(mod.key));
+                            const modEnabled = isModuleEnabledInMatrix(
+                              mod,
+                              currentAssign,
+                              Boolean(isTradingCompany),
+                              isEffectiveAdmin
+                            );
                             const currentModActions =
                               currentAssign.allowedActions?.[mod.key] || [];
                             const displayName = t(mod.labelKey) || appLabels[mod.key] || mod.key;
                             const isRowLocked =
                               isSelf || isEffectiveAdmin || disabledForTrading || !currentAssign.isActive;
+                            const isSettingsRow = mod.key === 'settings';
+                            const isDashboardRow = mod.key === 'dashboard';
 
                             const isExpensesRow = mod.key === 'expenses';
                             const expenseApproverLevel: 'none' | 'team' | 'all' =
@@ -1492,11 +1564,18 @@ export function UserAccessManagementPanel({
                                   }
                                 >
                                   <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">
-                                    <span>{displayName}</span>
-                                    {disabledForTrading && (
-                                      <span className="ml-2 text-[10px] text-slate-400">
-                                        {t('access.matrix.mfgOnlyTag')}
-                                      </span>
+                                    <div>
+                                      <span>{displayName}</span>
+                                      {disabledForTrading && (
+                                        <span className="ml-2 text-[10px] text-slate-400">
+                                          {t('access.matrix.mfgOnlyTag')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {isSettingsRow && (
+                                      <div className="mt-0.5 text-[10px] font-normal text-slate-400 whitespace-normal max-w-[260px]">
+                                        {t('access.settings.personalHint')}
+                                      </div>
                                     )}
                                   </td>
 
@@ -1532,12 +1611,14 @@ export function UserAccessManagementPanel({
                                     const checked =
                                       !disabledForTrading &&
                                       (isEffectiveAdmin ||
-                                        (modEnabled &&
-                                          (bucketKeys.some((k) =>
-                                            currentModActions.includes(k)
-                                          ) ||
-                                            (isExpensesApprove &&
-                                              currentModActions.includes('approve_all')))));
+                                        (isDashboardRow
+                                          ? modEnabled
+                                          : modEnabled &&
+                                            (bucketKeys.some((k) =>
+                                              currentModActions.includes(k)
+                                            ) ||
+                                              (isExpensesApprove &&
+                                                currentModActions.includes('approve_all')))));
 
                                     return (
                                       <td key={col.key} className="py-2.5 px-3 text-center">

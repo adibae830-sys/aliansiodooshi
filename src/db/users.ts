@@ -11,6 +11,7 @@ import {
 } from './cache.ts';
 
 export const ALL_ERP_MODULES = [
+  'dashboard',
   'sales',
   'invoicing',
   'purchase',

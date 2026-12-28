@@ -84,6 +84,9 @@ export const MODULE_ACTION_CATALOG: Record<
   string,
   Array<{ key: string; label: string }>
 > = {
+  dashboard: [
+    { key: 'view', label: 'Lihat Dashboard' },
+  ],
   sales: [
     { key: 'view', label: 'Lihat SO & Penawaran' },
     { key: 'create', label: 'Buat SO / Duplikat' },

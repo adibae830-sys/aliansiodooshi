@@ -215,11 +215,18 @@ export function OdooAppSwitcher({
       if (isTradingContext && ['manufacturing', 'quality', 'shopfloor'].includes(a.key)) {
         return false;
       }
+      const hasExplicitDashboard = Boolean(
+        activeCompany?.allowedActions &&
+          Object.prototype.hasOwnProperty.call(activeCompany.allowedActions, 'dashboard')
+      );
+      const hasDashboardPerm = hasExplicitDashboard
+        ? userAllowedSet.has('dashboard') &&
+          (activeCompany?.allowedActions?.dashboard || []).includes('view')
+        : true;
       const hasUserPermission =
-        a.key === 'dashboard' ||
         a.key === 'settings' ||
         isCompanyAdmin ||
-        userAllowedSet.has(a.key);
+        (a.key === 'dashboard' ? hasDashboardPerm : userAllowedSet.has(a.key));
       if (!hasUserPermission) return false;
       if (a.key === 'dashboard') return showDashboard;
       if (a.key === 'expenses') return !visibleKeys.includes('__expenses_off');

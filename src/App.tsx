@@ -1170,7 +1170,7 @@ export default function App() {
     (app: OdooAppKey): boolean => {
       if (app === 'home') return true;
       if (!effectiveUser || effectiveUser.approvalStatus !== 'approved') return false;
-      if (app === 'dashboard' || app === 'settings') return true;
+      if (app === 'settings') return true;
       if (
         currentCompany?.companyRole === 'trading' &&
         ['manufacturing', 'quality', 'shopfloor'].includes(app)
@@ -1178,6 +1178,18 @@ export default function App() {
         return false;
       }
       if (effectiveUser.role === 'admin' || currentCompany?.role === 'admin') return true;
+      if (app === 'dashboard') {
+        const acts = currentCompany?.allowedActions;
+        const allowedMods =
+          currentCompany?.allowedModules ?? effectiveUser.allowedModules ?? [];
+        if (acts && Object.prototype.hasOwnProperty.call(acts, 'dashboard')) {
+          return (
+            allowedMods.includes('dashboard') &&
+            (acts.dashboard || []).includes('view')
+          );
+        }
+        return true;
+      }
       const allowedMods =
         currentCompany?.allowedModules ?? effectiveUser.allowedModules ?? [];
       return allowedMods.includes(app);

@@ -4253,6 +4253,7 @@ var init_users = __esm({
     init_bootstrap();
     init_cache();
     ALL_ERP_MODULES = [
+      "dashboard",
       "sales",
       "invoicing",
       "purchase",
