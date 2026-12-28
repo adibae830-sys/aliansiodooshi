@@ -322,6 +322,17 @@ export const ERROR_CODES = [
   'err.repair.forbidden',
   'err.repair.fetchFailed',
   'err.repair.saveFailed',
+  'err.repair.onlyQuotationDeletable',
+  'err.repair.cannotDeleteWithDocs',
+  'err.repair.beforeRepairRequiresInvoice',
+  'err.repair.pricelistNotFound',
+  'err.repair.pricelistNameRequired',
+  'err.repair.pricelistDuplicate',
+  'err.repair.operationNotFound',
+  'err.repair.taxNotFound',
+  'err.repair.invoiceAlreadyExists',
+  'err.repair.importInvalidState',
+  'err.repair.importNumberDuplicate',
 ] as const;
 
 export type AppErrorCode = (typeof ERROR_CODES)[number];

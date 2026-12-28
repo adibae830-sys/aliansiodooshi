@@ -8603,6 +8603,50 @@ export const ERP_I18N: I18nDictionary = {
     id: 'Gagal menyimpan Repair Order.',
     en: 'Failed to save Repair Order.',
   },
+  'err.repair.onlyQuotationDeletable': {
+    id: 'Hanya Repair Order berstatus Quotation yang dapat dihapus.',
+    en: 'Only Repair Orders in Quotation status can be deleted.',
+  },
+  'err.repair.cannotDeleteWithDocs': {
+    id: 'Repair Order tidak dapat dihapus karena sudah memiliki dokumen turunan (SO/Invoice/QC/Stock Move).',
+    en: 'Repair Order cannot be deleted because derived documents (SO/Invoice/QC/Stock Move) exist.',
+  },
+  'err.repair.beforeRepairRequiresInvoice': {
+    id: 'Metode penagihan Before Repair mewajibkan Quotation terkonfirmasi atau Invoice sebelum Confirm Repair.',
+    en: 'Before Repair invoicing requires a confirmed Quotation or Invoice before confirming the Repair Order.',
+  },
+  'err.repair.pricelistNotFound': {
+    id: 'Pricelist tidak ditemukan pada perusahaan aktif.',
+    en: 'Pricelist not found in the active company.',
+  },
+  'err.repair.pricelistNameRequired': {
+    id: 'Nama pricelist wajib diisi.',
+    en: 'Pricelist name is required.',
+  },
+  'err.repair.pricelistDuplicate': {
+    id: 'Nama pricelist sudah digunakan pada perusahaan ini.',
+    en: 'Pricelist name is already used in this company.',
+  },
+  'err.repair.operationNotFound': {
+    id: 'Baris operasi perbaikan tidak ditemukan.',
+    en: 'Repair operation line not found.',
+  },
+  'err.repair.taxNotFound': {
+    id: 'Konfigurasi pajak penjualan tidak ditemukan.',
+    en: 'Sales tax configuration not found.',
+  },
+  'err.repair.invoiceAlreadyExists': {
+    id: 'Invoice untuk Repair Order ini sudah pernah dibuat.',
+    en: 'An invoice has already been created for this Repair Order.',
+  },
+  'err.repair.importInvalidState': {
+    id: 'Status impor Repair Order "{state}" tidak valid.',
+    en: 'Invalid Repair Order import state "{state}".',
+  },
+  'err.repair.importNumberDuplicate': {
+    id: 'Nomor Repair Order "{number}" sudah digunakan pada perusahaan ini.',
+    en: 'Repair Order number "{number}" is already used in this company.',
+  },
 
   // Expenses module (Odoo 19 hr_expense)
   'expenses.title.my': { id: 'Biaya Saya', en: 'My Expenses' },
@@ -8815,6 +8859,8 @@ export const ERP_I18N: I18nDictionary = {
   'rep.msg.updated': { id: 'Repair Order {ref} diperbarui.', en: 'Repair Order {ref} updated.' },
   'rep.msg.stateChanged': { id: 'Status Repair Order {ref} berubah: {from} → {to}.', en: 'Repair Order {ref} status changed: {from} → {to}.' },
   'rep.msg.quotationCreated': { id: 'Quotation {ref} dibuat dari Repair Order.', en: 'Quotation {ref} created from Repair Order.' },
+  'rep.msg.invoiceCreated': { id: 'Draft Invoice {ref} dibuat dari Repair Order.', en: 'Draft Invoice {ref} created from Repair Order.' },
+  'rep.msg.inventoryMove': { id: 'Inventory Move dicatat untuk {ref} ({count} pergerakan stok).', en: 'Inventory Move recorded for {ref} ({count} stock moves).' },
   'rep.msg.qcCreated': { id: 'Inspeksi QC pasca-perbaikan {ref} dibuat.', en: 'Post-repair QC inspection {ref} created.' },
   'repair.searchPh': { id: 'Cari nomor RO, pelanggan, produk, lot, atau tag...', en: 'Search RO number, customer, product, lot, or tag...' },
   'repair.notice.tradingReadOnlyPhysical': { id: 'Perusahaan trading hanya mengelola dokumen, quotation, dan pemantauan. Eksekusi fisik perbaikan (Confirm/Start/End) hanya di perusahaan manufaktur.', en: 'Trading company manages records, quotations, and tracking only. Physical repair execution (Confirm/Start/End) is restricted to the manufacturing company.' },
@@ -8832,9 +8878,11 @@ export const ERP_I18N: I18nDictionary = {
   'repair.action.printPdf': { id: 'Cetak PDF', en: 'Print PDF' },
   'repair.action.cancel': { id: 'Cancel Repair', en: 'Cancel Repair' },
   'repair.action.setToDraft': { id: 'Set to Draft', en: 'Set to Draft' },
-  'repair.state.draft': { id: 'New', en: 'New' },
+  'repair.state.draft': { id: 'Quotation', en: 'Quotation' },
+  'repair.state.quotation': { id: 'Quotation', en: 'Quotation' },
   'repair.state.confirmed': { id: 'Confirmed', en: 'Confirmed' },
   'repair.state.under_repair': { id: 'Under Repair', en: 'Under Repair' },
+  'repair.state.to_be_invoiced': { id: 'To be Invoiced', en: 'To be Invoiced' },
   'repair.state.done': { id: 'Repaired', en: 'Repaired' },
   'repair.state.cancel': { id: 'Cancelled', en: 'Cancelled' },
   'repair.priority.normal': { id: 'Normal', en: 'Normal' },

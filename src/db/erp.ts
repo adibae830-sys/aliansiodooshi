@@ -5250,7 +5250,7 @@ export async function confirmSalesOrder(
               const repairNumber = await getNextCompanySequence(
                 tx,
                 effectiveCoId,
-                'REP',
+                'RO',
                 fiscalYear
               );
               const qtyVal = Math.max(1, Number(sl.qtyOrdered || 1));
@@ -5260,9 +5260,11 @@ export async function confirmSalesOrder(
                   companyId: effectiveCoId,
                   ownerCompanyId: effectiveCoId,
                   repairNumber,
-                  state: 'draft',
+                  description: sl.description || null,
+                  state: 'quotation',
                   priority: 'normal',
                   underWarranty: false,
+                  invoiceMethod: 'none',
                   partnerId: updatedSo.clientId,
                   productId: sl.productId,
                   qty: qtyVal.toFixed(3),

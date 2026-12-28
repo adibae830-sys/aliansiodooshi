@@ -22,6 +22,8 @@ import {
   products,
   purchaseOrderLines,
   purchaseOrders,
+  repairMessages,
+  repairOrders,
   salesOrderLines,
   salesOrders,
   stockLots,
@@ -206,6 +208,8 @@ export interface SoLineStatusInput {
   qtyDelivered: number | string | null;
   qtyInvoiced: number | string | null;
   isRepairService?: boolean;
+  isRepairFulfilled?: boolean;
+  allowInvoiceBeforeDelivery?: boolean;
 }
 
 export function computeSoDeliveryAndInvoiceStatuses(
@@ -216,11 +220,11 @@ export function computeSoDeliveryAndInvoiceStatuses(
   invoiceStatus: 'no' | 'to_invoice' | 'partial' | 'invoiced';
   nextState: string;
 } {
-  // Repair service lines are fulfilled by Repair Orders, not warehouse delivery orders.
-  // Exclude them from physical delivery denominator when physical lines exist so they
-  // cannot stall physical SO delivery_status. Invoice status still tracks all lines.
-  const physicalLines = lines.filter((l) => !l.isRepairService);
-  const deliveryBasisLines = physicalLines.length > 0 ? physicalLines : lines;
+  // Repair service lines and Repair-fulfilled parts/operations are fulfilled by Repair Orders,
+  // not warehouse delivery orders. Exclude them from physical delivery denominator when regular
+  // physical lines exist so they cannot stall physical SO delivery_status.
+  const regularPhysicalLines = lines.filter((l) => !l.isRepairService && !l.isRepairFulfilled);
+  const deliveryBasisLines = regularPhysicalLines.length > 0 ? regularPhysicalLines : lines;
 
   const totalOrderedDelivery = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
   const totalDelivered = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
@@ -235,17 +239,21 @@ export function computeSoDeliveryAndInvoiceStatuses(
         ? 'full'
         : 'partial';
 
-  const hasRepairServiceOnly = physicalLines.length === 0 && lines.length > 0;
+  const hasRepairOnly = regularPhysicalLines.length === 0 && lines.length > 0;
+  const allowInvoiceBeforeDelivery = lines.some((l) => Boolean(l.allowInvoiceBeforeDelivery));
+
   const invoiceStatus: 'no' | 'to_invoice' | 'partial' | 'invoiced' =
-    !hasRepairServiceOnly && totalDelivered <= 0.001 && totalInvoiced <= 0.001
-      ? 'no'
-      : totalInvoiced <= 0.001
-        ? hasRepairServiceOnly && totalDelivered <= 0.001
-          ? 'no'
-          : 'to_invoice'
-        : totalInvoiced >= totalOrderedInvoice - 0.001
-          ? 'invoiced'
-          : 'partial';
+    totalInvoiced >= totalOrderedInvoice - 0.001 && totalOrderedInvoice > 0.001
+      ? 'invoiced'
+      : totalInvoiced > 0.001
+        ? 'partial'
+        : allowInvoiceBeforeDelivery
+          ? 'to_invoice'
+          : !hasRepairOnly && totalDelivered <= 0.001
+            ? 'no'
+            : hasRepairOnly && totalDelivered <= 0.001
+              ? 'no'
+              : 'to_invoice';
 
   let nextState = currentState;
   const isLocked = LOCKED_SO_STATES.has(currentState);
@@ -278,6 +286,7 @@ export async function syncSalesOrderDeliveryAndInvoiceStatuses(
       qtyDelivered: salesOrderLines.qtyDelivered,
       qtyInvoiced: salesOrderLines.qtyInvoiced,
       productId: salesOrderLines.productId,
+      sourceRepairOrderId: salesOrderLines.sourceRepairOrderId,
     })
     .from(salesOrderLines)
     .where(and(eq(salesOrderLines.salesOrderId, soId), eq(salesOrderLines.lineType, 'product')));
@@ -304,13 +313,39 @@ export async function syncSalesOrderDeliveryAndInvoiceStatuses(
     }
   }
 
+  const repairOrderIds = Array.from(
+    new Set(
+      [
+        so.sourceRepairOrderId,
+        ...rawLines.map((l) => l.sourceRepairOrderId),
+      ].filter((id): id is number => typeof id === 'number' && id > 0)
+    )
+  );
+  const beforeRepairRoIds = new Set<number>();
+  if (repairOrderIds.length > 0) {
+    const roRows = await tx
+      .select({ id: repairOrders.id, invoiceMethod: repairOrders.invoiceMethod })
+      .from(repairOrders)
+      .where(inArray(repairOrders.id, repairOrderIds));
+    for (const ro of roRows) {
+      if (ro.invoiceMethod === 'before_repair') {
+        beforeRepairRoIds.add(ro.id);
+      }
+    }
+  }
+
   const { deliveryStatus, invoiceStatus, nextState } = computeSoDeliveryAndInvoiceStatuses(
-    rawLines.map((l) => ({
-      qtyOrdered: l.qtyOrdered,
-      qtyDelivered: l.qtyDelivered,
-      qtyInvoiced: l.qtyInvoiced,
-      isRepairService: l.productId ? repairServiceProdIds.has(l.productId) : false,
-    })),
+    rawLines.map((l) => {
+      const linkedRoId = l.sourceRepairOrderId ?? so.sourceRepairOrderId ?? null;
+      return {
+        qtyOrdered: l.qtyOrdered,
+        qtyDelivered: l.qtyDelivered,
+        qtyInvoiced: l.qtyInvoiced,
+        isRepairService: l.productId ? repairServiceProdIds.has(l.productId) : false,
+        isRepairFulfilled: linkedRoId !== null,
+        allowInvoiceBeforeDelivery: linkedRoId !== null && beforeRepairRoIds.has(linkedRoId),
+      };
+    }),
     so.state
   );
 
@@ -412,6 +447,8 @@ export async function recomputeSoDeliveredAndSyncStatus(
 
     const finalByLineId = allocateQtyAcrossSoLines(soLines, qtyByLineId, qtyByProductUnmatched);
     for (const sl of soLines) {
+      // Repair-fulfilled lines are completed by End Repair, never overwritten by warehouse DO counts.
+      if (sl.sourceRepairOrderId || so.sourceRepairOrderId) continue;
       const nextDelivered = roundQty(finalByLineId.get(sl.id) || 0);
       await tx
         .update(salesOrderLines)
@@ -646,7 +683,9 @@ export async function listFgReadyToShip(userId: number, ctx?: Step6Context) {
     linesBySo.set(line.salesOrderId, arr);
   }
 
-  const readyOrders = soRows.map((so) => {
+  const readyOrders = soRows
+    .filter((so) => !so.sourceRepairOrderId)
+    .map((so) => {
     const lines = linesBySo.get(so.id) || [];
     const totalOrdered = lines.length > 0
       ? lines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0)
@@ -726,6 +765,9 @@ export async function createDeliveryInstruction(
       .for('update');
 
     if (!so) throw new Error('Sales Order SHI tidak ditemukan.');
+    if (so.sourceRepairOrderId) {
+      throw new Error(`SO ${so.orderNumber} berasal dari Repair Order dan tidak membuat Delivery Instruction / DO gudang.`);
+    }
     if (so.state === 'draft' || so.state === 'cancelled') {
       throw new Error(`SO ${so.orderNumber} harus dikonfirmasi terlebih dahulu sebelum membuat Delivery Instruction.`);
     }
@@ -2879,6 +2921,48 @@ export async function postStep6Invoice(
 
     if (posted.salesOrderId) {
       await recomputeSoInvoicedAndSyncStatus(tx, posted.salesOrderId);
+      // Auto-complete linked Repair Orders waiting in 'to_be_invoiced' once SO invoice is posted
+      const waitingRos = await tx
+        .select()
+        .from(repairOrders)
+        .where(
+          and(
+            eq(repairOrders.quotationSoId, posted.salesOrderId),
+            eq(repairOrders.state, 'to_be_invoiced')
+          )
+        )
+        .for('update');
+      for (const ro of waitingRos) {
+        await tx
+          .update(repairOrders)
+          .set({
+            state: 'done',
+            completedAt: ro.completedAt ?? new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(repairOrders.id, ro.id));
+        await tx.insert(repairMessages).values({
+          companyId: ro.companyId,
+          repairOrderId: ro.id,
+          userId: ctx.actorUserId ?? userId,
+          type: 'tracking',
+          body: '',
+          trackingJson: JSON.stringify({
+            code: 'rep.msg.stateChanged',
+            from: 'to_be_invoiced',
+            to: 'done',
+            ref: ro.repairNumber,
+          }),
+        });
+        await writeAuditLog(tx, {
+          companyId: ro.companyId,
+          userId: ctx.actorUserId ?? userId,
+          action: 'repair_invoiced_done',
+          entityType: 'repair_order',
+          entityId: ro.id,
+          summary: `Repair Order ${ro.repairNumber} otomatis selesai setelah Invoice ${posted.invoiceNumber} diposting.`,
+        });
+      }
     }
 
     const journalResult = await generateJournalForInvoiceInTx(tx, userId, posted.id, ctx);

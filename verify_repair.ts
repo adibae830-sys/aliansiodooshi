@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {
+  formatCompanySequenceNumber,
+  getDefaultCompanySequenceSpec,
+} from './src/db/companies.ts';
 import { computeSoDeliveryAndInvoiceStatuses } from './src/db/step6.ts';
 import { ERROR_CODES } from './src/server/errors.ts';
 import {
+  canConfirmBeforeRepair,
   canTransitionRepairState,
+  computeRepairLineAmounts,
   computeRepairLinePrice,
   isPhysicalRepairCompany,
+  isRepairOrderUnderWarranty,
   isSellableRepairOutputStatus,
+  normalizeRepairStateInput,
+  parseRepairNumberSequence,
+  resolveRepairEndState,
   resolveRepairLineDestination,
+  summarizeRepairTotals,
 } from './src/server/repair.ts';
 
 function readText(path: string): string {
@@ -15,32 +26,293 @@ function readText(path: string): string {
 }
 
 function runChecks() {
-  console.log('=== Repair Module Verification (Langkah 1 & Langkah 2) ===');
+  console.log('=== Repair Module Verification (Langkah 1 & Langkah 2 Odoo Parity) ===');
 
-  // 1. State transition checks
+  // 1. RO sequence format & default spec checks
+  const roSpec = getDefaultCompanySequenceSpec('SHI', 'RO');
+  assert.deepEqual(roSpec, { prefix: 'RO', padding: 5 });
+  assert.equal(formatCompanySequenceNumber(roSpec.prefix, 2027, 1, roSpec.padding), 'RO/2027/00001');
+  const otherRoSpec = getDefaultCompanySequenceSpec('SBM', 'RO');
+  assert.deepEqual(otherRoSpec, { prefix: 'RO', padding: 5 });
+  assert.equal(
+    formatCompanySequenceNumber(otherRoSpec.prefix, 2027, 1, otherRoSpec.padding),
+    'RO/2027/00001'
+  );
+  // Ensure other docTypes keep company prefix + padding 4
+  assert.deepEqual(getDefaultCompanySequenceSpec('SHI', 'SO'), { prefix: 'SHI/SO', padding: 4 });
+  assert.deepEqual(getDefaultCompanySequenceSpec('SHI', 'DO_CUST'), {
+    prefix: 'SHI/DO',
+    padding: 4,
+  });
+  // Historical RO number parser
+  assert.deepEqual(parseRepairNumberSequence('RO/2026/00017'), { year: 2026, seq: 17 });
+  assert.deepEqual(parseRepairNumberSequence('RO/2027/00001'), { year: 2027, seq: 1 });
+  assert.equal(parseRepairNumberSequence('SHI/REP/2026/0001'), null);
+  assert.equal(parseRepairNumberSequence('RO/2026/00000'), null);
+  assert.equal(parseRepairNumberSequence(''), null);
+  console.log('PASS: RO sequence defaults (RO/2027/00001) & parser');
+
+  // 2. State transition checks (quotation, to_be_invoiced, draft alias)
+  assert.equal(normalizeRepairStateInput('draft'), 'quotation');
+  assert.equal(normalizeRepairStateInput('quotation'), 'quotation');
+  assert.equal(normalizeRepairStateInput('to_be_invoiced'), 'to_be_invoiced');
+
+  assert.equal(canTransitionRepairState('quotation', 'confirm').ok, true);
+  assert.equal(canTransitionRepairState('quotation', 'confirm').nextState, 'confirmed');
   assert.equal(canTransitionRepairState('draft', 'confirm').ok, true);
   assert.equal(canTransitionRepairState('draft', 'confirm').nextState, 'confirmed');
-  assert.equal(canTransitionRepairState('draft', 'start').ok, false);
-  assert.equal(canTransitionRepairState('draft', 'end').ok, false);
+  assert.equal(canTransitionRepairState('quotation', 'start').ok, false);
+  assert.equal(canTransitionRepairState('quotation', 'end').ok, false);
   assert.equal(canTransitionRepairState('confirmed', 'start').ok, true);
   assert.equal(canTransitionRepairState('confirmed', 'start').nextState, 'under_repair');
   assert.equal(canTransitionRepairState('confirmed', 'end').ok, false);
   assert.equal(canTransitionRepairState('under_repair', 'end').ok, true);
   assert.equal(canTransitionRepairState('under_repair', 'end').nextState, 'done');
+  assert.equal(canTransitionRepairState('to_be_invoiced', 'invoice').ok, true);
+  assert.equal(canTransitionRepairState('to_be_invoiced', 'invoice').nextState, 'done');
+  assert.equal(canTransitionRepairState('to_be_invoiced', 'cancel').ok, true);
+  assert.equal(canTransitionRepairState('to_be_invoiced', 'start').ok, false);
+  assert.equal(canTransitionRepairState('quotation', 'cancel').ok, true);
   assert.equal(canTransitionRepairState('draft', 'cancel').ok, true);
   assert.equal(canTransitionRepairState('confirmed', 'cancel').ok, true);
   assert.equal(canTransitionRepairState('under_repair', 'cancel').ok, true);
   assert.equal(canTransitionRepairState('done', 'cancel').ok, false);
   assert.equal(canTransitionRepairState('cancel', 'confirm').ok, false);
-  console.log('PASS: State transitions');
+  assert.equal(canTransitionRepairState('cancel', 'set_to_quotation').ok, true);
+  assert.equal(canTransitionRepairState('cancel', 'set_to_quotation').nextState, 'quotation');
+  assert.equal(canTransitionRepairState('cancel', 'set_to_draft').ok, true);
+  assert.equal(canTransitionRepairState('cancel', 'set_to_draft').nextState, 'quotation');
+  console.log('PASS: State transitions & draft alias');
 
-  // 2. Warranty pricing checks
+  // 3. Warranty pricing & date/fallback checks
   assert.equal(computeRepairLinePrice(250000, true), 0);
   assert.equal(computeRepairLinePrice(250000, false), 250000);
   assert.equal(computeRepairLinePrice(-5000, false), 0);
-  console.log('PASS: Warranty pricing');
 
-  // 3. add / remove / recycle destinations & non-sellable output status
+  assert.equal(
+    isRepairOrderUnderWarranty({
+      warrantyExpiryDate: '2026-12-31',
+      scheduledDate: '2026-12-28',
+      underWarranty: false,
+    }),
+    true
+  );
+  assert.equal(
+    isRepairOrderUnderWarranty({
+      warrantyExpiryDate: '2026-12-28',
+      scheduledDate: '2026-12-28',
+      underWarranty: false,
+    }),
+    true
+  );
+  assert.equal(
+    isRepairOrderUnderWarranty({
+      warrantyExpiryDate: '2026-12-27',
+      scheduledDate: '2026-12-28',
+      underWarranty: true,
+    }),
+    false
+  );
+  assert.equal(
+    isRepairOrderUnderWarranty({
+      warrantyExpiryDate: '2026-12-28',
+      scheduledDate: null,
+      today: '2026-12-28',
+      underWarranty: false,
+    }),
+    true
+  );
+  assert.equal(
+    isRepairOrderUnderWarranty({
+      warrantyExpiryDate: '2026-12-20',
+      scheduledDate: null,
+      today: '2026-12-28',
+      underWarranty: true,
+    }),
+    false
+  );
+  // Fallback to legacy boolean when warrantyExpiryDate missing
+  assert.equal(
+    isRepairOrderUnderWarranty({ warrantyExpiryDate: null, underWarranty: true }),
+    true
+  );
+  assert.equal(
+    isRepairOrderUnderWarranty({ warrantyExpiryDate: '', underWarranty: false }),
+    false
+  );
+  console.log('PASS: Warranty pricing, expiry date & legacy boolean fallback');
+
+  // 4. Tax calculation (exclusive, inclusive, 0%, warranty) & summary totals
+  const excl = computeRepairLineAmounts({
+    qty: 2,
+    unitPrice: 100000,
+    taxRate: 11,
+    priceInclude: false,
+    underWarranty: false,
+  });
+  assert.equal(excl.priceSubtotal, 200000);
+  assert.equal(excl.priceTax, 22000);
+  assert.equal(excl.priceTotal, 222000);
+
+  const incl = computeRepairLineAmounts({
+    qty: 1,
+    unitPrice: 111000,
+    taxRate: 11,
+    priceInclude: true,
+    underWarranty: false,
+  });
+  assert.equal(incl.priceSubtotal, 100000);
+  assert.equal(incl.priceTax, 11000);
+  assert.equal(incl.priceTotal, 111000);
+
+  const zeroTax = computeRepairLineAmounts({
+    qty: 3,
+    unitPrice: 50000,
+    taxRate: 0,
+    priceInclude: false,
+    underWarranty: false,
+  });
+  assert.equal(zeroTax.priceSubtotal, 150000);
+  assert.equal(zeroTax.priceTax, 0);
+  assert.equal(zeroTax.priceTotal, 150000);
+
+  const warrantyAmt = computeRepairLineAmounts({
+    qty: 2,
+    unitPrice: 100000,
+    taxRate: 11,
+    priceInclude: false,
+    underWarranty: true,
+  });
+  assert.equal(warrantyAmt.priceSubtotal, 0);
+  assert.equal(warrantyAmt.priceTax, 0);
+  assert.equal(warrantyAmt.priceTotal, 0);
+
+  const totals = summarizeRepairTotals(
+    [
+      {
+        lineType: 'add',
+        priceSubtotal: excl.priceSubtotal,
+        priceTax: excl.priceTax,
+        priceTotal: excl.priceTotal,
+      },
+      {
+        lineType: 'remove',
+        priceSubtotal: 99999,
+        priceTax: 9999,
+        priceTotal: 109998,
+      },
+      {
+        lineType: 'recycle',
+        priceSubtotal: 55555,
+        priceTax: 0,
+        priceTotal: 55555,
+      },
+    ],
+    [
+      {
+        priceSubtotal: incl.priceSubtotal,
+        priceTax: incl.priceTax,
+        priceTotal: incl.priceTotal,
+      },
+    ]
+  );
+  assert.deepEqual(totals, {
+    amountUntaxed: 300000,
+    amountTax: 33000,
+    amountTotal: 333000,
+  });
+  console.log('PASS: Tax calculation (exclusive/inclusive/0%/warranty) & summary totals');
+
+  // 5. Invoice method rules (before_repair & after_repair)
+  assert.equal(
+    resolveRepairEndState({
+      invoiceMethod: 'after_repair',
+      underWarranty: false,
+      amountTotal: 333000,
+    }),
+    'to_be_invoiced'
+  );
+  assert.equal(
+    resolveRepairEndState({
+      invoiceMethod: 'none',
+      underWarranty: false,
+      amountTotal: 333000,
+    }),
+    'done'
+  );
+  assert.equal(
+    resolveRepairEndState({
+      invoiceMethod: 'before_repair',
+      underWarranty: false,
+      amountTotal: 333000,
+    }),
+    'done'
+  );
+  assert.equal(
+    resolveRepairEndState({
+      invoiceMethod: 'after_repair',
+      underWarranty: true,
+      amountTotal: 0,
+    }),
+    'done'
+  );
+  assert.equal(
+    resolveRepairEndState({
+      invoiceMethod: 'after_repair',
+      underWarranty: false,
+      amountTotal: 0,
+    }),
+    'done'
+  );
+
+  assert.equal(
+    canConfirmBeforeRepair({
+      invoiceMethod: 'before_repair',
+      underWarranty: false,
+      amountTotal: 100000,
+      hasConfirmedQuotationOrInvoice: false,
+    }).ok,
+    false
+  );
+  assert.equal(
+    canConfirmBeforeRepair({
+      invoiceMethod: 'before_repair',
+      underWarranty: false,
+      amountTotal: 100000,
+      hasConfirmedQuotationOrInvoice: true,
+    }).ok,
+    true
+  );
+  assert.equal(
+    canConfirmBeforeRepair({
+      invoiceMethod: 'before_repair',
+      underWarranty: true,
+      amountTotal: 0,
+      hasConfirmedQuotationOrInvoice: false,
+    }).ok,
+    true
+  );
+  assert.equal(
+    canConfirmBeforeRepair({
+      invoiceMethod: 'before_repair',
+      underWarranty: false,
+      amountTotal: 0,
+      hasConfirmedQuotationOrInvoice: false,
+    }).ok,
+    true
+  );
+  assert.equal(
+    canConfirmBeforeRepair({
+      invoiceMethod: 'after_repair',
+      underWarranty: false,
+      amountTotal: 100000,
+      hasConfirmedQuotationOrInvoice: false,
+    }).ok,
+    true
+  );
+  console.log('PASS: before_repair & after_repair invoice rules');
+
+  // 6. add / remove / recycle destinations & non-sellable output status
   const locs = {
     productDestLocation: 'WH-SHI/FG',
     removedLocation: 'WH-SHI/Repair-Removed',
@@ -54,14 +326,14 @@ function runChecks() {
   assert.equal(isSellableRepairOutputStatus('add'), 'available');
   console.log('PASS: Part line destination & non-sellable quarantine status');
 
-  // 4. Company role guard for physical actions
+  // 7. Company role guard for physical actions
   assert.equal(isPhysicalRepairCompany('manufacturer_maklon'), true);
   assert.equal(isPhysicalRepairCompany('trading'), false);
   assert.equal(isPhysicalRepairCompany(null), false);
   console.log('PASS: Physical repair company role guard');
 
-  // 5. Regression tests for computeSoDeliveryAndInvoiceStatuses (Decision 8)
-  // 5a. Ordinary physical SO (unchanged behavior)
+  // 8. Regression tests for computeSoDeliveryAndInvoiceStatuses
+  // 8a. Ordinary physical SO (unchanged behavior)
   assert.deepEqual(
     computeSoDeliveryAndInvoiceStatuses(
       [{ qtyOrdered: 10, qtyDelivered: 0, qtyInvoiced: 0 }],
@@ -91,7 +363,7 @@ function runChecks() {
     { deliveryStatus: 'full', invoiceStatus: 'invoiced', nextState: 'invoiced' }
   );
 
-  // 5b. Mixed SO: physical product delivered, Repair service NOT yet done -> delivery_status MUST be 'full'
+  // 8b. Mixed SO: physical product delivered, Repair service NOT yet done -> delivery_status MUST be 'full'
   assert.deepEqual(
     computeSoDeliveryAndInvoiceStatuses(
       [
@@ -103,7 +375,7 @@ function runChecks() {
     { deliveryStatus: 'full', invoiceStatus: 'to_invoice', nextState: 'delivered_unlocked' }
   );
 
-  // 5c. Repair-service-only SO: transitions cleanly when RO finishes
+  // 8c. Repair-service-only SO: transitions cleanly when RO finishes
   assert.deepEqual(
     computeSoDeliveryAndInvoiceStatuses(
       [{ qtyOrdered: 1, qtyDelivered: 0, qtyInvoiced: 0, isRepairService: true }],
@@ -118,43 +390,155 @@ function runChecks() {
     ),
     { deliveryStatus: 'full', invoiceStatus: 'to_invoice', nextState: 'delivered_unlocked' }
   );
-  console.log('PASS: SO delivery/invoice status regression tests');
 
-  // 6. Static checks on 028_repair.sql
-  const migration = readText('src/db/migrations/028_repair.sql');
-  assert.match(migration, /CREATE TABLE IF NOT EXISTS repair_orders/i);
-  assert.match(migration, /CREATE TABLE IF NOT EXISTS repair_order_lines/i);
-  assert.match(migration, /CREATE TABLE IF NOT EXISTS repair_messages/i);
-  assert.match(migration, /removed_parts/);
-  assert.match(migration, /recycle/);
-  assert.match(migration, /external_source/);
-  assert.match(migration, /external_id/);
-  assert.match(migration, /ENABLE ROW LEVEL SECURITY/i);
-  assert.match(migration, /app_selected_company_ids/);
-  assert.match(migration, /app_active_company_id/);
-  assert.match(migration, /repair_require_qc/);
-  assert.match(migration, /creates_repair_order/);
-  console.log('PASS: 028_repair.sql static checks (idempotent, RLS, locations, external IDs)');
+  // 8d. Repair-fulfilled SO (after_repair): cannot invoice until qtyDelivered filled at End Repair
+  assert.deepEqual(
+    computeSoDeliveryAndInvoiceStatuses(
+      [
+        {
+          qtyOrdered: 2,
+          qtyDelivered: 0,
+          qtyInvoiced: 0,
+          isRepairFulfilled: true,
+          allowInvoiceBeforeDelivery: false,
+        },
+      ],
+      'confirmed'
+    ),
+    { deliveryStatus: 'nothing', invoiceStatus: 'no', nextState: 'confirmed' }
+  );
+  assert.deepEqual(
+    computeSoDeliveryAndInvoiceStatuses(
+      [
+        {
+          qtyOrdered: 2,
+          qtyDelivered: 2,
+          qtyInvoiced: 0,
+          isRepairFulfilled: true,
+          allowInvoiceBeforeDelivery: false,
+        },
+      ],
+      'confirmed'
+    ),
+    { deliveryStatus: 'full', invoiceStatus: 'to_invoice', nextState: 'delivered_unlocked' }
+  );
 
-  // 7. Static checks on repair router (single stock deduction at done, no journals, RBAC)
+  // 8e. Repair-fulfilled SO (before_repair): MUST allow invoice before delivery
+  assert.deepEqual(
+    computeSoDeliveryAndInvoiceStatuses(
+      [
+        {
+          qtyOrdered: 2,
+          qtyDelivered: 0,
+          qtyInvoiced: 0,
+          isRepairFulfilled: true,
+          allowInvoiceBeforeDelivery: true,
+        },
+      ],
+      'confirmed'
+    ),
+    { deliveryStatus: 'nothing', invoiceStatus: 'to_invoice', nextState: 'confirmed' }
+  );
+  assert.deepEqual(
+    computeSoDeliveryAndInvoiceStatuses(
+      [
+        {
+          qtyOrdered: 2,
+          qtyDelivered: 0,
+          qtyInvoiced: 2,
+          isRepairFulfilled: true,
+          allowInvoiceBeforeDelivery: true,
+        },
+      ],
+      'confirmed'
+    ),
+    { deliveryStatus: 'nothing', invoiceStatus: 'invoiced', nextState: 'invoiced_unlocked' }
+  );
+  assert.deepEqual(
+    computeSoDeliveryAndInvoiceStatuses(
+      [
+        {
+          qtyOrdered: 2,
+          qtyDelivered: 0,
+          qtyInvoiced: 2,
+          isRepairFulfilled: true,
+          allowInvoiceBeforeDelivery: true,
+        },
+      ],
+      'locked'
+    ),
+    { deliveryStatus: 'nothing', invoiceStatus: 'invoiced', nextState: 'invoiced' }
+  );
+  console.log('PASS: SO delivery/invoice status regression tests (physical, mixed, after_repair, before_repair)');
+
+  // 9. Static checks on 028_repair.sql & 029_repair_odoo_parity.sql
+  const migration028 = readText('src/db/migrations/028_repair.sql');
+  assert.match(migration028, /CREATE TABLE IF NOT EXISTS repair_orders/i);
+  assert.match(migration028, /CREATE TABLE IF NOT EXISTS repair_order_lines/i);
+  assert.match(migration028, /CREATE TABLE IF NOT EXISTS repair_messages/i);
+  assert.match(migration028, /removed_parts/);
+  assert.match(migration028, /recycle/);
+  assert.match(migration028, /external_source/);
+  assert.match(migration028, /external_id/);
+  assert.match(migration028, /ENABLE ROW LEVEL SECURITY/i);
+  assert.match(migration028, /app_selected_company_ids/);
+  assert.match(migration028, /app_active_company_id/);
+  assert.match(migration028, /repair_require_qc/);
+  assert.match(migration028, /creates_repair_order/);
+
+  const migration029 = readText('src/db/migrations/029_repair_odoo_parity.sql');
+  assert.match(migration029, /CREATE TABLE IF NOT EXISTS pricelists/i);
+  assert.match(migration029, /CREATE TABLE IF NOT EXISTS repair_order_operations/i);
+  assert.match(migration029, /SET\s+state\s*=\s*'quotation'\s+WHERE\s+state\s*=\s*'draft'/i);
+  assert.match(migration029, /to_be_invoiced/);
+  assert.match(migration029, /external_source/);
+  assert.match(migration029, /external_id/);
+  assert.match(migration029, /ENABLE ROW LEVEL SECURITY/i);
+  assert.match(migration029, /source_repair_order_id/);
+  assert.match(migration029, /'RO'/);
+  console.log('PASS: 028_repair.sql & 029_repair_odoo_parity.sql static checks');
+
+  // 10. Static checks on repair router (single stock deduction at done, no journals, RBAC, new routes)
   const routerCode = readText('src/server/repair.ts');
   assert.doesNotMatch(routerCode, /createAndPostJournalEntryInTx/);
   assert.doesNotMatch(routerCode, /insert\(journalEntries\)/);
   assert.match(routerCode, /requirePhysicalRepairCompany/);
   assert.match(routerCode, /quotationAlreadyExists/);
+  assert.match(routerCode, /onlyQuotationDeletable/);
+  assert.match(routerCode, /cannotDeleteWithDocs/);
+  assert.match(routerCode, /beforeRepairRequiresInvoice/);
   assert.match(routerCode, /syncSalesOrderDeliveryAndInvoiceStatuses/);
   assert.match(routerCode, /qcStage:\s*'repair_final'/);
   assert.match(routerCode, /sourceDocType:\s*'repair_order'/);
-  console.log('PASS: src/server/repair.ts static checks (no journals, atomic end, QC hook, RBAC)');
+  assert.match(routerCode, /rep\.msg\.inventoryMove/);
+  assert.match(routerCode, /rep\.msg\.invoiceCreated/);
+  assert.match(routerCode, /importRepairOrderHistoricalInTx/);
+  assert.match(routerCode, /bumpCompanySequenceAtLeastInTx/);
+  assert.match(routerCode, /\/pricelists/);
+  assert.match(routerCode, /\/operations/);
+  assert.match(routerCode, /\/create-invoice/);
+  assert.match(routerCode, /\/set-to-quotation/);
+  assert.match(routerCode, /\/set-to-draft/);
+  console.log('PASS: src/server/repair.ts static checks');
 
-  // 8. Check createApp.ts mounts /api/repair
+  // 11. Static checks on src/db/erp.ts & src/db/step6.ts hooks
+  const erpCode = readText('src/db/erp.ts');
+  assert.match(erpCode, /getNextCompanySequence\([^)]*'RO'/);
+  assert.match(erpCode, /state:\s*'quotation'/);
+
+  const step6Code = readText('src/db/step6.ts');
+  assert.match(step6Code, /repair_invoiced_done/);
+  assert.match(step6Code, /sourceRepairOrderId/);
+  console.log('PASS: src/db/erp.ts & src/db/step6.ts hooks');
+
+  // 12. Check createApp.ts mounts /api/repair
   const appCode = readText('src/server/createApp.ts');
   assert.match(appCode, /app\.use\('\/api\/repair',\s*createRepairRouter\(\)\)/);
   console.log('PASS: createApp.ts mounts /api/repair');
 
-  // 9. Check ERROR_CODES and i18n coverage for Repair keys
+  // 13. Check ERROR_CODES and i18n coverage for Repair keys
   const repairErrCodes = ERROR_CODES.filter((c) => c.startsWith('err.repair.'));
-  assert.ok(repairErrCodes.length >= 20, `Expected >= 20 err.repair.* codes, got ${repairErrCodes.length}`);
+  assert.ok(repairErrCodes.length >= 30, `Expected >= 30 err.repair.* codes, got ${repairErrCodes.length}`);
   const i18n = readText('src/lib/i18n.tsx');
   for (const code of repairErrCodes) {
     assert.ok(i18n.includes(`'${code}':`), `Missing i18n key for ${code}`);
@@ -166,13 +550,15 @@ function runChecks() {
     'rep.msg.updated',
     'rep.msg.stateChanged',
     'rep.msg.quotationCreated',
+    'rep.msg.invoiceCreated',
+    'rep.msg.inventoryMove',
     'rep.msg.qcCreated',
   ]) {
     assert.ok(i18n.includes(`'${msgKey}':`), `Missing i18n key for ${msgKey}`);
   }
-  console.log(`PASS: ${repairErrCodes.length} err.repair.* codes and 7 rep.msg.* keys present in i18n.tsx`);
+  console.log(`PASS: ${repairErrCodes.length} err.repair.* codes and 9 rep.msg.* keys present in i18n.tsx`);
 
-  // 10. Check docs/repair-audit.md documents deferred warranty cost
+  // 14. Check docs/repair-audit.md documents deferred warranty cost
   const auditDoc = readText('docs/repair-audit.md');
   assert.match(auditDoc, /biaya garansi/i);
   console.log('PASS: docs/repair-audit.md documents deferred warranty cost');

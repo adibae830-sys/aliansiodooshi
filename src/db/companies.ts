@@ -1390,6 +1390,81 @@ export async function upsertUserCompanyAccess(
   return listUserCompanyMatrix(workspaceOwnerId);
 }
 
+export function getDefaultCompanySequenceSpec(
+  companyCode: string,
+  docType: string
+): { prefix: string; padding: number } {
+  if (docType === 'RO') {
+    return { prefix: 'RO', padding: 5 };
+  }
+  if (docType === 'DO_INT') {
+    return { prefix: `${companyCode}/DO-INT`, padding: 4 };
+  }
+  if (docType === 'DO_CUST') {
+    return { prefix: `${companyCode}/DO`, padding: 4 };
+  }
+  return { prefix: `${companyCode}/${docType}`, padding: 4 };
+}
+
+export function formatCompanySequenceNumber(
+  prefix: string,
+  fiscalYear: number,
+  seqNumber: number,
+  padding: number
+): string {
+  return `${prefix}/${fiscalYear}/${String(Math.max(1, seqNumber)).padStart(padding, '0')}`;
+}
+
+export async function bumpCompanySequenceAtLeastInTx(
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  companyId: number,
+  docType: string,
+  fiscalYear: number,
+  minNextNumber: number
+): Promise<void> {
+  const safeMin = Math.max(1, Math.floor(minNextNumber));
+  const [companyRow] = await txOrDb
+    .select({ code: companies.code })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .limit(1);
+  const { prefix, padding } = getDefaultCompanySequenceSpec(companyRow?.code || 'SHI', docType);
+
+  const [existing] = await txOrDb
+    .select()
+    .from(companySequences)
+    .where(
+      and(
+        eq(companySequences.companyId, companyId),
+        eq(companySequences.docType, docType),
+        eq(companySequences.fiscalYear, fiscalYear)
+      )
+    )
+    .limit(1);
+
+  if (!existing) {
+    await txOrDb.insert(companySequences).values({
+      companyId,
+      docType,
+      prefix,
+      fiscalYear,
+      nextNumber: safeMin,
+      padding,
+    });
+    return;
+  }
+
+  if ((existing.nextNumber ?? 1) < safeMin) {
+    await txOrDb
+      .update(companySequences)
+      .set({
+        nextNumber: safeMin,
+        updatedAt: new Date(),
+      })
+      .where(eq(companySequences.id, existing.id));
+  }
+}
+
 export async function getNextCompanySequence(
   txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
   companyId: number,
@@ -1403,12 +1478,10 @@ export async function getNextCompanySequence(
     .limit(1);
 
   const companyCode = companyRow?.code || 'SHI';
-  const defaultPrefix =
-    docType === 'DO_INT'
-      ? `${companyCode}/DO-INT`
-      : docType === 'DO_CUST'
-        ? `${companyCode}/DO`
-        : `${companyCode}/${docType}`;
+  const { prefix: defaultPrefix, padding: defaultPadding } = getDefaultCompanySequenceSpec(
+    companyCode,
+    docType
+  );
 
   let [existing] = await txOrDb
     .select()
@@ -1461,12 +1534,11 @@ export async function getNextCompanySequence(
         prefix: defaultPrefix,
         fiscalYear,
         nextNumber: 2,
-        padding: 4,
+        padding: defaultPadding,
       })
       .returning();
 
-    const seqNum = String(1).padStart(inserted.padding, '0');
-    return `${inserted.prefix}/${fiscalYear}/${seqNum}`;
+    return formatCompanySequenceNumber(inserted.prefix, fiscalYear, 1, inserted.padding);
   }
 
   const [updated] = await txOrDb
@@ -1479,7 +1551,7 @@ export async function getNextCompanySequence(
     .returning();
 
   const usedNum = Math.max(1, (updated.nextNumber ?? 2) - 1);
-  return `${updated.prefix}/${fiscalYear}/${String(usedNum).padStart(updated.padding, '0')}`;
+  return formatCompanySequenceNumber(updated.prefix, fiscalYear, usedNum, updated.padding);
 }
 
 export async function listCompanySequences(companyId: number) {

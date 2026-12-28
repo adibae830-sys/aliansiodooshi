@@ -5416,10 +5416,28 @@ async function upsertUserCompanyAccess(adminUser, targetUserId, assignments) {
   });
   return listUserCompanyMatrix(workspaceOwnerId);
 }
+function getDefaultCompanySequenceSpec(companyCode, docType) {
+  if (docType === "RO") {
+    return { prefix: "RO", padding: 5 };
+  }
+  if (docType === "DO_INT") {
+    return { prefix: `${companyCode}/DO-INT`, padding: 4 };
+  }
+  if (docType === "DO_CUST") {
+    return { prefix: `${companyCode}/DO`, padding: 4 };
+  }
+  return { prefix: `${companyCode}/${docType}`, padding: 4 };
+}
+function formatCompanySequenceNumber(prefix, fiscalYear, seqNumber, padding) {
+  return `${prefix}/${fiscalYear}/${String(Math.max(1, seqNumber)).padStart(padding, "0")}`;
+}
 async function getNextCompanySequence(txOrDb, companyId, docType, fiscalYear = (/* @__PURE__ */ new Date()).getFullYear()) {
   const [companyRow] = await txOrDb.select({ code: companies.code }).from(companies).where((0, import_drizzle_orm4.eq)(companies.id, companyId)).limit(1);
   const companyCode = companyRow?.code || "SHI";
-  const defaultPrefix = docType === "DO_INT" ? `${companyCode}/DO-INT` : docType === "DO_CUST" ? `${companyCode}/DO` : `${companyCode}/${docType}`;
+  const { prefix: defaultPrefix, padding: defaultPadding } = getDefaultCompanySequenceSpec(
+    companyCode,
+    docType
+  );
   let [existing] = await txOrDb.select().from(companySequences).where(
     (0, import_drizzle_orm4.and)(
       (0, import_drizzle_orm4.eq)(companySequences.companyId, companyId),
@@ -5452,17 +5470,16 @@ async function getNextCompanySequence(txOrDb, companyId, docType, fiscalYear = (
       prefix: defaultPrefix,
       fiscalYear,
       nextNumber: 2,
-      padding: 4
+      padding: defaultPadding
     }).returning();
-    const seqNum = String(1).padStart(inserted.padding, "0");
-    return `${inserted.prefix}/${fiscalYear}/${seqNum}`;
+    return formatCompanySequenceNumber(inserted.prefix, fiscalYear, 1, inserted.padding);
   }
   const [updated] = await txOrDb.update(companySequences).set({
     nextNumber: import_drizzle_orm4.sql`${companySequences.nextNumber} + 1`,
     updatedAt: /* @__PURE__ */ new Date()
   }).where((0, import_drizzle_orm4.eq)(companySequences.id, existing.id)).returning();
   const usedNum = Math.max(1, (updated.nextNumber ?? 2) - 1);
-  return `${updated.prefix}/${fiscalYear}/${String(usedNum).padStart(updated.padding, "0")}`;
+  return formatCompanySequenceNumber(updated.prefix, fiscalYear, usedNum, updated.padding);
 }
 async function listCompanySequences(companyId) {
   if (!isMultiCompanySchemaReady()) return [];
@@ -8207,15 +8224,16 @@ async function ensureSoProductLines(tx, so) {
   return [inserted];
 }
 function computeSoDeliveryAndInvoiceStatuses(lines, currentState) {
-  const physicalLines = lines.filter((l) => !l.isRepairService);
-  const deliveryBasisLines = physicalLines.length > 0 ? physicalLines : lines;
+  const regularPhysicalLines = lines.filter((l) => !l.isRepairService && !l.isRepairFulfilled);
+  const deliveryBasisLines = regularPhysicalLines.length > 0 ? regularPhysicalLines : lines;
   const totalOrderedDelivery = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
   const totalDelivered = deliveryBasisLines.reduce((s, l) => s + Number(l.qtyDelivered || 0), 0);
   const totalOrderedInvoice = lines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0);
   const totalInvoiced = lines.reduce((s, l) => s + Number(l.qtyInvoiced || 0), 0);
   const deliveryStatus = totalDelivered <= 1e-3 ? "nothing" : totalDelivered >= totalOrderedDelivery - 1e-3 ? "full" : "partial";
-  const hasRepairServiceOnly = physicalLines.length === 0 && lines.length > 0;
-  const invoiceStatus = !hasRepairServiceOnly && totalDelivered <= 1e-3 && totalInvoiced <= 1e-3 ? "no" : totalInvoiced <= 1e-3 ? hasRepairServiceOnly && totalDelivered <= 1e-3 ? "no" : "to_invoice" : totalInvoiced >= totalOrderedInvoice - 1e-3 ? "invoiced" : "partial";
+  const hasRepairOnly = regularPhysicalLines.length === 0 && lines.length > 0;
+  const allowInvoiceBeforeDelivery = lines.some((l) => Boolean(l.allowInvoiceBeforeDelivery));
+  const invoiceStatus = totalInvoiced >= totalOrderedInvoice - 1e-3 && totalOrderedInvoice > 1e-3 ? "invoiced" : totalInvoiced > 1e-3 ? "partial" : allowInvoiceBeforeDelivery ? "to_invoice" : !hasRepairOnly && totalDelivered <= 1e-3 ? "no" : hasRepairOnly && totalDelivered <= 1e-3 ? "no" : "to_invoice";
   let nextState = currentState;
   const isLocked = LOCKED_SO_STATES.has(currentState);
   if (invoiceStatus === "invoiced") {
@@ -8232,7 +8250,8 @@ async function syncSalesOrderDeliveryAndInvoiceStatuses(tx, soId) {
     qtyOrdered: salesOrderLines.qtyOrdered,
     qtyDelivered: salesOrderLines.qtyDelivered,
     qtyInvoiced: salesOrderLines.qtyInvoiced,
-    productId: salesOrderLines.productId
+    productId: salesOrderLines.productId,
+    sourceRepairOrderId: salesOrderLines.sourceRepairOrderId
   }).from(salesOrderLines).where((0, import_drizzle_orm12.and)((0, import_drizzle_orm12.eq)(salesOrderLines.salesOrderId, soId), (0, import_drizzle_orm12.eq)(salesOrderLines.lineType, "product")));
   if (rawLines.length === 0) return;
   const prodIds = Array.from(
@@ -8251,13 +8270,35 @@ async function syncSalesOrderDeliveryAndInvoiceStatuses(tx, soId) {
       }
     }
   }
+  const repairOrderIds = Array.from(
+    new Set(
+      [
+        so.sourceRepairOrderId,
+        ...rawLines.map((l) => l.sourceRepairOrderId)
+      ].filter((id) => typeof id === "number" && id > 0)
+    )
+  );
+  const beforeRepairRoIds = /* @__PURE__ */ new Set();
+  if (repairOrderIds.length > 0) {
+    const roRows = await tx.select({ id: repairOrders.id, invoiceMethod: repairOrders.invoiceMethod }).from(repairOrders).where((0, import_drizzle_orm12.inArray)(repairOrders.id, repairOrderIds));
+    for (const ro of roRows) {
+      if (ro.invoiceMethod === "before_repair") {
+        beforeRepairRoIds.add(ro.id);
+      }
+    }
+  }
   const { deliveryStatus, invoiceStatus, nextState } = computeSoDeliveryAndInvoiceStatuses(
-    rawLines.map((l) => ({
-      qtyOrdered: l.qtyOrdered,
-      qtyDelivered: l.qtyDelivered,
-      qtyInvoiced: l.qtyInvoiced,
-      isRepairService: l.productId ? repairServiceProdIds.has(l.productId) : false
-    })),
+    rawLines.map((l) => {
+      const linkedRoId = l.sourceRepairOrderId ?? so.sourceRepairOrderId ?? null;
+      return {
+        qtyOrdered: l.qtyOrdered,
+        qtyDelivered: l.qtyDelivered,
+        qtyInvoiced: l.qtyInvoiced,
+        isRepairService: l.productId ? repairServiceProdIds.has(l.productId) : false,
+        isRepairFulfilled: linkedRoId !== null,
+        allowInvoiceBeforeDelivery: linkedRoId !== null && beforeRepairRoIds.has(linkedRoId)
+      };
+    }),
     so.state
   );
   await tx.update(salesOrders).set({
@@ -8326,6 +8367,7 @@ async function recomputeSoDeliveredAndSyncStatus(tx, soId) {
     }
     const finalByLineId = allocateQtyAcrossSoLines(soLines, qtyByLineId, qtyByProductUnmatched);
     for (const sl of soLines) {
+      if (sl.sourceRepairOrderId || so.sourceRepairOrderId) continue;
       const nextDelivered = roundQty(finalByLineId.get(sl.id) || 0);
       await tx.update(salesOrderLines).set({ qtyDelivered: nextDelivered.toFixed(2) }).where((0, import_drizzle_orm12.eq)(salesOrderLines.id, sl.id));
     }
@@ -8476,7 +8518,7 @@ async function listFgReadyToShip(userId, ctx) {
     arr.push(line);
     linesBySo.set(line.salesOrderId, arr);
   }
-  const readyOrders = soRows.map((so) => {
+  const readyOrders = soRows.filter((so) => !so.sourceRepairOrderId).map((so) => {
     const lines = linesBySo.get(so.id) || [];
     const totalOrdered = lines.length > 0 ? lines.reduce((s, l) => s + Number(l.qtyOrdered || 0), 0) : Number(so.qtyOrdered || 0);
     const totalInstructed = lines.reduce((s, l) => s + Number(l.qtyInstructed || 0), 0);
@@ -8517,6 +8559,9 @@ async function createDeliveryInstruction(userId, input, ctx) {
       )
     ).for("update");
     if (!so) throw new Error("Sales Order SHI tidak ditemukan.");
+    if (so.sourceRepairOrderId) {
+      throw new Error(`SO ${so.orderNumber} berasal dari Repair Order dan tidak membuat Delivery Instruction / DO gudang.`);
+    }
     if (so.state === "draft" || so.state === "cancelled") {
       throw new Error(`SO ${so.orderNumber} harus dikonfirmasi terlebih dahulu sebelum membuat Delivery Instruction.`);
     }
@@ -9950,6 +9995,40 @@ async function postStep6Invoice(userId, invoiceId, ctx) {
     }).where((0, import_drizzle_orm12.eq)(invoices.id, inv.id)).returning();
     if (posted.salesOrderId) {
       await recomputeSoInvoicedAndSyncStatus(tx, posted.salesOrderId);
+      const waitingRos = await tx.select().from(repairOrders).where(
+        (0, import_drizzle_orm12.and)(
+          (0, import_drizzle_orm12.eq)(repairOrders.quotationSoId, posted.salesOrderId),
+          (0, import_drizzle_orm12.eq)(repairOrders.state, "to_be_invoiced")
+        )
+      ).for("update");
+      for (const ro of waitingRos) {
+        await tx.update(repairOrders).set({
+          state: "done",
+          completedAt: ro.completedAt ?? /* @__PURE__ */ new Date(),
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where((0, import_drizzle_orm12.eq)(repairOrders.id, ro.id));
+        await tx.insert(repairMessages).values({
+          companyId: ro.companyId,
+          repairOrderId: ro.id,
+          userId: ctx.actorUserId ?? userId,
+          type: "tracking",
+          body: "",
+          trackingJson: JSON.stringify({
+            code: "rep.msg.stateChanged",
+            from: "to_be_invoiced",
+            to: "done",
+            ref: ro.repairNumber
+          })
+        });
+        await writeAuditLog(tx, {
+          companyId: ro.companyId,
+          userId: ctx.actorUserId ?? userId,
+          action: "repair_invoiced_done",
+          entityType: "repair_order",
+          entityId: ro.id,
+          summary: `Repair Order ${ro.repairNumber} otomatis selesai setelah Invoice ${posted.invoiceNumber} diposting.`
+        });
+      }
     }
     const journalResult = await generateJournalForInvoiceInTx(tx, userId, posted.id, ctx);
     const finalPosted = journalResult?.invoice ?? posted;
@@ -19981,7 +20060,7 @@ async function confirmSalesOrder(userId, soId, ctx) {
               const repairNumber = await getNextCompanySequence(
                 tx,
                 effectiveCoId,
-                "REP",
+                "RO",
                 fiscalYear
               );
               const qtyVal = Math.max(1, Number(sl.qtyOrdered || 1));
@@ -19989,9 +20068,11 @@ async function confirmSalesOrder(userId, soId, ctx) {
                 companyId: effectiveCoId,
                 ownerCompanyId: effectiveCoId,
                 repairNumber,
-                state: "draft",
+                description: sl.description || null,
+                state: "quotation",
                 priority: "normal",
                 underWarranty: false,
+                invoiceMethod: "none",
                 partnerId: updatedSo.clientId,
                 productId: sl.productId,
                 qty: qtyVal.toFixed(3),
@@ -28033,28 +28114,140 @@ async function splitManufacturingOrder(userId, moId, input, ctx) {
 
 // src/server/repair.ts
 init_step6();
-var REPAIR_STATES = ["draft", "confirmed", "under_repair", "done", "cancel"];
+var REPAIR_STATES = [
+  "quotation",
+  "confirmed",
+  "under_repair",
+  "to_be_invoiced",
+  "done",
+  "cancel"
+];
 var REPAIR_LINE_TYPES = ["add", "remove", "recycle"];
+var REPAIR_INVOICE_METHODS = ["none", "before_repair", "after_repair"];
+function normalizeRepairStateInput(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (s === "draft") return "quotation";
+  return s;
+}
 var REPAIR_STATE_TRANSITIONS = {
-  confirm: { from: ["draft"], to: "confirmed" },
+  confirm: { from: ["quotation"], to: "confirmed" },
   start: { from: ["confirmed"], to: "under_repair" },
   end: { from: ["under_repair"], to: "done" },
-  cancel: { from: ["draft", "confirmed", "under_repair"], to: "cancel" },
-  set_to_draft: { from: ["cancel"], to: "draft" }
+  invoice: { from: ["to_be_invoiced"], to: "done" },
+  cancel: { from: ["quotation", "confirmed", "under_repair", "to_be_invoiced"], to: "cancel" },
+  set_to_quotation: { from: ["cancel"], to: "quotation" },
+  set_to_draft: { from: ["cancel"], to: "quotation" }
 };
 function canTransitionRepairState(from, action) {
   const rule = REPAIR_STATE_TRANSITIONS[action];
   if (!rule) return { ok: false };
-  if (rule.from.includes(from)) {
+  const normalized = normalizeRepairStateInput(from);
+  if (rule.from.includes(normalized)) {
     return { ok: true, nextState: rule.to };
   }
   return { ok: false };
 }
-function computeRepairLinePrice(unitPrice, underWarranty) {
-  if (underWarranty) return 0;
-  const num2 = Number(unitPrice ?? 0);
-  if (!Number.isFinite(num2) || num2 < 0) return 0;
-  return Math.round(num2);
+function round2(n) {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+}
+function todayDate5() {
+  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+function isIsoDate(raw) {
+  return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+}
+function isRepairOrderUnderWarranty(input) {
+  const expiry = typeof input.warrantyExpiryDate === "string" ? input.warrantyExpiryDate.trim() : "";
+  if (expiry && /^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
+    const refDate = typeof input.scheduledDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.scheduledDate.trim()) ? input.scheduledDate.trim() : input.today || todayDate5();
+    return expiry >= refDate;
+  }
+  return Boolean(input.underWarranty);
+}
+function computeRepairLineAmounts(params) {
+  const qty = Number.isFinite(params.qty) && params.qty > 0 ? params.qty : 0;
+  const rawRate = Number(params.taxRate ?? 0);
+  const taxRate = Number.isFinite(rawRate) && rawRate > 0 ? round2(rawRate) : 0;
+  const priceInclude = Boolean(params.priceInclude);
+  if (params.underWarranty) {
+    return {
+      unitPrice: 0,
+      taxRate,
+      priceInclude,
+      priceSubtotal: 0,
+      priceTax: 0,
+      priceTotal: 0
+    };
+  }
+  const safePrice = Number.isFinite(Number(params.unitPrice ?? 0)) && Number(params.unitPrice ?? 0) >= 0 ? round2(Number(params.unitPrice ?? 0)) : 0;
+  const grossOrNet = round2(qty * safePrice);
+  if (taxRate <= 0) {
+    return {
+      unitPrice: safePrice,
+      taxRate: 0,
+      priceInclude,
+      priceSubtotal: grossOrNet,
+      priceTax: 0,
+      priceTotal: grossOrNet
+    };
+  }
+  if (priceInclude) {
+    const subtotal = round2(grossOrNet / (1 + taxRate / 100));
+    const tax2 = round2(grossOrNet - subtotal);
+    return {
+      unitPrice: safePrice,
+      taxRate,
+      priceInclude: true,
+      priceSubtotal: subtotal,
+      priceTax: tax2,
+      priceTotal: grossOrNet
+    };
+  }
+  const tax = round2(grossOrNet * taxRate / 100);
+  const total = round2(grossOrNet + tax);
+  return {
+    unitPrice: safePrice,
+    taxRate,
+    priceInclude: false,
+    priceSubtotal: grossOrNet,
+    priceTax: tax,
+    priceTotal: total
+  };
+}
+function summarizeRepairTotals(partLines, operationLines) {
+  let amountUntaxed = 0;
+  let amountTax = 0;
+  let amountTotal = 0;
+  for (const p of partLines) {
+    if (p.lineType !== "add") continue;
+    amountUntaxed += Number(p.priceSubtotal || 0);
+    amountTax += Number(p.priceTax || 0);
+    amountTotal += Number(p.priceTotal || 0);
+  }
+  for (const op of operationLines) {
+    amountUntaxed += Number(op.priceSubtotal || 0);
+    amountTax += Number(op.priceTax || 0);
+    amountTotal += Number(op.priceTotal || 0);
+  }
+  return {
+    amountUntaxed: round2(amountUntaxed),
+    amountTax: round2(amountTax),
+    amountTotal: round2(amountTotal)
+  };
+}
+function resolveRepairEndState(params) {
+  if (params.underWarranty || Number(params.amountTotal || 0) <= 1e-3) {
+    return "done";
+  }
+  if (params.invoiceMethod === "after_repair") {
+    return "to_be_invoiced";
+  }
+  return "done";
+}
+function canConfirmBeforeRepair(params) {
+  if (params.invoiceMethod !== "before_repair") return { ok: true };
+  if (params.underWarranty || Number(params.amountTotal || 0) <= 1e-3) return { ok: true };
+  return { ok: Boolean(params.hasConfirmedQuotationOrInvoice) };
 }
 function resolveRepairLineDestination(lineType, headerLocations) {
   if (lineType === "remove") return headerLocations.removedLocation;
@@ -28076,14 +28269,23 @@ function parsePositiveDecimal(raw) {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
-function todayDate5() {
-  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-}
 function addDays(dateStr, days) {
   const d = /* @__PURE__ */ new Date(`${dateStr}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return todayDate5();
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+function cleanOptionalText(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+function normalizeInvoiceMethod(raw) {
+  const v = typeof raw === "string" ? raw.trim() : "";
+  if (REPAIR_INVOICE_METHODS.includes(v)) {
+    return v;
+  }
+  return "none";
 }
 function requirePhysicalRepairCompany(req, res, next) {
   if (!isPhysicalRepairCompany(req.activeCompany?.companyRole)) {
@@ -28142,7 +28344,42 @@ async function resolveLocationId(tx, companyId, locationCode) {
   ).limit(1);
   return loc ?? null;
 }
-async function validateAndNormalizeLines(tx, companyId, rawLines, underWarranty, headerLocations) {
+async function loadSalesTaxMap(tx, companyId, taxIds) {
+  const uniqueIds = Array.from(new Set(taxIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (uniqueIds.length === 0) return /* @__PURE__ */ new Map();
+  const rows = await tx.select({
+    id: taxConfigurations.id,
+    rate: taxConfigurations.rate,
+    priceInclude: taxConfigurations.priceInclude
+  }).from(taxConfigurations).where(
+    (0, import_drizzle_orm14.and)(
+      (0, import_drizzle_orm14.eq)(taxConfigurations.companyId, companyId),
+      (0, import_drizzle_orm14.eq)(taxConfigurations.taxScope, "sales"),
+      (0, import_drizzle_orm14.inArray)(taxConfigurations.id, uniqueIds)
+    )
+  );
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      { id: r.id, rate: Number(r.rate || 0), priceInclude: Boolean(r.priceInclude) }
+    ])
+  );
+}
+async function validatePricelistInCompany(tx, companyId, rawPricelistId) {
+  if (rawPricelistId === null || rawPricelistId === void 0 || rawPricelistId === "") {
+    return null;
+  }
+  const parsed = parsePositiveInt2(rawPricelistId);
+  if (!parsed) {
+    throw appError("err.repair.pricelistNotFound", void 0, "Pricelist tidak ditemukan pada perusahaan aktif.", { status: 400 });
+  }
+  const [pl] = await tx.select({ id: pricelists.id }).from(pricelists).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(pricelists.id, parsed), (0, import_drizzle_orm14.eq)(pricelists.companyId, companyId))).limit(1);
+  if (!pl) {
+    throw appError("err.repair.pricelistNotFound", void 0, "Pricelist tidak ditemukan pada perusahaan aktif.", { status: 400 });
+  }
+  return pl.id;
+}
+async function validateAndNormalizeLines(tx, companyId, rawLines, effectiveWarranty, headerLocations) {
   if (!Array.isArray(rawLines) || rawLines.length === 0) return [];
   const productIds = Array.from(
     new Set(
@@ -28154,11 +28391,22 @@ async function validateAndNormalizeLines(tx, companyId, rawLines, underWarranty,
   }
   const prodRows = await tx.select({
     id: products.id,
+    name: products.name,
     uom: products.uom,
     unitCost: products.unitCost,
-    salePrice: products.salePrice
+    salePrice: products.salePrice,
+    defaultSalesTaxId: products.defaultSalesTaxId
   }).from(products).where((0, import_drizzle_orm14.inArray)(products.id, productIds));
   const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+  const requestedTaxIds = [];
+  for (const raw of rawLines) {
+    const obj = raw ?? {};
+    const explicitTaxId = parsePositiveInt2(obj.taxId);
+    const prod = prodMap.get(parsePositiveInt2(obj.productId) ?? -1);
+    const candidateTaxId = obj.taxId === void 0 ? prod?.defaultSalesTaxId ?? null : explicitTaxId;
+    if (candidateTaxId) requestedTaxIds.push(candidateTaxId);
+  }
+  const taxMap = await loadSalesTaxMap(tx, companyId, requestedTaxIds);
   const normalized = [];
   for (const raw of rawLines) {
     const obj = raw ?? {};
@@ -28185,14 +28433,50 @@ async function validateAndNormalizeLines(tx, companyId, rawLines, underWarranty,
         throw appError("err.repair.lotNotFound", void 0, "Lot stok tidak ditemukan atau tidak sesuai produk.", { status: 400 });
       }
     }
+    let taxId = null;
+    let taxRate = 0;
+    let taxPriceInclude = false;
+    if (obj.taxId !== null && obj.taxId !== "") {
+      const resolvedTaxId = obj.taxId === void 0 ? prod.defaultSalesTaxId ?? null : parsePositiveInt2(obj.taxId);
+      if (obj.taxId !== void 0 && !resolvedTaxId) {
+        throw appError("err.repair.taxNotFound", void 0, "Konfigurasi pajak penjualan tidak ditemukan.", { status: 400 });
+      }
+      if (resolvedTaxId) {
+        const foundTax = taxMap.get(resolvedTaxId);
+        if (!foundTax && obj.taxId !== void 0) {
+          throw appError("err.repair.taxNotFound", void 0, "Konfigurasi pajak penjualan tidak ditemukan.", { status: 400 });
+        }
+        if (foundTax) {
+          taxId = foundTax.id;
+          taxRate = foundTax.rate;
+          taxPriceInclude = foundTax.priceInclude;
+        }
+      }
+    }
     const srcLocation = typeof obj.srcLocation === "string" && obj.srcLocation.trim() ? obj.srcLocation.trim() : headerLocations.partsSrcLocation;
     const destLocation = typeof obj.destLocation === "string" && obj.destLocation.trim() ? obj.destLocation.trim() : resolveRepairLineDestination(lineType, headerLocations);
     const rawLotNo = typeof obj.lotNumber === "string" ? obj.lotNumber.trim() : "";
     const lotNumber = rawLotNo ? validateBatchLotFormat(rawLotNo, { required: false, label: "Nomor Lot" }) : null;
     const rawExpiry = typeof obj.expiryDate === "string" ? obj.expiryDate.trim() : "";
+    const rawPrice = obj.unitPrice !== void 0 ? Number(obj.unitPrice) : Number(prod.salePrice ?? 0);
+    const amounts = lineType === "add" ? computeRepairLineAmounts({
+      qty: qtyDemand,
+      unitPrice: rawPrice,
+      taxRate,
+      priceInclude: taxPriceInclude,
+      underWarranty: effectiveWarranty
+    }) : {
+      unitPrice: 0,
+      taxRate: 0,
+      priceInclude: false,
+      priceSubtotal: 0,
+      priceTax: 0,
+      priceTotal: 0
+    };
     normalized.push({
       lineType,
       productId,
+      description: cleanOptionalText(obj.description) ?? prod.name ?? null,
       lotId,
       lotNumber,
       expiryDate: rawExpiry || null,
@@ -28201,11 +28485,302 @@ async function validateAndNormalizeLines(tx, companyId, rawLines, underWarranty,
       srcLocation,
       destLocation,
       unitCost: Math.max(0, Math.round(Number(obj.unitCost ?? prod.unitCost ?? 0))),
-      unitPrice: computeRepairLinePrice(Number(obj.unitPrice ?? prod.salePrice ?? 0), underWarranty),
-      notes: typeof obj.notes === "string" && obj.notes.trim() ? obj.notes.trim() : null
+      unitPrice: Math.round(amounts.unitPrice),
+      taxId: lineType === "add" ? taxId : null,
+      taxRate: amounts.taxRate,
+      taxPriceInclude: amounts.priceInclude,
+      priceSubtotal: amounts.priceSubtotal,
+      priceTax: amounts.priceTax,
+      priceTotal: amounts.priceTotal,
+      notes: cleanOptionalText(obj.notes)
     });
   }
   return normalized;
+}
+async function validateAndNormalizeOperations(tx, companyId, rawOps, effectiveWarranty) {
+  if (!Array.isArray(rawOps) || rawOps.length === 0) return [];
+  const productIds = Array.from(
+    new Set(
+      rawOps.map((o) => parsePositiveInt2(o?.productId)).filter((id) => id !== null)
+    )
+  );
+  if (productIds.length === 0) {
+    throw appError("err.repair.productNotFound", void 0, "Produk jasa pada tab Operations tidak ditemukan.", { status: 400 });
+  }
+  const prodRows = await tx.select({
+    id: products.id,
+    name: products.name,
+    uom: products.uom,
+    salePrice: products.salePrice,
+    defaultSalesTaxId: products.defaultSalesTaxId
+  }).from(products).where((0, import_drizzle_orm14.inArray)(products.id, productIds));
+  const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+  const requestedTaxIds = [];
+  for (const raw of rawOps) {
+    const obj = raw ?? {};
+    const explicitTaxId = parsePositiveInt2(obj.taxId);
+    const prod = prodMap.get(parsePositiveInt2(obj.productId) ?? -1);
+    const candidateTaxId = obj.taxId === void 0 ? prod?.defaultSalesTaxId ?? null : explicitTaxId;
+    if (candidateTaxId) requestedTaxIds.push(candidateTaxId);
+  }
+  const taxMap = await loadSalesTaxMap(tx, companyId, requestedTaxIds);
+  const normalized = [];
+  for (const raw of rawOps) {
+    const obj = raw ?? {};
+    const productId = parsePositiveInt2(obj.productId);
+    const prod = productId ? prodMap.get(productId) : void 0;
+    if (!productId || !prod) {
+      throw appError("err.repair.productNotFound", void 0, "Produk jasa pada tab Operations tidak ditemukan.", { status: 400 });
+    }
+    const qty = parsePositiveDecimal(obj.qty ?? 1);
+    if (qty === null) {
+      throw appError("err.repair.invalidQty", void 0, "Jumlah harus lebih besar dari 0.", { status: 400 });
+    }
+    let taxId = null;
+    let taxRate = 0;
+    let taxPriceInclude = false;
+    if (obj.taxId !== null && obj.taxId !== "") {
+      const resolvedTaxId = obj.taxId === void 0 ? prod.defaultSalesTaxId ?? null : parsePositiveInt2(obj.taxId);
+      if (obj.taxId !== void 0 && !resolvedTaxId) {
+        throw appError("err.repair.taxNotFound", void 0, "Konfigurasi pajak penjualan tidak ditemukan.", { status: 400 });
+      }
+      if (resolvedTaxId) {
+        const foundTax = taxMap.get(resolvedTaxId);
+        if (!foundTax && obj.taxId !== void 0) {
+          throw appError("err.repair.taxNotFound", void 0, "Konfigurasi pajak penjualan tidak ditemukan.", { status: 400 });
+        }
+        if (foundTax) {
+          taxId = foundTax.id;
+          taxRate = foundTax.rate;
+          taxPriceInclude = foundTax.priceInclude;
+        }
+      }
+    }
+    const rawPrice = obj.unitPrice !== void 0 ? Number(obj.unitPrice) : Number(prod.salePrice ?? 0);
+    const amounts = computeRepairLineAmounts({
+      qty,
+      unitPrice: rawPrice,
+      taxRate,
+      priceInclude: taxPriceInclude,
+      underWarranty: effectiveWarranty
+    });
+    normalized.push({
+      productId,
+      description: cleanOptionalText(obj.description) ?? prod.name ?? null,
+      qty,
+      uom: typeof obj.uom === "string" && obj.uom.trim() ? obj.uom.trim() : prod.uom || "Unit",
+      unitPrice: amounts.unitPrice,
+      taxId,
+      taxRate: amounts.taxRate,
+      taxPriceInclude: amounts.priceInclude,
+      priceSubtotal: amounts.priceSubtotal,
+      priceTax: amounts.priceTax,
+      priceTotal: amounts.priceTotal
+    });
+  }
+  return normalized;
+}
+async function recalculateAndPersistRepairTotals(tx, repairOrderId) {
+  const partLines = await tx.select({
+    lineType: repairOrderLines.lineType,
+    priceSubtotal: repairOrderLines.priceSubtotal,
+    priceTax: repairOrderLines.priceTax,
+    priceTotal: repairOrderLines.priceTotal
+  }).from(repairOrderLines).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, repairOrderId));
+  const opLines = await tx.select({
+    priceSubtotal: repairOrderOperations.priceSubtotal,
+    priceTax: repairOrderOperations.priceTax,
+    priceTotal: repairOrderOperations.priceTotal
+  }).from(repairOrderOperations).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, repairOrderId));
+  const totals = summarizeRepairTotals(partLines, opLines);
+  await tx.update(repairOrders).set({
+    amountUntaxed: totals.amountUntaxed.toFixed(2),
+    amountTax: totals.amountTax.toFixed(2),
+    amountTotal: totals.amountTotal.toFixed(2),
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where((0, import_drizzle_orm14.eq)(repairOrders.id, repairOrderId));
+  return totals;
+}
+async function zeroOutRepairPricesForWarranty(tx, repairOrderId) {
+  await tx.update(repairOrderLines).set({
+    unitPrice: 0,
+    priceSubtotal: "0.00",
+    priceTax: "0.00",
+    priceTotal: "0.00"
+  }).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, repairOrderId));
+  await tx.update(repairOrderOperations).set({
+    unitPrice: "0.00",
+    priceSubtotal: "0.00",
+    priceTax: "0.00",
+    priceTotal: "0.00"
+  }).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, repairOrderId));
+}
+async function createQuotationFromRepairInTx(tx, ro, companyId, companyRole, actorUserId) {
+  if (ro.quotationSoId) {
+    throw appError("err.repair.quotationAlreadyExists", void 0, "Quotation untuk Repair Order ini sudah pernah dibuat.", { status: 409 });
+  }
+  if (!ro.partnerId) {
+    throw appError("err.repair.partnerNotFound", void 0, "Pelanggan wajib diisi sebelum membuat Quotation.", { status: 400 });
+  }
+  const effectiveWarranty = isRepairOrderUnderWarranty({
+    warrantyExpiryDate: ro.warrantyExpiryDate,
+    scheduledDate: ro.scheduledDate,
+    underWarranty: ro.underWarranty
+  });
+  const addLines = await tx.select({
+    id: repairOrderLines.id,
+    productId: repairOrderLines.productId,
+    description: repairOrderLines.description,
+    qtyDemand: repairOrderLines.qtyDemand,
+    uom: repairOrderLines.uom,
+    unitPrice: repairOrderLines.unitPrice,
+    taxRate: repairOrderLines.taxRate,
+    taxPriceInclude: repairOrderLines.taxPriceInclude,
+    notes: repairOrderLines.notes,
+    productName: products.name
+  }).from(repairOrderLines).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderLines.productId, products.id)).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, ro.id), (0, import_drizzle_orm14.eq)(repairOrderLines.lineType, "add"))).orderBy((0, import_drizzle_orm14.asc)(repairOrderLines.id));
+  const opLines = await tx.select({
+    id: repairOrderOperations.id,
+    productId: repairOrderOperations.productId,
+    description: repairOrderOperations.description,
+    qty: repairOrderOperations.qty,
+    uom: repairOrderOperations.uom,
+    unitPrice: repairOrderOperations.unitPrice,
+    taxRate: repairOrderOperations.taxRate,
+    taxPriceInclude: repairOrderOperations.taxPriceInclude,
+    productName: products.name
+  }).from(repairOrderOperations).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderOperations.productId, products.id)).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, ro.id)).orderBy((0, import_drizzle_orm14.asc)(repairOrderOperations.id));
+  const [mainProd] = await tx.select({ id: products.id, name: products.name, uom: products.uom, salePrice: products.salePrice }).from(products).where((0, import_drizzle_orm14.eq)(products.id, ro.productId)).limit(1);
+  const orderDate = todayDate5();
+  const fiscalYear = Number(orderDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+  const orderNumber = await getNextCompanySequence(tx, companyId, "SO", fiscalYear);
+  const soScope = companyRole === "trading" ? "trading_customer_so" : "shi_maklon_service";
+  const mainQty = Number(ro.qty || 1);
+  const lineDrafts = [];
+  for (const l of addLines) {
+    const qty = Number(l.qtyDemand || 1);
+    const amt = computeRepairLineAmounts({
+      qty,
+      unitPrice: l.unitPrice,
+      taxRate: l.taxRate,
+      priceInclude: l.taxPriceInclude,
+      underWarranty: effectiveWarranty
+    });
+    lineDrafts.push({
+      productId: l.productId,
+      sourceRepairLineId: l.id,
+      sourceRepairOperationId: null,
+      description: l.description || l.notes || l.productName || "Repair Part",
+      uom: l.uom || "Unit",
+      qty,
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: Math.round(amt.taxRate),
+      taxAmount: Math.round(amt.priceTax),
+      subtotal: Math.round(amt.priceTotal)
+    });
+  }
+  for (const op of opLines) {
+    const qty = Number(op.qty || 1);
+    const amt = computeRepairLineAmounts({
+      qty,
+      unitPrice: op.unitPrice,
+      taxRate: op.taxRate,
+      priceInclude: op.taxPriceInclude,
+      underWarranty: effectiveWarranty
+    });
+    lineDrafts.push({
+      productId: op.productId,
+      sourceRepairLineId: null,
+      sourceRepairOperationId: op.id,
+      description: op.description || op.productName || "Repair Operation",
+      uom: op.uom || "Unit",
+      qty,
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: Math.round(amt.taxRate),
+      taxAmount: Math.round(amt.priceTax),
+      subtotal: Math.round(amt.priceTotal)
+    });
+  }
+  if (lineDrafts.length === 0 && mainProd) {
+    const amt = computeRepairLineAmounts({
+      qty: mainQty,
+      unitPrice: mainProd.salePrice ?? 0,
+      taxRate: 0,
+      priceInclude: false,
+      underWarranty: effectiveWarranty
+    });
+    lineDrafts.push({
+      productId: mainProd.id,
+      sourceRepairLineId: null,
+      sourceRepairOperationId: null,
+      description: ro.description || `Repair: ${mainProd.name} (${ro.repairNumber})`,
+      uom: mainProd.uom || ro.uom || "Unit",
+      qty: mainQty,
+      unitPrice: Math.round(amt.unitPrice),
+      taxRate: 0,
+      taxAmount: 0,
+      subtotal: Math.round(amt.priceTotal)
+    });
+  }
+  const totalAmount = lineDrafts.reduce((sum, l) => sum + l.subtotal, 0);
+  const firstLine = lineDrafts[0];
+  const [so] = await tx.insert(salesOrders).values({
+    userId: actorUserId,
+    companyId,
+    orderNumber,
+    clientId: ro.partnerId,
+    sourceRepairOrderId: ro.id,
+    soScope,
+    planningStatus: "not_applicable",
+    productId: firstLine?.productId ?? ro.productId,
+    qtyOrdered: (firstLine?.qty ?? mainQty).toFixed(2),
+    unitPrice: firstLine?.unitPrice ?? 0,
+    dpPercent: 0,
+    dpPaid: false,
+    totalAmount,
+    state: "draft",
+    deliveryStatus: "nothing",
+    invoiceStatus: ro.invoiceMethod === "before_repair" && !effectiveWarranty && totalAmount > 0 ? "to_invoice" : "no",
+    orderDate,
+    commitmentDate: addDays(orderDate, 7),
+    customerOrderRef: ro.repairNumber,
+    notes: ro.quotationNotes || ro.description || null,
+    salespersonUserId: actorUserId
+  }).returning();
+  const insertedSoLines = lineDrafts.length > 0 ? await tx.insert(salesOrderLines).values(
+    lineDrafts.map((l, idx) => ({
+      userId: actorUserId,
+      companyId,
+      salesOrderId: so.id,
+      lineOrder: idx + 1,
+      lineType: "product",
+      productId: l.productId,
+      sourceRepairOrderId: ro.id,
+      sourceRepairLineId: l.sourceRepairLineId,
+      sourceRepairOperationId: l.sourceRepairOperationId,
+      requiresManufacturing: false,
+      description: l.description,
+      uom: l.uom,
+      qtyOrdered: l.qty.toFixed(2),
+      qtyInstructed: "0.00",
+      qtyDelivered: "0.00",
+      qtyInvoiced: "0.00",
+      unitPrice: l.unitPrice,
+      taxRate: l.taxRate,
+      subtotal: l.subtotal
+    }))
+  ).returning() : [];
+  await syncSalesOrderDeliveryAndInvoiceStatuses(tx, so.id);
+  const [updatedRo] = await tx.update(repairOrders).set({ quotationSoId: so.id, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
+  await tx.insert(repairMessages).values({
+    companyId,
+    repairOrderId: ro.id,
+    userId: actorUserId,
+    type: "tracking",
+    body: "",
+    trackingJson: JSON.stringify({ code: "rep.msg.quotationCreated", ref: so.orderNumber })
+  });
+  return { repairOrder: updatedRo, quotation: so, soLines: insertedSoLines, lineDrafts };
 }
 async function addOrCreateNonSellableLot(tx, params) {
   const loc = await resolveLocationId(tx, params.companyId, params.targetLocation);
@@ -28245,6 +28820,97 @@ async function addOrCreateNonSellableLot(tx, params) {
 }
 function createRepairRouter() {
   const router = (0, import_express3.Router)();
+  router.get(
+    "/pricelists",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const rows = await db.select().from(pricelists).where((0, import_drizzle_orm14.eq)(pricelists.companyId, companyId)).orderBy((0, import_drizzle_orm14.asc)(pricelists.name));
+        return res.json(rows);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal memuat daftar pricelist.", "err.repair.fetchFailed");
+      }
+    })
+  );
+  router.post(
+    "/pricelists",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "configure"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const body = req.body ?? {};
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          throw appError("err.repair.pricelistNameRequired", void 0, "Nama pricelist wajib diisi.", { status: 400 });
+        }
+        const currencyCode = typeof body.currencyCode === "string" && body.currencyCode.trim() ? body.currencyCode.trim().toUpperCase().slice(0, 8) : "IDR";
+        const isActive = body.isActive !== void 0 ? Boolean(body.isActive) : true;
+        const [dup] = await db.select({ id: pricelists.id }).from(pricelists).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(pricelists.companyId, companyId), (0, import_drizzle_orm14.ilike)(pricelists.name, name))).limit(1);
+        if (dup) {
+          throw appError("err.repair.pricelistDuplicate", void 0, "Nama pricelist sudah digunakan pada perusahaan ini.", { status: 409 });
+        }
+        const [created] = await db.insert(pricelists).values({
+          companyId,
+          name,
+          currencyCode,
+          isActive
+        }).returning();
+        return res.status(201).json(created);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal membuat pricelist.");
+      }
+    })
+  );
+  router.patch(
+    "/pricelists/:pricelistId",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "configure"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const pricelistId = parsePositiveInt2(req.params.pricelistId);
+        if (!pricelistId) {
+          throw appError("err.repair.pricelistNotFound", void 0, "Pricelist tidak ditemukan.", { status: 400 });
+        }
+        const body = req.body ?? {};
+        const [existing] = await db.select().from(pricelists).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(pricelists.id, pricelistId), (0, import_drizzle_orm14.eq)(pricelists.companyId, companyId))).limit(1);
+        if (!existing) {
+          throw appError("err.repair.pricelistNotFound", void 0, "Pricelist tidak ditemukan.", { status: 404 });
+        }
+        const nextName = body.name !== void 0 ? typeof body.name === "string" ? body.name.trim() : "" : existing.name;
+        if (!nextName) {
+          throw appError("err.repair.pricelistNameRequired", void 0, "Nama pricelist wajib diisi.", { status: 400 });
+        }
+        if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
+          const [dup] = await db.select({ id: pricelists.id }).from(pricelists).where(
+            (0, import_drizzle_orm14.and)(
+              (0, import_drizzle_orm14.eq)(pricelists.companyId, companyId),
+              (0, import_drizzle_orm14.ilike)(pricelists.name, nextName),
+              (0, import_drizzle_orm14.ne)(pricelists.id, existing.id)
+            )
+          ).limit(1);
+          if (dup) {
+            throw appError("err.repair.pricelistDuplicate", void 0, "Nama pricelist sudah digunakan pada perusahaan ini.", { status: 409 });
+          }
+        }
+        const [updated] = await db.update(pricelists).set({
+          name: nextName,
+          currencyCode: typeof body.currencyCode === "string" && body.currencyCode.trim() ? body.currencyCode.trim().toUpperCase().slice(0, 8) : existing.currencyCode,
+          isActive: body.isActive !== void 0 ? Boolean(body.isActive) : existing.isActive,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where((0, import_drizzle_orm14.eq)(pricelists.id, existing.id)).returning();
+        return res.json(updated);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal memperbarui pricelist.");
+      }
+    })
+  );
   router.get(
     "/settings",
     requireAuth,
@@ -28332,7 +28998,9 @@ function createRepairRouter() {
       try {
         const scopeIds = req.selectedCompanyIds && req.selectedCompanyIds.length > 0 ? req.selectedCompanyIds : [req.activeCompanyId];
         const conditions = [(0, import_drizzle_orm14.inArray)(repairOrders.companyId, scopeIds)];
-        const stateFilter = typeof req.query.state === "string" ? req.query.state.trim() : "";
+        const stateFilter = normalizeRepairStateInput(
+          typeof req.query.state === "string" ? req.query.state : ""
+        );
         if (stateFilter && REPAIR_STATES.includes(stateFilter)) {
           conditions.push((0, import_drizzle_orm14.eq)(repairOrders.state, stateFilter));
         }
@@ -28351,6 +29019,7 @@ function createRepairRouter() {
           conditions.push(
             (0, import_drizzle_orm14.or)(
               (0, import_drizzle_orm14.ilike)(repairOrders.repairNumber, pattern),
+              (0, import_drizzle_orm14.ilike)(repairOrders.description, pattern),
               (0, import_drizzle_orm14.ilike)(repairOrders.lotNumber, pattern),
               (0, import_drizzle_orm14.ilike)(repairOrders.diagnosis, pattern)
             )
@@ -28360,9 +29029,13 @@ function createRepairRouter() {
           id: repairOrders.id,
           companyId: repairOrders.companyId,
           repairNumber: repairOrders.repairNumber,
+          description: repairOrders.description,
           state: repairOrders.state,
           priority: repairOrders.priority,
           underWarranty: repairOrders.underWarranty,
+          warrantyExpiryDate: repairOrders.warrantyExpiryDate,
+          invoiceMethod: repairOrders.invoiceMethod,
+          pricelistId: repairOrders.pricelistId,
           partnerId: repairOrders.partnerId,
           partnerName: partners.name,
           productId: repairOrders.productId,
@@ -28382,6 +29055,9 @@ function createRepairRouter() {
           qcInspectionId: repairOrders.qcInspectionId,
           responsibleUserId: repairOrders.responsibleUserId,
           responsibleName: users.displayName,
+          amountUntaxed: repairOrders.amountUntaxed,
+          amountTax: repairOrders.amountTax,
+          amountTotal: repairOrders.amountTotal,
           createdAt: repairOrders.createdAt,
           updatedAt: repairOrders.updatedAt
         }).from(repairOrders).leftJoin(partners, (0, import_drizzle_orm14.eq)(repairOrders.partnerId, partners.id)).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrders.productId, products.id)).leftJoin(users, (0, import_drizzle_orm14.eq)(repairOrders.responsibleUserId, users.id)).where((0, import_drizzle_orm14.and)(...conditions)).orderBy((0, import_drizzle_orm14.desc)(repairOrders.id));
@@ -28430,7 +29106,7 @@ function createRepairRouter() {
         const enriched = rows.map((r) => {
           const rLines = linesByRo.get(r.id) ?? [];
           let partsAvailability = "none";
-          if (r.state === "done") {
+          if (r.state === "done" || r.state === "to_be_invoiced") {
             partsAvailability = rLines.length > 0 ? "available" : "none";
           } else if (rLines.length > 0) {
             let okCount = 0;
@@ -28441,12 +29117,18 @@ function createRepairRouter() {
             }
             partsAvailability = okCount === rLines.length ? "available" : okCount > 0 ? "partial" : "not_available";
           }
+          const effectiveUnderWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: r.warrantyExpiryDate,
+            scheduledDate: r.scheduledDate,
+            underWarranty: r.underWarranty
+          });
           const totalPartsAmount = rLines.reduce((sum, l) => {
-            const price = r.underWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
+            const price = effectiveUnderWarranty ? 0 : Math.round(Number(l.unitPrice || 0));
             return sum + Math.round(Number(l.qtyDemand || 0) * price);
           }, 0);
           return {
             ...r,
+            effectiveUnderWarranty,
             partsAvailability,
             partsCount: rLines.length,
             totalPartsAmount
@@ -28467,7 +29149,7 @@ function createRepairRouter() {
       try {
         const companyId = req.activeCompanyId;
         const scopeIds = req.selectedCompanyIds && req.selectedCompanyIds.length > 0 ? req.selectedCompanyIds : [companyId];
-        const [productRows, partnerRows, lotRows, rejectRows, doRows, userRows] = await Promise.all([
+        const [productRows, partnerRows, lotRows, rejectRows, doRows, userRows, taxRows, pricelistRows] = await Promise.all([
           db.select({
             id: products.id,
             sku: products.sku,
@@ -28476,12 +29158,14 @@ function createRepairRouter() {
             unitCost: products.unitCost,
             salePrice: products.salePrice,
             requiresLot: products.requiresLot,
-            productType: products.productType
+            productType: products.productType,
+            defaultSalesTaxId: products.defaultSalesTaxId
           }).from(products).where((0, import_drizzle_orm14.or)((0, import_drizzle_orm14.inArray)(products.companyId, scopeIds), (0, import_drizzle_orm14.eq)(products.isShared, true))).orderBy((0, import_drizzle_orm14.asc)(products.name)),
           db.select({
             id: partners.id,
             name: partners.name,
-            partnerType: partners.partnerType
+            partnerType: partners.partnerType,
+            address: partners.address
           }).from(partners).orderBy((0, import_drizzle_orm14.asc)(partners.name)),
           db.select({
             id: stockLots.id,
@@ -28512,7 +29196,26 @@ function createRepairRouter() {
             id: users.id,
             displayName: users.displayName,
             email: users.email
-          }).from(users).orderBy((0, import_drizzle_orm14.asc)(users.displayName))
+          }).from(users).orderBy((0, import_drizzle_orm14.asc)(users.displayName)),
+          db.select({
+            id: taxConfigurations.id,
+            code: taxConfigurations.code,
+            name: taxConfigurations.name,
+            rate: taxConfigurations.rate,
+            priceInclude: taxConfigurations.priceInclude
+          }).from(taxConfigurations).where(
+            (0, import_drizzle_orm14.and)(
+              (0, import_drizzle_orm14.eq)(taxConfigurations.companyId, companyId),
+              (0, import_drizzle_orm14.eq)(taxConfigurations.taxScope, "sales"),
+              (0, import_drizzle_orm14.eq)(taxConfigurations.isActive, true)
+            )
+          ).orderBy((0, import_drizzle_orm14.asc)(taxConfigurations.name)),
+          db.select({
+            id: pricelists.id,
+            name: pricelists.name,
+            currencyCode: pricelists.currencyCode,
+            isActive: pricelists.isActive
+          }).from(pricelists).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(pricelists.companyId, companyId), (0, import_drizzle_orm14.eq)(pricelists.isActive, true))).orderBy((0, import_drizzle_orm14.asc)(pricelists.name))
         ]);
         return res.json({
           products: productRows,
@@ -28520,7 +29223,9 @@ function createRepairRouter() {
           lots: lotRows,
           rejects: rejectRows,
           customerDos: doRows,
-          users: userRows
+          users: userRows,
+          taxes: taxRows,
+          pricelists: pricelistRows
         });
       } catch (error) {
         return handleRepairError(res, error, "Gagal memuat referensi Repair.", "err.repair.fetchFailed");
@@ -28550,13 +29255,15 @@ function createRepairRouter() {
           uom: products.uom,
           requiresLot: products.requiresLot
         }).from(products).where((0, import_drizzle_orm14.eq)(products.id, header.productId)).limit(1);
-        const [partner] = header.partnerId ? await db.select({ id: partners.id, name: partners.name }).from(partners).where((0, import_drizzle_orm14.eq)(partners.id, header.partnerId)).limit(1) : [null];
+        const [partner] = header.partnerId ? await db.select({ id: partners.id, name: partners.name, address: partners.address }).from(partners).where((0, import_drizzle_orm14.eq)(partners.id, header.partnerId)).limit(1) : [null];
+        const [pricelist] = header.pricelistId ? await db.select({ id: pricelists.id, name: pricelists.name, currencyCode: pricelists.currencyCode }).from(pricelists).where((0, import_drizzle_orm14.eq)(pricelists.id, header.pricelistId)).limit(1) : [null];
         const lines = await db.select({
           id: repairOrderLines.id,
           lineType: repairOrderLines.lineType,
           productId: repairOrderLines.productId,
           productName: products.name,
           productSku: products.sku,
+          description: repairOrderLines.description,
           lotId: repairOrderLines.lotId,
           lotNumber: repairOrderLines.lotNumber,
           expiryDate: repairOrderLines.expiryDate,
@@ -28567,9 +29274,31 @@ function createRepairRouter() {
           destLocation: repairOrderLines.destLocation,
           unitCost: repairOrderLines.unitCost,
           unitPrice: repairOrderLines.unitPrice,
+          taxId: repairOrderLines.taxId,
+          taxRate: repairOrderLines.taxRate,
+          taxPriceInclude: repairOrderLines.taxPriceInclude,
+          priceSubtotal: repairOrderLines.priceSubtotal,
+          priceTax: repairOrderLines.priceTax,
+          priceTotal: repairOrderLines.priceTotal,
           stockMoveId: repairOrderLines.stockMoveId,
           notes: repairOrderLines.notes
         }).from(repairOrderLines).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderLines.productId, products.id)).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, header.id)).orderBy((0, import_drizzle_orm14.asc)(repairOrderLines.id));
+        const operations = await db.select({
+          id: repairOrderOperations.id,
+          productId: repairOrderOperations.productId,
+          productName: products.name,
+          productSku: products.sku,
+          description: repairOrderOperations.description,
+          qty: repairOrderOperations.qty,
+          uom: repairOrderOperations.uom,
+          unitPrice: repairOrderOperations.unitPrice,
+          taxId: repairOrderOperations.taxId,
+          taxRate: repairOrderOperations.taxRate,
+          taxPriceInclude: repairOrderOperations.taxPriceInclude,
+          priceSubtotal: repairOrderOperations.priceSubtotal,
+          priceTax: repairOrderOperations.priceTax,
+          priceTotal: repairOrderOperations.priceTotal
+        }).from(repairOrderOperations).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderOperations.productId, products.id)).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, header.id)).orderBy((0, import_drizzle_orm14.asc)(repairOrderOperations.id));
         const lineProdIds = Array.from(new Set(lines.map((l) => l.productId)));
         const availLots = lineProdIds.length > 0 ? await db.select({
           id: stockLots.id,
@@ -28620,6 +29349,12 @@ function createRepairRouter() {
         ).orderBy((0, import_drizzle_orm14.asc)(stockMoves.id));
         const [sourceSo] = header.sourceSoId ? await db.select({ id: salesOrders.id, orderNumber: salesOrders.orderNumber, state: salesOrders.state }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, header.sourceSoId)).limit(1) : [null];
         const [quotationSo] = header.quotationSoId ? await db.select({ id: salesOrders.id, orderNumber: salesOrders.orderNumber, state: salesOrders.state }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, header.quotationSoId)).limit(1) : [null];
+        const linkedInvoices = header.quotationSoId ? await db.select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          state: invoices.state,
+          amount: invoices.amount
+        }).from(invoices).where((0, import_drizzle_orm14.eq)(invoices.salesOrderId, header.quotationSoId)).orderBy((0, import_drizzle_orm14.desc)(invoices.id)) : [];
         const [sourceCustomerDo] = header.sourceCustomerDoId ? await db.select({
           id: customerDeliveryOrders.id,
           suratJalanNumber: customerDeliveryOrders.suratJalanNumber
@@ -28631,16 +29366,25 @@ function createRepairRouter() {
           decision: qcInspections.decision,
           workflowStatus: qcInspections.workflowStatus
         }).from(qcInspections).where((0, import_drizzle_orm14.eq)(qcInspections.id, header.qcInspectionId)).limit(1) : [null];
+        const effectiveUnderWarranty = isRepairOrderUnderWarranty({
+          warrantyExpiryDate: header.warrantyExpiryDate,
+          scheduledDate: header.scheduledDate,
+          underWarranty: header.underWarranty
+        });
         return res.json({
           ...header,
+          effectiveUnderWarranty,
           product,
           partner,
+          pricelist,
           lines: enrichedLines,
+          operations,
           shortages,
           messages,
           stockMoves: moves,
           sourceSo,
           quotationSo,
+          invoices: linkedInvoices,
           sourceCustomerDo,
           sourceReject,
           qcInspection
@@ -28672,20 +29416,30 @@ function createRepairRouter() {
         if (body.partnerId && !partnerId) {
           throw appError("err.repair.partnerNotFound", void 0, "Pelanggan tidak valid.", { status: 400 });
         }
-        const underWarranty = Boolean(body.underWarranty);
         const priority = body.priority === "urgent" ? "urgent" : "normal";
-        const scheduledDate = typeof body.scheduledDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.scheduledDate.trim()) ? body.scheduledDate.trim() : todayDate5();
+        const scheduledDate = isIsoDate(body.scheduledDate) ? body.scheduledDate.trim() : todayDate5();
+        const warrantyExpiryDate = isIsoDate(body.warrantyExpiryDate) ? body.warrantyExpiryDate.trim() : null;
+        const underWarrantyFlag = body.underWarranty !== void 0 ? Boolean(body.underWarranty) : false;
+        const effectiveWarranty = isRepairOrderUnderWarranty({
+          warrantyExpiryDate,
+          scheduledDate,
+          underWarranty: underWarrantyFlag
+        });
+        const invoiceMethod = normalizeInvoiceMethod(body.invoiceMethod);
         const created = await db.transaction(async (tx) => {
           const [prod] = await tx.select({ id: products.id, uom: products.uom }).from(products).where((0, import_drizzle_orm14.eq)(products.id, productId)).limit(1);
           if (!prod) {
             throw appError("err.repair.productNotFound", void 0, "Produk yang diperbaiki tidak ditemukan.", { status: 400 });
           }
+          let partnerAddress = null;
           if (partnerId) {
-            const [partner] = await tx.select({ id: partners.id }).from(partners).where((0, import_drizzle_orm14.eq)(partners.id, partnerId)).limit(1);
+            const [partner] = await tx.select({ id: partners.id, address: partners.address }).from(partners).where((0, import_drizzle_orm14.eq)(partners.id, partnerId)).limit(1);
             if (!partner) {
               throw appError("err.repair.partnerNotFound", void 0, "Pelanggan tidak ditemukan.", { status: 400 });
             }
+            partnerAddress = partner.address ?? null;
           }
+          const pricelistId = await validatePricelistInCompany(tx, companyId, body.pricelistId);
           let lotId = null;
           let lotNumber = null;
           let expiryDate = null;
@@ -28727,17 +29481,36 @@ function createRepairRouter() {
             removedLocation: typeof body.removedLocation === "string" && body.removedLocation.trim() ? body.removedLocation.trim() : defaults.removedLocation,
             recycleLocation: typeof body.recycleLocation === "string" && body.recycleLocation.trim() ? body.recycleLocation.trim() : defaults.recycleLocation
           };
-          const lines = await validateAndNormalizeLines(tx, companyId, body.lines, underWarranty, headerLocations);
+          const lines = await validateAndNormalizeLines(
+            tx,
+            companyId,
+            body.lines,
+            effectiveWarranty,
+            headerLocations
+          );
+          const operations = await validateAndNormalizeOperations(
+            tx,
+            companyId,
+            body.operations,
+            effectiveWarranty
+          );
+          const totals = summarizeRepairTotals(lines, operations);
           const fiscalYear = Number(scheduledDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
-          const repairNumber = await getNextCompanySequence(tx, companyId, "REP", fiscalYear);
+          const repairNumber = await getNextCompanySequence(tx, companyId, "RO", fiscalYear);
           const [ro] = await tx.insert(repairOrders).values({
             companyId,
             ownerCompanyId: companyId,
             repairNumber,
-            state: "draft",
+            description: cleanOptionalText(body.description),
+            state: "quotation",
             priority,
-            underWarranty,
+            underWarranty: effectiveWarranty,
+            warrantyExpiryDate,
+            invoiceMethod,
+            pricelistId,
             partnerId,
+            deliveryAddress: cleanOptionalText(body.deliveryAddress) ?? partnerAddress,
+            invoiceAddress: cleanOptionalText(body.invoiceAddress) ?? partnerAddress,
             productId,
             lotId,
             lotNumber,
@@ -28749,9 +29522,13 @@ function createRepairRouter() {
             sourceRejectId,
             responsibleUserId: body.responsibleUserId ? parsePositiveInt2(body.responsibleUserId) : actorUserId,
             scheduledDate,
-            diagnosis: typeof body.diagnosis === "string" ? body.diagnosis.trim() || null : null,
-            internalNotes: typeof body.internalNotes === "string" ? body.internalNotes.trim() || null : null,
-            tags: typeof body.tags === "string" ? body.tags.trim() || null : null,
+            diagnosis: cleanOptionalText(body.diagnosis),
+            internalNotes: cleanOptionalText(body.internalNotes),
+            quotationNotes: cleanOptionalText(body.quotationNotes),
+            tags: cleanOptionalText(body.tags),
+            amountUntaxed: totals.amountUntaxed.toFixed(2),
+            amountTax: totals.amountTax.toFixed(2),
+            amountTotal: totals.amountTotal.toFixed(2),
             createdByUserId: actorUserId
           }).returning();
           if (lines.length > 0) {
@@ -28761,6 +29538,7 @@ function createRepairRouter() {
                 repairOrderId: ro.id,
                 lineType: l.lineType,
                 productId: l.productId,
+                description: l.description,
                 lotId: l.lotId,
                 lotNumber: l.lotNumber,
                 expiryDate: l.expiryDate,
@@ -28771,7 +29549,32 @@ function createRepairRouter() {
                 destLocation: l.destLocation,
                 unitCost: l.unitCost,
                 unitPrice: l.unitPrice,
+                taxId: l.taxId,
+                taxRate: l.taxRate.toFixed(2),
+                taxPriceInclude: l.taxPriceInclude,
+                priceSubtotal: l.priceSubtotal.toFixed(2),
+                priceTax: l.priceTax.toFixed(2),
+                priceTotal: l.priceTotal.toFixed(2),
                 notes: l.notes
+              }))
+            );
+          }
+          if (operations.length > 0) {
+            await tx.insert(repairOrderOperations).values(
+              operations.map((op) => ({
+                companyId,
+                repairOrderId: ro.id,
+                productId: op.productId,
+                description: op.description,
+                qty: op.qty.toFixed(3),
+                uom: op.uom,
+                unitPrice: op.unitPrice.toFixed(2),
+                taxId: op.taxId,
+                taxRate: op.taxRate.toFixed(2),
+                taxPriceInclude: op.taxPriceInclude,
+                priceSubtotal: op.priceSubtotal.toFixed(2),
+                priceTax: op.priceTax.toFixed(2),
+                priceTotal: op.priceTotal.toFixed(2)
               }))
             );
           }
@@ -28789,7 +29592,7 @@ function createRepairRouter() {
             action: "repair_created",
             entityType: "repair_order",
             entityId: ro.id,
-            summary: `Repair Order ${repairNumber} dibuat (draft).`
+            summary: `Repair Order ${repairNumber} dibuat (quotation).`
           });
           return ro;
         });
@@ -28825,15 +29628,17 @@ function createRepairRouter() {
           const defaults = await resolveCompanyRepairDefaults(tx, companyId);
           const scheduledDate = todayDate5();
           const fiscalYear = Number(scheduledDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
-          const repairNumber = await getNextCompanySequence(tx, companyId, "REP", fiscalYear);
+          const repairNumber = await getNextCompanySequence(tx, companyId, "RO", fiscalYear);
           const qtyVal = Math.max(1e-3, Number(rej.qtyRemaining || rej.qtyRejected || 1));
           const [ro] = await tx.insert(repairOrders).values({
             companyId,
             ownerCompanyId: rej.ownerCompanyId ?? companyId,
             repairNumber,
-            state: "draft",
+            description: rej.reason || null,
+            state: "quotation",
             priority: "normal",
             underWarranty: false,
+            invoiceMethod: "none",
             partnerId: rej.supplierId ?? null,
             productId: rej.productId,
             lotId: lot?.id ?? null,
@@ -28887,10 +29692,22 @@ function createRepairRouter() {
           if (!existing) {
             throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
           }
-          if (existing.state !== "draft") {
-            throw appError("err.repair.onlyDraftEditable", void 0, "Hanya Repair Order berstatus draft yang dapat diubah.", { status: 400 });
+          if (normalizeRepairStateInput(existing.state) !== "quotation") {
+            throw appError("err.repair.onlyDraftEditable", void 0, "Hanya Repair Order berstatus quotation yang dapat diubah.", { status: 400 });
           }
-          const underWarranty = body.underWarranty !== void 0 ? Boolean(body.underWarranty) : existing.underWarranty;
+          const scheduledDate = isIsoDate(body.scheduledDate) ? body.scheduledDate.trim() : existing.scheduledDate;
+          const warrantyExpiryDate = body.warrantyExpiryDate === null || body.warrantyExpiryDate === "" ? null : isIsoDate(body.warrantyExpiryDate) ? body.warrantyExpiryDate.trim() : existing.warrantyExpiryDate;
+          const rawWarrantyBool = body.underWarranty !== void 0 ? Boolean(body.underWarranty) : existing.underWarranty;
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate,
+            scheduledDate,
+            underWarranty: rawWarrantyBool
+          });
+          const prevWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: existing.warrantyExpiryDate,
+            scheduledDate: existing.scheduledDate,
+            underWarranty: existing.underWarranty
+          });
           const productId = body.productId !== void 0 ? parsePositiveInt2(body.productId) : existing.productId;
           if (!productId) {
             throw appError("err.repair.productNotFound", void 0, "Produk yang diperbaiki wajib dipilih.", { status: 400 });
@@ -28899,6 +29716,8 @@ function createRepairRouter() {
           if (qty === null || qty <= 0) {
             throw appError("err.repair.invalidQty", void 0, "Jumlah harus lebih besar dari 0.", { status: 400 });
           }
+          const pricelistId = body.pricelistId !== void 0 ? await validatePricelistInCompany(tx, companyId, body.pricelistId) : existing.pricelistId;
+          const invoiceMethod = body.invoiceMethod !== void 0 ? normalizeInvoiceMethod(body.invoiceMethod) : normalizeInvoiceMethod(existing.invoiceMethod);
           const headerLocations = {
             productSrcLocation: typeof body.productSrcLocation === "string" && body.productSrcLocation.trim() ? body.productSrcLocation.trim() : existing.productSrcLocation,
             productDestLocation: typeof body.productDestLocation === "string" && body.productDestLocation.trim() ? body.productDestLocation.trim() : existing.productDestLocation,
@@ -28906,26 +29725,39 @@ function createRepairRouter() {
             removedLocation: typeof body.removedLocation === "string" && body.removedLocation.trim() ? body.removedLocation.trim() : existing.removedLocation,
             recycleLocation: typeof body.recycleLocation === "string" && body.recycleLocation.trim() ? body.recycleLocation.trim() : existing.recycleLocation
           };
-          const [saved] = await tx.update(repairOrders).set({
+          await tx.update(repairOrders).set({
+            description: body.description !== void 0 ? cleanOptionalText(body.description) : existing.description,
             priority: body.priority === "urgent" ? "urgent" : body.priority === "normal" ? "normal" : existing.priority,
-            underWarranty,
+            underWarranty: effectiveWarranty,
+            warrantyExpiryDate,
+            invoiceMethod,
+            pricelistId,
             partnerId: body.partnerId === null ? null : body.partnerId !== void 0 ? parsePositiveInt2(body.partnerId) : existing.partnerId,
+            deliveryAddress: body.deliveryAddress !== void 0 ? cleanOptionalText(body.deliveryAddress) : existing.deliveryAddress,
+            invoiceAddress: body.invoiceAddress !== void 0 ? cleanOptionalText(body.invoiceAddress) : existing.invoiceAddress,
             productId,
             qty: qty.toFixed(3),
             lotId: body.lotId === null ? null : body.lotId !== void 0 ? parsePositiveInt2(body.lotId) : existing.lotId,
             lotNumber: body.lotNumber !== void 0 ? typeof body.lotNumber === "string" && body.lotNumber.trim() ? validateBatchLotFormat(body.lotNumber, { required: false, label: "Nomor Lot" }) : null : existing.lotNumber,
-            expiryDate: body.expiryDate !== void 0 ? typeof body.expiryDate === "string" && body.expiryDate.trim() ? body.expiryDate.trim() : null : existing.expiryDate,
+            expiryDate: body.expiryDate !== void 0 ? cleanOptionalText(body.expiryDate) : existing.expiryDate,
             ...headerLocations,
-            scheduledDate: typeof body.scheduledDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.scheduledDate.trim()) ? body.scheduledDate.trim() : existing.scheduledDate,
-            diagnosis: body.diagnosis !== void 0 ? typeof body.diagnosis === "string" ? body.diagnosis.trim() || null : null : existing.diagnosis,
-            internalNotes: body.internalNotes !== void 0 ? typeof body.internalNotes === "string" ? body.internalNotes.trim() || null : null : existing.internalNotes,
-            tags: body.tags !== void 0 ? typeof body.tags === "string" ? body.tags.trim() || null : null : existing.tags,
+            scheduledDate,
+            diagnosis: body.diagnosis !== void 0 ? cleanOptionalText(body.diagnosis) : existing.diagnosis,
+            internalNotes: body.internalNotes !== void 0 ? cleanOptionalText(body.internalNotes) : existing.internalNotes,
+            quotationNotes: body.quotationNotes !== void 0 ? cleanOptionalText(body.quotationNotes) : existing.quotationNotes,
+            tags: body.tags !== void 0 ? cleanOptionalText(body.tags) : existing.tags,
             responsibleUserId: body.responsibleUserId !== void 0 ? parsePositiveInt2(body.responsibleUserId) : existing.responsibleUserId,
             sourceCustomerDoId: body.sourceCustomerDoId !== void 0 ? parsePositiveInt2(body.sourceCustomerDoId) : existing.sourceCustomerDoId,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where((0, import_drizzle_orm14.eq)(repairOrders.id, existing.id)).returning();
+          }).where((0, import_drizzle_orm14.eq)(repairOrders.id, existing.id));
           if (Array.isArray(body.lines)) {
-            const lines = await validateAndNormalizeLines(tx, companyId, body.lines, underWarranty, headerLocations);
+            const lines = await validateAndNormalizeLines(
+              tx,
+              companyId,
+              body.lines,
+              effectiveWarranty,
+              headerLocations
+            );
             await tx.delete(repairOrderLines).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, existing.id));
             if (lines.length > 0) {
               await tx.insert(repairOrderLines).values(
@@ -28934,6 +29766,7 @@ function createRepairRouter() {
                   repairOrderId: existing.id,
                   lineType: l.lineType,
                   productId: l.productId,
+                  description: l.description,
                   lotId: l.lotId,
                   lotNumber: l.lotNumber,
                   expiryDate: l.expiryDate,
@@ -28944,13 +29777,50 @@ function createRepairRouter() {
                   destLocation: l.destLocation,
                   unitCost: l.unitCost,
                   unitPrice: l.unitPrice,
+                  taxId: l.taxId,
+                  taxRate: l.taxRate.toFixed(2),
+                  taxPriceInclude: l.taxPriceInclude,
+                  priceSubtotal: l.priceSubtotal.toFixed(2),
+                  priceTax: l.priceTax.toFixed(2),
+                  priceTotal: l.priceTotal.toFixed(2),
                   notes: l.notes
                 }))
               );
             }
-          } else if (underWarranty !== existing.underWarranty && underWarranty) {
-            await tx.update(repairOrderLines).set({ unitPrice: 0 }).where((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, existing.id));
           }
+          if (Array.isArray(body.operations)) {
+            const operations = await validateAndNormalizeOperations(
+              tx,
+              companyId,
+              body.operations,
+              effectiveWarranty
+            );
+            await tx.delete(repairOrderOperations).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, existing.id));
+            if (operations.length > 0) {
+              await tx.insert(repairOrderOperations).values(
+                operations.map((op) => ({
+                  companyId,
+                  repairOrderId: existing.id,
+                  productId: op.productId,
+                  description: op.description,
+                  qty: op.qty.toFixed(3),
+                  uom: op.uom,
+                  unitPrice: op.unitPrice.toFixed(2),
+                  taxId: op.taxId,
+                  taxRate: op.taxRate.toFixed(2),
+                  taxPriceInclude: op.taxPriceInclude,
+                  priceSubtotal: op.priceSubtotal.toFixed(2),
+                  priceTax: op.priceTax.toFixed(2),
+                  priceTotal: op.priceTotal.toFixed(2)
+                }))
+              );
+            }
+          }
+          if (!prevWarranty && effectiveWarranty) {
+            await zeroOutRepairPricesForWarranty(tx, existing.id);
+          }
+          await recalculateAndPersistRepairTotals(tx, existing.id);
+          const [saved] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.eq)(repairOrders.id, existing.id)).limit(1);
           await tx.insert(repairMessages).values({
             companyId,
             repairOrderId: existing.id,
@@ -28964,6 +29834,213 @@ function createRepairRouter() {
         return res.json(updated);
       } catch (error) {
         return handleRepairError(res, error, "Gagal memperbarui Repair Order.");
+      }
+    })
+  );
+  router.get(
+    "/:id/operations",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "view"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const id = parsePositiveInt2(req.params.id);
+        if (!id) {
+          throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
+        }
+        const [ro] = await db.select({ id: repairOrders.id }).from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).limit(1);
+        if (!ro) {
+          throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+        }
+        const ops = await db.select({
+          id: repairOrderOperations.id,
+          productId: repairOrderOperations.productId,
+          productName: products.name,
+          productSku: products.sku,
+          description: repairOrderOperations.description,
+          qty: repairOrderOperations.qty,
+          uom: repairOrderOperations.uom,
+          unitPrice: repairOrderOperations.unitPrice,
+          taxId: repairOrderOperations.taxId,
+          taxRate: repairOrderOperations.taxRate,
+          taxPriceInclude: repairOrderOperations.taxPriceInclude,
+          priceSubtotal: repairOrderOperations.priceSubtotal,
+          priceTax: repairOrderOperations.priceTax,
+          priceTotal: repairOrderOperations.priceTotal
+        }).from(repairOrderOperations).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderOperations.productId, products.id)).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, ro.id)).orderBy((0, import_drizzle_orm14.asc)(repairOrderOperations.id));
+        return res.json(ops);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal memuat baris operasi perbaikan.", "err.repair.fetchFailed");
+      }
+    })
+  );
+  router.post(
+    "/:id/operations",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "create"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const id = parsePositiveInt2(req.params.id);
+        if (!id) {
+          throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
+        }
+        const result = await db.transaction(async (tx) => {
+          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+          if (!ro) {
+            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+          }
+          if (normalizeRepairStateInput(ro.state) !== "quotation") {
+            throw appError("err.repair.onlyDraftEditable", void 0, "Hanya Repair Order berstatus quotation yang dapat diubah.", { status: 400 });
+          }
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: ro.warrantyExpiryDate,
+            scheduledDate: ro.scheduledDate,
+            underWarranty: ro.underWarranty
+          });
+          const [normalized] = await validateAndNormalizeOperations(
+            tx,
+            companyId,
+            [req.body ?? {}],
+            effectiveWarranty
+          );
+          const [created] = await tx.insert(repairOrderOperations).values({
+            companyId,
+            repairOrderId: ro.id,
+            productId: normalized.productId,
+            description: normalized.description,
+            qty: normalized.qty.toFixed(3),
+            uom: normalized.uom,
+            unitPrice: normalized.unitPrice.toFixed(2),
+            taxId: normalized.taxId,
+            taxRate: normalized.taxRate.toFixed(2),
+            taxPriceInclude: normalized.taxPriceInclude,
+            priceSubtotal: normalized.priceSubtotal.toFixed(2),
+            priceTax: normalized.priceTax.toFixed(2),
+            priceTotal: normalized.priceTotal.toFixed(2)
+          }).returning();
+          const totals = await recalculateAndPersistRepairTotals(tx, ro.id);
+          return { operation: created, totals };
+        });
+        return res.status(201).json(result);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal menambah baris operasi perbaikan.");
+      }
+    })
+  );
+  router.patch(
+    "/:id/operations/:opId",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "create"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const id = parsePositiveInt2(req.params.id);
+        const opId = parsePositiveInt2(req.params.opId);
+        if (!id || !opId) {
+          throw appError("err.repair.invalidId", void 0, "ID tidak valid.", { status: 400 });
+        }
+        const body = req.body ?? {};
+        const result = await db.transaction(async (tx) => {
+          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+          if (!ro) {
+            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+          }
+          if (normalizeRepairStateInput(ro.state) !== "quotation") {
+            throw appError("err.repair.onlyDraftEditable", void 0, "Hanya Repair Order berstatus quotation yang dapat diubah.", { status: 400 });
+          }
+          const [existing] = await tx.select().from(repairOrderOperations).where(
+            (0, import_drizzle_orm14.and)(
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.id, opId),
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, ro.id),
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.companyId, companyId)
+            )
+          ).limit(1);
+          if (!existing) {
+            throw appError("err.repair.operationNotFound", void 0, "Baris operasi perbaikan tidak ditemukan.", { status: 404 });
+          }
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: ro.warrantyExpiryDate,
+            scheduledDate: ro.scheduledDate,
+            underWarranty: ro.underWarranty
+          });
+          const mergedInput = {
+            productId: body.productId ?? existing.productId,
+            description: body.description !== void 0 ? body.description : existing.description,
+            qty: body.qty ?? existing.qty,
+            uom: body.uom ?? existing.uom,
+            unitPrice: body.unitPrice !== void 0 ? body.unitPrice : existing.unitPrice,
+            taxId: body.taxId !== void 0 ? body.taxId : existing.taxId
+          };
+          const [normalized] = await validateAndNormalizeOperations(
+            tx,
+            companyId,
+            [mergedInput],
+            effectiveWarranty
+          );
+          const [updated] = await tx.update(repairOrderOperations).set({
+            productId: normalized.productId,
+            description: normalized.description,
+            qty: normalized.qty.toFixed(3),
+            uom: normalized.uom,
+            unitPrice: normalized.unitPrice.toFixed(2),
+            taxId: normalized.taxId,
+            taxRate: normalized.taxRate.toFixed(2),
+            taxPriceInclude: normalized.taxPriceInclude,
+            priceSubtotal: normalized.priceSubtotal.toFixed(2),
+            priceTax: normalized.priceTax.toFixed(2),
+            priceTotal: normalized.priceTotal.toFixed(2)
+          }).where((0, import_drizzle_orm14.eq)(repairOrderOperations.id, existing.id)).returning();
+          const totals = await recalculateAndPersistRepairTotals(tx, ro.id);
+          return { operation: updated, totals };
+        });
+        return res.json(result);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal memperbarui baris operasi perbaikan.");
+      }
+    })
+  );
+  router.delete(
+    "/:id/operations/:opId",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "create"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const id = parsePositiveInt2(req.params.id);
+        const opId = parsePositiveInt2(req.params.opId);
+        if (!id || !opId) {
+          throw appError("err.repair.invalidId", void 0, "ID tidak valid.", { status: 400 });
+        }
+        const result = await db.transaction(async (tx) => {
+          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+          if (!ro) {
+            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+          }
+          if (normalizeRepairStateInput(ro.state) !== "quotation") {
+            throw appError("err.repair.onlyDraftEditable", void 0, "Hanya Repair Order berstatus quotation yang dapat diubah.", { status: 400 });
+          }
+          const [existing] = await tx.select({ id: repairOrderOperations.id }).from(repairOrderOperations).where(
+            (0, import_drizzle_orm14.and)(
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.id, opId),
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, ro.id),
+              (0, import_drizzle_orm14.eq)(repairOrderOperations.companyId, companyId)
+            )
+          ).limit(1);
+          if (!existing) {
+            throw appError("err.repair.operationNotFound", void 0, "Baris operasi perbaikan tidak ditemukan.", { status: 404 });
+          }
+          await tx.delete(repairOrderOperations).where((0, import_drizzle_orm14.eq)(repairOrderOperations.id, existing.id));
+          const totals = await recalculateAndPersistRepairTotals(tx, ro.id);
+          return { ok: true, id: existing.id, totals };
+        });
+        return res.json(result);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal menghapus baris operasi perbaikan.");
       }
     })
   );
@@ -28984,8 +30061,28 @@ function createRepairRouter() {
           if (!existing) {
             throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
           }
-          if (!["draft", "cancel"].includes(existing.state)) {
-            throw appError("err.repair.onlyDraftOrCancelDeletable", void 0, "Hanya Repair Order berstatus draft atau dibatalkan yang dapat dihapus.", { status: 400 });
+          if (normalizeRepairStateInput(existing.state) !== "quotation") {
+            throw appError(
+              "err.repair.onlyQuotationDeletable",
+              void 0,
+              "Hanya Repair Order berstatus Quotation yang dapat dihapus.",
+              { status: 400 }
+            );
+          }
+          const [anyMove] = await tx.select({ id: stockMoves.id }).from(stockMoves).where(
+            (0, import_drizzle_orm14.and)(
+              (0, import_drizzle_orm14.eq)(stockMoves.companyId, companyId),
+              (0, import_drizzle_orm14.eq)(stockMoves.sourceDocType, "repair_order"),
+              (0, import_drizzle_orm14.eq)(stockMoves.sourceDocId, existing.id)
+            )
+          ).limit(1);
+          if (existing.quotationSoId || existing.qcInspectionId || existing.productStockMoveId || anyMove) {
+            throw appError(
+              "err.repair.cannotDeleteWithDocs",
+              void 0,
+              "Repair Order tidak dapat dihapus karena sudah memiliki dokumen turunan (SO/Invoice/QC/Stock Move).",
+              { status: 400 }
+            );
           }
           await tx.delete(repairOrders).where((0, import_drizzle_orm14.eq)(repairOrders.id, existing.id));
           return { ok: true, id: existing.id };
@@ -29019,6 +30116,38 @@ function createRepairRouter() {
           if (!transition.ok) {
             throw appError("err.repair.cannotConfirmState", { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dikonfirmasi.`, { status: 400 });
           }
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: ro.warrantyExpiryDate,
+            scheduledDate: ro.scheduledDate,
+            underWarranty: ro.underWarranty
+          });
+          let hasConfirmedQuotationOrInvoice = false;
+          if (ro.quotationSoId) {
+            const [qso] = await tx.select({ id: salesOrders.id, state: salesOrders.state }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, ro.quotationSoId)).limit(1);
+            if (qso && qso.state !== "draft" && qso.state !== "cancelled") {
+              hasConfirmedQuotationOrInvoice = true;
+            }
+            if (!hasConfirmedQuotationOrInvoice) {
+              const [inv] = await tx.select({ id: invoices.id }).from(invoices).where(
+                (0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(invoices.salesOrderId, ro.quotationSoId), (0, import_drizzle_orm14.ne)(invoices.state, "cancelled"))
+              ).limit(1);
+              if (inv) hasConfirmedQuotationOrInvoice = true;
+            }
+          }
+          const beforeCheck = canConfirmBeforeRepair({
+            invoiceMethod: ro.invoiceMethod,
+            underWarranty: effectiveWarranty,
+            amountTotal: Number(ro.amountTotal || 0),
+            hasConfirmedQuotationOrInvoice
+          });
+          if (!beforeCheck.ok) {
+            throw appError(
+              "err.repair.beforeRepairRequiresInvoice",
+              void 0,
+              "Metode penagihan Before Repair mewajibkan Quotation terkonfirmasi atau Invoice sebelum Confirm Repair.",
+              { status: 400 }
+            );
+          }
           const [saved] = await tx.update(repairOrders).set({ state: "confirmed", updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
           await tx.insert(repairMessages).values({
             companyId,
@@ -29028,7 +30157,7 @@ function createRepairRouter() {
             body: "",
             trackingJson: JSON.stringify({
               code: "rep.msg.stateChanged",
-              from: ro.state,
+              from: normalizeRepairStateInput(ro.state),
               to: "confirmed",
               ref: ro.repairNumber
             })
@@ -29123,6 +30252,7 @@ function createRepairRouter() {
             lotNumber: stockLots.lotNumber,
             expiryDate: stockLots.expiryDate
           }).from(stockLots).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(stockLots.companyId, companyId), (0, import_drizzle_orm14.inArray)(stockLots.productId, allLineProdIds))) : [];
+          let createdMoveCount = 0;
           for (const line of lines) {
             const qty = Number(line.qtyDemand || 0);
             if (qty <= 0) continue;
@@ -29162,6 +30292,7 @@ function createRepairRouter() {
                 actorUserId,
                 notes: `Repair Add (${ro.repairNumber})`
               }).returning({ id: stockMoves.id });
+              createdMoveCount += 1;
               await tx.update(repairOrderLines).set({
                 qtyDone: qty.toFixed(3),
                 lotNumber: srcLot.lotNumber,
@@ -29270,6 +30401,7 @@ function createRepairRouter() {
                 actorUserId,
                 notes: `Repair ${lineType === "remove" ? "Removed" : "Recycle"} (${ro.repairNumber})`
               }).returning({ id: stockMoves.id });
+              createdMoveCount += 1;
               await tx.update(repairOrderLines).set({
                 qtyDone: qty.toFixed(3),
                 lotId: destLotId,
@@ -29316,6 +30448,21 @@ function createRepairRouter() {
               notes: requireQc ? `Repair done -> Quarantine QC (${ro.repairNumber})` : `Repair done (${ro.repairNumber})`
             }).returning({ id: stockMoves.id });
             productStockMoveId = mainMove.id;
+            createdMoveCount += 1;
+          }
+          if (createdMoveCount > 0) {
+            await tx.insert(repairMessages).values({
+              companyId,
+              repairOrderId: ro.id,
+              userId: actorUserId,
+              type: "tracking",
+              body: "",
+              trackingJson: JSON.stringify({
+                code: "rep.msg.inventoryMove",
+                ref: ro.repairNumber,
+                count: createdMoveCount
+              })
+            });
           }
           if (requireQc) {
             const fiscalYear = (/* @__PURE__ */ new Date()).getFullYear();
@@ -29361,8 +30508,30 @@ function createRepairRouter() {
               await syncSalesOrderDeliveryAndInvoiceStatuses(tx, ro.sourceSoId);
             }
           }
+          if (ro.quotationSoId && ro.invoiceMethod === "after_repair") {
+            const qLines = await tx.select({ id: salesOrderLines.id, qtyOrdered: salesOrderLines.qtyOrdered }).from(salesOrderLines).where(
+              (0, import_drizzle_orm14.and)(
+                (0, import_drizzle_orm14.eq)(salesOrderLines.salesOrderId, ro.quotationSoId),
+                (0, import_drizzle_orm14.eq)(salesOrderLines.lineType, "product")
+              )
+            );
+            for (const ql of qLines) {
+              await tx.update(salesOrderLines).set({ qtyDelivered: Number(ql.qtyOrdered || 0).toFixed(2) }).where((0, import_drizzle_orm14.eq)(salesOrderLines.id, ql.id));
+            }
+            await syncSalesOrderDeliveryAndInvoiceStatuses(tx, ro.quotationSoId);
+          }
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: ro.warrantyExpiryDate,
+            scheduledDate: ro.scheduledDate,
+            underWarranty: ro.underWarranty
+          });
+          const nextState = resolveRepairEndState({
+            invoiceMethod: ro.invoiceMethod,
+            underWarranty: effectiveWarranty,
+            amountTotal: Number(ro.amountTotal || 0)
+          });
           const [saved] = await tx.update(repairOrders).set({
-            state: "done",
+            state: nextState,
             completedAt: /* @__PURE__ */ new Date(),
             productStockMoveId,
             qcInspectionId,
@@ -29377,7 +30546,7 @@ function createRepairRouter() {
             trackingJson: JSON.stringify({
               code: "rep.msg.stateChanged",
               from: ro.state,
-              to: "done",
+              to: nextState,
               ref: ro.repairNumber
             })
           });
@@ -29387,7 +30556,7 @@ function createRepairRouter() {
             action: "repair_completed",
             entityType: "repair_order",
             entityId: ro.id,
-            summary: `Repair Order ${ro.repairNumber} selesai (requireQC=${requireQc}).`
+            summary: `Repair Order ${ro.repairNumber} selesai fisik -> ${nextState} (moves=${createdMoveCount}, requireQC=${requireQc}).`
           });
           return saved;
         });
@@ -29419,6 +30588,19 @@ function createRepairRouter() {
           if (!transition.ok) {
             throw appError("err.repair.cannotCancelState", { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dibatalkan.`, { status: 400 });
           }
+          if (ro.state === "to_be_invoiced" && ro.quotationSoId) {
+            const [postedInv] = await tx.select({ id: invoices.id }).from(invoices).where(
+              (0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(invoices.salesOrderId, ro.quotationSoId), (0, import_drizzle_orm14.eq)(invoices.state, "posted"))
+            ).limit(1);
+            if (postedInv) {
+              throw appError(
+                "err.repair.cannotCancelState",
+                { state: ro.state },
+                "Repair Order yang sudah memiliki invoice terposting tidak dapat dibatalkan.",
+                { status: 400 }
+              );
+            }
+          }
           const [saved] = await tx.update(repairOrders).set({ state: "cancel", cancelledAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
           await tx.insert(repairMessages).values({
             companyId,
@@ -29428,7 +30610,7 @@ function createRepairRouter() {
             body: "",
             trackingJson: JSON.stringify({
               code: "rep.msg.stateChanged",
-              from: ro.state,
+              from: normalizeRepairStateInput(ro.state),
               to: "cancel",
               ref: ro.repairNumber
             })
@@ -29441,49 +30623,57 @@ function createRepairRouter() {
       }
     })
   );
+  const handleSetToQuotation = withCompanyContext(async (req, res) => {
+    try {
+      const companyId = req.activeCompanyId;
+      const actorUserId = req.dbUser.id;
+      const id = parsePositiveInt2(req.params.id);
+      if (!id) {
+        throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
+      }
+      const updated = await db.transaction(async (tx) => {
+        const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+        if (!ro) {
+          throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+        }
+        const transition = canTransitionRepairState(ro.state, "set_to_quotation");
+        if (!transition.ok) {
+          throw appError("err.repair.invalidState", { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dikembalikan ke quotation.`, { status: 400 });
+        }
+        const [saved] = await tx.update(repairOrders).set({ state: "quotation", cancelledAt: null, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
+        await tx.insert(repairMessages).values({
+          companyId,
+          repairOrderId: ro.id,
+          userId: actorUserId,
+          type: "tracking",
+          body: "",
+          trackingJson: JSON.stringify({
+            code: "rep.msg.stateChanged",
+            from: ro.state,
+            to: "quotation",
+            ref: ro.repairNumber
+          })
+        });
+        return saved;
+      });
+      return res.json(updated);
+    } catch (error) {
+      return handleRepairError(res, error, "Gagal mengembalikan Repair Order ke quotation.");
+    }
+  });
+  router.post(
+    "/:id/set-to-quotation",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "cancel"),
+    handleSetToQuotation
+  );
   router.post(
     "/:id/set-to-draft",
     requireAuth,
     requireCompanyContext(),
     requirePermission("repair", "cancel"),
-    withCompanyContext(async (req, res) => {
-      try {
-        const companyId = req.activeCompanyId;
-        const actorUserId = req.dbUser.id;
-        const id = parsePositiveInt2(req.params.id);
-        if (!id) {
-          throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
-        }
-        const updated = await db.transaction(async (tx) => {
-          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
-          if (!ro) {
-            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
-          }
-          const transition = canTransitionRepairState(ro.state, "set_to_draft");
-          if (!transition.ok) {
-            throw appError("err.repair.invalidState", { state: ro.state }, `Repair Order pada status ${ro.state} tidak dapat dikembalikan ke draft.`, { status: 400 });
-          }
-          const [saved] = await tx.update(repairOrders).set({ state: "draft", cancelledAt: null, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
-          await tx.insert(repairMessages).values({
-            companyId,
-            repairOrderId: ro.id,
-            userId: actorUserId,
-            type: "tracking",
-            body: "",
-            trackingJson: JSON.stringify({
-              code: "rep.msg.stateChanged",
-              from: ro.state,
-              to: "draft",
-              ref: ro.repairNumber
-            })
-          });
-          return saved;
-        });
-        return res.json(updated);
-      } catch (error) {
-        return handleRepairError(res, error, "Gagal mengembalikan Repair Order ke draft.");
-      }
-    })
+    handleSetToQuotation
   );
   router.post(
     "/:id/create-quotation",
@@ -29503,102 +30693,145 @@ function createRepairRouter() {
           if (!ro) {
             throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
           }
-          if (ro.quotationSoId) {
-            throw appError("err.repair.quotationAlreadyExists", void 0, "Quotation untuk Repair Order ini sudah pernah dibuat.", { status: 409 });
-          }
-          if (!ro.partnerId) {
-            throw appError("err.repair.partnerNotFound", void 0, "Pelanggan wajib diisi sebelum membuat Quotation.", { status: 400 });
-          }
-          const addLines = await tx.select({
-            id: repairOrderLines.id,
-            productId: repairOrderLines.productId,
-            qtyDemand: repairOrderLines.qtyDemand,
-            uom: repairOrderLines.uom,
-            unitPrice: repairOrderLines.unitPrice,
-            notes: repairOrderLines.notes,
-            productName: products.name
-          }).from(repairOrderLines).leftJoin(products, (0, import_drizzle_orm14.eq)(repairOrderLines.productId, products.id)).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, ro.id), (0, import_drizzle_orm14.eq)(repairOrderLines.lineType, "add"))).orderBy((0, import_drizzle_orm14.asc)(repairOrderLines.id));
-          const [mainProd] = await tx.select({ id: products.id, name: products.name, uom: products.uom, salePrice: products.salePrice }).from(products).where((0, import_drizzle_orm14.eq)(products.id, ro.productId)).limit(1);
-          const orderDate = todayDate5();
-          const fiscalYear = Number(orderDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
-          const orderNumber = await getNextCompanySequence(tx, companyId, "SO", fiscalYear);
-          const soScope = req.activeCompany?.companyRole === "trading" ? "trading_customer_so" : "shi_maklon_service";
-          const mainQty = Number(ro.qty || 1);
-          const lineDrafts = addLines.map((l) => ({
-            productId: l.productId,
-            description: l.notes || l.productName || "Repair Part",
-            uom: l.uom || "Unit",
-            qty: Number(l.qtyDemand || 1),
-            unitPrice: computeRepairLinePrice(l.unitPrice, ro.underWarranty)
-          }));
-          if (lineDrafts.length === 0 && mainProd) {
-            lineDrafts.push({
-              productId: mainProd.id,
-              description: `Repair: ${mainProd.name} (${ro.repairNumber})`,
-              uom: mainProd.uom || ro.uom || "Unit",
-              qty: mainQty,
-              unitPrice: computeRepairLinePrice(mainProd.salePrice ?? 0, ro.underWarranty)
-            });
-          }
-          const totalAmount = lineDrafts.reduce((sum, l) => sum + Math.round(l.qty * l.unitPrice), 0);
-          const firstLine = lineDrafts[0];
-          const [so] = await tx.insert(salesOrders).values({
-            userId: actorUserId,
+          const created = await createQuotationFromRepairInTx(
+            tx,
+            ro,
             companyId,
-            orderNumber,
-            clientId: ro.partnerId,
-            soScope,
-            planningStatus: "not_applicable",
-            productId: firstLine?.productId ?? ro.productId,
-            qtyOrdered: (firstLine?.qty ?? mainQty).toFixed(2),
-            unitPrice: firstLine?.unitPrice ?? 0,
-            dpPercent: 0,
-            dpPaid: false,
-            totalAmount,
-            state: "draft",
-            deliveryStatus: "nothing",
-            invoiceStatus: "no",
-            orderDate,
-            commitmentDate: addDays(orderDate, 7),
-            customerOrderRef: ro.repairNumber,
-            salespersonUserId: actorUserId
-          }).returning();
-          if (lineDrafts.length > 0) {
-            await tx.insert(salesOrderLines).values(
-              lineDrafts.map((l, idx) => ({
-                userId: actorUserId,
-                companyId,
-                salesOrderId: so.id,
-                lineOrder: idx + 1,
-                lineType: "product",
-                productId: l.productId,
-                requiresManufacturing: false,
-                description: l.description,
-                uom: l.uom,
-                qtyOrdered: l.qty.toFixed(2),
-                qtyInstructed: "0.00",
-                qtyDelivered: "0.00",
-                qtyInvoiced: "0.00",
-                unitPrice: l.unitPrice,
-                taxRate: 0,
-                subtotal: Math.round(l.qty * l.unitPrice)
-              }))
-            );
-          }
-          const [updatedRo] = await tx.update(repairOrders).set({ quotationSoId: so.id, updatedAt: /* @__PURE__ */ new Date() }).where((0, import_drizzle_orm14.eq)(repairOrders.id, ro.id)).returning();
-          await tx.insert(repairMessages).values({
-            companyId,
-            repairOrderId: ro.id,
-            userId: actorUserId,
-            type: "tracking",
-            body: "",
-            trackingJson: JSON.stringify({ code: "rep.msg.quotationCreated", ref: so.orderNumber })
-          });
-          return { repairOrder: updatedRo, quotation: so };
+            req.activeCompany?.companyRole,
+            actorUserId
+          );
+          return { repairOrder: created.repairOrder, quotation: created.quotation };
         });
         return res.status(201).json(result);
       } catch (error) {
         return handleRepairError(res, error, "Gagal membuat Quotation dari Repair Order.", "err.repair.quotationCreateFailed");
+      }
+    })
+  );
+  router.post(
+    "/:id/create-invoice",
+    requireAuth,
+    requireCompanyContext(),
+    requirePermission("repair", "create_quotation"),
+    withCompanyContext(async (req, res) => {
+      try {
+        const companyId = req.activeCompanyId;
+        const actorUserId = req.dbUser.id;
+        const id = parsePositiveInt2(req.params.id);
+        if (!id) {
+          throw appError("err.repair.invalidId", void 0, "ID Repair Order tidak valid.", { status: 400 });
+        }
+        const result = await db.transaction(async (tx) => {
+          const [ro] = await tx.select().from(repairOrders).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrders.id, id), (0, import_drizzle_orm14.eq)(repairOrders.companyId, companyId))).for("update").limit(1);
+          if (!ro) {
+            throw appError("err.repair.notFound", void 0, "Repair Order tidak ditemukan.", { status: 404 });
+          }
+          if (!ro.partnerId) {
+            throw appError("err.repair.partnerNotFound", void 0, "Pelanggan wajib diisi sebelum membuat Invoice.", { status: 400 });
+          }
+          let activeRo = ro;
+          let soId = ro.quotationSoId;
+          let soNumber = "";
+          if (!soId) {
+            const qRes = await createQuotationFromRepairInTx(
+              tx,
+              ro,
+              companyId,
+              req.activeCompany?.companyRole,
+              actorUserId
+            );
+            activeRo = qRes.repairOrder;
+            soId = qRes.quotation.id;
+            soNumber = qRes.quotation.orderNumber;
+          } else {
+            const [existingInv] = await tx.select({ id: invoices.id }).from(invoices).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(invoices.salesOrderId, soId), (0, import_drizzle_orm14.ne)(invoices.state, "cancelled"))).limit(1);
+            if (existingInv) {
+              throw appError("err.repair.invoiceAlreadyExists", void 0, "Invoice untuk Repair Order ini sudah pernah dibuat.", { status: 409 });
+            }
+            const [foundSo] = await tx.select({ orderNumber: salesOrders.orderNumber }).from(salesOrders).where((0, import_drizzle_orm14.eq)(salesOrders.id, soId)).limit(1);
+            soNumber = foundSo?.orderNumber ?? "";
+          }
+          const effectiveWarranty = isRepairOrderUnderWarranty({
+            warrantyExpiryDate: activeRo.warrantyExpiryDate,
+            scheduledDate: activeRo.scheduledDate,
+            underWarranty: activeRo.underWarranty
+          });
+          const soLines = await tx.select().from(salesOrderLines).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(salesOrderLines.salesOrderId, soId), (0, import_drizzle_orm14.eq)(salesOrderLines.lineType, "product"))).orderBy((0, import_drizzle_orm14.asc)(salesOrderLines.lineOrder));
+          const partRows = await tx.select().from(repairOrderLines).where((0, import_drizzle_orm14.and)((0, import_drizzle_orm14.eq)(repairOrderLines.repairOrderId, activeRo.id), (0, import_drizzle_orm14.eq)(repairOrderLines.lineType, "add")));
+          const opRows = await tx.select().from(repairOrderOperations).where((0, import_drizzle_orm14.eq)(repairOrderOperations.repairOrderId, activeRo.id));
+          const partById = new Map(partRows.map((p) => [p.id, p]));
+          const opById = new Map(opRows.map((o) => [o.id, o]));
+          const invLinesDraft = soLines.map((sl, idx) => {
+            const srcPart = sl.sourceRepairLineId ? partById.get(sl.sourceRepairLineId) : void 0;
+            const srcOp = sl.sourceRepairOperationId ? opById.get(sl.sourceRepairOperationId) : void 0;
+            const amt = computeRepairLineAmounts({
+              qty: Number(sl.qtyOrdered || 1),
+              unitPrice: srcPart ? srcPart.unitPrice : srcOp ? srcOp.unitPrice : sl.unitPrice,
+              taxRate: srcPart ? srcPart.taxRate : srcOp ? srcOp.taxRate : sl.taxRate,
+              priceInclude: srcPart ? srcPart.taxPriceInclude : srcOp ? srcOp.taxPriceInclude : false,
+              underWarranty: effectiveWarranty
+            });
+            return {
+              lineOrder: idx + 1,
+              productId: sl.productId,
+              soLineId: sl.id,
+              description: sl.description,
+              uom: sl.uom,
+              qty: Number(sl.qtyOrdered || 1).toFixed(2),
+              unitPrice: Math.round(amt.unitPrice),
+              taxRate: Math.round(amt.taxRate),
+              taxAmount: Math.round(amt.priceTax),
+              subtotal: Math.round(amt.priceTotal)
+            };
+          });
+          const totalAmount = invLinesDraft.reduce((s, l) => s + l.subtotal, 0);
+          const totalTax = invLinesDraft.reduce((s, l) => s + l.taxAmount, 0);
+          const dueDate = addDays(todayDate5(), 30);
+          const fiscalYear = Number(todayDate5().slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
+          const invoiceNumber = await getNextCompanySequence(tx, companyId, "INV", fiscalYear);
+          const invoiceScope = req.activeCompany?.companyRole === "trading" ? "trading_customer_sales" : "shi_maklon_service";
+          const [inv] = await tx.insert(invoices).values({
+            userId: actorUserId,
+            companyId,
+            buyerCompanyId: companyId,
+            physicalCompanyId: companyId,
+            shippingAddress: activeRo.deliveryAddress,
+            invoiceScope,
+            invoiceNumber,
+            moveType: "out_invoice",
+            partnerId: activeRo.partnerId,
+            salesOrderId: soId,
+            description: activeRo.description || `Repair ${activeRo.repairNumber}${soNumber ? ` (${soNumber})` : ""}`,
+            amount: totalAmount,
+            taxAmount: totalTax,
+            amountPaid: 0,
+            residualAmount: totalAmount,
+            state: "draft",
+            dueDate,
+            createdByUserId: actorUserId
+          }).returning();
+          if (invLinesDraft.length > 0) {
+            await tx.insert(invoiceLines).values(
+              invLinesDraft.map((l) => ({
+                companyId,
+                invoiceId: inv.id,
+                ...l
+              }))
+            );
+          }
+          await tx.insert(repairMessages).values({
+            companyId,
+            repairOrderId: activeRo.id,
+            userId: actorUserId,
+            type: "tracking",
+            body: "",
+            trackingJson: JSON.stringify({ code: "rep.msg.invoiceCreated", ref: inv.invoiceNumber })
+          });
+          return { repairOrder: activeRo, invoice: inv };
+        });
+        return res.status(201).json(result);
+      } catch (error) {
+        return handleRepairError(res, error, "Gagal membuat Draft Invoice dari Repair Order.", "err.repair.quotationCreateFailed");
       }
     })
   );
