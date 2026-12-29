@@ -476,4 +476,62 @@ Seluruh `<select>` entitas **Product / Partner / Lot / BoM** di modul **Repair**
 
 ---
 
-*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`), Langkah 2 (`<OdooMany2One>` + Sales Order Lines), Fase 3 (modul Purchase + Quick PO Receipts), dan Fase 4 (modul Repair + MO/BoM/Picking/MfgOps) selesai. Menunggu konfirmasi sebelum lanjut ke **Expenses / Customer / Accounting / Inventory**.*
+## 10. Hasil Migrasi Fase 5 — Expenses (`source="expenses"`), Sales Customer (`source="sales"`), & Accounting (`source="accounting"`)
+
+### 10A. `<select>` / Combobox yang Dimigrasi ke `<OdooMany2One>`
+| File:Baris (sebelum migrasi) | Modul & Field | Entitas & Filter Lookup | Catatan Perilaku |
+| :--- | :--- | :--- | :--- |
+| `src/components/odoo/expenses/OdooExpenseFormSheet.tsx:812` | Expenses — Vendor (`vendorPartnerId`) | `partners` (`source="expenses"`, `type="all"`, `allowClear`) | Izin ketat `expenses:view_own`; hidrasi label dokumen lama via `?ids=`; tetap hormati `disabled={!isEditable}` |
+| `src/components/odoo/OdooSalesFormSheet.tsx:1806` (audit awal `~1770`) | Sales — Customer (`clientId`, sebelumnya combobox client-side) | `partners` (`source="sales"`, `type="customer"`, `allowClear`) | Menghapus state `clientQuery`, `clientDropdownOpen`, `clientBoxRef`, dan `filteredClients`; mempertahankan tombol `+ Tambah Customer Baru` (`onOpenNewPartner`), validasi, `selectedClientItem`, dan fallback `activeClient` |
+| `src/components/odoo/OdooAccountingView.tsx:3192` | Accounting — Invoice / Credit Note / Vendor Bill / Refund Partner (`formPartnerId`) | `partners` (`source="accounting"`, `type="customer"` / `type="supplier"` / `type="all"` sesuai `creatingMoveType`) | Izin ketat `invoicing:view` (modul RBAC aplikasi untuk Accounting); hidrasi `?ids=` |
+| `src/components/odoo/OdooAccountingView.tsx:3332` | Accounting — Vendor Bill Expense Product (`formExpenseProductId`) | `products` (`source="accounting"`, `allowClear`) | Auto-isi `description`, `unitCost`, dan `expenseAccount` memakai fallback field `expenseAccount` dari `/api/lookup/products` |
+
+### 10B. Perubahan Pendukung di `src/server/lookup.ts`
+- Menambahkan source `'accounting'` di `LookupSource` dan `LOOKUP_PERMISSION_MAP` (`products` & `partners`), dipetakan **ketat ke `{ module: 'invoicing', action: 'view' }`** (nama modul RBAC untuk Accounting di aplikasi ini; tanpa fallback "izin apa saja").
+- **Perbaikan bug `buildPartnerTypeCondition('customer')`:** kini mencocokkan `['client', 'customer', 'both']` (sebelumnya hanya `['customer', 'both']` padahal schema `partners.partner_type` memakai `'client'`).
+- Menambahkan kolom `expenseAccount: products.expenseAccount` pada proyeksi `GET /api/lookup/products` (dan `LookupProductItem`) untuk auto-isi akun beban Vendor Bill.
+
+### 10C. `<select>` yang Sengaja Dibiarkan di Modul Fase 5
+- **Expenses**:
+  - `OdooExpenseFormSheet.tsx:723` (`categoryId` — tabel `expense_categories` kecil), `:756` (`employeeUserId` — daftar `members` perusahaan), `:849` (`taxId` — konfigurasi pajak kecil).
+  - `ExpenseModals.tsx` (`paymentMethod`, `journalId`, `categoryId`, `taxId`) dan `ExpenseAdminViews.tsx` (`accountId`, `taxId`, `expenseApproverUserId` — daftar `members` perusahaan, belum ada endpoint lookup users).
+  - `OdooExpensesView.tsx:1577` (`reportPdfPreview.lang` — bahasa PDF `id`/`en`).
+- **Sales**:
+  - `OdooSalesFormSheet.tsx:1961` (`paymentTerm`), `:2535` (`taxRate`), `:2845` (`salesperson`), `:2867` (`salesTeam`), `:3009` (`fiscalPosition`), `:3095` (`shippingPolicy`), `:3137` (`incoterm`).
+- **Accounting (`OdooAccountingView.tsx`)**:
+  - Filter/konfigurasi non-entitas: `:3979` `glAccountFilter` (COA), `:5152` `taxAccountId` (COA), `:5359`/`5522` `coaAccountId` (COA), `:5381`/`5544` `journalId` (Journal), `:5707` `configDraft` (COA), `:5806` `payJournalIdInput` (Journal di modal Payment), `:5832` `payMethodInput` (metode bayar), `:5955` `manualJeJournalId` (Journal di modal Manual JE), `:6003` `line.accountId` (COA di modal Manual JE).
+
+### 10D. `<select>` Entitas (Product / Partner / BoM / Lot) yang MASIH Tersisa di Seluruh Aplikasi
+| File:Baris | Modul | Field / Entitas | Prioritas / Catatan |
+| :--- | :--- | :--- | :--- |
+| `src/components/odoo/OdooSalesFormSheet.tsx:3032` | Sales (Tab Info Lain / Template) | `templateBomId` (BoM) | Fase lanjutan Sales |
+| `src/components/odoo/OdooSalesFormSheet.tsx:3395` | Sales (MO Plan Active BoM) | `line.bomId` (filter `productBoms` dari `data.boms`) | Fase lanjutan Sales |
+| `src/components/odoo/OdooInventoryView.tsx:2810` | Inventory (Convert PR → PO) | `convertSupplierId` (Partner) | Fase 6 Inventory |
+| `src/components/odoo/OdooProductForecastView.tsx:666` | Inventory Forecast | `selectedLotId` (Lot) | Fase 6 Inventory |
+| `src/components/odoo/OdooProductForecastView.tsx:768` | Inventory Forecast | `repSupplierId` (Partner) | Fase 6 Inventory |
+| `src/components/odoo/OdooStep6DeliveryPanel.tsx:1459` | Delivery Step 6 | `row.preferredLotId` (Lot) | Fase 6 Inventory |
+| `src/components/odoo/OdooStep6DeliveryPanel.tsx:1632` | Delivery Step 6 | `row.lotId` (Lot) | Fase 6 Inventory |
+| `src/components/odoo/OdooWarehouseQuarantineRejectView.tsx:1455` | Quarantine/Reject | `manualRejectProductId` (Product) | Fase 6 Inventory |
+| `src/components/odoo/OdooWarehouseQuarantineRejectView.tsx:1471` | Quarantine/Reject | `manualRejectLotId` (Lot) | Fase 6 Inventory |
+| `src/components/odoo/OdooProductFormSheet.tsx:1391` | Product Master | `ownerPartnerId` (Partner) | Fase 6 Master Data |
+| `src/components/odoo/OdooProductFormSheet.tsx:1629` | Product Master | Optional Products `p.id` (Product) | Fase 6 Master Data |
+| `src/components/odoo/OdooProductFormSheet.tsx:1721` | Product Master | Vendor List `line.vendorId` (Partner) | Fase 6 Master Data |
+| `src/components/odoo/OdooQualityView.tsx:904` | Quality (QCP) | `editingQcp.productId` (Product) | Fase 6 Quality |
+| `src/components/odoo/OdooQualityView.tsx:1550` | Quality (New Check) | `newCheckForm.productId` (Product) | Fase 6 Quality |
+| `src/components/odoo/OdooQualityView.tsx:1570` | Quality (New Check) | `newCheckForm.lotId` (Lot) | Fase 6 Quality |
+| `src/components/odoo/OdooQualityView.tsx:2061` | Quality (Alert) | `alertForm.productId` (Product) | Fase 6 Quality |
+| `src/components/odoo/OdooQualityView.tsx:2082` | Quality (Alert) | `alertForm.lotId` (Lot) | Fase 6 Quality |
+| `src/components/ErpModals.tsx:256` | Modal Buat SO | `soClientId` (Partner) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:272` | Modal Buat SO | `soBomId` (BoM) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:440` | Modal Buat BoM | `bomProductId` (Product) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:498` | Modal Buat BoM | `bomClientId` (Partner) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:545` | Modal Buat BoM | `bomSubcontractVendorId` (Partner) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:613` | Modal Buat BoM | `line.componentId` (Product) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:906` | Modal Produk | `prodOwnerId` (Partner) | Fase 6 Legacy Modals |
+| `src/components/ErpModals.tsx:1009` | Modal Tambah Stock Lot | `lotProdId` (Product) | Fase 6 Legacy Modals |
+
+*(Catatan: `ManufacturingOrderDetailView.tsx:5260` `retComponentId` dan `OdooComponentPickingSheet.tsx:517` `altChoices` sudah dicatat di Bagian 9D sebagai daftar kecil terikat baris MO/BoM.)*
+
+---
+
+*Langkah 1–2 serta Fase 3–5 (Sales Order Lines & Customer, Purchase, Repair, MO/BoM/Picking/MfgOps, Expenses, Accounting) selesai. Menunggu konfirmasi sebelum lanjut ke **Fase 6 (Inventory / Product Master / Quality / ErpModals)**.*

@@ -230,13 +230,38 @@ check('lookup requires explicit allowed source & exact module permission', () =>
   assert.equal(canAccessLookup('partners', 'manufacturing', hasOnlyMfg).ok, true);
   assert.equal(canAccessLookup('boms', 'manufacturing', hasOnlyMfg).ok, true);
   assert.equal(canAccessLookup('lots', 'manufacturing', hasOnlyMfg).ok, true);
+
+  // Fase 5 Expenses & Accounting: strict module permission checks (no "any permission" fallback)
+  const deniedExpPartner = canAccessLookup('partners', 'expenses', hasOnlySales);
+  assert.equal(deniedExpPartner.ok, false);
+  if (!deniedExpPartner.ok) assert.equal(deniedExpPartner.status, 403);
+  assert.equal(canAccessLookup('partners', 'expenses', hasOnlyExpensesOwn).ok, true);
+  assert.equal(canAccessLookup('products', 'expenses', hasOnlyExpensesOwn).ok, false);
+  assert.equal(canAccessLookup('boms', 'expenses', hasOnlyExpensesOwn).ok, false);
+  assert.equal(canAccessLookup('lots', 'expenses', hasOnlyExpensesOwn).ok, false);
+
+  const deniedAcctProduct = canAccessLookup('products', 'accounting', hasOnlySales);
+  assert.equal(deniedAcctProduct.ok, false);
+  if (!deniedAcctProduct.ok) assert.equal(deniedAcctProduct.status, 403);
+  const deniedAcctPartner = canAccessLookup('partners', 'accounting', hasOnlyExpensesOwn);
+  assert.equal(deniedAcctPartner.ok, false);
+  if (!deniedAcctPartner.ok) assert.equal(deniedAcctPartner.status, 403);
+
+  const hasOnlyInvoicing = (req: { module: string; action?: string }) =>
+    req.module === 'invoicing' && req.action === 'view';
+  assert.equal(canAccessLookup('products', 'accounting', hasOnlyInvoicing).ok, true);
+  assert.equal(canAccessLookup('partners', 'accounting', hasOnlyInvoicing).ok, true);
+  assert.equal(canAccessLookup('boms', 'accounting', hasOnlyInvoicing).ok, false);
+  assert.equal(canAccessLookup('lots', 'accounting', hasOnlyInvoicing).ok, false);
 });
 
-check('products lookup returns purchaseTaxRate, deliveryLeadDays & ownership; lots lookup supports stockStatus & qcStatus', () => {
+check('products lookup returns purchaseTaxRate, deliveryLeadDays, ownership & expenseAccount; customer filter includes client; lots supports stockStatus & qcStatus', () => {
   assert.match(lookupSrc, /purchaseTaxRate:\s*products\.purchaseTaxRate/);
   assert.match(lookupSrc, /deliveryLeadDays:\s*products\.deliveryLeadDays/);
   assert.match(lookupSrc, /ownership:\s*products\.ownership/);
+  assert.match(lookupSrc, /expenseAccount:\s*products\.expenseAccount/);
   assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['supplier',\s*'both'\]\)/);
+  assert.match(lookupSrc, /inArray\(partners\.partnerType,\s*\['client',\s*'customer',\s*'both'\]\)/);
   assert.match(lookupSrc, /stockStatus/);
   assert.match(lookupSrc, /qcStatus/);
 });

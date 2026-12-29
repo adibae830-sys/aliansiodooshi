@@ -19,6 +19,7 @@ export type OdooLookupSource =
   | 'inventory'
   | 'quality'
   | 'invoicing'
+  | 'accounting'
   | 'expenses'
   | 'contacts'
   | 'settings';
@@ -40,6 +41,7 @@ export interface LookupProductItem {
   defaultSalesTaxId: number | null;
   createsRepairOrder: boolean;
   ownership?: string | null;
+  expenseAccount?: string | null;
   isFavorite: boolean;
 }
 

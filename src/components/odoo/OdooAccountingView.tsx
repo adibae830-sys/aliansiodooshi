@@ -50,6 +50,15 @@ import { OdooProductFormSheet, ProductFormPayload } from './OdooProductFormSheet
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import { CustomFilterRule, OdooSearchBar } from './OdooSearchBar';
 import { SkeletonTable } from '../ui/Skeleton';
+import {
+  OdooMany2One,
+  type LookupPartnerItem,
+  type LookupProductItem,
+} from './OdooMany2One';
+
+const ACCT_CUSTOMER_PARAMS = { type: 'customer' } as const;
+const ACCT_SUPPLIER_PARAMS = { type: 'supplier' } as const;
+const ACCT_ALL_PARTNER_PARAMS = { type: 'all' } as const;
 
 export type AccountingSubMenu =
   | 'dashboard'
@@ -3189,17 +3198,26 @@ export function OdooAccountingView({
                   <span className="font-semibold text-slate-700">{t('accounting.export.partner')}</span>
                   <div className="col-span-2">
                     {creatingMoveType ? (
-                      <select
-                        value={formPartnerId}
-                        onChange={(e) => setFormPartnerId(Number(e.target.value))}
-                        className="w-full py-1 bg-transparent border-b border-slate-300 focus:outline-none"
-                      >
-                        {data.partners.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                      <OdooMany2One<LookupPartnerItem>
+                        entity="partners"
+                        source="accounting"
+                        value={formPartnerId || null}
+                        selectedLabel={
+                          formPartnerId ? partnerMap.get(formPartnerId)?.name || '' : ''
+                        }
+                        extraParams={
+                          creatingMoveType === 'in_bill' || creatingMoveType === 'in_refund'
+                            ? ACCT_SUPPLIER_PARAMS
+                            : creatingMoveType === 'out_invoice' ||
+                                creatingMoveType === 'out_refund'
+                              ? ACCT_CUSTOMER_PARAMS
+                              : ACCT_ALL_PARTNER_PARAMS
+                        }
+                        onChange={(id) => setFormPartnerId(id ?? 0)}
+                        getLabel={(p) => p.name}
+                        getSublabel={(p) => p.city || p.partnerType}
+                        inputClassName="w-full py-1 bg-transparent border-b border-slate-300 focus:outline-none text-xs"
+                      />
                     ) : (
                       <span className="font-medium text-[#017E84]">
                         {selectedInv ? partnerMap.get(selectedInv.partnerId)?.name : '-'}
@@ -3329,34 +3347,41 @@ export function OdooAccountingView({
                       {t('accounting.form.expenseProduct')}
                     </span>
                     <div className="col-span-2 flex flex-wrap items-center gap-2">
-                      <select
-                        value={formExpenseProductId}
-                        onChange={(e) => {
-                          const pid = Number(e.target.value);
-                          setFormExpenseProductId(pid);
-                          const chosen = productMap.get(pid);
-                          if (chosen) {
-                            setFormDesc(`[${chosen.sku}] ${chosen.name}`);
-                            setFormAmount(chosen.unitCost || 0);
-                            setFormExpenseAccount(
-                              chosen.expenseAccount || '61600010 Beban Operasional & Bahan'
-                            );
-                          }
-                        }}
-                        className="w-full max-w-md py-1 bg-transparent border-b border-slate-300 focus:outline-none text-slate-800"
-                      >
-                        <option value={0}>
-                          {t('accounting.form.expenseProductNone')}
-                        </option>
-                        {data.products
-                          .filter((p) => p.canExpense)
-                          .map((p) => (
-                            <option key={p.id} value={p.id}>
-                              [{p.sku}] {p.name} ({formatIDR(p.unitCost)}) ·{' '}
-                              {p.expenseAccount || '61600010 Beban'}
-                            </option>
-                          ))}
-                      </select>
+                      <div className="w-full max-w-md">
+                        <OdooMany2One<LookupProductItem>
+                          entity="products"
+                          source="accounting"
+                          value={formExpenseProductId || null}
+                          selectedLabel={(() => {
+                            if (!formExpenseProductId) return '';
+                            const p = productMap.get(formExpenseProductId);
+                            return p
+                              ? `[${p.sku}] ${p.name} (${formatIDR(p.unitCost)})`
+                              : '';
+                          })()}
+                          allowClear
+                          placeholder={t('accounting.form.expenseProductNone')}
+                          onChange={(id, item) => {
+                            const pid = id ?? 0;
+                            setFormExpenseProductId(pid);
+                            const chosen = pid ? productMap.get(pid) : undefined;
+                            const sku = item?.sku ?? chosen?.sku;
+                            const name = item?.name ?? chosen?.name;
+                            const unitCost = item?.unitCost ?? chosen?.unitCost;
+                            const expenseAccount = item?.expenseAccount ?? chosen?.expenseAccount;
+                            if (pid && name) {
+                              setFormDesc(sku ? `[${sku}] ${name}` : name);
+                              setFormAmount(Number(unitCost || 0));
+                              setFormExpenseAccount(
+                                expenseAccount || '61600010 Beban Operasional & Bahan'
+                              );
+                            }
+                          }}
+                          getLabel={(p) => `[${p.sku}] ${p.name} (${formatIDR(p.unitCost || 0)})`}
+                          getSublabel={(p) => p.expenseAccount || '61600010 Beban'}
+                          inputClassName="w-full py-1 bg-transparent border-b border-slate-300 focus:outline-none text-xs text-slate-800"
+                        />
+                      </div>
                       {data.products.filter((p) => p.canExpense).length === 0 && (
                         <span className="text-[11px] text-amber-700">
                           {t('accounting.form.expenseProductHint')}

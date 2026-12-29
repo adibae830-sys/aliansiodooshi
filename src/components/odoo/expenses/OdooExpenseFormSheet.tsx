@@ -27,6 +27,7 @@ import { formatDate, formatIDR } from '../../../lib/format';
 import { useI18n } from '../../../lib/i18n';
 import { SkeletonForm } from '../../ui/Skeleton';
 import { OdooExpenseChatter } from './OdooExpenseChatter';
+import { OdooMany2One, type LookupPartnerItem } from '../OdooMany2One';
 import {
   ALLOWED_RECEIPT_MIME,
   type ExpenseAttachmentRow,
@@ -44,6 +45,8 @@ import {
   getExpenseStateBadgeClass,
   getSafeReceiptUrl,
 } from './expenseTypes';
+
+const EXPENSE_PARTNER_PARAMS = { type: 'all' } as const;
 
 const STATUS_STEPS: Array<'draft' | 'submitted' | 'approved' | 'paid'> = [
   'draft',
@@ -809,19 +812,24 @@ export function OdooExpenseFormSheet({
                   <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {t('expenses.form.vendor')}
                   </label>
-                  <select
+                  <OdooMany2One<LookupPartnerItem>
+                    entity="partners"
+                    source="expenses"
+                    value={vendorPartnerId ? Number(vendorPartnerId) : null}
+                    selectedLabel={
+                      vendorPartnerId
+                        ? partners.find((p) => String(p.id) === vendorPartnerId)?.name || ''
+                        : ''
+                    }
                     disabled={!isEditable}
-                    value={vendorPartnerId}
-                    onChange={(e) => setVendorPartnerId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-slate-900 dark:text-slate-100 disabled:bg-slate-50 dark:disabled:bg-slate-800/50"
-                  >
-                    <option value="">{t('expenses.form.noVendor')}</option>
-                    {partners.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    allowClear
+                    extraParams={EXPENSE_PARTNER_PARAMS}
+                    placeholder={t('expenses.form.noVendor')}
+                    onChange={(id) => setVendorPartnerId(id ? String(id) : '')}
+                    getLabel={(p) => p.name}
+                    getSublabel={(p) => p.city || p.partnerType}
+                    inputClassName="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-900 dark:text-slate-100 disabled:bg-slate-50 dark:disabled:bg-slate-800/50"
+                  />
                 </div>
               </div>
 

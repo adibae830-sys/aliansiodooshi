@@ -25,6 +25,7 @@ export type LookupSource =
   | 'inventory'
   | 'quality'
   | 'invoicing'
+  | 'accounting'
   | 'expenses'
   | 'contacts'
   | 'settings';
@@ -52,6 +53,7 @@ export const LOOKUP_PERMISSION_MAP: Record<
     inventory: { module: 'inventory', action: 'view' },
     quality: { module: 'quality', action: 'view' },
     invoicing: { module: 'invoicing', action: 'view' },
+    accounting: { module: 'invoicing', action: 'view' },
     settings: { module: 'settings', action: 'view' },
   },
   partners: {
@@ -61,6 +63,7 @@ export const LOOKUP_PERMISSION_MAP: Record<
     manufacturing: { module: 'manufacturing', action: 'view' },
     inventory: { module: 'inventory', action: 'view' },
     invoicing: { module: 'invoicing', action: 'view' },
+    accounting: { module: 'invoicing', action: 'view' },
     expenses: { module: 'expenses', action: 'view_own' },
     contacts: { module: 'contacts', action: 'view' },
     settings: { module: 'settings', action: 'view' },
@@ -368,7 +371,7 @@ function buildProductTypeCondition(type: string): SQL | null {
 function buildPartnerTypeCondition(type: string): SQL | null {
   switch (type) {
     case 'customer':
-      return inArray(partners.partnerType, ['customer', 'both']);
+      return inArray(partners.partnerType, ['client', 'customer', 'both']);
     case 'supplier':
       return inArray(partners.partnerType, ['supplier', 'both']);
     case 'both':
@@ -441,6 +444,7 @@ export function createLookupRouter() {
           defaultSalesTaxId: products.defaultSalesTaxId,
           createsRepairOrder: products.createsRepairOrder,
           ownership: products.ownership,
+          expenseAccount: products.expenseAccount,
           isFavorite: products.isFavorite,
         };
 

@@ -30939,6 +30939,7 @@ var LOOKUP_PERMISSION_MAP = {
     inventory: { module: "inventory", action: "view" },
     quality: { module: "quality", action: "view" },
     invoicing: { module: "invoicing", action: "view" },
+    accounting: { module: "invoicing", action: "view" },
     settings: { module: "settings", action: "view" }
   },
   partners: {
@@ -30948,6 +30949,7 @@ var LOOKUP_PERMISSION_MAP = {
     manufacturing: { module: "manufacturing", action: "view" },
     inventory: { module: "inventory", action: "view" },
     invoicing: { module: "invoicing", action: "view" },
+    accounting: { module: "invoicing", action: "view" },
     expenses: { module: "expenses", action: "view_own" },
     contacts: { module: "contacts", action: "view" },
     settings: { module: "settings", action: "view" }
@@ -31122,7 +31124,7 @@ function buildProductTypeCondition(type) {
 function buildPartnerTypeCondition(type) {
   switch (type) {
     case "customer":
-      return (0, import_drizzle_orm15.inArray)(partners.partnerType, ["customer", "both"]);
+      return (0, import_drizzle_orm15.inArray)(partners.partnerType, ["client", "customer", "both"]);
     case "supplier":
       return (0, import_drizzle_orm15.inArray)(partners.partnerType, ["supplier", "both"]);
     case "both":
@@ -31184,6 +31186,7 @@ function createLookupRouter() {
           defaultSalesTaxId: products.defaultSalesTaxId,
           createsRepairOrder: products.createsRepairOrder,
           ownership: products.ownership,
+          expenseAccount: products.expenseAccount,
           isFavorite: products.isFavorite
         };
         let orderByExprs;

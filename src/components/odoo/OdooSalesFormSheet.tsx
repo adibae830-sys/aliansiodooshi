@@ -33,11 +33,13 @@ import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
 import {
   OdooMany2One,
   type LookupBomItem,
+  type LookupPartnerItem,
   type LookupProductItem,
 } from './OdooMany2One';
 
 const SALES_LINE_PRODUCT_PARAMS = { type: 'sellable' } as const;
 const SALES_LINE_BOM_PARAMS = { sellableOnly: '1' } as const;
+const SALES_CUSTOMER_PARAMS = { type: 'customer' } as const;
 
 export interface SalesOrderPayload {
   clientId: number;
@@ -278,8 +280,7 @@ export function OdooSalesFormSheet({
 
   // Header & Quotation fields — EMPTY on "Baru" (Odoo standard)
   const [clientId, setClientId] = useState<number>(selectedSo?.clientId || 0);
-  const [clientQuery, setClientQuery] = useState<string>('');
-  const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
+  const [selectedClientItem, setSelectedClientItem] = useState<LookupPartnerItem | null>(null);
 
   const [expiryDate, setExpiryDate] = useState<string>(addDaysIso(30));
   const [quotationDate, setQuotationDate] = useState<string>(
@@ -364,7 +365,6 @@ export function OdooSalesFormSheet({
   const colMenuRef = useRef<HTMLDivElement | null>(null);
   const colMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const colMenuPopoverRef = useRef<HTMLDivElement | null>(null);
-  const clientBoxRef = useRef<HTMLDivElement | null>(null);
 
   const updateColMenuPosition = () => {
     const rect = colMenuBtnRef.current?.getBoundingClientRect();
@@ -383,9 +383,6 @@ export function OdooSalesFormSheet({
         (!colMenuPopoverRef.current || !colMenuPopoverRef.current.contains(e.target as Node))
       ) {
         setColMenuOpen(false);
-      }
-      if (clientBoxRef.current && !clientBoxRef.current.contains(e.target as Node)) {
-        setClientDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -409,7 +406,7 @@ export function OdooSalesFormSheet({
     setValidationError(null);
     if (isNew) {
       setClientId(0);
-      setClientQuery('');
+      setSelectedClientItem(null);
       setExpiryDate(addDaysIso(30));
       setQuotationDate(todayIso());
       setPaymentTerm('');
@@ -444,7 +441,19 @@ export function OdooSalesFormSheet({
           ? productMap.get(selectedSo.productId)
           : undefined;
       setClientId(selectedSo.clientId);
-      setClientQuery(client?.name || '');
+      setSelectedClientItem(
+        client
+          ? {
+              id: client.id,
+              name: client.name,
+              partnerType: client.partnerType,
+              city: client.city,
+              phone: client.phone,
+              email: client.email,
+              address: client.address,
+            }
+          : null
+      );
       setQuotationDate(selectedSo.orderDate);
       setCommitmentDate(selectedSo.commitmentDate);
       setExpiryDate(selectedSo.expiryDate || addDaysIso(30));
@@ -1163,12 +1172,6 @@ export function OdooSalesFormSheet({
     );
   }, [customLogs, systemEntries, chatterSearch]);
 
-  const filteredClients = useMemo(() => {
-    const q = clientQuery.trim().toLowerCase();
-    if (!q || (activeClient && clientQuery === activeClient.name)) return clients;
-    return clients.filter((c) => c.name.toLowerCase().includes(q));
-  }, [clients, clientQuery, activeClient]);
-
   const columnToggleOptions: Array<{ key: keyof ColumnVisibility; label: string }> = [
     { key: 'product', label: t('sales.form.colProductSku') },
     { key: 'variant', label: t('sales.form.colVariant') },
@@ -1803,75 +1806,38 @@ export function OdooSalesFormSheet({
                   <label className="font-semibold text-slate-800">
                     {t('sales.form.labelCustomer')}
                   </label>
-                  <div ref={clientBoxRef} className="col-span-2 relative">
+                  <div className="col-span-2">
                     {isEditable ? (
-                      <>
-                        <div className="flex items-center border-b border-slate-300 focus-within:border-[#2E7D32]">
-                          <input
-                            type="text"
-                            value={clientQuery}
-                            onFocus={() => setClientDropdownOpen(true)}
-                            onChange={(e) => {
-                              setClientQuery(e.target.value);
-                              setClientId(0);
-                              setClientDropdownOpen(true);
-                            }}
-                            placeholder={t('sales.form.phSearchCustomer')}
-                            className="w-full py-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
-                          />
-                          <ChevronDown
-                            onClick={() => setClientDropdownOpen((o) => !o)}
-                            className="w-3.5 h-3.5 text-slate-400 cursor-pointer shrink-0"
-                          />
-                        </div>
-
-                        {clientDropdownOpen && (
-                          <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded shadow-lg py-1 z-40 max-h-52 overflow-y-auto">
-                            {filteredClients.map((c) => (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => {
-                                  setClientId(c.id);
-                                  setClientQuery(c.name);
-                                  setClientDropdownOpen(false);
-                                  setValidationError(null);
-                                }}
-                                className={`w-full text-left px-3 py-1.5 hover:bg-[#E9F5EC] text-xs flex items-center justify-between ${
-                                  c.id === clientId
-                                    ? 'bg-[#E9F5EC] font-semibold text-[#2E7D32]'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                <span>{c.name}</span>
-                                {c.city && (
-                                  <span className="text-[10px] text-slate-400">{c.city}</span>
-                                )}
-                              </button>
-                            ))}
-                            {filteredClients.length === 0 && (
-                              <div className="px-3 py-2 text-[11px] text-slate-400">
-                                {t('sales.form.emptyCustomerSearch')}
-                              </div>
-                            )}
-                            <div className="border-t border-slate-100 mt-1 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setClientDropdownOpen(false);
-                                  onOpenNewPartner();
-                                }}
-                                className="w-full text-left px-3 py-1.5 text-xs font-medium text-[#017E84] hover:bg-slate-50"
-                              >
-                                {t('sales.form.addNewCustomer')}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </>
+                      <div className="space-y-1">
+                        <OdooMany2One<LookupPartnerItem>
+                          entity="partners"
+                          source="sales"
+                          value={clientId || null}
+                          selectedItem={selectedClientItem}
+                          selectedLabel={activeClient?.name || selectedClientItem?.name || ''}
+                          allowClear
+                          extraParams={SALES_CUSTOMER_PARAMS}
+                          placeholder={t('sales.form.phSearchCustomer')}
+                          onChange={(id, item) => {
+                            setClientId(id ?? 0);
+                            setSelectedClientItem(item);
+                            setValidationError(null);
+                          }}
+                          getLabel={(p) => p.name}
+                          getSublabel={(p) => p.city || p.email || undefined}
+                          inputClassName="w-full py-1 border-b border-slate-300 focus:border-[#2E7D32] bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
+                        />
+                        <button
+                          type="button"
+                          onClick={onOpenNewPartner}
+                          className="text-[11px] font-medium text-[#017E84] hover:underline"
+                        >
+                          {t('sales.form.addNewCustomer')}
+                        </button>
+                      </div>
                     ) : (
                       <span className="font-medium text-[#017E84]">
-                        {activeClient?.name}
+                        {activeClient?.name || selectedClientItem?.name || ''}
                       </span>
                     )}
                   </div>

@@ -71,18 +71,21 @@ check('OdooMany2One enforces accessibility attributes and dark mode classes', ()
   assert.match(m2oSrc, /dark:border-slate-700/);
 });
 
-check('OdooSalesFormSheet uses OdooMany2One in Order Lines with source="sales" and keeps Customer combobox', () => {
+check('OdooSalesFormSheet uses OdooMany2One for Order Lines and Customer with source="sales"', () => {
   assert.match(salesSrc, /import\s*\{[\s\S]*OdooMany2One[\s\S]*\}\s*from\s*'\.\/OdooMany2One'/);
   assert.match(salesSrc, /<OdooMany2One<LookupProductItem>[\s\S]{0,220}entity="products"[\s\S]{0,120}source="sales"/);
   assert.match(salesSrc, /<OdooMany2One<LookupBomItem>[\s\S]{0,220}entity="boms"[\s\S]{0,120}source="sales"/);
+  assert.match(salesSrc, /<OdooMany2One<LookupPartnerItem>[\s\S]{0,220}entity="partners"[\s\S]{0,120}source="sales"/);
+  assert.match(salesSrc, /SALES_CUSTOMER_PARAMS\s*=\s*\{\s*type:\s*'customer'\s*\}/);
   assert.match(salesSrc, /sales\.form\.phSelectBom/);
   assert.match(salesSrc, /sales\.form\.phSelectBomExisting/);
   // Auto-fill fallback from lookup payload
   assert.match(salesSrc, /lookupBom\?\.batchSize/);
   assert.match(salesSrc, /lookupBom\?\.salePrice/);
   assert.match(salesSrc, /lookupProd\?\.salePrice/);
-  // Customer client-side combobox intentionally untouched (Phase 2)
-  assert.match(salesSrc, /filteredClients\.map\(/);
+  // Fase 5: old client-side Customer combobox state removed
+  assert.doesNotMatch(salesSrc, /\bclientQuery\b/);
+  assert.doesNotMatch(salesSrc, /\bfilteredClients\b/);
 });
 
 check('i18n contains all many2one.* keys in both id and en', () => {
@@ -277,6 +280,59 @@ check('docs/product-picker-audit.md includes section 9 Fase 4 Repair & MO/BoM mi
   assert.match(auditDoc, /ManufacturingOrderDetailView\.tsx:4458/);
   assert.match(auditDoc, /OdooComponentPickingSheet\.tsx:556/);
   assert.match(auditDoc, /OdooInventoryMfgOpsView\.tsx:1651/);
+});
+
+// ---------------------------------------------------------------------------
+// Fase 5 — Expenses + Sales Customer + Accounting checks
+// ---------------------------------------------------------------------------
+const expenseFormSrc = read('src/components/odoo/expenses/OdooExpenseFormSheet.tsx');
+const accountingViewSrc = read('src/components/odoo/OdooAccountingView.tsx');
+
+check('Expenses & Accounting files have zero native <select> for products/partners/boms/lots', () => {
+  function assertNoFase5EntitySelect(src: string, fileLabel: string) {
+    const selectRegex = /<select(?:\s|>|$)[\s\S]*?<\/select>/g;
+    let match: RegExpExecArray | null;
+    while ((match = selectRegex.exec(src)) !== null) {
+      const chunk = match[0];
+      const lineNum = src.slice(0, match.index).split(/\r?\n/).length;
+      const hasEntity =
+        /(data\.partners|data\.products|data\.boms|data\.stockLots|\bpartners\.map\(|value=\{(vendorPartnerId|formPartnerId|formExpenseProductId)(\s|\|\||\?|\}))/.test(
+          chunk
+        );
+      assert.equal(
+        hasEntity,
+        false,
+        `Found remaining native entity <select> in ${fileLabel}:${lineNum}`
+      );
+    }
+  }
+  assertNoFase5EntitySelect(expenseFormSrc, 'OdooExpenseFormSheet.tsx');
+  assertNoFase5EntitySelect(accountingViewSrc, 'OdooAccountingView.tsx');
+});
+
+check('Expenses uses source="expenses" and Accounting uses source="accounting" with auto-fill', () => {
+  assert.match(
+    expenseFormSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="expenses"/
+  );
+  assert.match(
+    accountingViewSrc,
+    /<OdooMany2One<LookupPartnerItem>[\s\S]{0,200}entity="partners"[\s\S]{0,120}source="accounting"/
+  );
+  assert.match(
+    accountingViewSrc,
+    /<OdooMany2One<LookupProductItem>[\s\S]{0,200}entity="products"[\s\S]{0,120}source="accounting"/
+  );
+  assert.match(accountingViewSrc, /item\?\.expenseAccount/);
+});
+
+check('docs/product-picker-audit.md includes section 10 Fase 5 migration & remaining selects inventory', () => {
+  assert.match(auditDoc, /## 10\./);
+  assert.match(auditDoc, /OdooExpenseFormSheet\.tsx:812/);
+  assert.match(auditDoc, /OdooSalesFormSheet\.tsx:1770|OdooSalesFormSheet\.tsx:1806/);
+  assert.match(auditDoc, /OdooAccountingView\.tsx:3192/);
+  assert.match(auditDoc, /OdooAccountingView\.tsx:3332/);
+  assert.match(auditDoc, /ErpModals\.tsx/);
 });
 
 console.log(`\nALL ${passed} MANY2ONE UI CHECKS PASSED`);
