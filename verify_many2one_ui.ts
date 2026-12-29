@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+let passed = 0;
+
+function check(label: string, fn: () => void) {
+  fn();
+  passed += 1;
+  console.log(`  PASS  ${label}`);
+}
+
+const root = process.cwd();
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+console.log('=== VERIFY MANY2ONE UI (LANGKAH 2: STATIC CHECKS) ===');
+
+const m2oSrc = read('src/components/odoo/OdooMany2One.tsx');
+const salesSrc = read('src/components/odoo/OdooSalesFormSheet.tsx');
+const i18nSrc = read('src/lib/i18n.tsx');
+const lookupSrc = read('src/server/lookup.ts');
+const auditDoc = read('docs/product-picker-audit.md');
+
+check('OdooMany2One implements 250ms debounce and AbortController cancellation', () => {
+  assert.match(m2oSrc, /const\s+DEBOUNCE_MS\s*=\s*250\b/);
+  assert.match(m2oSrc, /new\s+AbortController\(\)/);
+  assert.match(m2oSrc, /signal:\s*controller\.signal/);
+  assert.match(m2oSrc, /\.abort\(\)/);
+  assert.match(m2oSrc, /isAbortError/);
+});
+
+check('OdooMany2One defaults to 8 items and renders Search More paginated modal via createPortal', () => {
+  assert.match(m2oSrc, /const\s+DEFAULT_DROPDOWN_LIMIT\s*=\s*8\b/);
+  assert.match(m2oSrc, /createPortal\(/);
+  assert.match(m2oSrc, /document\.body/);
+  assert.match(m2oSrc, /t\('many2one\.searchMore'\)/);
+  assert.match(m2oSrc, /includeTotal:\s*true/);
+  assert.match(m2oSrc, /modalHasMore/);
+  assert.match(m2oSrc, /modalOffset/);
+  assert.match(m2oSrc, /t\('many2one\.prev'\)/);
+  assert.match(m2oSrc, /t\('many2one\.next'\)/);
+});
+
+check('OdooMany2One handles full keyboard nav, click outside, and viewport flip', () => {
+  assert.match(m2oSrc, /e\.key\s*===\s*'ArrowDown'/);
+  assert.match(m2oSrc, /e\.key\s*===\s*'ArrowUp'/);
+  assert.match(m2oSrc, /e\.key\s*===\s*'Enter'/);
+  assert.match(m2oSrc, /e\.key\s*===\s*'Escape'/);
+  assert.match(m2oSrc, /e\.key\s*===\s*'Tab'/);
+  assert.match(m2oSrc, /document\.addEventListener\('mousedown'/);
+  assert.match(m2oSrc, /getBoundingClientRect\(\)/);
+  assert.match(m2oSrc, /openUp/);
+});
+
+check('OdooMany2One hydrates selected item outside result page via ?ids= and keeps states', () => {
+  assert.match(m2oSrc, /qs\.set\('ids',\s*params\.ids\.join\(','\)\)/);
+  assert.match(m2oSrc, /ids:\s*\[value\]/);
+  assert.match(m2oSrc, /t\('many2one\.loading'\)/);
+  assert.match(m2oSrc, /t\('many2one\.empty'\)/);
+  assert.match(m2oSrc, /t\('many2one\.error'\)/);
+});
+
+check('OdooMany2One enforces accessibility attributes and dark mode classes', () => {
+  assert.match(m2oSrc, /role="combobox"/);
+  assert.match(m2oSrc, /aria-expanded=\{isOpen\}/);
+  assert.match(m2oSrc, /aria-activedescendant=\{activeDescendantId\}/);
+  assert.match(m2oSrc, /role="listbox"/);
+  assert.match(m2oSrc, /role="option"/);
+  assert.match(m2oSrc, /aria-selected=\{isSelected\}/);
+  assert.match(m2oSrc, /dark:bg-slate-900/);
+  assert.match(m2oSrc, /dark:border-slate-700/);
+});
+
+check('OdooSalesFormSheet uses OdooMany2One in Order Lines with source="sales" and keeps Customer combobox', () => {
+  assert.match(salesSrc, /import\s*\{[\s\S]*OdooMany2One[\s\S]*\}\s*from\s*'\.\/OdooMany2One'/);
+  assert.match(salesSrc, /<OdooMany2One<LookupProductItem>[\s\S]{0,220}entity="products"[\s\S]{0,120}source="sales"/);
+  assert.match(salesSrc, /<OdooMany2One<LookupBomItem>[\s\S]{0,220}entity="boms"[\s\S]{0,120}source="sales"/);
+  assert.match(salesSrc, /sales\.form\.phSelectBom/);
+  assert.match(salesSrc, /sales\.form\.phSelectBomExisting/);
+  // Auto-fill fallback from lookup payload
+  assert.match(salesSrc, /lookupBom\?\.batchSize/);
+  assert.match(salesSrc, /lookupBom\?\.salePrice/);
+  assert.match(salesSrc, /lookupProd\?\.salePrice/);
+  // Customer client-side combobox intentionally untouched (Phase 2)
+  assert.match(salesSrc, /filteredClients\.map\(/);
+});
+
+check('i18n contains all many2one.* keys in both id and en', () => {
+  const required = [
+    'many2one.loading',
+    'many2one.empty',
+    'many2one.error',
+    'many2one.searchMore',
+    'many2one.clear',
+    'many2one.modalTitle',
+    'many2one.modalSearchPh',
+    'many2one.modalEmpty',
+    'many2one.modalTotal',
+    'many2one.modalRange',
+    'many2one.prev',
+    'many2one.next',
+    'many2one.close',
+    'many2one.colCode',
+    'many2one.colName',
+    'many2one.colDetail',
+  ];
+  for (const key of required) {
+    const escaped = key.replace(/\./g, '\\.');
+    const re = new RegExp(`'${escaped}':\\s*\\{\\s*id:\\s*'[^']+',\\s*en:\\s*'[^']+'\\s*\\}`);
+    assert.match(i18nSrc, re, `Missing id/en entry for ${key}`);
+  }
+});
+
+check('lookup API returns batchSize/salesTaxRate and supports sellableOnly for BoMs', () => {
+  assert.match(lookupSrc, /batchSize:\s*boms\.batchSize/);
+  assert.match(lookupSrc, /salesTaxRate:\s*products\.salesTaxRate/);
+  assert.match(lookupSrc, /sellableOnly/);
+});
+
+check('docs/product-picker-audit.md includes expected EXPLAIN plan section', () => {
+  assert.match(auditDoc, /EXPLAIN/);
+  assert.match(auditDoc, /idx_products_name_trgm/);
+  assert.match(auditDoc, /idx_products_sku_lower_pat/);
+  assert.match(auditDoc, /products_pkey/);
+});
+
+console.log(`\nALL ${passed} MANY2ONE UI CHECKS PASSED`);

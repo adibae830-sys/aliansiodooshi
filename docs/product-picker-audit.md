@@ -322,4 +322,88 @@ export interface OdooMany2OneProps<T extends OdooMany2OneOption> {
 
 ---
 
-*Audit selesai tanpa mengubah satu pun file kode sumber atau migrasi. Menunggu konfirmasi pemilik sebelum memulai **Langkah 1**.*
+## 7. Rencana `EXPLAIN` yang Diharapkan (Estimasi Tanpa DB Aktif)
+
+Berikut contoh query aktual yang dihasilkan oleh `src/server/lookup.ts` beserta rencana eksekusi (`EXPLAIN`) yang diharapkan di PostgreSQL / Supabase setelah migrasi `030_lookup_trgm_indexes.sql` diterapkan pada tabel skala puluhan ribu baris.
+
+### 7A. Pencarian Produk dengan Kata Kunci (`GET /api/lookup/products?source=sales&type=sellable&q=kunyit&limit=8`)
+```sql
+SELECT id, sku, barcode, name, uom, product_type, category, unit_cost,
+       sale_price, sales_tax_rate, requires_lot, can_sell, can_purchase,
+       default_sales_tax_id, creates_repair_order, is_favorite
+FROM products
+WHERE user_id = $1
+  AND (company_id = ANY($2) OR is_shared = TRUE)
+  AND can_sell = TRUE
+  AND (name ILIKE '%kunyit%' OR sku ILIKE '%kunyit%' OR barcode ILIKE '%kunyit%')
+ORDER BY
+  CASE
+    WHEN lower(sku) = 'kunyit' OR lower(COALESCE(barcode, '')) = 'kunyit' THEN 0
+    WHEN lower(sku) LIKE 'kunyit%' ESCAPE '\' THEN 1
+    WHEN lower(COALESCE(barcode, '')) LIKE 'kunyit%' ESCAPE '\' THEN 2
+    WHEN lower(name) LIKE 'kunyit%' ESCAPE '\' THEN 3
+    ELSE 4
+  END ASC,
+  name ASC,
+  id ASC
+LIMIT 9 OFFSET 0;
+```
+**Rencana `EXPLAIN` yang diharapkan (dengan `pg_trgm` aktif):**
+- `Limit (rows=9)`
+  - `Sort (top-N heapsort, Sort Key: CASE ..., name, id)`
+    - `Bitmap Heap Scan on products` (filter tambahan: `user_id`, `company_id/is_shared`, `can_sell`)
+      - `BitmapOr`
+        - `Bitmap Index Scan on idx_products_name_trgm` (`name ILIKE '%kunyit%'`)
+        - `Bitmap Index Scan on idx_products_sku_trgm` (`sku ILIKE '%kunyit%'`)
+        - `Bitmap Index Scan on idx_products_barcode_trgm` (`barcode ILIKE '%kunyit%'`)
+- **Catatan:** Kata kunci 1–2 karakter (mis. `q=k`) menghasilkan trigram terbatas sehingga planner bisa memilih `Bitmap Index Scan on idx_perf_products_user_company` (`008_perf_indexes.sql`) lalu filter in-memory; ini normal karena selektivitas 1 huruf sangat luas.
+
+**Rencana fallback (bila `pg_trgm` tidak tersedia):**
+- Pencarian substring `%kunyit%` memakai `Bitmap Index Scan` / `Index Scan on idx_perf_products_user_company` lalu filter `ILIKE` di baris workspace/perusahaan aktif saja.
+- Pencarian prefix atau exact `lower(sku)` pada kondisi terarah dapat memanfaatkan `idx_products_sku_lower_pat` (`lower(sku) text_pattern_ops`), `idx_products_name_lower_pat`, dan `idx_products_barcode_lower_pat`.
+
+### 7B. Default 8 Produk Kosong (`GET /api/lookup/products?source=sales&type=sellable&limit=8`)
+```sql
+SELECT id, sku, ... FROM products
+WHERE user_id = $1
+  AND (company_id = ANY($2) OR is_shared = TRUE)
+  AND can_sell = TRUE
+ORDER BY is_favorite DESC, id DESC, name ASC
+LIMIT 9 OFFSET 0;
+```
+**Rencana `EXPLAIN` yang diharapkan:**
+- `Limit (rows=9)`
+  - `Sort (top-N heapsort)` atau `Index Scan on idx_perf_products_user_company` (`(user_id, company_id, is_shared, id DESC)` dari `008_perf_indexes.sql`) dengan filter `can_sell = TRUE` dan `is_favorite`.
+
+### 7C. Pencarian BoM (`GET /api/lookup/boms?source=sales&sellableOnly=1&q=BOM-01&limit=8`)
+```sql
+SELECT boms.id, boms.code, boms.version, ..., products.name, products.sku, ...
+FROM boms
+INNER JOIN products ON boms.product_id = products.id
+WHERE boms.user_id = $1
+  AND (boms.company_id = ANY($2) OR boms.is_shared = TRUE)
+  AND products.user_id = $1
+  AND (products.company_id = ANY($2) OR products.is_shared = TRUE)
+  AND products.can_sell = TRUE
+  AND (boms.code ILIKE '%BOM-01%' OR products.name ILIKE '%BOM-01%' OR products.sku ILIKE '%BOM-01%' OR products.barcode ILIKE '%BOM-01%')
+ORDER BY CASE ... END ASC, boms.is_active DESC, products.name ASC, boms.id ASC
+LIMIT 9 OFFSET 0;
+```
+**Rencana `EXPLAIN` yang diharapkan:**
+- `Limit (rows=9)` → `Sort (top-N heapsort)` → `Nested Loop` atau `Hash Join`:
+  - Sisi `boms`: `idx_boms_code_trgm` (dengan `pg_trgm`) atau `idx_perf_boms_user_company_active` (`008_perf_indexes.sql`) + `idx_boms_product_active` (`030`).
+  - Sisi `products`: `products_pkey` (join by `id`) atau `idx_products_name_trgm` / `idx_products_sku_trgm` saat query memicu kecocokan di produk.
+
+### 7D. Hydrate Item Terpilih (`GET /api/lookup/products?source=sales&ids=42`)
+```sql
+SELECT ... FROM products
+WHERE user_id = $1
+  AND (company_id = ANY($2) OR is_shared = TRUE)
+  AND id = ANY($3);
+```
+**Rencana `EXPLAIN` yang diharapkan:**
+- `Index Scan using products_pkey on products` (O(log N), 1 index lookup langsung dengan filter `user_id` + `company_id/is_shared`).
+
+---
+
+*Langkah 1 (migrasi `030`, `/api/lookup/*`, perbaikan isolasi `/api/repair/lookups`, `verify_lookup.ts`) dan Langkah 2 (`<OdooMany2One>` + Order Lines `OdooSalesFormSheet.tsx`, `verify_many2one_ui.ts`) mengikuti keputusan pemilik. Menunggu konfirmasi sebelum fase rollout berikutnya.*

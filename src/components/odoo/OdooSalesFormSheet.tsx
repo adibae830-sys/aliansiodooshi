@@ -30,6 +30,14 @@ import { formatDate, formatIDR, formatNumber, formatQty } from '../../lib/format
 import { useI18n } from '../../lib/i18n';
 import { OdooAppKey } from './OdooAppSwitcher';
 import { DocumentPdfActionGroup } from './DocumentPdfActionGroup';
+import {
+  OdooMany2One,
+  type LookupBomItem,
+  type LookupProductItem,
+} from './OdooMany2One';
+
+const SALES_LINE_PRODUCT_PARAMS = { type: 'sellable' } as const;
+const SALES_LINE_BOM_PARAMS = { sellableOnly: '1' } as const;
 
 export interface SalesOrderPayload {
   clientId: number;
@@ -647,20 +655,36 @@ export function OdooSalesFormSheet({
     ]);
   };
 
-  const updateLineBom = (rowId: string, nextBomId: number) => {
+  const updateLineBom = (
+    rowId: string,
+    nextBomId: number,
+    lookupBom?: LookupBomItem | null
+  ) => {
     const bom = bomMap.get(nextBomId);
     const prod = bom ? productMap.get(bom.productId) : undefined;
+    const resolvedBatchSize = bom?.batchSize ?? lookupBom?.batchSize ?? null;
+    const resolvedPrice = prod?.salePrice || lookupBom?.salePrice || 0;
+    const resolvedTaxRate =
+      typeof prod?.salesTaxRate === 'number'
+        ? prod.salesTaxRate
+        : typeof lookupBom?.salesTaxRate === 'number'
+          ? lookupBom.salesTaxRate
+          : undefined;
     setOrderLines((prev) =>
       prev.map((row) =>
         row.id === rowId
           ? {
               ...row,
               bomId: nextBomId || null,
-              productId: prod?.id || row.productId,
-              label: prod?.name || row.label,
-              uom: prod?.uom || 'Unit',
-              unitPrice: prod?.salePrice || row.unitPrice,
-              qty: row.qty <= 1 && bom ? Number(bom.batchSize || 1) : row.qty,
+              productId: prod?.id || lookupBom?.productId || row.productId,
+              label: prod?.name || lookupBom?.productName || row.label,
+              uom: prod?.uom || lookupBom?.uom || 'Unit',
+              unitPrice: resolvedPrice || row.unitPrice,
+              taxRate: resolvedTaxRate !== undefined ? resolvedTaxRate : row.taxRate,
+              qty:
+                row.qty <= 1 && resolvedBatchSize
+                  ? Math.max(1, Number(resolvedBatchSize))
+                  : row.qty,
             }
           : row
       )
@@ -668,9 +692,20 @@ export function OdooSalesFormSheet({
     setValidationError(null);
   };
 
-  const updateLineProduct = (rowId: string, nextProductId: number) => {
+  const updateLineProduct = (
+    rowId: string,
+    nextProductId: number,
+    lookupProd?: LookupProductItem | null
+  ) => {
     const prod = productMap.get(nextProductId);
     const matchingBom = data.boms.find((b) => b.productId === nextProductId);
+    const resolvedPrice = prod?.salePrice || lookupProd?.salePrice || 0;
+    const resolvedTaxRate =
+      typeof prod?.salesTaxRate === 'number'
+        ? prod.salesTaxRate
+        : typeof lookupProd?.salesTaxRate === 'number'
+          ? lookupProd.salesTaxRate
+          : undefined;
     setOrderLines((prev) =>
       prev.map((row) =>
         row.id === rowId
@@ -678,9 +713,10 @@ export function OdooSalesFormSheet({
               ...row,
               productId: nextProductId || null,
               bomId: isTradingRole ? null : matchingBom?.id || null,
-              label: prod?.name || row.label,
-              uom: prod?.uom || 'Unit',
-              unitPrice: prod?.salePrice || row.unitPrice,
+              label: prod?.name || lookupProd?.name || row.label,
+              uom: prod?.uom || lookupProd?.uom || 'Unit',
+              unitPrice: resolvedPrice || row.unitPrice,
+              taxRate: resolvedTaxRate !== undefined ? resolvedTaxRate : row.taxRate,
             }
           : row
       )
@@ -2267,51 +2303,122 @@ export function OdooSalesFormSheet({
                             <td className="py-2.5 pr-3 min-w-[220px]">
                               {isEditable ? (
                                 isTradingRole ? (
-                                  <select
-                                    value={line.productId || 0}
-                                    onChange={(e) =>
-                                      updateLineProduct(line.id, Number(e.target.value))
+                                  <OdooMany2One<LookupProductItem>
+                                    entity="products"
+                                    source="sales"
+                                    value={line.productId || null}
+                                    selectedLabel={
+                                      rowProd
+                                        ? `[${rowProd.sku}] ${rowProd.name}`
+                                        : line.productId
+                                          ? line.label
+                                          : ''
                                     }
-                                    className={`w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent font-medium ${
-                                      line.productId ? 'text-slate-900' : 'text-slate-400'
-                                    }`}
-                                  >
-                                    <option value={0}>
-                                      {t('sales.form.phSelectFinishedGood')}
-                                    </option>
-                                    {sellableProducts.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        [{p.sku}] {p.name}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    extraParams={SALES_LINE_PRODUCT_PARAMS}
+                                    placeholder={t('sales.form.phSelectFinishedGood')}
+                                    modalTitle={t('sales.form.phSelectFinishedGood')}
+                                    getLabel={(p) => `[${p.sku}] ${p.name}`}
+                                    getSublabel={(p) =>
+                                      p.uom
+                                        ? `${p.uom} · ${formatIDR(p.salePrice || 0)}`
+                                        : undefined
+                                    }
+                                    modalColumns={[
+                                      {
+                                        key: 'sku',
+                                        label: t('many2one.colCode'),
+                                        render: (p) => (
+                                          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                            {p.sku}
+                                          </span>
+                                        ),
+                                      },
+                                      {
+                                        key: 'name',
+                                        label: t('many2one.colName'),
+                                        render: (p) => (
+                                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                                            {p.name}
+                                          </span>
+                                        ),
+                                      },
+                                      {
+                                        key: 'price',
+                                        label: t('many2one.colDetail'),
+                                        align: 'right',
+                                        render: (p) => (
+                                          <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                                            {p.uom} · {formatIDR(p.salePrice || 0)}
+                                          </span>
+                                        ),
+                                      },
+                                    ]}
+                                    onChange={(nextId, item) =>
+                                      updateLineProduct(line.id, nextId || 0, item)
+                                    }
+                                  />
                                 ) : (
-                                  <select
-                                    value={line.bomId || 0}
-                                    onChange={(e) => {
-                                      const val = Number(e.target.value);
-                                      updateLineBom(line.id, val);
-                                    }}
-                                    className={`w-full py-1 border-b border-transparent hover:border-slate-300 focus:border-[#2E7D32] focus:outline-none bg-transparent font-medium ${
-                                      line.bomId || line.productId ? 'text-slate-900' : 'text-slate-400'
-                                    }`}
-                                  >
-                                    <option value={0}>
-                                      {line.productId && !line.bomId
+                                  <OdooMany2One<LookupBomItem>
+                                    entity="boms"
+                                    source="sales"
+                                    value={line.bomId || null}
+                                    selectedLabel={
+                                      rowBom
+                                        ? `${rowProd?.name || line.label} (${rowBom.code})`
+                                        : ''
+                                    }
+                                    extraParams={SALES_LINE_BOM_PARAMS}
+                                    placeholder={
+                                      line.productId && !line.bomId
                                         ? t('sales.form.phSelectBomExisting', {
                                             name: rowProd?.name || line.label,
                                           })
-                                        : t('sales.form.phSelectBom')}
-                                    </option>
-                                    {sellableBoms.map((b) => {
-                                      const p = productMap.get(b.productId);
-                                      return (
-                                        <option key={b.id} value={b.id}>
-                                          {p?.name} ({b.code})
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
+                                        : t('sales.form.phSelectBom')
+                                    }
+                                    modalTitle={t('sales.form.phSelectBom')}
+                                    getLabel={(b) => `${b.productName} (${b.code})`}
+                                    getSublabel={(b) =>
+                                      `${b.version || 'v1.0'} · ${b.uom}`
+                                    }
+                                    modalColumns={[
+                                      {
+                                        key: 'code',
+                                        label: t('many2one.colCode'),
+                                        render: (b) => (
+                                          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                            {b.code}
+                                          </span>
+                                        ),
+                                      },
+                                      {
+                                        key: 'name',
+                                        label: t('many2one.colName'),
+                                        render: (b) => (
+                                          <div>
+                                            <div className="font-medium text-slate-900 dark:text-slate-100">
+                                              {b.productName}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                              {b.productSku} · {b.dosageForm}
+                                            </div>
+                                          </div>
+                                        ),
+                                      },
+                                      {
+                                        key: 'detail',
+                                        label: t('many2one.colDetail'),
+                                        align: 'right',
+                                        render: (b) => (
+                                          <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
+                                            {b.uom} · {formatIDR(b.salePrice || 0)}
+                                          </span>
+                                        ),
+                                      },
+                                    ]}
+                                    onChange={(nextId, item) =>
+                                      updateLineBom(line.id, nextId || 0, item)
+                                    }
+                                  />
                                 )
                               ) : (
                                 <div>

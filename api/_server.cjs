@@ -31175,6 +31175,7 @@ function createLookupRouter() {
           category: products.category,
           unitCost: products.unitCost,
           salePrice: products.salePrice,
+          salesTaxRate: products.salesTaxRate,
           requiresLot: products.requiresLot,
           canSell: products.canSell,
           canPurchase: products.canPurchase,
@@ -31314,6 +31315,7 @@ function createLookupRouter() {
       try {
         const scope = getRequestScope(req);
         const params = parseLookupParams(req.query, "boms");
+        const sellableOnly = req.query.sellableOnly === "1" || req.query.sellableOnly === "true";
         const conditions = [
           (0, import_drizzle_orm15.eq)(boms.userId, scope.workspaceUserId),
           (0, import_drizzle_orm15.or)(
@@ -31332,6 +31334,9 @@ function createLookupRouter() {
         }
         if (params.activeOnly) {
           conditions.push((0, import_drizzle_orm15.eq)(boms.isActive, true));
+        }
+        if (sellableOnly && params.ids.length === 0) {
+          conditions.push((0, import_drizzle_orm15.eq)(products.canSell, true));
         }
         if (params.ids.length > 0) {
           conditions.push((0, import_drizzle_orm15.inArray)(boms.id, params.ids));
@@ -31354,12 +31359,14 @@ function createLookupRouter() {
           version: boms.version,
           versionStatus: boms.versionStatus,
           isActive: boms.isActive,
+          batchSize: boms.batchSize,
           productId: boms.productId,
           productName: products.name,
           productSku: products.sku,
           dosageForm: boms.dosageForm,
           uom: products.uom,
           salePrice: products.salePrice,
+          salesTaxRate: products.salesTaxRate,
           maklonFeePerUnit: boms.maklonFeePerUnit,
           defaultSalesTaxId: products.defaultSalesTaxId
         };

@@ -9221,6 +9221,22 @@ export const ERP_I18N: I18nDictionary = {
   'accounting.export.fileCf': { id: 'arus_kas', en: 'cash_flow' },
   'accounting.export.filePnl': { id: 'laba_rugi', en: 'profit_and_loss' },
   'accounting.export.csvGl.matched': { id: 'Cocok', en: 'Matched' },
+  'many2one.loading': { id: 'Mencari…', en: 'Searching…' },
+  'many2one.empty': { id: 'Tidak ada hasil', en: 'No results found' },
+  'many2one.error': { id: 'Gagal memuat data pencarian.', en: 'Failed to load search results.' },
+  'many2one.searchMore': { id: 'Cari Lebih Banyak…', en: 'Search More…' },
+  'many2one.clear': { id: 'Hapus pilihan', en: 'Clear selection' },
+  'many2one.modalTitle': { id: 'Cari Data', en: 'Search Records' },
+  'many2one.modalSearchPh': { id: 'Ketik kode, nama, atau kata kunci…', en: 'Type code, name, or keyword…' },
+  'many2one.modalEmpty': { id: 'Tidak ada data yang cocok dengan pencarian.', en: 'No records match your search.' },
+  'many2one.modalTotal': { id: 'Total {total} data', en: '{total} total records' },
+  'many2one.modalRange': { id: 'Menampilkan {from}–{to}', en: 'Showing {from}–{to}' },
+  'many2one.prev': { id: 'Sebelumnya', en: 'Previous' },
+  'many2one.next': { id: 'Berikutnya', en: 'Next' },
+  'many2one.close': { id: 'Tutup', en: 'Close' },
+  'many2one.colCode': { id: 'Kode', en: 'Code' },
+  'many2one.colName': { id: 'Nama', en: 'Name' },
+  'many2one.colDetail': { id: 'Keterangan', en: 'Details' },
 };
 
 const MENU_LABEL_EN: Record<string, string> = {
