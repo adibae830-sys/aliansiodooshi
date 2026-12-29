@@ -1005,7 +1005,6 @@ export function OdooRepairFormSheet({
                       step="0.001"
                       disabled={!isEditable}
                       value={qty}
-                      onWheel={(e) => e.currentTarget.blur()}
                       onChange={(e) => setQty(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono disabled:opacity-70"
                     />
@@ -1521,7 +1520,6 @@ export function OdooRepairFormSheet({
                                   step="0.001"
                                   disabled={!isEditable}
                                   value={line.qtyDemand}
-                                  onWheel={(e) => e.currentTarget.blur()}
                                   onChange={(e) => handleUpdateLine(idx, { qtyDemand: e.target.value })}
                                   className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 />
@@ -1547,7 +1545,6 @@ export function OdooRepairFormSheet({
                                         : Number(line.unitPrice || 0)
                                       : 0
                                   }
-                                  onWheel={(e) => e.currentTarget.blur()}
                                   onChange={(e) =>
                                     handleUpdateLine(idx, {
                                       unitPrice: Math.max(0, Number(e.target.value || 0)),
@@ -1691,7 +1688,6 @@ export function OdooRepairFormSheet({
                                   step="0.001"
                                   disabled={!isEditable}
                                   value={op.qty}
-                                  onWheel={(e) => e.currentTarget.blur()}
                                   onChange={(e) => handleUpdateOperation(idx, { qty: e.target.value })}
                                   className="w-full px-1.5 py-1 text-right font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                 />
@@ -1711,7 +1707,6 @@ export function OdooRepairFormSheet({
                                   min="0"
                                   disabled={!isEditable || effectiveWarranty}
                                   value={effectiveWarranty ? 0 : Number(op.unitPrice || 0)}
-                                  onWheel={(e) => e.currentTarget.blur()}
                                   onChange={(e) =>
                                     handleUpdateOperation(idx, {
                                       unitPrice: Math.max(0, Number(e.target.value || 0)),

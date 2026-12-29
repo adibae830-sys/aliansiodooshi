@@ -1010,6 +1010,20 @@ export default function App() {
   const [previewPreferences, setPreviewPreferences] = useState<UserPreferences | null>(null);
   const navRef = useRef<HTMLDivElement | null>(null);
   const appliedLandingUserIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleWheel = (e: WheelEvent) => {
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement && el.type === 'number' && el === e.target) {
+        el.blur();
+      }
+    };
+    document.addEventListener('wheel', handleWheel, { passive: true });
+    return () => {
+      document.removeEventListener('wheel', handleWheel);
+    };
+  }, []);
+
   const pendingRefreshRef = useRef<{
     timer: ReturnType<typeof setTimeout> | null;
     all: boolean;

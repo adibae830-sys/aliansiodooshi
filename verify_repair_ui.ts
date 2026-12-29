@@ -298,4 +298,17 @@ check('Server supports /lookups, /pricelists, /create-invoice, /set-to-quotation
   assert.ok(repairServer.includes('tags'));
 });
 
+check('Global passive wheel listener in App.tsx blurs focused number inputs and cleans up', () => {
+  assert.match(appTsx, /document\.addEventListener\(\s*'wheel',\s*handleWheel,\s*\{\s*passive:\s*true\s*\}\s*\)/);
+  assert.match(appTsx, /document\.removeEventListener\(\s*'wheel',\s*handleWheel\s*\)/);
+  assert.match(appTsx, /el instanceof HTMLInputElement && el\.type === 'number' && el === e\.target/);
+  assert.match(appTsx, /el\.blur\(\)/);
+  assert.doesNotMatch(
+    appTsx.slice(appTsx.indexOf('const handleWheel ='), appTsx.indexOf('removeEventListener(\'wheel\'')),
+    /preventDefault/
+  );
+  // Ensure custom text/decimal inputs are untouched by el.type === 'number' guard
+  assert.ok(!appTsx.includes("el.inputMode === 'decimal'"));
+});
+
 console.log(`\nALL ${passed} REPAIR UI CHECKS PASSED`);
